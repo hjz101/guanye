@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct BookSourceManagerView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Query(sort: \BookSourceRecord.updatedAt, order: .reverse)
     private var sources: [BookSourceRecord]
 
@@ -14,6 +16,10 @@ struct BookSourceManagerView: View {
     @State private var importURLString = ""
     @State private var statusBanner: String?
     @State private var isImporting = false
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     private var filteredSources: [BookSourceRecord] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,6 +95,9 @@ struct BookSourceManagerView: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .studyCanvas(palette)
         .navigationTitle("书源 3.0 管理")
         .searchable(text: $searchText, prompt: "搜索书源名称或分组")
         .toolbar {
@@ -246,12 +255,18 @@ private struct PasteBookSourceSheet: View {
 
 struct BookSourceDetailDebugView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Bindable var record: BookSourceRecord
 
     @State private var debugKeyword = "测试"
     @State private var debugSteps: [LegadoDebugStep] = []
     @State private var isDebugging = false
     @State private var jsonError: String?
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     var body: some View {
         Form {
@@ -340,6 +355,8 @@ struct BookSourceDetailDebugView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .studyCanvas(palette)
         .navigationTitle("书源详情与调试")
         .navigationBarTitleDisplayMode(.inline)
     }

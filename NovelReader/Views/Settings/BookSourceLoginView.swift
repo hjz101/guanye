@@ -3,12 +3,18 @@ import SwiftUI
 /// Dynamically renders Legado 3.0 `loginUi` JSON forms (text/password inputs + JS action buttons)
 /// and executes actions inside the source's `jsLib` + `loginUrl` sandbox.
 struct BookSourceLoginView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     let source: LegadoBookSource
 
     @State private var formValues: [String: String] = [:]
     @State private var isRunningAction = false
     @State private var lastActionOutput: String?
     @State private var uiBridge = LegadoUIBridge.shared
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     private var uiItems: [LegadoLoginUIItem] {
         source.parsedLoginUI
@@ -119,6 +125,8 @@ struct BookSourceLoginView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .studyCanvas(palette)
         .navigationTitle("登录与书源配置")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

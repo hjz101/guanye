@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ReaderTOCView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
 
     let chapters: [Chapter]
     let currentChapterIndex: Int
@@ -9,6 +11,10 @@ struct ReaderTOCView: View {
 
     @State private var isReversed = false
     @State private var searchText = ""
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     private var displayedChapters: [Chapter] {
         let base = isReversed ? Array(chapters.reversed()) : chapters
@@ -21,14 +27,19 @@ struct ReaderTOCView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 List(displayedChapters) { chapter in
+                    let isCurrent = chapter.index == currentChapterIndex
                     Button {
                         onSelectChapter(chapter.index)
                     } label: {
-                        HStack {
+                        HStack(spacing: 10) {
+                            Text(String(format: "%02d", chapter.index + 1))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                .frame(minWidth: 26, alignment: .leading)
+
                             Text(chapter.title)
-                                .font(.body)
-                                .foregroundStyle(chapter.index == currentChapterIndex ? Color.accentColor : Color.primary)
-                                .fontWeight(chapter.index == currentChapterIndex ? .semibold : .regular)
+                                .font(isCurrent ? .bookSerif(size: 15.5, weight: .bold) : .body)
+                                .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
                                 .lineLimit(1)
 
                             Spacer()
@@ -36,13 +47,17 @@ struct ReaderTOCView: View {
                             if chapter.isCached {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.inkMuted)
                             }
                         }
+                        .padding(.vertical, 3)
                     }
+                    .listRowBackground(isCurrent ? palette.accent.opacity(0.08) : palette.cardSurface)
                     .id(chapter.index)
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .studyCanvas(palette)
                 .onAppear {
                     proxy.scrollTo(currentChapterIndex, anchor: .center)
                 }
@@ -55,9 +70,11 @@ struct ReaderTOCView: View {
                     Button(isReversed ? "正序" : "倒序") {
                         isReversed.toggle()
                     }
+                    .foregroundStyle(palette.accent)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { dismiss() }
+                        .foregroundStyle(palette.inkPrimary)
                 }
             }
         }

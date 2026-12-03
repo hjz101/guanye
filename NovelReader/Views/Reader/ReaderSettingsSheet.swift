@@ -2,11 +2,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ReaderSettingsSheet: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     let onTypographyChanged: () -> Void
 
     @State private var isImportingFont = false
     @State private var fontImportMessage: String?
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     private var customBgColorBinding: Binding<Color> {
         Binding(
@@ -207,6 +212,8 @@ struct ReaderSettingsSheet: View {
                     .onChange(of: settings.textAlignment) { _, _ in onTypographyChanged() }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .studyCanvas(palette)
             .navigationTitle("阅读排版与字体")
             .navigationBarTitleDisplayMode(.inline)
             .fileImporter(

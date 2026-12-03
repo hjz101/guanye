@@ -174,10 +174,16 @@ struct SettingsView: View {
 }
 
 struct CustomAPISettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
 
     @State private var testStatus: String?
     @State private var isTesting = false
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     var body: some View {
         @Bindable var apiConfig = apiConfig
@@ -232,6 +238,8 @@ struct CustomAPISettingsView: View {
                 .foregroundStyle(.secondary)
             }
         }
+        .scrollContentBackground(.hidden)
+        .studyCanvas(palette)
         .navigationTitle("自有后端 API")
         .navigationBarTitleDisplayMode(.inline)
     }

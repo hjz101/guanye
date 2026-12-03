@@ -101,44 +101,48 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func readerContent(vm: ReaderViewModel) -> some View {
-        GeometryReader { geo in
-            Group {
-                if settings.pageTurnMode == .vertical {
-                    verticalScrollReader(vm: vm)
-                } else {
-                    ReaderPageViewControllerRepresentable(
-                        transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
-                        chapterTitle: vm.currentChapterTitle,
-                        chapterProgressText: vm.chapterProgressText,
-                        fullAttributedText: vm.fullAttributedText,
-                        slices: vm.pageSlices,
-                        currentPageIndex: vm.currentPageIndex,
-                        config: settings.typographyConfig,
-                        renderToken: vm.renderToken,
-                        onPageChanged: { index in
-                            vm.handlePageChanged(to: index)
-                        },
-                        onRequestNextChapter: {
-                            Task { await vm.goToNextChapter() }
-                        },
-                        onRequestPreviousChapter: {
-                            Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
-                        },
-                        onToggleHUD: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showHUD.toggle()
-                            }
+        if settings.pageTurnMode == .vertical {
+            verticalScrollReader(vm: vm)
+        } else {
+            GeometryReader { geo in
+                let safeSize = CGSize(
+                    width: geo.size.width,
+                    height: max(80, geo.size.height - geo.safeAreaInsets.top - geo.safeAreaInsets.bottom)
+                )
+                ReaderPageViewControllerRepresentable(
+                    transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
+                    chapterTitle: vm.currentChapterTitle,
+                    chapterProgressText: vm.chapterProgressText,
+                    fullAttributedText: vm.fullAttributedText,
+                    slices: vm.pageSlices,
+                    currentPageIndex: vm.currentPageIndex,
+                    config: settings.typographyConfig,
+                    renderToken: vm.renderToken,
+                    onPageChanged: { index in
+                        vm.handlePageChanged(to: index)
+                    },
+                    onRequestNextChapter: {
+                        Task { await vm.goToNextChapter() }
+                    },
+                    onRequestPreviousChapter: {
+                        Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                    },
+                    onToggleHUD: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showHUD.toggle()
                         }
-                    )
-                    .id(settings.pageTurnMode)
+                    }
+                )
+                .frame(width: geo.size.width, height: geo.size.height)
+                .id(settings.pageTurnMode)
+                .onAppear {
+                    vm.updateViewportSize(safeSize)
+                }
+                .onChange(of: safeSize) { _, newSize in
+                    vm.updateViewportSize(newSize)
                 }
             }
-            .onAppear {
-                vm.updateViewportSize(geo.size)
-            }
-            .onChange(of: geo.size) { _, newSize in
-                vm.updateViewportSize(newSize)
-            }
+            .ignoresSafeArea()
         }
     }
 

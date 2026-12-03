@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSoup
 
 struct LegadoDebugStep: Identifiable, Sendable {
     let id = UUID()
@@ -9,45 +10,82 @@ struct LegadoDebugStep: Identifiable, Sendable {
     let durationMs: Int
 }
 
-/// Executes Legado 3.0 book source rules for search, book info, TOC, chapter content, and debugging.
+/// Executes Legado 3.0 book source rules (including `jsLib`, JS `searchUrl`, `data:;base64`,
+/// `ruleBookInfo.init`, `loginUrl` actions, TOC, chapter content, and 3-stage debugger).
 struct LegadoProvider: BookContentProvider, Sendable {
     let source: LegadoBookSource
+    let store: LegadoRuntimeStore
     let session: URLSession
 
-    init(source: LegadoBookSource, session: URLSession = .shared) {
+    init(source: LegadoBookSource, store: LegadoRuntimeStore = .shared, session: URLSession = .shared) {
         self.source = source
+        self.store = store
         self.session = session
     }
 
-    func search(keyword: String) async throws -> [SearchBookResult] {
-        guard let searchUrl = source.searchUrl, !searchUrl.isEmpty else {
+    // MARK: - Search
+
+    func search(keyword: String, page: Int = 1) async throws -> [SearchBookResult] {
+        guard let rawSearchUrl = source.searchUrl, !rawSearchUrl.isEmpty else {
             throw BookProviderError.notConfigured("书源「\(source.bookSourceName)」未配置 searchUrl")
         }
         guard let ruleSearch = source.ruleSearch else {
             throw BookProviderError.notConfigured("书源「\(source.bookSourceName)」未配置 ruleSearch")
         }
 
+        let varBag = LegadoVarBag()
+
+        // Evaluate JS-based searchUrl if present (e.g. `<js> ... `${base_url}/search?...` </js>`)
+        let resolvedSearchSpec: String
+        if rawSearchUrl.contains("<js>") || rawSearchUrl.contains("@js:") {
+            let urlConfig = LegadoJSContextConfig(
+                source: source,
+                baseUrl: source.bookSourceUrl,
+                keyword: keyword,
+                page: page,
+                varBag: varBag,
+                store: store,
+                session: session
+            )
+            let urlEngine = LegadoRuleEngine(config: urlConfig)
+            resolvedSearchSpec = try await urlEngine.evaluateStringAsync(rule: rawSearchUrl, in: "")
+        } else {
+            resolvedSearchSpec = rawSearchUrl
+        }
+
         let response = try await LegadoNetwork.fetch(
-            urlSpec: searchUrl,
+            urlSpec: resolvedSearchSpec,
             baseUrl: source.bookSourceUrl,
             sourceHeaderJSON: source.header,
             keyword: keyword,
+            page: page,
+            store: store,
             session: session
         )
 
-        let engine = LegadoRuleEngine(baseUrl: response.finalURL, keyword: keyword)
-        let items = try engine.evaluateList(rule: ruleSearch.bookList, in: response.body)
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: response.finalURL,
+            keyword: keyword,
+            page: page,
+            varBag: varBag,
+            store: store,
+            session: session
+        ))
+
+        let items = try await engine.evaluateListAsync(rule: ruleSearch.bookList, in: response.body)
 
         var results: [SearchBookResult] = []
-        for itemHTML in items.prefix(40) {
-            let title = try engine.evaluateString(rule: ruleSearch.name, in: itemHTML)
-            let bookUrl = try engine.evaluateString(rule: ruleSearch.bookUrl, in: itemHTML, isURL: true)
+        for itemRaw in items.prefix(40) {
+            let isJSONItem = itemRaw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+            let title = try await engine.evaluateStringAsync(rule: ruleSearch.name, in: itemRaw, parseJSResultAsJSON: isJSONItem)
+            let bookUrl = try await engine.evaluateStringAsync(rule: ruleSearch.bookUrl, in: itemRaw, isURL: true, parseJSResultAsJSON: isJSONItem)
             guard !title.isEmpty, !bookUrl.isEmpty else { continue }
 
-            let author = (try? engine.evaluateString(rule: ruleSearch.author, in: itemHTML)) ?? ""
-            let intro = (try? engine.evaluateString(rule: ruleSearch.intro, in: itemHTML)) ?? ""
-            let cover = try? engine.evaluateString(rule: ruleSearch.coverUrl, in: itemHTML, isURL: true)
-            let latest = try? engine.evaluateString(rule: ruleSearch.lastChapter, in: itemHTML)
+            let author = (try? await engine.evaluateStringAsync(rule: ruleSearch.author, in: itemRaw, parseJSResultAsJSON: isJSONItem)) ?? ""
+            let intro = (try? await engine.evaluateStringAsync(rule: ruleSearch.intro, in: itemRaw, parseJSResultAsJSON: isJSONItem)) ?? ""
+            let cover = try? await engine.evaluateStringAsync(rule: ruleSearch.coverUrl, in: itemRaw, isURL: true, parseJSResultAsJSON: isJSONItem)
+            let latest = try? await engine.evaluateStringAsync(rule: ruleSearch.lastChapter, in: itemRaw, parseJSResultAsJSON: isJSONItem)
 
             results.append(SearchBookResult(
                 id: "legado:\(source.bookSourceUrl):\(bookUrl)",
@@ -67,29 +105,65 @@ struct LegadoProvider: BookContentProvider, Sendable {
         return results
     }
 
+    // MARK: - Book Info & Chapters (TOC)
+
     func fetchChapters(for book: BookDescriptor) async throws -> [ChapterMeta] {
         guard let ruleToc = source.ruleToc else {
             throw BookProviderError.notConfigured("书源未配置 ruleToc")
         }
 
+        let varBag = LegadoVarBag()
+        let bookSnapshot = LegadoJSBookSnapshot(
+            id: book.id.uuidString,
+            name: book.title,
+            bookUrl: book.bookURL,
+            tocUrl: book.tocURL
+        )
+
         var targetTocURL = book.tocURL.isEmpty ? book.bookURL : book.tocURL
         var htmlBody = ""
         var finalURL = targetTocURL
 
-        // If ruleBookInfo defines tocUrl, resolve it from the book detail page first
-        if let tocRule = source.ruleBookInfo?.tocUrl, !tocRule.isEmpty, !book.bookURL.isEmpty {
+        // Run `ruleBookInfo` (`init` + `tocUrl`) when configured
+        if let ruleInfo = source.ruleBookInfo, !book.bookURL.isEmpty,
+           (ruleInfo.tocUrl?.isEmpty == false || ruleInfo.initRule?.isEmpty == false) {
             let infoResp = try await LegadoNetwork.fetch(
                 urlSpec: book.bookURL,
                 baseUrl: source.bookSourceUrl,
                 sourceHeaderJSON: source.header,
+                store: store,
                 session: session
             )
-            let infoEngine = LegadoRuleEngine(baseUrl: infoResp.finalURL)
-            let extractedTocURL = try infoEngine.evaluateString(rule: tocRule, in: infoResp.body, isURL: true)
-            if !extractedTocURL.isEmpty && extractedTocURL != infoResp.finalURL {
-                targetTocURL = extractedTocURL
+            let infoEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+                source: source,
+                baseUrl: infoResp.finalURL,
+                book: bookSnapshot,
+                varBag: varBag,
+                store: store,
+                session: session
+            ))
+
+            var infoPayload = infoResp.body
+            if let initRule = ruleInfo.initRule, !initRule.isEmpty {
+                infoPayload = try await infoEngine.evaluateStringAsync(rule: initRule, in: infoResp.body)
+            }
+
+            if let tocRule = ruleInfo.tocUrl, !tocRule.isEmpty {
+                let isJSONPayload = infoPayload.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+                let extractedTocURL = try await infoEngine.evaluateStringAsync(
+                    rule: tocRule,
+                    in: infoPayload,
+                    isURL: true,
+                    parseJSResultAsJSON: isJSONPayload
+                )
+                if !extractedTocURL.isEmpty && extractedTocURL != infoResp.finalURL {
+                    targetTocURL = extractedTocURL
+                } else {
+                    htmlBody = infoPayload
+                    finalURL = infoResp.finalURL
+                }
             } else {
-                htmlBody = infoResp.body
+                htmlBody = infoPayload
                 finalURL = infoResp.finalURL
             }
         }
@@ -99,19 +173,31 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 urlSpec: targetTocURL,
                 baseUrl: source.bookSourceUrl,
                 sourceHeaderJSON: source.header,
+                store: store,
                 session: session
             )
             htmlBody = tocResp.body
             finalURL = tocResp.finalURL
         }
 
-        let tocEngine = LegadoRuleEngine(baseUrl: finalURL)
-        let chapterItems = try tocEngine.evaluateList(rule: ruleToc.chapterList, in: htmlBody)
+        let tocEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: finalURL,
+            book: bookSnapshot,
+            varBag: varBag,
+            store: store,
+            session: session
+        ))
+
+        let chapterItems = try await tocEngine.evaluateListAsync(rule: ruleToc.chapterList, in: htmlBody)
 
         var chapters: [ChapterMeta] = []
+        chapters.reserveCapacity(chapterItems.count)
+
         for item in chapterItems {
-            let name = try tocEngine.evaluateString(rule: ruleToc.chapterName, in: item)
-            let url = try tocEngine.evaluateString(rule: ruleToc.chapterUrl, in: item, isURL: true)
+            let isJSONItem = item.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+            let name = try await tocEngine.evaluateStringAsync(rule: ruleToc.chapterName, in: item, parseJSResultAsJSON: isJSONItem)
+            let url = try await tocEngine.evaluateStringAsync(rule: ruleToc.chapterUrl, in: item, isURL: true, parseJSResultAsJSON: isJSONItem)
             guard !name.isEmpty else { continue }
             chapters.append(ChapterMeta(
                 index: chapters.count,
@@ -122,6 +208,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
 
         return chapters
     }
+
+    // MARK: - Chapter Content
 
     func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String {
         guard let ruleContent = source.ruleContent else {
@@ -135,11 +223,29 @@ struct LegadoProvider: BookContentProvider, Sendable {
             urlSpec: chapter.url,
             baseUrl: source.bookSourceUrl,
             sourceHeaderJSON: source.header,
+            store: store,
             session: session
         )
 
-        let engine = LegadoRuleEngine(baseUrl: resp.finalURL)
-        var text = try engine.evaluateString(rule: ruleContent.content, in: resp.body)
+        let bookSnapshot = LegadoJSBookSnapshot(
+            id: book.id.uuidString,
+            name: book.title,
+            bookUrl: book.bookURL,
+            tocUrl: book.tocURL,
+            durChapterIndex: chapter.index,
+            durChapterTitle: chapter.title
+        )
+
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: resp.finalURL,
+            book: bookSnapshot,
+            chapterIndex: chapter.index,
+            store: store,
+            session: session
+        ))
+
+        var text = try await engine.evaluateStringAsync(rule: ruleContent.content, in: resp.body)
 
         if let replaceRegex = ruleContent.replaceRegex, !replaceRegex.isEmpty {
             let parts = replaceRegex.components(separatedBy: "##")
@@ -148,6 +254,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
             }
         }
 
+        text = Self.sanitizeChapterProse(text)
+
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw BookProviderError.parseError("未从页面提取到正文内容")
         }
@@ -155,12 +263,41 @@ struct LegadoProvider: BookContentProvider, Sendable {
         return text
     }
 
-    // MARK: - 4-Stage Source Debugger
+    // MARK: - Login UI Action Runner
+
+    func executeLoginAction(action: String, formValues: [String: String]) async throws -> String {
+        let jsonData = try JSONSerialization.data(withJSONObject: formValues)
+        let formJSON = String(data: jsonData, encoding: .utf8) ?? "{}"
+
+        let config = LegadoJSContextConfig(
+            source: source,
+            baseUrl: source.bookSourceUrl,
+            store: store,
+            session: session
+        )
+
+        // Strip leading `@js:` or `<js>` wrapper from `loginUrl` if present
+        var prelude = source.loginUrl ?? ""
+        if prelude.hasPrefix("@js:") {
+            prelude = String(prelude.dropFirst(4))
+        } else if let s = prelude.range(of: "<js>"), let e = prelude.range(of: "</js>") {
+            prelude = String(prelude[s.upperBound..<e.lowerBound])
+        }
+
+        return try await LegadoJSSandbox.evaluateAsync(
+            script: action,
+            result: formJSON,
+            config: config,
+            parseResultAsJSON: true,
+            extraPrelude: prelude
+        )
+    }
+
+    // MARK: - 3-Stage Source Debugger
 
     func runDebugPipeline(keyword: String) async -> [LegadoDebugStep] {
         var steps: [LegadoDebugStep] = []
 
-        // Stage 1: Search
         let t1 = Date()
         let searchResults: [SearchBookResult]
         do {
@@ -171,7 +308,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 stage: "1. 搜索解析",
                 success: !searchResults.isEmpty,
                 summary: "命中 \(searchResults.count) 本，首本：\(firstTitle)",
-                detail: searchResults.prefix(3).map { "\($0.title) · \($0.author)\n\($0.bookURL)" }.joined(separator: "\n---\n"),
+                detail: searchResults.prefix(3).map { "\($0.title) · \($0.author)\n\($0.bookURL.prefix(120))" }.joined(separator: "\n---\n"),
                 durationMs: ms
             ))
         } catch {
@@ -182,7 +319,6 @@ struct LegadoProvider: BookContentProvider, Sendable {
 
         guard let firstBook = searchResults.first else { return steps }
 
-        // Stage 2: TOC
         let t2 = Date()
         let descriptor = BookDescriptor(
             id: UUID(),
@@ -200,7 +336,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 stage: "2. 详情与目录",
                 success: !chapters.isEmpty,
                 summary: "解析到 \(chapters.count) 章",
-                detail: chapters.prefix(5).map { "\($0.index + 1). \($0.title)\n\($0.url)" }.joined(separator: "\n"),
+                detail: chapters.prefix(5).map { "\($0.index + 1). \($0.title)" }.joined(separator: "\n"),
                 durationMs: ms
             ))
         } catch {
@@ -211,7 +347,6 @@ struct LegadoProvider: BookContentProvider, Sendable {
 
         guard let firstChapter = chapters.first else { return steps }
 
-        // Stage 3: Chapter Content
         let t3 = Date()
         do {
             let content = try await fetchContent(for: descriptor, chapter: firstChapter)
@@ -229,5 +364,45 @@ struct LegadoProvider: BookContentProvider, Sendable {
         }
 
         return steps
+    }
+
+    // MARK: - Chapter HTML/Tag Sanitization
+
+    /// Strips inline comment/SVG/HTML markup emitted by advanced JS sources into clean paragraphs for CoreText.
+    static func sanitizeChapterProse(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("<") && trimmed.contains(">") else {
+            return trimmed
+        }
+
+        // Only parse as HTML if it actually contains real HTML tags like <p>, <div>, <br>, <img>, <comment>
+        let tagPattern = #"<(?:div|p|br|img|comment|span|script|style)\b[^>]*>"#
+        guard trimmed.range(of: tagPattern, options: [.regularExpression, .caseInsensitive]) != nil else {
+            return trimmed
+        }
+
+        if let doc = try? SwiftSoup.parseBodyFragment(trimmed), let body = doc.body() {
+            _ = try? body.select("script, style, comment, img").remove()
+            if let brs = try? body.select("br") {
+                for br in brs { _ = try? br.after("\n") }
+            }
+            if let blocks = try? body.select("p, div"), blocks.size() > 0 {
+                var lines: [String] = []
+                for block in blocks {
+                    let hasChildBlocks = ((try? block.select("p, div").size()) ?? 0) > 1
+                    if !hasChildBlocks, let t = try? block.text().trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                        lines.append(t)
+                    }
+                }
+                if !lines.isEmpty {
+                    return lines.joined(separator: "\n")
+                }
+            }
+            if let plain = try? body.text().trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
+                return plain
+            }
+        }
+
+        return trimmed
     }
 }

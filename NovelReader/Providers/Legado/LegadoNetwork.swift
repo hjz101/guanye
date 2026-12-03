@@ -1,16 +1,23 @@
 import Foundation
 
-/// Parses Legado 3.0 URL specs (`url,{"method":"POST","body":"...","charset":"gbk","headers":{...}}`)
-/// and performs HTTP requests with automatic UTF-8 / GB18030 decoding.
+struct LegadoHTTPResponse: Sendable {
+    let finalURL: String
+    let body: String
+    let statusCode: Int
+    let headers: [String: String]
+}
+
+/// Parses Legado 3.0 URL specs (`url,{"method":"POST","body":"...","charset":"gbk","headers":{...}}`),
+/// handles virtual `data:;base64,...` URLs, and performs HTTP requests with automatic CookieJar & UTF-8/GBK decoding.
 enum LegadoNetwork {
-    private struct RequestOption: Decodable {
+    static let defaultUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    struct RequestOption: Sendable {
         let method: String?
         let body: String?
         let charset: String?
         let headers: [String: String]?
     }
-
-    private static let defaultUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     static func fetch(
         urlSpec: String,
@@ -18,10 +25,117 @@ enum LegadoNetwork {
         sourceHeaderJSON: String? = nil,
         keyword: String = "",
         page: Int = 1,
+        store: LegadoRuntimeStore = .shared,
         session: URLSession = .shared
-    ) async throws -> (finalURL: String, body: String, statusCode: Int) {
+    ) async throws -> LegadoHTTPResponse {
         let (rawURL, option) = parseURLSpec(urlSpec)
 
+        // Handle virtual `data:;base64,...` URLs used by advanced Legado JS sources (no HTTP request).
+        if rawURL.lowercased().hasPrefix("data:") {
+            let hexPayload = decodeDataURLToHex(rawURL)
+            return LegadoHTTPResponse(finalURL: rawURL, body: hexPayload, statusCode: 200, headers: [:])
+        }
+
+        let request = try buildURLRequest(
+            rawURL: rawURL,
+            option: option,
+            baseUrl: baseUrl,
+            sourceHeaderJSON: sourceHeaderJSON,
+            keyword: keyword,
+            page: page,
+            store: store
+        )
+
+        let (data, response) = try await session.data(for: request)
+        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store)
+    }
+
+    /// Synchronous bridge for `java.ajax()` / `java.connect()` invoked on background JS worker threads.
+    static func fetchSync(
+        urlSpec: String,
+        baseUrl: String,
+        sourceHeaderJSON: String? = nil,
+        keyword: String = "",
+        page: Int = 1,
+        store: LegadoRuntimeStore = .shared,
+        session: URLSession = .shared
+    ) throws -> LegadoHTTPResponse {
+        let (rawURL, option) = parseURLSpec(urlSpec)
+
+        if rawURL.lowercased().hasPrefix("data:") {
+            let hexPayload = decodeDataURLToHex(rawURL)
+            return LegadoHTTPResponse(finalURL: rawURL, body: hexPayload, statusCode: 200, headers: [:])
+        }
+
+        let request = try buildURLRequest(
+            rawURL: rawURL,
+            option: option,
+            baseUrl: baseUrl,
+            sourceHeaderJSON: sourceHeaderJSON,
+            keyword: keyword,
+            page: page,
+            store: store
+        )
+
+        final class SyncResultBox: @unchecked Sendable {
+            var data: Data?
+            var response: URLResponse?
+            var error: Error?
+        }
+
+        let box = SyncResultBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        let task = session.dataTask(with: request) { data, response, error in
+            box.data = data
+            box.response = response
+            box.error = error
+            semaphore.signal()
+        }
+        task.resume()
+
+        let waitResult = semaphore.wait(timeout: .now() + 25)
+        if waitResult == .timedOut {
+            task.cancel()
+            throw BookProviderError.networkError("请求超时：\(request.url?.absoluteString ?? rawURL)")
+        }
+        if let err = box.error {
+            throw err
+        }
+        guard let data = box.data, let response = box.response else {
+            throw BookProviderError.networkError("未收到服务器响应")
+        }
+
+        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store)
+    }
+
+    /// Legado encodes `data:;base64,<b64>` into lowercase hex bytes so scripts decode via `java.hexDecodeToString(result)`.
+    static func decodeDataURLToHex(_ dataURL: String) -> String {
+        guard let commaIdx = dataURL.firstIndex(of: ",") else { return "" }
+        let meta = dataURL[..<commaIdx].lowercased()
+        let payload = String(dataURL[dataURL.index(after: commaIdx)...])
+
+        let rawBytes: Data
+        if meta.contains(";base64") {
+            let cleaned = payload.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "").trimmingCharacters(in: .whitespaces)
+            rawBytes = Data(base64Encoded: cleaned) ?? Data(cleaned.utf8)
+        } else {
+            let unescaped = payload.removingPercentEncoding ?? payload
+            rawBytes = Data(unescaped.utf8)
+        }
+        return rawBytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - Internal Helpers
+
+    private static func buildURLRequest(
+        rawURL: String,
+        option: RequestOption?,
+        baseUrl: String,
+        sourceHeaderJSON: String?,
+        keyword: String,
+        page: Int,
+        store: LegadoRuntimeStore
+    ) throws -> URLRequest {
         let charsetName = option?.charset?.lowercased() ?? "utf-8"
         let encodedKey = encodeKeyword(keyword, charset: charsetName)
 
@@ -36,20 +150,28 @@ enum LegadoNetwork {
 
         var request = URLRequest(url: targetURL)
         request.httpMethod = (option?.method ?? "GET").uppercased()
-        request.timeoutInterval = 15
+        request.timeoutInterval = 20
         request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
 
         if let sourceHeaderJSON,
            let data = sourceHeaderJSON.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             for (k, v) in dict {
-                request.setValue(v, forHTTPHeaderField: k)
+                request.setValue("\(v)", forHTTPHeaderField: k)
             }
+        }
+
+        // Inject stored cookies unless explicitly overridden by option.headers
+        let savedCookie = store.getCookie(for: targetURL.absoluteString)
+        if !savedCookie.isEmpty && request.value(forHTTPHeaderField: "Cookie") == nil {
+            request.setValue(savedCookie, forHTTPHeaderField: "Cookie")
         }
 
         if let headers = option?.headers {
             for (k, v) in headers {
-                request.setValue(v, forHTTPHeaderField: k)
+                if !v.isEmpty {
+                    request.setValue(v, forHTTPHeaderField: k)
+                }
             }
         }
 
@@ -59,43 +181,102 @@ enum LegadoNetwork {
                 .replacingOccurrences(of: "{{page}}", with: "\(page)")
             request.httpBody = interpolatedBody.data(using: .utf8)
             if request.value(forHTTPHeaderField: "Content-Type") == nil {
-                request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                if interpolatedBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                    request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                } else {
+                    request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                }
             }
         }
 
-        let (data, response) = try await session.data(for: request)
+        return request
+    }
+
+    private static func processResponse(
+        data: Data,
+        response: URLResponse,
+        fallbackURL: URL,
+        option: RequestOption?,
+        store: LegadoRuntimeStore
+    ) throws -> LegadoHTTPResponse {
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的 HTTP 响应")
         }
-        guard (200...399).contains(http.statusCode) else {
-            throw BookProviderError.networkError("HTTP \(http.statusCode)")
+        let finalURL = http.url ?? fallbackURL
+        store.captureResponseCookies(from: http, url: finalURL)
+
+        var headerMap: [String: String] = [:]
+        for (k, v) in http.allHeaderFields {
+            headerMap["\(k)".lowercased()] = "\(v)"
         }
 
         let decodedBody = decodeResponseData(data, explicitCharset: option?.charset, response: http)
-        return (http.url?.absoluteString ?? targetURL.absoluteString, decodedBody, http.statusCode)
+        return LegadoHTTPResponse(
+            finalURL: finalURL.absoluteString,
+            body: decodedBody,
+            statusCode: http.statusCode,
+            headers: headerMap
+        )
     }
 
-    private static func parseURLSpec(_ spec: String) -> (url: String, option: RequestOption?) {
+    static func parseURLSpec(_ spec: String) -> (url: String, option: RequestOption?) {
         let trimmed = spec.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let commaIdx = trimmed.firstIndex(of: ",") else {
-            return (trimmed, nil)
+
+        // Find trailing `,{...}` JSON options safely (especially for `data:;base64,xxx,{"type":"..."}`)
+        var searchStart = trimmed.startIndex
+        if trimmed.lowercased().hasPrefix("data:"),
+           let firstComma = trimmed.firstIndex(of: ",") {
+            searchStart = trimmed.index(after: firstComma)
         }
-        let afterComma = String(trimmed[trimmed.index(after: commaIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard afterComma.hasPrefix("{"),
-              let data = afterComma.data(using: .utf8),
-              let option = try? JSONDecoder().decode(RequestOption.self, from: data) else {
-            return (trimmed, nil)
+
+        var candidateIndex = trimmed.range(of: ",{", range: searchStart..<trimmed.endIndex)?.lowerBound
+        while let idx = candidateIndex {
+            let afterComma = String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let data = afterComma.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let method = json["method"] as? String
+                let charset = json["charset"] as? String
+                var bodyStr: String?
+                if let s = json["body"] as? String {
+                    bodyStr = s
+                } else if let obj = json["body"], JSONSerialization.isValidJSONObject(obj),
+                          let bData = try? JSONSerialization.data(withJSONObject: obj) {
+                    bodyStr = String(data: bData, encoding: .utf8)
+                }
+                var headersMap: [String: String]?
+                if let hDict = json["headers"] as? [String: Any] {
+                    headersMap = hDict.mapValues { "\($0)" }
+                } else if let hStr = json["headers"] as? String,
+                          let hData = hStr.data(using: .utf8),
+                          let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+                    headersMap = hDict.mapValues { "\($0)" }
+                }
+                let urlPart = String(trimmed[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return (urlPart, RequestOption(method: method, body: bodyStr, charset: charset, headers: headersMap))
+            }
+            let nextStart = trimmed.index(after: idx)
+            candidateIndex = trimmed.range(of: ",{", range: nextStart..<trimmed.endIndex)?.lowerBound
         }
-        let urlPart = String(trimmed[..<commaIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (urlPart, option)
+
+        return (trimmed, nil)
     }
 
     private static func resolveURL(_ raw: String, baseUrl: String) -> URL? {
         if raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") {
-            return URL(string: raw)
+            return URL(string: raw) ?? encodeLooseURL(raw)
         }
-        guard let base = URL(string: baseUrl) else { return nil }
-        return URL(string: raw, relativeTo: base)?.absoluteURL
+        guard let base = URL(string: baseUrl),
+              base.scheme?.lowercased() == "http" || base.scheme?.lowercased() == "https" else {
+            return nil
+        }
+        return URL(string: raw, relativeTo: base)?.absoluteURL ?? encodeLooseURL(baseUrl + raw)
+    }
+
+    private static func encodeLooseURL(_ raw: String) -> URL? {
+        guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) else {
+            return nil
+        }
+        return URL(string: encoded)
     }
 
     private static func encodeKeyword(_ keyword: String, charset: String) -> String {

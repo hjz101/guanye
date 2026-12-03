@@ -260,6 +260,16 @@ struct BookSourceDetailDebugView: View {
                 LabeledContent("地址", value: record.sourceURL)
                 Toggle("启用该书源", isOn: $record.enabled)
                     .onChange(of: record.enabled) { _, _ in try? modelContext.save() }
+
+                if let parsed = record.parsedSource,
+                   (!parsed.parsedLoginUI.isEmpty || (parsed.loginUrl?.isEmpty == false)) {
+                    NavigationLink {
+                        BookSourceLoginView(source: parsed)
+                    } label: {
+                        Label("登录与书源设置（loginUi）", systemImage: "person.badge.key")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
             }
 
             Section("单源调试器（搜索 → 目录 → 正文）") {
@@ -271,6 +281,11 @@ struct BookSourceDetailDebugView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(isDebugging || debugKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .onAppear {
+                    if let checkKey = record.parsedSource?.ruleSearch?.checkKeyWord, !checkKey.isEmpty, debugKeyword == "测试" {
+                        debugKeyword = checkKey
+                    }
                 }
 
                 if isDebugging {
@@ -307,19 +322,21 @@ struct BookSourceDetailDebugView: View {
                 }
             }
 
-            Section("书源 JSON（可编辑保存）") {
-                TextEditor(text: $record.rawJSON)
-                    .font(.caption.monospaced())
-                    .frame(minHeight: 240)
+            Section("原始书源配置") {
+                DisclosureGroup("展开查看 / 编辑 JSON（\(record.rawJSON.count) 字符）") {
+                    TextEditor(text: $record.rawJSON)
+                        .font(.caption.monospaced())
+                        .frame(minHeight: 240)
 
-                if let jsonError {
-                    Text(jsonError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
+                    if let jsonError {
+                        Text(jsonError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
 
-                Button("校验并保存修改") {
-                    saveEditedJSON()
+                    Button("校验并保存修改") {
+                        saveEditedJSON()
+                    }
                 }
             }
         }

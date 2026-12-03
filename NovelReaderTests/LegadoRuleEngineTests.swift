@@ -3,6 +3,15 @@ import XCTest
 @testable import NovelReader
 
 final class LegadoRuleEngineTests: XCTestCase {
+    private var isolatedDefaults: UserDefaults!
+    private var isolatedStore: LegadoRuntimeStore!
+
+    override func setUpWithError() throws {
+        let suite = "LegadoTests.\(UUID().uuidString)"
+        isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        isolatedStore = LegadoRuntimeStore(defaults: isolatedDefaults)
+    }
+
     func testLenientBookSourceDecodingSingleAndArray() throws {
         let dirtyJSON = """
         {
@@ -11,6 +20,8 @@ final class LegadoRuleEngineTests: XCTestCase {
           "bookSourceGroup": "测试",
           "bookSourceType": "0",
           "enabled": 1,
+          "jsLib": "function hello(){ return 'ok'; }",
+          "loginUi": "[{\\"name\\":\\"邮箱\\",\\"type\\":\\"text\\"},{\\"name\\":\\"登录\\",\\"type\\":\\"button\\",\\"action\\":\\"doLogin()\\"}]",
           "searchUrl": "/search?q={{key}}",
           "ruleSearch": {
             "bookList": ".book-item",
@@ -24,6 +35,8 @@ final class LegadoRuleEngineTests: XCTestCase {
         XCTAssertEqual(sources[0].bookSourceName, "示例文学源")
         XCTAssertEqual(sources[0].bookSourceType, 0)
         XCTAssertTrue(sources[0].enabled)
+        XCTAssertEqual(sources[0].parsedLoginUI.count, 2)
+        XCTAssertEqual(sources[0].parsedLoginUI[1].action, "doLogin()")
 
         let arrayJSON = "[\(dirtyJSON), {\"invalid\": true}]"
         let arraySources = try LegadoBookSource.decodeSources(from: Data(arrayJSON.utf8))
@@ -56,7 +69,6 @@ final class LegadoRuleEngineTests: XCTestCase {
         let resolvedURL = try engine.evaluateString(rule: "tag.a.0@href", in: items[0], isURL: true)
         XCTAssertEqual(resolvedURL, "https://books.example.com/book/100")
 
-        // Exclusion `!0` skips first item
         let skipped = try engine.evaluateList(rule: "class.item!0", in: html)
         XCTAssertEqual(skipped.count, 1)
         let secondTitle = try engine.evaluateString(rule: "a@text", in: skipped[0])
@@ -118,5 +130,101 @@ final class LegadoRuleEngineTests: XCTestCase {
             isURL: true
         )
         XCTAssertEqual(jsURL, "https://books.example.com/read/")
+    }
+
+    func testAdvancedJSRuntimeJsLibDataURLSuffixChainingAndShims() async throws {
+        let source = LegadoBookSource(
+            bookSourceUrl: "demo-aggregator-5.0",
+            bookSourceName: "聚合测试源",
+            jsLib: """
+            function getServer() {
+                return source.getVariable() || 'https://api.demo.local';
+            }
+            function detectEnv() {
+                try { java.deviceID(); return '苹果'; } catch (e) {}
+                return 'unknown';
+            }
+            """,
+            loginUrl: """
+            function saveServer() {
+                source.setVariable(result['服务器']);
+                cookie.setCookie(result['服务器'], 'qttoken=abc123; path=/');
+                let enc = Packages.android.util.Base64.encodeToString(
+                    java.createSymmetricCrypto('AES', java.androidId()).encrypt('secret-payload'), 2
+                );
+                cache.put('token_enc', enc);
+                return 'saved:' + detectEnv();
+            }
+            """,
+            loginUi: """
+            [{"name":"服务器","type":"text"},{"name":"保存","type":"button","action":"saveServer()"}]
+            """
+        )
+
+        let provider = LegadoProvider(source: source, store: isolatedStore)
+        let actionOutput = try await provider.executeLoginAction(
+            action: "saveServer()",
+            formValues: ["服务器": "https://node1.demo.local"]
+        )
+        XCTAssertEqual(actionOutput, "saved:苹果")
+        XCTAssertEqual(isolatedStore.getSourceVariable(sourceKey: "demo-aggregator-5.0"), "https://node1.demo.local")
+        XCTAssertEqual(isolatedStore.getCookieValue(for: "https://node1.demo.local", key: "qttoken"), "abc123")
+        XCTAssertFalse(isolatedStore.getDiskCache(key: "token_enc").isEmpty)
+
+        // Verify `data:;base64,...,{"type":"qingtian"}` -> hex -> `java.hexDecodeToString(result)` -> suffix `$.content`
+        let payloadJSON = #"{"book_id":"42","title":"第一章"}"#
+        let b64 = Data(payloadJSON.utf8).base64EncodedString()
+        let dataURLSpec = "data:;base64,\(b64),{\"type\":\"qingtian\"}"
+
+        let resp = try await LegadoNetwork.fetch(urlSpec: dataURLSpec, baseUrl: source.bookSourceUrl, store: isolatedStore)
+        XCTAssertEqual(resp.statusCode, 200)
+
+        let varBag = LegadoVarBag()
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: resp.finalURL,
+            varBag: varBag,
+            store: isolatedStore
+        ))
+
+        let contentRule = """
+        <js>
+        function helper() { return 'ok'; }
+        let res = JSON.parse(java.hexDecodeToString(result));
+        java.put('last_book_id', res.book_id);
+        let out = JSON.stringify({ content: getServer() + '|' + res.title + '|' + helper() });
+        out;
+        </js>$.content
+        """
+        let extracted = try await engine.evaluateStringAsync(rule: contentRule, in: resp.body)
+        XCTAssertEqual(extracted, "https://node1.demo.local|第一章|ok")
+        XCTAssertEqual(varBag.get("last_book_id"), "42")
+
+        // Verify JSON object passthrough (`result.book_id`)
+        let bookUrlRule = """
+        <js>
+        let q = java.base64Encode(JSON.stringify({ id: result.book_id }));
+        `data:;base64,${q},{"type":"qingtian"}`
+        </js>
+        """
+        let generatedURL = try await engine.evaluateStringAsync(
+            rule: bookUrlRule,
+            in: payloadJSON,
+            isURL: true,
+            parseJSResultAsJSON: true
+        )
+        XCTAssertTrue(generatedURL.hasPrefix("data:;base64,"))
+    }
+
+    func testSanitizeChapterProseStripsCommentAndSvgMarkup() {
+        let raw = """
+        <div rs-native>第一段正文内容。<comment count="12" onPress="java.showReadingBrowser('x','段评')"></div>
+        <div rs-native>第二段正文内容。<img src="data:image/svg+xml;base64,PHN2Zz4="></div>
+        """
+        let clean = LegadoProvider.sanitizeChapterProse(raw)
+        XCTAssertTrue(clean.contains("第一段正文内容。"))
+        XCTAssertTrue(clean.contains("第二段正文内容。"))
+        XCTAssertFalse(clean.contains("<div"))
+        XCTAssertFalse(clean.contains("svg+xml"))
     }
 }

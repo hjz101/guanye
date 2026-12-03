@@ -1,38 +1,52 @@
 import Foundation
 
-/// Lenient Codable model compatible with Android Legado (阅读 3.0) book source JSON schema.
+/// Lenient Codable model compatible with Android Legado (阅读 3.0) book source JSON schema,
+/// including advanced JS runtime fields (`jsLib`, `loginUrl`, `loginUi`, `exploreUrl`, `bookSourceComment`).
 struct LegadoBookSource: Codable, Sendable, Hashable {
     var bookSourceUrl: String
     var bookSourceName: String
     var bookSourceGroup: String?
+    var bookSourceComment: String?
     var bookSourceType: Int
     var enabled: Bool
+    var enabledCookieJar: Bool
     var header: String?
+    var jsLib: String?
+    var loginUrl: String?
+    var loginUi: String?
     var searchUrl: String?
     var exploreUrl: String?
     var bookUrlPattern: String?
     var ruleSearch: LegadoRuleSearch?
+    var ruleExplore: LegadoRuleSearch?
     var ruleBookInfo: LegadoRuleBookInfo?
     var ruleToc: LegadoRuleToc?
     var ruleContent: LegadoRuleContent?
 
     enum CodingKeys: String, CodingKey {
-        case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceType
-        case enabled, header, searchUrl, exploreUrl, bookUrlPattern
-        case ruleSearch, ruleBookInfo, ruleToc, ruleContent
+        case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType
+        case enabled, enabledCookieJar, header, jsLib, loginUrl, loginUi
+        case searchUrl, exploreUrl, bookUrlPattern
+        case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent
     }
 
     init(
         bookSourceUrl: String,
         bookSourceName: String,
         bookSourceGroup: String? = nil,
+        bookSourceComment: String? = nil,
         bookSourceType: Int = 0,
         enabled: Bool = true,
+        enabledCookieJar: Bool = false,
         header: String? = nil,
+        jsLib: String? = nil,
+        loginUrl: String? = nil,
+        loginUi: String? = nil,
         searchUrl: String? = nil,
         exploreUrl: String? = nil,
         bookUrlPattern: String? = nil,
         ruleSearch: LegadoRuleSearch? = nil,
+        ruleExplore: LegadoRuleSearch? = nil,
         ruleBookInfo: LegadoRuleBookInfo? = nil,
         ruleToc: LegadoRuleToc? = nil,
         ruleContent: LegadoRuleContent? = nil
@@ -40,13 +54,19 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.bookSourceUrl = bookSourceUrl
         self.bookSourceName = bookSourceName
         self.bookSourceGroup = bookSourceGroup
+        self.bookSourceComment = bookSourceComment
         self.bookSourceType = bookSourceType
         self.enabled = enabled
+        self.enabledCookieJar = enabledCookieJar
         self.header = header
+        self.jsLib = jsLib
+        self.loginUrl = loginUrl
+        self.loginUi = loginUi
         self.searchUrl = searchUrl
         self.exploreUrl = exploreUrl
         self.bookUrlPattern = bookUrlPattern
         self.ruleSearch = ruleSearch
+        self.ruleExplore = ruleExplore
         self.ruleBookInfo = ruleBookInfo
         self.ruleToc = ruleToc
         self.ruleContent = ruleContent
@@ -57,13 +77,19 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.bookSourceUrl = (try? c.decode(String.self, forKey: .bookSourceUrl))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.bookSourceName = (try? c.decode(String.self, forKey: .bookSourceName))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.bookSourceGroup = try? c.decodeIfPresent(String.self, forKey: .bookSourceGroup)
+        self.bookSourceComment = try? c.decodeIfPresent(String.self, forKey: .bookSourceComment)
         self.bookSourceType = Self.decodeLenientInt(c, forKey: .bookSourceType) ?? 0
         self.enabled = Self.decodeLenientBool(c, forKey: .enabled) ?? true
+        self.enabledCookieJar = Self.decodeLenientBool(c, forKey: .enabledCookieJar) ?? false
         self.header = try? c.decodeIfPresent(String.self, forKey: .header)
+        self.jsLib = try? c.decodeIfPresent(String.self, forKey: .jsLib)
+        self.loginUrl = try? c.decodeIfPresent(String.self, forKey: .loginUrl)
+        self.loginUi = try? c.decodeIfPresent(String.self, forKey: .loginUi)
         self.searchUrl = try? c.decodeIfPresent(String.self, forKey: .searchUrl)
         self.exploreUrl = try? c.decodeIfPresent(String.self, forKey: .exploreUrl)
         self.bookUrlPattern = try? c.decodeIfPresent(String.self, forKey: .bookUrlPattern)
         self.ruleSearch = try? c.decodeIfPresent(LegadoRuleSearch.self, forKey: .ruleSearch)
+        self.ruleExplore = try? c.decodeIfPresent(LegadoRuleSearch.self, forKey: .ruleExplore)
         self.ruleBookInfo = try? c.decodeIfPresent(LegadoRuleBookInfo.self, forKey: .ruleBookInfo)
         self.ruleToc = try? c.decodeIfPresent(LegadoRuleToc.self, forKey: .ruleToc)
         self.ruleContent = try? c.decodeIfPresent(LegadoRuleContent.self, forKey: .ruleContent)
@@ -88,6 +114,11 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         return nil
     }
 
+    var parsedLoginUI: [LegadoLoginUIItem] {
+        guard let loginUi, let data = loginUi.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([LegadoLoginUIItem].self, from: data)) ?? []
+    }
+
     /// Decodes either a JSON array of sources or a single source JSON object.
     static func decodeSources(from data: Data) throws -> [LegadoBookSource] {
         let decoder = JSONDecoder()
@@ -95,7 +126,6 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
             return [single]
         }
 
-        // Tolerant array decoding: keep valid entries even if one source in a large bundle is malformed
         guard let rawArray = try JSONSerialization.jsonObject(with: data) as? [Any] else {
             throw BookProviderError.parseError("JSON 格式无效：需要书源对象或书源数组")
         }
@@ -125,6 +155,19 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     }
 }
 
+struct LegadoLoginUIItem: Codable, Identifiable, Sendable, Hashable {
+    var id: String { "\(type):\(name):\(action ?? "")" }
+    let name: String
+    let type: String // "text", "password", "button"
+    let action: String?
+    let style: Style?
+
+    struct Style: Codable, Sendable, Hashable {
+        let layout_flexGrow: Double?
+        let layout_flexBasisPercent: Double?
+    }
+}
+
 struct LegadoRuleSearch: Codable, Sendable, Hashable {
     var bookList: String?
     var name: String?
@@ -135,6 +178,7 @@ struct LegadoRuleSearch: Codable, Sendable, Hashable {
     var coverUrl: String?
     var bookUrl: String?
     var wordCount: String?
+    var checkKeyWord: String?
 }
 
 struct LegadoRuleBookInfo: Codable, Sendable, Hashable {
@@ -146,10 +190,11 @@ struct LegadoRuleBookInfo: Codable, Sendable, Hashable {
     var lastChapter: String?
     var coverUrl: String?
     var tocUrl: String?
+    var wordCount: String?
 
     enum CodingKeys: String, CodingKey {
         case initRule = "init"
-        case name, author, intro, kind, lastChapter, coverUrl, tocUrl
+        case name, author, intro, kind, lastChapter, coverUrl, tocUrl, wordCount
     }
 }
 
@@ -158,10 +203,12 @@ struct LegadoRuleToc: Codable, Sendable, Hashable {
     var chapterName: String?
     var chapterUrl: String?
     var nextTocUrl: String?
+    var updateTime: String?
 }
 
 struct LegadoRuleContent: Codable, Sendable, Hashable {
     var content: String?
     var nextContentUrl: String?
     var replaceRegex: String?
+    var imageStyle: String?
 }

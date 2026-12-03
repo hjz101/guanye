@@ -2,83 +2,182 @@ import Foundation
 import SwiftSoup
 
 /// Core rule evaluator implementing the mainstream Legado (阅读 3.0) rule syntax:
+/// - `<prefix><js>...</js><suffix>` and `<prefix>@js:...` pipelines
 /// - CSS selectors & Legado shorthand (`class.foo.0@tag.a@href`, `!0` negative filter)
-/// - XPath (`//div[@class='x']/a/@href`, `@XPath:...`) translated cleanly to SwiftSoup queries
+/// - XPath (`//div[@class='x']/a/@href`, `@XPath:...`) translated to SwiftSoup queries
 /// - JSONPath (`$.data.list[*].name`, `$..title`, `@json:...`)
 /// - Regex replacement (`##pattern##replacement`)
 /// - Combinators (`||` fallback, `&&` concat)
-/// - Sandboxed JS (`@js:` and `<js>...</js>`)
+/// - Templates (`{{...}}`)
+/// - Full sandboxed JavaScriptCore runtime (`jsLib`, `java`, `source`, `cookie`, `cache`, `book`)
 struct LegadoRuleEngine: Sendable {
-    let baseUrl: String
-    let keyword: String
+    let config: LegadoJSContextConfig
 
-    init(baseUrl: String, keyword: String = "") {
-        self.baseUrl = baseUrl
-        self.keyword = keyword
+    var baseUrl: String { config.baseUrl }
+    var keyword: String { config.keyword }
+
+    init(config: LegadoJSContextConfig) {
+        self.config = config
     }
 
-    // MARK: - Public API
+    init(baseUrl: String, keyword: String = "", source: LegadoBookSource? = nil) {
+        self.config = LegadoJSContextConfig(source: source, baseUrl: baseUrl, keyword: keyword)
+    }
 
-    /// Evaluates a rule that yields a single string (title, author, url, chapter content, etc.).
-    func evaluateString(rule rawRule: String?, in content: String, isURL: Bool = false) throws -> String {
+    // MARK: - Synchronous API (kept for lightweight rules & unit tests)
+
+    func evaluateString(rule rawRule: String?, in content: String, isURL: Bool = false, parseJSResultAsJSON: Bool = false) throws -> String {
         guard let rawRule = rawRule?.trimmingCharacters(in: .whitespacesAndNewlines), !rawRule.isEmpty else {
             return ""
         }
 
-        // Handle inline template `{{...}}` mixed with literal text (when not a pure JS block)
-        if rawRule.contains("{{") && rawRule.contains("}}") && !rawRule.hasPrefix("<js>") {
-            let expanded = try expandTemplates(in: rawRule, content: content)
-            return isURL ? resolveURL(expanded) : expanded
-        }
-
-        // Split out trailing `@js:` or `<js>...</js>`
-        let (mainRule, jsScript) = extractJSSection(from: rawRule)
-
-        var output: String
-        if mainRule.isEmpty {
-            output = content
-        } else {
-            output = try evaluateRuleChainString(mainRule, in: content)
-        }
-
-        if let jsScript {
-            output = try LegadoJSSandbox.evaluate(
-                script: jsScript,
-                result: output,
-                baseUrl: baseUrl,
-                keyword: keyword
+        if let split = extractJSSection(from: rawRule) {
+            var intermediate = content
+            if !split.prefix.isEmpty {
+                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+            }
+            let jsOutput = try LegadoJSSandbox.evaluateSync(
+                script: split.script,
+                result: intermediate,
+                config: config,
+                parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
             )
+            let finalOutput: String
+            if !split.suffix.isEmpty {
+                finalOutput = try evaluateString(rule: split.suffix, in: jsOutput, isURL: false)
+            } else {
+                finalOutput = jsOutput
+            }
+            let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isURL ? resolveURL(trimmed) : trimmed
         }
 
-        output = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawRule.contains("{{") && rawRule.contains("}}") {
+            let expanded = try expandTemplates(in: rawRule, content: content)
+            let trimmed = expanded.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isURL ? resolveURL(trimmed) : trimmed
+        }
+
+        let output = try evaluateRuleChainString(rawRule, in: content).trimmingCharacters(in: .whitespacesAndNewlines)
         return isURL ? resolveURL(output) : output
     }
 
-    /// Evaluates a list rule (`bookList` or `chapterList`) returning serialized item fragments (HTML or JSON strings).
     func evaluateList(rule rawRule: String?, in content: String) throws -> [String] {
         guard let rawRule = rawRule?.trimmingCharacters(in: .whitespacesAndNewlines), !rawRule.isEmpty else {
             return []
         }
 
-        // Fallback combinator `||`
+        // Handle `<prefix><js>...</js><suffix>` list rules (e.g. `<js> ... data; </js>$.data`)
+        if let split = extractJSSection(from: rawRule) {
+            var intermediate = content
+            if !split.prefix.isEmpty {
+                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+            }
+            let jsOutput = try LegadoJSSandbox.evaluateSync(
+                script: split.script,
+                result: intermediate,
+                config: config,
+                parseResultAsJSON: false
+            )
+            if !split.suffix.isEmpty {
+                return try evaluateList(rule: split.suffix, in: jsOutput)
+            }
+            return try decodeJSListOutput(jsOutput)
+        }
+
+        return try evaluateStaticList(rule: rawRule, in: content)
+    }
+
+    // MARK: - Async API (runs JS off MainActor so `java.ajax` & `startBrowserAwait` never block UI)
+
+    func evaluateStringAsync(rule rawRule: String?, in content: String, isURL: Bool = false, parseJSResultAsJSON: Bool = false) async throws -> String {
+        guard let rawRule = rawRule?.trimmingCharacters(in: .whitespacesAndNewlines), !rawRule.isEmpty else {
+            return ""
+        }
+
+        if let split = extractJSSection(from: rawRule) {
+            var intermediate = content
+            if !split.prefix.isEmpty {
+                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+            }
+            let jsOutput = try await LegadoJSSandbox.evaluateAsync(
+                script: split.script,
+                result: intermediate,
+                config: config,
+                parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
+            )
+            let finalOutput: String
+            if !split.suffix.isEmpty {
+                finalOutput = try await evaluateStringAsync(rule: split.suffix, in: jsOutput, isURL: false)
+            } else {
+                finalOutput = jsOutput
+            }
+            let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isURL ? resolveURL(trimmed) : trimmed
+        }
+
+        return try evaluateString(rule: rawRule, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
+    }
+
+    func evaluateListAsync(rule rawRule: String?, in content: String) async throws -> [String] {
+        guard let rawRule = rawRule?.trimmingCharacters(in: .whitespacesAndNewlines), !rawRule.isEmpty else {
+            return []
+        }
+
+        if let split = extractJSSection(from: rawRule) {
+            var intermediate = content
+            if !split.prefix.isEmpty {
+                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+            }
+            let jsOutput = try await LegadoJSSandbox.evaluateAsync(
+                script: split.script,
+                result: intermediate,
+                config: config,
+                parseResultAsJSON: false
+            )
+            if !split.suffix.isEmpty {
+                return try await evaluateListAsync(rule: split.suffix, in: jsOutput)
+            }
+            return try decodeJSListOutput(jsOutput)
+        }
+
+        return try evaluateStaticList(rule: rawRule, in: content)
+    }
+
+    func resolveURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:") {
+            return trimmed
+        }
+        guard let base = URL(string: baseUrl),
+              base.scheme?.lowercased() == "http" || base.scheme?.lowercased() == "https",
+              let resolved = URL(string: trimmed, relativeTo: base)?.absoluteString else {
+            return trimmed
+        }
+        return resolved
+    }
+
+    // MARK: - Static List Evaluation
+
+    private func evaluateStaticList(rule rawRule: String, in content: String) throws -> [String] {
         if rawRule.contains("||") {
             for branch in rawRule.components(separatedBy: "||") {
-                let items = try evaluateList(rule: branch, in: content)
+                let items = try evaluateStaticList(rule: branch.trimmingCharacters(in: .whitespaces), in: content)
                 if !items.isEmpty { return items }
             }
             return []
         }
 
-        // Concat combinator `&&`
         if rawRule.contains("&&") {
             var merged: [String] = []
             for branch in rawRule.components(separatedBy: "&&") {
-                merged.append(contentsOf: try evaluateList(rule: branch, in: content))
+                merged.append(contentsOf: try evaluateStaticList(rule: branch.trimmingCharacters(in: .whitespaces), in: content))
             }
             return merged
         }
 
-        // Handle reverse prefix `-` (Legado reverses chapter list when rule starts with `-`)
         var shouldReverse = false
         var rule = rawRule
         if rule.hasPrefix("-") {
@@ -100,17 +199,14 @@ struct LegadoRuleEngine: Sendable {
         return shouldReverse ? Array(items.reversed()) : items
     }
 
-    func resolveURL(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
-            return trimmed
+    private func decodeJSListOutput(_ jsOutput: String) throws -> [String] {
+        let trimmed = jsOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("["),
+           let data = trimmed.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+            return arr.map { stringifyJSONValue($0) }
         }
-        guard let base = URL(string: baseUrl),
-              let resolved = URL(string: trimmed, relativeTo: base)?.absoluteString else {
-            return trimmed
-        }
-        return resolved
+        return trimmed.isEmpty ? [] : [trimmed]
     }
 
     // MARK: - Combinators & Regex
@@ -131,7 +227,6 @@ struct LegadoRuleEngine: Sendable {
             return parts.joined(separator: "\n")
         }
 
-        // Split regex suffix: `selector##pattern##replacement`
         let (baseRule, regexPattern, regexReplacement) = splitRegexSuffix(rule)
         var extracted: String
 
@@ -177,18 +272,26 @@ struct LegadoRuleEngine: Sendable {
 
     // MARK: - JS Extraction & Template Expansion
 
-    private func extractJSSection(from rule: String) -> (mainRule: String, js: String?) {
+    private struct JSSectionSplit {
+        let prefix: String
+        let script: String
+        let suffix: String
+    }
+
+    private func extractJSSection(from rule: String) -> JSSectionSplit? {
+        if let start = rule.range(of: "<js>"),
+           let end = rule.range(of: "</js>", range: start.upperBound..<rule.endIndex) {
+            let prefix = String(rule[..<start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let script = String(rule[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = String(rule[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return JSSectionSplit(prefix: prefix, script: script, suffix: suffix)
+        }
         if let range = rule.range(of: "@js:") {
-            let main = String(rule[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let js = String(rule[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return (main, js)
+            let prefix = String(rule[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let script = String(rule[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return JSSectionSplit(prefix: prefix, script: script, suffix: "")
         }
-        if let start = rule.range(of: "<js>"), let end = rule.range(of: "</js>", range: start.upperBound..<rule.endIndex) {
-            let main = String(rule[..<start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let js = String(rule[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return (main, js)
-        }
-        return (rule, nil)
+        return nil
     }
 
     private func expandTemplates(in template: String, content: String) throws -> String {
@@ -274,7 +377,6 @@ struct LegadoRuleEngine: Sendable {
         if blocks.size() > 1 {
             var lines: [String] = []
             for block in blocks {
-                // Prefer leaf paragraphs to avoid duplicating parent div + child p
                 if try block.select("p, div").size() <= 1 {
                     let t = try block.text().trimmingCharacters(in: .whitespacesAndNewlines)
                     if !t.isEmpty { lines.append(t) }
@@ -284,8 +386,7 @@ struct LegadoRuleEngine: Sendable {
                 return lines.joined(separator: "\n")
             }
         }
-        let raw = try clone.text()
-        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try clone.text().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func isTerminalAttributeToken(_ token: String) -> Bool {
@@ -295,11 +396,9 @@ struct LegadoRuleEngine: Sendable {
             "href", "src", "data-src", "data-original", "title", "alt", "content", "value"
         ]
         if known.contains(lower) { return true }
-        // Single bare identifier with no CSS/Legado operators
         return !token.contains(".") && !token.contains("#") && !token.contains("[") && !token.contains(" ") && !token.contains(">") && !token.contains(":") && !token.contains("!")
     }
 
-    /// Resolves `@`-chained Legado/CSS steps like `class.list@tag.li!0@tag.a.0`.
     private func resolveElements(chain: String, from roots: [Element]) throws -> [Element] {
         let steps = chain.components(separatedBy: "@").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         var current = roots
@@ -328,7 +427,6 @@ struct LegadoRuleEngine: Sendable {
         var step = rawStep
         var excludeIndices: Set<Int> = []
 
-        // Parse exclusion suffix like `tag.li!0:1` or `li!0`
         if let bangIdx = step.firstIndex(of: "!") {
             let suffix = String(step[step.index(after: bangIdx)...])
             step = String(step[..<bangIdx])
@@ -339,15 +437,13 @@ struct LegadoRuleEngine: Sendable {
             }
         }
 
-        // Handle Legado shorthand: `class.foo.0`, `tag.a.-1`, `id.main`, `children`
         if step == "children" {
             return (":root > *", nil, excludeIndices)
         }
 
         let prefixes: [(prefix: String, transform: (String) -> String)] = [
             ("class.", { name in
-                let classes = name.split(separator: " ").map { ".\($0)" }.joined()
-                return classes
+                name.split(separator: " ").map { ".\($0)" }.joined()
             }),
             ("id.", { "#\($0)" }),
             ("tag.", { $0 }),
@@ -362,7 +458,6 @@ struct LegadoRuleEngine: Sendable {
             }
         }
 
-        // Standard CSS selector with optional Legado trailing `.0` or `.-1` index (only when digits follow last dot)
         let (core, index) = splitTrailingIndex(step)
         return (core, index, excludeIndices)
     }
@@ -406,8 +501,6 @@ struct LegadoRuleEngine: Sendable {
         rule.hasPrefix("//") || rule.hasPrefix("./") || rule.hasPrefix("@XPath:") || rule.hasPrefix("@xpath:") || rule.hasPrefix("xpath:")
     }
 
-    /// Translates mainstream Legado XPath expressions (e.g. `//div[@class='list']/a[1]/@href`, `//p/text()`)
-    /// into CSS selector + terminal attribute for SwiftSoup.
     func translateXPath(_ rawXPath: String) -> (selector: String, attribute: String?) {
         var path = rawXPath.trimmingCharacters(in: .whitespacesAndNewlines)
         var attribute: String?
@@ -417,7 +510,7 @@ struct LegadoRuleEngine: Sendable {
             path = String(path.dropLast("/text()".count))
         } else if let attrRange = path.range(of: #"/(@[a-zA-Z0-9_\-]+)$"#, options: .regularExpression) {
             let attrSegment = String(path[attrRange])
-            attribute = String(attrSegment.dropFirst(2)) // drop `/@`
+            attribute = String(attrSegment.dropFirst(2))
             path = String(path[..<attrRange.lowerBound])
         } else if path.hasPrefix("@") {
             return ("", String(path.dropFirst()))
@@ -427,7 +520,6 @@ struct LegadoRuleEngine: Sendable {
         if path.hasPrefix("//") { path = String(path.dropFirst(2)) }
         if path.hasPrefix("/") { path = String(path.dropFirst(1)) }
 
-        // Split on `//` (descendant) vs `/` (direct child)
         let descendantGroups = path.components(separatedBy: "//")
         let cssGroups = descendantGroups.map { group -> String in
             let segments = group.components(separatedBy: "/").filter { !$0.isEmpty }
@@ -439,17 +531,14 @@ struct LegadoRuleEngine: Sendable {
 
     private func translateXPathSegment(_ segment: String) -> String {
         var result = segment
-        // Handle contains(@attr, 'val')
         if let regex = try? NSRegularExpression(pattern: #"\[contains\(@([a-zA-Z0-9_\-]+)\s*,\s*['"]([^'"]+)['"]\)\]"#) {
             let range = NSRange(location: 0, length: (result as NSString).length)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "[$1*=\"$2\"]")
         }
-        // Handle [@attr='val']
         if let regex = try? NSRegularExpression(pattern: #"\[@([a-zA-Z0-9_\-]+)=['"]([^'"]+)['"]\]"#) {
             let range = NSRange(location: 0, length: (result as NSString).length)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "[$1=\"$2\"]")
         }
-        // Handle 1-based XPath index `[1]` -> `:nth-of-type(1)`
         if let regex = try? NSRegularExpression(pattern: #"\[(\d+)\]"#) {
             let range = NSRange(location: 0, length: (result as NSString).length)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: ":nth-of-type($1)")
@@ -500,7 +589,6 @@ struct LegadoRuleEngine: Sendable {
         var cursor = path.startIndex
 
         while cursor < path.endIndex {
-            // Recursive descent `..key`
             if path[cursor...].hasPrefix("..") {
                 cursor = path.index(cursor, offsetBy: 2)
                 let key = readIdentifier(in: path, from: &cursor)
@@ -543,7 +631,6 @@ struct LegadoRuleEngine: Sendable {
                 continue
             }
 
-            // Bare property name at start (e.g. `title` inside an item)
             let key = readIdentifier(in: path, from: &cursor)
             if key.isEmpty { break }
             current = current.compactMap { ($0 as? [String: Any])?[key] }

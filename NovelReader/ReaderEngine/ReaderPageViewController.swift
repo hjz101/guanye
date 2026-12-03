@@ -1,0 +1,294 @@
+import CoreText
+import SwiftUI
+import UIKit
+
+/// Single rendered page drawn directly via CoreText for 120Hz crisp typography.
+final class ReaderPageContentViewController: UIViewController {
+    let pageIndex: Int
+    private let chapterTitle: String
+    private let pageAttributedText: NSAttributedString
+    private let pageCount: Int
+    private let chapterProgressText: String
+    private let config: ReaderTypographyConfig
+
+    init(
+        pageIndex: Int,
+        pageCount: Int,
+        chapterTitle: String,
+        chapterProgressText: String,
+        pageAttributedText: NSAttributedString,
+        config: ReaderTypographyConfig
+    ) {
+        self.pageIndex = pageIndex
+        self.pageCount = pageCount
+        self.chapterTitle = chapterTitle
+        self.chapterProgressText = chapterProgressText
+        self.pageAttributedText = pageAttributedText
+        self.config = config
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = config.theme.backgroundUIColor
+
+        let renderView = CoreTextPageView(
+            attributedText: pageAttributedText,
+            config: config
+        )
+        renderView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(renderView)
+
+        let headerLabel = UILabel()
+        headerLabel.text = chapterTitle
+        headerLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        headerLabel.textColor = config.theme.secondaryUIColor
+        headerLabel.lineBreakMode = .byTruncatingTail
+        headerLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerLabel)
+
+        let footerLeft = UILabel()
+        footerLeft.text = chapterProgressText
+        footerLeft.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        footerLeft.textColor = config.theme.secondaryUIColor
+        footerLeft.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(footerLeft)
+
+        let footerRight = UILabel()
+        footerRight.text = "\(pageIndex + 1) / \(max(1, pageCount))"
+        footerRight.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        footerRight.textColor = config.theme.secondaryUIColor
+        footerRight.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(footerRight)
+
+        NSLayoutConstraint.activate([
+            renderView.topAnchor.constraint(equalTo: view.topAnchor),
+            renderView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            renderView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            renderView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            headerLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            headerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
+            headerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
+
+            footerLeft.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            footerLeft.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
+
+            footerRight.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            footerRight.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin)
+        ])
+    }
+}
+
+private final class CoreTextPageView: UIView {
+    private let attributedText: NSAttributedString
+    private let config: ReaderTypographyConfig
+
+    init(attributedText: NSAttributedString, config: ReaderTypographyConfig) {
+        self.attributedText = attributedText
+        self.config = config
+        super.init(frame: .zero)
+        isOpaque = true
+        backgroundColor = config.theme.backgroundUIColor
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        config.theme.backgroundUIColor.setFill()
+        ctx.fill(rect)
+
+        let safeTop = safeAreaInsets.top
+        let safeBottom = safeAreaInsets.bottom
+        let availableSize = CGSize(width: bounds.width, height: max(80, bounds.height - safeTop - safeBottom))
+        let drawRect = TextPaginator.textRenderRect(in: availableSize, config: config)
+
+        ctx.saveGState()
+        ctx.textMatrix = .identity
+        // Flip CoreText coordinates within the safe-area draw rect
+        ctx.translateBy(x: drawRect.minX, y: safeTop + drawRect.minY + drawRect.height)
+        ctx.scaleBy(x: 1.0, y: -1.0)
+
+        let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+        let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
+        CTFrameDraw(frame, ctx)
+        ctx.restoreGState()
+    }
+}
+
+/// UIKit UIPageViewController bridge supporting pageCurl (仿真) and scroll (平移) modes
+/// plus 3-zone tap navigation and seamless chapter boundary transitions.
+struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
+    let transitionStyle: UIPageViewController.TransitionStyle
+    let chapterTitle: String
+    let chapterProgressText: String
+    let fullAttributedText: NSAttributedString
+    let slices: [PageSlice]
+    let currentPageIndex: Int
+    let config: ReaderTypographyConfig
+    let renderToken: UUID
+
+    let onPageChanged: (Int) -> Void
+    let onRequestNextChapter: () -> Void
+    let onRequestPreviousChapter: () -> Void
+    let onToggleHUD: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let pvc = UIPageViewController(
+            transitionStyle: transitionStyle,
+            navigationOrientation: .horizontal,
+            options: [.interPageSpacing: 12]
+        )
+        pvc.dataSource = context.coordinator
+        pvc.delegate = context.coordinator
+        pvc.view.backgroundColor = config.theme.backgroundUIColor
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        pvc.view.addGestureRecognizer(tap)
+
+        context.coordinator.pageViewController = pvc
+        let initialVC = context.coordinator.makePageVC(at: currentPageIndex)
+        pvc.setViewControllers([initialVC], direction: .forward, animated: false)
+        context.coordinator.lastRenderToken = renderToken
+        context.coordinator.lastDisplayedPage = currentPageIndex
+        return pvc
+    }
+
+    func updateUIViewController(_ uiViewController: UIPageViewController, context: Context) {
+        let coord = context.coordinator
+        coord.parent = self
+        uiViewController.view.backgroundColor = config.theme.backgroundUIColor
+
+        let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
+        if coord.lastRenderToken != renderToken || coord.lastDisplayedPage != safePage {
+            let direction: UIPageViewController.NavigationDirection = safePage >= coord.lastDisplayedPage ? .forward : .reverse
+            let animated = coord.lastRenderToken == renderToken && abs(safePage - coord.lastDisplayedPage) == 1
+            let vc = coord.makePageVC(at: safePage)
+            uiViewController.setViewControllers([vc], direction: direction, animated: animated)
+            coord.lastRenderToken = renderToken
+            coord.lastDisplayedPage = safePage
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        var parent: ReaderPageViewControllerRepresentable
+        weak var pageViewController: UIPageViewController?
+        var lastRenderToken = UUID()
+        var lastDisplayedPage = 0
+
+        init(parent: ReaderPageViewControllerRepresentable) {
+            self.parent = parent
+        }
+
+        func makePageVC(at index: Int) -> ReaderPageContentViewController {
+            let safeIndex = min(max(0, index), max(0, parent.slices.count - 1))
+            let sliceText: NSAttributedString
+            if parent.slices.indices.contains(safeIndex),
+               NSMaxRange(parent.slices[safeIndex].range) <= parent.fullAttributedText.length {
+                sliceText = parent.fullAttributedText.attributedSubstring(from: parent.slices[safeIndex].range)
+            } else {
+                sliceText = parent.fullAttributedText
+            }
+            return ReaderPageContentViewController(
+                pageIndex: safeIndex,
+                pageCount: max(1, parent.slices.count),
+                chapterTitle: parent.chapterTitle,
+                chapterProgressText: parent.chapterProgressText,
+                pageAttributedText: sliceText,
+                config: parent.config
+            )
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            viewControllerBefore viewController: UIViewController
+        ) -> UIViewController? {
+            guard let pageVC = viewController as? ReaderPageContentViewController else { return nil }
+            if pageVC.pageIndex > 0 {
+                return makePageVC(at: pageVC.pageIndex - 1)
+            }
+            return nil
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            viewControllerAfter viewController: UIViewController
+        ) -> UIViewController? {
+            guard let pageVC = viewController as? ReaderPageContentViewController else { return nil }
+            if pageVC.pageIndex + 1 < parent.slices.count {
+                return makePageVC(at: pageVC.pageIndex + 1)
+            }
+            return nil
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            didFinishAnimating finished: Bool,
+            previousViewControllers: [UIViewController],
+            transitionCompleted completed: Bool
+        ) {
+            guard completed,
+                  let currentVC = pageViewController.viewControllers?.first as? ReaderPageContentViewController else {
+                return
+            }
+            lastDisplayedPage = currentVC.pageIndex
+            parent.onPageChanged(currentVC.pageIndex)
+        }
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            let location = gesture.location(in: view)
+            let width = view.bounds.width
+            guard width > 0 else { return }
+
+            if location.x < width * 0.30 {
+                goToPreviousPage()
+            } else if location.x > width * 0.70 {
+                goToNextPage()
+            } else {
+                parent.onToggleHUD()
+            }
+        }
+
+        private func goToPreviousPage() {
+            if lastDisplayedPage > 0 {
+                let target = lastDisplayedPage - 1
+                let vc = makePageVC(at: target)
+                lastDisplayedPage = target
+                pageViewController?.setViewControllers([vc], direction: .reverse, animated: true)
+                parent.onPageChanged(target)
+            } else {
+                parent.onRequestPreviousChapter()
+            }
+        }
+
+        private func goToNextPage() {
+            if lastDisplayedPage + 1 < parent.slices.count {
+                let target = lastDisplayedPage + 1
+                let vc = makePageVC(at: target)
+                lastDisplayedPage = target
+                pageViewController?.setViewControllers([vc], direction: .forward, animated: true)
+                parent.onPageChanged(target)
+            } else {
+                parent.onRequestNextChapter()
+            }
+        }
+    }
+}

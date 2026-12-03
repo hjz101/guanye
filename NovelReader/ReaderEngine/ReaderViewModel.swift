@@ -1,0 +1,208 @@
+import Foundation
+import Observation
+import SwiftData
+import UIKit
+
+@Observable
+@MainActor
+final class ReaderViewModel {
+    let book: Book
+    private let modelContext: ModelContext
+    private let settings: ReaderSettingsStore
+
+    var chapters: [Chapter] = []
+    var currentChapterIndex: Int = 0
+    var currentPageIndex: Int = 0
+    var currentCharOffset: Int = 0
+
+    var currentChapterTitle: String = ""
+    var currentChapterText: String = ""
+    var fullAttributedText: NSAttributedString = NSAttributedString()
+    var pageSlices: [PageSlice] = []
+    var renderToken: UUID = UUID()
+
+    var isLoading: Bool = false
+    var errorMessage: String?
+    var viewportSize: CGSize = .zero
+
+    /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
+    private var pendingJumpToLastPage: Bool = false
+
+    init(book: Book, modelContext: ModelContext, settings: ReaderSettingsStore) {
+        self.book = book
+        self.modelContext = modelContext
+        self.settings = settings
+        self.chapters = book.sortedChapters
+        self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
+        self.currentCharOffset = max(0, book.currentCharOffset)
+    }
+
+    var chapterProgressText: String {
+        guard !chapters.isEmpty else { return "0%" }
+        let percent = Double(currentChapterIndex + 1) / Double(chapters.count) * 100
+        return String(format: "%.1f%%", percent)
+    }
+
+    var isCurrentPositionBookmarked: Bool {
+        book.bookmarks.contains {
+            $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+        }
+    }
+
+    func loadInitialChapter() async {
+        if chapters.isEmpty {
+            chapters = book.sortedChapters
+        }
+        guard !chapters.isEmpty else {
+            errorMessage = "当前书籍没有可阅读的章节"
+            return
+        }
+        await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset, jumpToLastPage: false)
+    }
+
+    func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
+        guard chapters.indices.contains(index) else { return }
+        isLoading = true
+        errorMessage = nil
+        pendingJumpToLastPage = jumpToLastPage
+
+        let chapter = chapters[index]
+        currentChapterIndex = index
+        currentChapterTitle = chapter.title
+
+        do {
+            let content = try await resolveContent(for: chapter)
+            currentChapterText = content
+            currentCharOffset = max(0, targetCharOffset)
+            repaginate(preservingOffset: !jumpToLastPage)
+            if jumpToLastPage, !pageSlices.isEmpty {
+                currentPageIndex = pageSlices.count - 1
+                currentCharOffset = pageSlices[currentPageIndex].range.location
+            }
+            saveProgress()
+            isLoading = false
+        } catch {
+            isLoading = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateViewportSize(_ size: CGSize) {
+        guard size.width > 40, size.height > 80 else { return }
+        if abs(size.width - viewportSize.width) > 1 || abs(size.height - viewportSize.height) > 1 {
+            viewportSize = size
+            repaginate(preservingOffset: true)
+        }
+    }
+
+    func applyTypographyChange() {
+        repaginate(preservingOffset: true)
+    }
+
+    func repaginate(preservingOffset: Bool) {
+        let config = settings.typographyConfig
+        let attr = TextPaginator.buildAttributedChapter(
+            title: currentChapterTitle,
+            content: currentChapterText,
+            config: config
+        )
+        fullAttributedText = attr
+
+        let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
+        pageSlices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+
+        if pendingJumpToLastPage {
+            currentPageIndex = max(0, pageSlices.count - 1)
+            pendingJumpToLastPage = false
+        } else if preservingOffset {
+            currentPageIndex = TextPaginator.pageIndex(forCharOffset: currentCharOffset, in: pageSlices)
+        } else {
+            currentPageIndex = 0
+        }
+
+        if pageSlices.indices.contains(currentPageIndex) {
+            currentCharOffset = pageSlices[currentPageIndex].range.location
+        }
+        renderToken = UUID()
+    }
+
+    func handlePageChanged(to pageIndex: Int) {
+        guard pageSlices.indices.contains(pageIndex) else { return }
+        currentPageIndex = pageIndex
+        currentCharOffset = pageSlices[pageIndex].range.location
+        saveProgress()
+    }
+
+    func goToNextChapter() async {
+        guard currentChapterIndex + 1 < chapters.count else { return }
+        await loadChapter(at: currentChapterIndex + 1, targetCharOffset: 0, jumpToLastPage: false)
+    }
+
+    func goToPreviousChapter(jumpToLastPage: Bool = true) async {
+        guard currentChapterIndex > 0 else { return }
+        await loadChapter(at: currentChapterIndex - 1, targetCharOffset: 0, jumpToLastPage: jumpToLastPage)
+    }
+
+    func toggleBookmark() {
+        if let existing = book.bookmarks.first(where: {
+            $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+        }) {
+            modelContext.delete(existing)
+        } else {
+            let excerpt: String
+            if pageSlices.indices.contains(currentPageIndex), !pageSlices[currentPageIndex].plainTextPreview.isEmpty {
+                excerpt = pageSlices[currentPageIndex].plainTextPreview
+            } else {
+                excerpt = String(currentChapterText.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+            }
+            let bookmark = Bookmark(
+                chapterIndex: currentChapterIndex,
+                chapterTitle: currentChapterTitle,
+                charOffset: currentCharOffset,
+                excerpt: excerpt,
+                book: book
+            )
+            modelContext.insert(bookmark)
+        }
+        try? modelContext.save()
+    }
+
+    func deleteBookmark(_ bookmark: Bookmark) {
+        modelContext.delete(bookmark)
+        try? modelContext.save()
+    }
+
+    func jumpToBookmark(_ bookmark: Bookmark) async {
+        await loadChapter(at: bookmark.chapterIndex, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
+    }
+
+    private func saveProgress() {
+        book.currentChapterIndex = currentChapterIndex
+        book.currentCharOffset = currentCharOffset
+        book.lastReadAt = .now
+        try? modelContext.save()
+    }
+
+    private func resolveContent(for chapter: Chapter) async throws -> String {
+        if let cached = chapter.cachedContent, !cached.isEmpty {
+            return cached
+        }
+        let descriptor = BookDescriptor(book: book)
+        let meta = ChapterMeta(
+            index: chapter.index,
+            title: chapter.title,
+            url: chapter.url,
+            byteOffset: chapter.byteOffset,
+            byteLength: chapter.byteLength
+        )
+
+        switch book.sourceType {
+        case .localTXT:
+            return try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
+        case .localEPUB:
+            return try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
+        case .customAPI, .legadoSource:
+            throw BookProviderError.notConfigured("在线内容源将在后续阶段接入")
+        }
+    }
+}

@@ -1,0 +1,35 @@
+import Foundation
+
+/// Manages per-book sandboxed storage under Application Support/NovelReader/Books/<bookID>.
+enum LocalFileStorage {
+    static var booksRootDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("NovelReader/Books", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func bookDirectory(for bookID: UUID, root: URL? = nil) throws -> URL {
+        let dir = (root ?? booksRootDirectory).appendingPathComponent(bookID.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func normalizedTXTURL(for bookID: UUID, root: URL? = nil) -> URL {
+        (root ?? booksRootDirectory)
+            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            .appendingPathComponent("book.txt")
+    }
+
+    static func epubExtractDirectory(for bookID: UUID, root: URL? = nil) -> URL {
+        (root ?? booksRootDirectory)
+            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            .appendingPathComponent("epub", isDirectory: true)
+    }
+
+    static func deleteBookFiles(for bookID: UUID, root: URL? = nil) {
+        let dir = (root ?? booksRootDirectory).appendingPathComponent(bookID.uuidString, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+    }
+}

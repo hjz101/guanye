@@ -1,0 +1,383 @@
+import Foundation
+import SwiftSoup
+import ZIPFoundation
+
+/// Extracts and parses EPUB 2 & EPUB 3 files using ZIPFoundation + XMLParser + SwiftSoup.
+struct LocalEPUBProvider: BookContentProvider, Sendable {
+    let storageRoot: URL?
+
+    init(storageRoot: URL? = nil) {
+        self.storageRoot = storageRoot
+    }
+
+    func importFile(from sourceURL: URL, bookID: UUID = UUID()) throws -> ImportedLocalBook {
+        let didAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        _ = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
+        let extractDir = LocalFileStorage.epubExtractDirectory(for: bookID, root: storageRoot)
+        if FileManager.default.fileExists(atPath: extractDir.path) {
+            try FileManager.default.removeItem(at: extractDir)
+        }
+        try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        try FileManager.default.unzipItem(at: sourceURL, to: extractDir)
+
+        let parsed = try parseExtractedEPUB(at: extractDir, fallbackTitle: sourceURL.deletingPathExtension().lastPathComponent)
+
+        return ImportedLocalBook(
+            bookID: bookID,
+            title: parsed.title,
+            author: parsed.author,
+            intro: parsed.intro,
+            sourceType: .localEPUB,
+            coverLocalPath: parsed.coverRelativePath,
+            chapters: parsed.chapters
+        )
+    }
+
+    func fetchChapters(for book: BookDescriptor) async throws -> [ChapterMeta] {
+        let extractDir = LocalFileStorage.epubExtractDirectory(for: book.id, root: storageRoot)
+        guard FileManager.default.fileExists(atPath: extractDir.path) else {
+            throw BookProviderError.fileNotFound("EPUB 内容目录不存在")
+        }
+        return try parseExtractedEPUB(at: extractDir, fallbackTitle: book.title).chapters
+    }
+
+    func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String {
+        let extractDir = LocalFileStorage.epubExtractDirectory(for: book.id, root: storageRoot)
+        let fileURL = extractDir.appendingPathComponent(chapter.url).standardizedFileURL
+        guard fileURL.path.hasPrefix(extractDir.standardizedFileURL.path) else {
+            throw BookProviderError.invalidEPUB("非法章节路径")
+        }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            throw BookProviderError.fileNotFound(chapter.url)
+        }
+        let html = try String(contentsOf: fileURL, encoding: .utf8)
+        return try Self.extractPlainText(fromXHTML: html)
+    }
+
+    /// Converts EPUB XHTML content into cleanly paragraphed plain text for CoreText pagination.
+    static func extractPlainText(fromXHTML html: String) throws -> String {
+        let doc = try SwiftSoup.parse(html)
+        try doc.select("script, style, head").remove()
+
+        guard let body = doc.body() else {
+            return try doc.text()
+        }
+
+        // Preserve explicit <br> breaks as newlines before reading block elements
+        for br in try body.select("br") {
+            try br.after("\n")
+        }
+
+        let blockElements = try body.select("h1, h2, h3, h4, h5, h6, p, li, blockquote")
+        var paragraphs: [String] = []
+        if !blockElements.isEmpty() {
+            for el in blockElements {
+                let text = try el.text().trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    paragraphs.append(text)
+                }
+            }
+        }
+
+        if paragraphs.isEmpty {
+            let fallback = try body.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fallback.isEmpty {
+                paragraphs.append(fallback)
+            }
+        }
+
+        return paragraphs.joined(separator: "\n")
+    }
+
+    // MARK: - Internal EPUB Parsing
+
+    private struct ParsedEPUB {
+        let title: String
+        let author: String
+        let intro: String
+        let coverRelativePath: String?
+        let chapters: [ChapterMeta]
+    }
+
+    private func parseExtractedEPUB(at rootDir: URL, fallbackTitle: String) throws -> ParsedEPUB {
+        let containerURL = rootDir.appendingPathComponent("META-INF/container.xml")
+        guard FileManager.default.fileExists(atPath: containerURL.path) else {
+            throw BookProviderError.invalidEPUB("缺少 META-INF/container.xml")
+        }
+        let containerData = try Data(contentsOf: containerURL)
+        let opfRelativePath = try ContainerXMLParser.parseOPFPath(from: containerData)
+        let opfURL = rootDir.appendingPathComponent(opfRelativePath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: opfURL.path) else {
+            throw BookProviderError.invalidEPUB("缺少 OPF 文件：\(opfRelativePath)")
+        }
+
+        let opfData = try Data(contentsOf: opfURL)
+        let opf = try OPFXMLParser.parse(data: opfData)
+        let opfDir = opfURL.deletingLastPathComponent()
+        let rootPath = rootDir.standardizedFileURL.path
+
+        func relativeToRoot(_ href: String) -> String {
+            let cleanHref = href.components(separatedBy: "#").first ?? href
+            let decoded = cleanHref.removingPercentEncoding ?? cleanHref
+            let full = opfDir.appendingPathComponent(decoded).standardizedFileURL.path
+            if full.hasPrefix(rootPath + "/") {
+                return String(full.dropFirst(rootPath.count + 1))
+            }
+            return decoded
+        }
+
+        // Parse TOC titles (prefer EPUB 3 nav, fallback to EPUB 2 NCX)
+        var hrefToTitle: [String: String] = [:]
+        if let navItem = opf.manifest.values.first(where: { ($0.properties ?? "").contains("nav") }) {
+            let navURL = opfDir.appendingPathComponent(navItem.href)
+            if let navHTML = try? String(contentsOf: navURL, encoding: .utf8),
+               let doc = try? SwiftSoup.parse(navHTML),
+               let links = try? doc.select("nav a[href]") {
+                for link in links {
+                    if let href = try? link.attr("href"), let label = try? link.text().trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                        let key = relativeToRoot(href)
+                        if hrefToTitle[key] == nil {
+                            hrefToTitle[key] = label
+                        }
+                    }
+                }
+            }
+        }
+
+        if hrefToTitle.isEmpty,
+           let ncxID = opf.spineTOCId ?? opf.manifest.first(where: { $0.value.mediaType.contains("dtbncx") })?.key,
+           let ncxItem = opf.manifest[ncxID] {
+            let ncxURL = opfDir.appendingPathComponent(ncxItem.href)
+            if let ncxData = try? Data(contentsOf: ncxURL) {
+                let ncxEntries = NCXXMLParser.parse(data: ncxData)
+                for (src, label) in ncxEntries {
+                    let key = relativeToRoot(src)
+                    if hrefToTitle[key] == nil {
+                        hrefToTitle[key] = label
+                    }
+                }
+            }
+        }
+
+        // Build ordered chapters from spine
+        var chapters: [ChapterMeta] = []
+        for idref in opf.spineIDRefs {
+            guard let item = opf.manifest[idref] else { continue }
+            let relPath = relativeToRoot(item.href)
+            let chapterTitle = hrefToTitle[relPath]
+                ?? extractHeadingTitle(at: rootDir.appendingPathComponent(relPath))
+                ?? "第 \(chapters.count + 1) 章"
+            chapters.append(ChapterMeta(
+                index: chapters.count,
+                title: chapterTitle,
+                url: relPath
+            ))
+        }
+
+        if chapters.isEmpty {
+            throw BookProviderError.invalidEPUB("未在 spine 中找到可读章节")
+        }
+
+        var coverRelativePath: String?
+        if let coverID = opf.coverItemID, let coverItem = opf.manifest[coverID] {
+            coverRelativePath = "epub/" + relativeToRoot(coverItem.href)
+        } else if let coverItem = opf.manifest.values.first(where: { ($0.properties ?? "").contains("cover-image") }) {
+            coverRelativePath = "epub/" + relativeToRoot(coverItem.href)
+        }
+
+        return ParsedEPUB(
+            title: opf.title.isEmpty ? (fallbackTitle.isEmpty ? "未命名电子书" : fallbackTitle) : opf.title,
+            author: opf.author.isEmpty ? "未知作者" : opf.author,
+            intro: opf.description.isEmpty ? "EPUB 电子书 · 共 \(chapters.count) 章" : opf.description,
+            coverRelativePath: coverRelativePath,
+            chapters: chapters
+        )
+    }
+
+    private func extractHeadingTitle(at fileURL: URL) -> String? {
+        guard let html = try? String(contentsOf: fileURL, encoding: .utf8),
+              let doc = try? SwiftSoup.parse(html) else {
+            return nil
+        }
+        if let heading = try? doc.select("h1, h2, h3").first()?.text().trimmingCharacters(in: .whitespacesAndNewlines),
+           !heading.isEmpty {
+            return heading
+        }
+        if let title = try? doc.title().trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty {
+            return title
+        }
+        return nil
+    }
+}
+
+// MARK: - Lightweight XML Parsers
+
+private final class ContainerXMLParser: NSObject, XMLParserDelegate {
+    private var opfPath: String?
+
+    static func parseOPFPath(from data: Data) throws -> String {
+        let delegate = ContainerXMLParser()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        guard let path = delegate.opfPath, !path.isEmpty else {
+            throw BookProviderError.invalidEPUB("container.xml 中未找到 rootfile")
+        }
+        return path
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        if elementName.hasSuffix("rootfile"), let fullPath = attributeDict["full-path"] {
+            opfPath = fullPath
+        }
+    }
+}
+
+private struct OPFManifestItem {
+    let id: String
+    let href: String
+    let mediaType: String
+    let properties: String?
+}
+
+private struct OPFPackage {
+    var title: String = ""
+    var author: String = ""
+    var description: String = ""
+    var coverItemID: String?
+    var spineTOCId: String?
+    var manifest: [String: OPFManifestItem] = [:]
+    var spineIDRefs: [String] = []
+}
+
+private final class OPFXMLParser: NSObject, XMLParserDelegate {
+    private var package = OPFPackage()
+    private var currentElement = ""
+    private var currentText = ""
+
+    static func parse(data: Data) throws -> OPFPackage {
+        let delegate = OPFXMLParser()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        guard parser.parse() else {
+            throw BookProviderError.invalidEPUB("OPF XML 语法无效")
+        }
+        return delegate.package
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        let localName = elementName.components(separatedBy: ":").last?.lowercased() ?? elementName.lowercased()
+        currentElement = localName
+        currentText = ""
+
+        switch localName {
+        case "meta":
+            if attributeDict["name"]?.lowercased() == "cover", let content = attributeDict["content"] {
+                package.coverItemID = content
+            }
+        case "item":
+            if let id = attributeDict["id"], let href = attributeDict["href"] {
+                package.manifest[id] = OPFManifestItem(
+                    id: id,
+                    href: href,
+                    mediaType: attributeDict["media-type"] ?? "",
+                    properties: attributeDict["properties"]
+                )
+            }
+        case "spine":
+            package.spineTOCId = attributeDict["toc"]
+        case "itemref":
+            if let idref = attributeDict["idref"], attributeDict["linear"]?.lowercased() != "no" {
+                package.spineIDRefs.append(idref)
+            }
+        default:
+            break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        currentText += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let localName = elementName.components(separatedBy: ":").last?.lowercased() ?? elementName.lowercased()
+        let trimmed = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            switch localName {
+            case "title":
+                if package.title.isEmpty { package.title = trimmed }
+            case "creator":
+                if package.author.isEmpty { package.author = trimmed }
+            case "description":
+                if package.description.isEmpty { package.description = trimmed }
+            default:
+                break
+            }
+        }
+        currentElement = ""
+        currentText = ""
+    }
+}
+
+private final class NCXXMLParser: NSObject, XMLParserDelegate {
+    private var entries: [(src: String, label: String)] = []
+    private var inNavLabel = false
+    private var inText = false
+    private var currentLabel = ""
+
+    static func parse(data: Data) -> [(src: String, label: String)] {
+        let delegate = NCXXMLParser()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        return delegate.entries
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        let local = elementName.components(separatedBy: ":").last?.lowercased() ?? elementName.lowercased()
+        if local == "navlabel" {
+            inNavLabel = true
+            currentLabel = ""
+        } else if local == "text", inNavLabel {
+            inText = true
+        } else if local == "content", let src = attributeDict["src"] {
+            let trimmed = currentLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                entries.append((src, trimmed))
+            }
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if inText { currentLabel += string }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let local = elementName.components(separatedBy: ":").last?.lowercased() ?? elementName.lowercased()
+        if local == "text" { inText = false }
+        if local == "navlabel" { inNavLabel = false }
+    }
+}

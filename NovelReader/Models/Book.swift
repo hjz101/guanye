@@ -1,0 +1,101 @@
+import Foundation
+import SwiftData
+
+enum BookSourceType: String, Codable, CaseIterable, Sendable {
+    case localTXT
+    case localEPUB
+    case customAPI
+    case legadoSource
+
+    var displayName: String {
+        switch self {
+        case .localTXT: return "本地 TXT"
+        case .localEPUB: return "本地 EPUB"
+        case .customAPI: return "自有 API"
+        case .legadoSource: return "书源 3.0"
+        }
+    }
+}
+
+@Model
+final class Book {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var author: String
+    var intro: String
+    var sourceTypeRaw: String
+    /// Local storage folder name, custom API book ID, or Legado source URL.
+    var sourceIdentifier: String
+    /// Remote book detail URL (for online books) or original file name (for local books).
+    var bookURL: String
+    /// Remote TOC URL (used by Legado / online sources).
+    var tocURL: String
+    /// Relative path under Books/<id>/ for local cover image.
+    var coverLocalPath: String?
+    /// Remote cover URL for online books.
+    var coverRemoteURL: String?
+
+    var currentChapterIndex: Int
+    var currentCharOffset: Int
+    var totalChapters: Int
+    var addedAt: Date
+    var lastReadAt: Date
+
+    @Relationship(deleteRule: .cascade, inverse: \Chapter.book)
+    var chapters: [Chapter] = []
+
+    @Relationship(deleteRule: .cascade, inverse: \Bookmark.book)
+    var bookmarks: [Bookmark] = []
+
+    var sourceType: BookSourceType {
+        get { BookSourceType(rawValue: sourceTypeRaw) ?? .localTXT }
+        set { sourceTypeRaw = newValue.rawValue }
+    }
+
+    var sortedChapters: [Chapter] {
+        chapters.sorted { $0.index < $1.index }
+    }
+
+    var sortedBookmarks: [Bookmark] {
+        bookmarks.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    var readingProgress: Double {
+        guard totalChapters > 0 else { return 0 }
+        return min(max(Double(currentChapterIndex + 1) / Double(totalChapters), 0), 1)
+    }
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        author: String = "未知作者",
+        intro: String = "",
+        sourceType: BookSourceType,
+        sourceIdentifier: String = "",
+        bookURL: String = "",
+        tocURL: String = "",
+        coverLocalPath: String? = nil,
+        coverRemoteURL: String? = nil,
+        currentChapterIndex: Int = 0,
+        currentCharOffset: Int = 0,
+        totalChapters: Int = 0,
+        addedAt: Date = .now,
+        lastReadAt: Date = .now
+    ) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.intro = intro
+        self.sourceTypeRaw = sourceType.rawValue
+        self.sourceIdentifier = sourceIdentifier
+        self.bookURL = bookURL
+        self.tocURL = tocURL
+        self.coverLocalPath = coverLocalPath
+        self.coverRemoteURL = coverRemoteURL
+        self.currentChapterIndex = currentChapterIndex
+        self.currentCharOffset = currentCharOffset
+        self.totalChapters = totalChapters
+        self.addedAt = addedAt
+        self.lastReadAt = lastReadAt
+    }
+}

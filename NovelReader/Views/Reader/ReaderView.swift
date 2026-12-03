@@ -5,6 +5,7 @@ struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
 
     let book: Book
 
@@ -53,7 +54,12 @@ struct ReaderView: View {
         .preferredColorScheme(settings.theme.isDark ? .dark : .light)
         .task {
             if viewModel == nil {
-                let vm = ReaderViewModel(book: book, modelContext: modelContext, settings: settings)
+                let vm = ReaderViewModel(
+                    book: book,
+                    modelContext: modelContext,
+                    settings: settings,
+                    apiConfigSnapshot: apiConfig.snapshot
+                )
                 viewModel = vm
                 await vm.loadInitialChapter()
             }

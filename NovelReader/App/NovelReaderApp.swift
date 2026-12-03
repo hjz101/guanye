@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct NovelReaderApp: App {
     @State private var settings = ReaderSettingsStore()
+    @State private var apiConfig = CustomAPIConfigStore()
 
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
@@ -23,6 +24,7 @@ struct NovelReaderApp: App {
         WindowGroup {
             MainTabView()
                 .environment(settings)
+                .environment(apiConfig)
         }
         .modelContainer(sharedModelContainer)
     }

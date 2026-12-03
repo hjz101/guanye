@@ -9,6 +9,7 @@ final class ReaderViewModel {
     let book: Book
     private let modelContext: ModelContext
     private let settings: ReaderSettingsStore
+    private let apiConfigSnapshot: CustomAPISettingsSnapshot
 
     var chapters: [Chapter] = []
     var currentChapterIndex: Int = 0
@@ -28,10 +29,16 @@ final class ReaderViewModel {
     /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
     private var pendingJumpToLastPage: Bool = false
 
-    init(book: Book, modelContext: ModelContext, settings: ReaderSettingsStore) {
+    init(
+        book: Book,
+        modelContext: ModelContext,
+        settings: ReaderSettingsStore,
+        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+    ) {
         self.book = book
         self.modelContext = modelContext
         self.settings = settings
+        self.apiConfigSnapshot = apiConfigSnapshot
         self.chapters = book.sortedChapters
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
@@ -201,8 +208,13 @@ final class ReaderViewModel {
             return try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
         case .localEPUB:
             return try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
-        case .customAPI, .legadoSource:
-            throw BookProviderError.notConfigured("在线内容源将在后续阶段接入")
+        case .customAPI:
+            let content = try await CustomAPIProvider(config: apiConfigSnapshot).fetchContent(for: descriptor, chapter: meta)
+            chapter.cachedContent = content
+            try? modelContext.save()
+            return content
+        case .legadoSource:
+            throw BookProviderError.notConfigured("开源书源 3.0 引擎将在 Milestone 3 接入")
         }
     }
 }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import UIKit
 import XCTest
 @testable import NovelReader
 
@@ -23,7 +24,6 @@ final class TextPaginatorTests: XCTestCase {
         let smallPages = TextPaginator.paginate(attributedText: smallAttr, pageSize: viewport, config: smallConfig)
 
         XCTAssertGreaterThan(smallPages.count, 1)
-        // Verify contiguous coverage with zero dropped characters
         var expectedStart = 0
         for page in smallPages {
             XCTAssertEqual(page.range.location, expectedStart)
@@ -32,7 +32,6 @@ final class TextPaginatorTests: XCTestCase {
         }
         XCTAssertEqual(expectedStart, smallAttr.length)
 
-        // Enlarge font and confirm more pages + valid anchor restoration
         let anchorOffset = smallPages[1].range.location
         let largeConfig = ReaderTypographyConfig(
             fontFamily: .system,
@@ -52,5 +51,46 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertTrue(largePages.indices.contains(mappedIndex))
         let mappedRange = largePages[mappedIndex].range
         XCTAssertTrue(anchorOffset >= mappedRange.location && anchorOffset < NSMaxRange(mappedRange))
+    }
+
+    func testCustomThemeColorsIndentAndAlignment() throws {
+        let darkHex = UIColor(hexString: "#121316")
+        let lightHex = UIColor(hexString: "#F5ECD7")
+        XCTAssertNotNil(darkHex)
+        XCTAssertNotNil(lightHex)
+        XCTAssertEqual(darkHex?.hexString, "#121316")
+        XCTAssertTrue(darkHex?.isPerceivedDark == true)
+        XCTAssertTrue(lightHex?.isPerceivedDark == false)
+
+        let customConfig = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 20,
+            lineSpacing: 10,
+            paragraphSpacing: 18,
+            horizontalMargin: 24,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 40,
+            firstLineIndentEnabled: false,
+            textAlignment: .left,
+            theme: .custom,
+            customBackgroundHex: "#121316",
+            customTextHex: "#E8E2D6"
+        )
+        XCTAssertTrue(customConfig.resolvedIsDark)
+        XCTAssertEqual(customConfig.resolvedBackgroundUIColor.hexString, "#121316")
+        XCTAssertEqual(customConfig.resolvedTextUIColor.hexString, "#E8E2D6")
+
+        let attr = TextPaginator.buildAttributedChapter(title: "序", content: "正文测试段落", config: customConfig)
+        let bodyLoc = (attr.string as NSString).range(of: "正文测试段落").location
+        let style = attr.attribute(.paragraphStyle, at: bodyLoc, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(style?.firstLineHeadIndent, 0)
+        XCTAssertEqual(style?.alignment, .left)
+        XCTAssertEqual(style?.paragraphSpacing, 18)
+
+        // Verify unsupported extension is rejected cleanly by CustomFontManager
+        let fakeURL = FileManager.default.temporaryDirectory.appendingPathComponent("not_a_font.txt")
+        try "hello".write(to: fakeURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: fakeURL) }
+        XCTAssertThrowsError(try CustomFontManager.importFont(from: fakeURL))
     }
 }

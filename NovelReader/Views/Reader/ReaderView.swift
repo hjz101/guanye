@@ -17,7 +17,7 @@ struct ReaderView: View {
 
     var body: some View {
         ZStack {
-            settings.theme.backgroundColor.ignoresSafeArea()
+            settings.effectiveBackgroundColor.ignoresSafeArea()
 
             if let vm = viewModel {
                 readerContent(vm: vm)
@@ -25,7 +25,7 @@ struct ReaderView: View {
                         if vm.isLoading {
                             ProgressView()
                                 .padding(18)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                     }
                     .overlay {
@@ -33,7 +33,7 @@ struct ReaderView: View {
                             VStack(spacing: 12) {
                                 Text(error)
                                     .font(.subheadline)
-                                    .foregroundStyle(settings.theme.textColor)
+                                    .foregroundStyle(settings.effectiveTextColor)
                                     .multilineTextAlignment(.center)
                                 Button("重试") {
                                     Task { await vm.loadChapter(at: vm.currentChapterIndex) }
@@ -46,12 +46,12 @@ struct ReaderView: View {
 
                 if showHUD {
                     hudOverlay(vm: vm)
-                        .transition(.opacity)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
         }
         .statusBarHidden(!showHUD)
-        .preferredColorScheme(settings.theme.isDark ? .dark : .light)
+        .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
         .task {
             if viewModel == nil {
                 let vm = ReaderViewModel(
@@ -95,7 +95,8 @@ struct ReaderView: View {
             ReaderSettingsSheet {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -128,7 +129,7 @@ struct ReaderView: View {
                         Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
                     },
                     onToggleHUD: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(.easeInOut(duration: 0.22)) {
                             showHUD.toggle()
                         }
                     }
@@ -147,19 +148,25 @@ struct ReaderView: View {
     }
 
     private func verticalScrollReader(vm: ReaderViewModel) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        let cfg = settings.typographyConfig
+        let bodyFont = Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular))
+        let titleFont = Font(cfg.resolvedUIFont(size: cfg.fontSize + 4, weight: .semibold))
+        let indentPrefix = settings.firstLineIndentEnabled ? "　　" : ""
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                 Text(vm.currentChapterTitle)
-                    .font(.system(size: settings.fontSize + 4, weight: .semibold))
-                    .foregroundStyle(settings.theme.textColor)
-                    .padding(.top, 16)
+                    .font(titleFont)
+                    .foregroundStyle(settings.effectiveTextColor)
+                    .padding(.top, 20)
+                    .padding(.bottom, 6)
 
                 ForEach(Array(vm.currentChapterText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, para in
                     if !para.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Text("　　" + para)
-                            .font(.system(size: settings.fontSize))
+                        Text(indentPrefix + para)
+                            .font(bodyFont)
                             .lineSpacing(settings.lineSpacing)
-                            .foregroundStyle(settings.theme.textColor)
+                            .foregroundStyle(settings.effectiveTextColor)
                     }
                 }
 
@@ -184,30 +191,32 @@ struct ReaderView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(.easeInOut(duration: 0.22)) {
                 showHUD.toggle()
             }
         }
     }
 
+    // MARK: - Tactile Floating Glass Capsule HUD
+
     private func hudOverlay(vm: ReaderViewModel) -> some View {
         VStack(spacing: 0) {
-            // Top bar
-            HStack(spacing: 12) {
+            // Floating Top Capsule
+            HStack(spacing: 10) {
                 Button {
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.title3.weight(.semibold))
-                        .padding(8)
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 34, height: 34)
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(book.title)
-                        .font(.headline)
+                        .font(.bookSerif(size: 15.5, weight: .semibold))
                         .lineLimit(1)
                     Text(vm.currentChapterTitle)
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -218,14 +227,19 @@ struct ReaderView: View {
                     vm.toggleBookmark()
                 } label: {
                     Image(systemName: vm.isCurrentPositionBookmarked ? "bookmark.fill" : "bookmark")
-                        .font(.title3)
-                        .padding(8)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(vm.isCurrentPositionBookmarked ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
+                        .frame(width: 34, height: 34)
                 }
                 .accessibilityLabel("添加或移除书签")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+            .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
 
             Spacer()
                 .contentShape(Rectangle())
@@ -235,14 +249,14 @@ struct ReaderView: View {
                     }
                 }
 
-            // Bottom bar
+            // Floating Bottom Bookcraft Control Dock
             VStack(spacing: 14) {
                 if vm.chapters.count > 1 {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button("上一章") {
                             Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
                         }
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                         .disabled(vm.currentChapterIndex == 0)
 
                         Slider(
@@ -258,14 +272,64 @@ struct ReaderView: View {
                             in: 0...Double(max(1, vm.chapters.count - 1)),
                             step: 1
                         )
+                        .tint(Color(red: 0.72, green: 0.24, blue: 0.17))
 
                         Button("下一章") {
                             Task { await vm.goToNextChapter() }
                         }
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                         .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
                     }
                 }
+
+                // Quick theme palette dots right in the HUD
+                HStack(spacing: 14) {
+                    ForEach(ReaderTheme.presetCases) { theme in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.theme = theme
+                            }
+                            vm.applyTypographyChange()
+                        } label: {
+                            Circle()
+                                .fill(theme.backgroundColor)
+                                .frame(width: 26, height: 26)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        settings.theme == theme ? Color(red: 0.72, green: 0.24, blue: 0.17) : Color.primary.opacity(0.22),
+                                        lineWidth: settings.theme == theme ? 2.2 : 0.8
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(theme.displayName)
+                    }
+
+                    Button {
+                        settings.theme = .custom
+                        vm.applyTypographyChange()
+                        showSettings = true
+                    } label: {
+                        Circle()
+                            .fill(
+                                AngularGradient(
+                                    colors: [.orange, .pink, .purple, .blue, .teal, .orange],
+                                    center: .center
+                                )
+                            )
+                            .frame(width: 26, height: 26)
+                            .overlay(
+                                Circle().strokeBorder(
+                                    settings.theme == .custom ? Color.primary : Color.clear,
+                                    lineWidth: 2
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("自定义配色")
+                }
+
+                Divider().opacity(0.4)
 
                 HStack {
                     hudActionButton(title: "目录", icon: "list.bullet") {
@@ -277,22 +341,30 @@ struct ReaderView: View {
                     }
                     Spacer()
                     hudActionButton(
-                        title: settings.theme.isDark ? "日间" : "夜间",
-                        icon: settings.theme.isDark ? "sun.max" : "moon"
+                        title: settings.effectiveIsDark ? "日间" : "夜间",
+                        icon: settings.effectiveIsDark ? "sun.max.fill" : "moon.fill"
                     ) {
-                        settings.theme = settings.theme.isDark ? .paper : .dark
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            settings.theme = settings.effectiveIsDark ? .paper : .dark
+                        }
                         vm.applyTypographyChange()
                     }
                     Spacer()
-                    hudActionButton(title: "排版", icon: "textformat.size") {
+                    hudActionButton(title: "排版字体", icon: "textformat.size") {
                         showSettings = true
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 16)
-            .background(.ultraThinMaterial)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+            )
+            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
         }
     }
 
@@ -300,11 +372,11 @@ struct ReaderView: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.title3)
+                    .font(.system(size: 18))
                 Text(title)
                     .font(.caption2)
             }
-            .frame(minWidth: 52)
+            .frame(minWidth: 56)
         }
         .buttonStyle(.plain)
     }

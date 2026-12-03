@@ -35,7 +35,7 @@ final class ReaderPageContentViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = config.theme.backgroundUIColor
+        view.backgroundColor = config.resolvedBackgroundUIColor
         view.isOpaque = true
 
         let renderView = CoreTextPageView(
@@ -48,7 +48,7 @@ final class ReaderPageContentViewController: UIViewController {
         let headerLabel = UILabel()
         headerLabel.text = chapterTitle
         headerLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        headerLabel.textColor = config.theme.secondaryUIColor
+        headerLabel.textColor = config.resolvedSecondaryUIColor
         headerLabel.lineBreakMode = .byTruncatingTail
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerLabel)
@@ -56,14 +56,14 @@ final class ReaderPageContentViewController: UIViewController {
         let footerLeft = UILabel()
         footerLeft.text = chapterProgressText
         footerLeft.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        footerLeft.textColor = config.theme.secondaryUIColor
+        footerLeft.textColor = config.resolvedSecondaryUIColor
         footerLeft.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerLeft)
 
         let footerRight = UILabel()
         footerRight.text = "\(pageIndex + 1) / \(max(1, pageCount))"
         footerRight.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        footerRight.textColor = config.theme.secondaryUIColor
+        footerRight.textColor = config.resolvedSecondaryUIColor
         footerRight.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerRight)
 
@@ -95,7 +95,7 @@ final class ReaderPageContentViewController: UIViewController {
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { ctx in
             let cg = ctx.cgContext
-            config.theme.backgroundUIColor.setFill()
+            config.resolvedBackgroundUIColor.setFill()
             cg.fill(CGRect(origin: .zero, size: size))
 
             cg.saveGState()
@@ -105,7 +105,7 @@ final class ReaderPageContentViewController: UIViewController {
             cg.restoreGState()
 
             // Soft paper-back veil so text shows subtly like thin real paper (and dark themes stay dark)
-            config.theme.backgroundUIColor.withAlphaComponent(config.theme.isDark ? 0.88 : 0.82).setFill()
+            config.resolvedBackgroundUIColor.withAlphaComponent(config.resolvedIsDark ? 0.88 : 0.82).setFill()
             cg.fill(CGRect(origin: .zero, size: size))
         }
     }
@@ -158,7 +158,7 @@ private final class CoreTextPageView: UIView {
         self.config = config
         super.init(frame: .zero)
         isOpaque = true
-        backgroundColor = config.theme.backgroundUIColor
+        backgroundColor = config.resolvedBackgroundUIColor
         contentMode = .redraw
     }
 
@@ -174,7 +174,7 @@ private final class CoreTextPageView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        config.theme.backgroundUIColor.setFill()
+        config.resolvedBackgroundUIColor.setFill()
         ctx.fill(rect)
 
         let safeTop = safeAreaInsets.top
@@ -229,7 +229,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.dataSource = context.coordinator
         pvc.delegate = context.coordinator
         pvc.isDoubleSided = (transitionStyle == .pageCurl)
-        pvc.view.backgroundColor = config.theme.backgroundUIColor
+        pvc.view.backgroundColor = config.resolvedBackgroundUIColor
 
         // Disable UIKit's built-in pageCurl tap gestures so they never collide with our 3-zone tap handler
         // while keeping UIKit's interactive pan gesture intact for smooth finger-drag page curling.
@@ -260,7 +260,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIPageViewController, context: Context) {
         let coord = context.coordinator
         coord.parent = self
-        uiViewController.view.backgroundColor = config.theme.backgroundUIColor
+        uiViewController.view.backgroundColor = config.resolvedBackgroundUIColor
 
         let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
         if coord.lastRenderToken != renderToken || coord.lastDisplayedPage != safePage {
@@ -308,7 +308,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             let snapshot = frontVC.makeMirroredBackSnapshot()
             return ReaderPageBackViewController(
                 frontPageIndex: frontVC.pageIndex,
-                backgroundColor: parent.config.theme.backgroundUIColor,
+                backgroundColor: parent.config.resolvedBackgroundUIColor,
                 snapshot: snapshot
             )
         }

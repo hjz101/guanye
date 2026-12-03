@@ -2,41 +2,174 @@ import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Query private var bookSources: [BookSourceRecord]
 
+    @State private var showTypographySheet = false
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section("在线内容源") {
-                    NavigationLink {
-                        CustomAPISettingsView()
-                    } label: {
-                        LabeledContent("自有后端 API", value: apiConfig.useMockMode ? "Mock 示例" : (apiConfig.baseURL.isEmpty ? "未配置" : "已配置"))
+            ZStack {
+                palette.canvasGradient.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("轻阅 · 书房偏好与内容源")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                            Text("设置")
+                                .font(.bookSerif(size: 32, weight: .bold))
+                                .foregroundStyle(palette.inkPrimary)
+                        }
+
+                        // Appearance & Reading Customization Card
+                        settingsGroup(title: "阅读外观与排版") {
+                            Button {
+                                showTypographySheet = true
+                            } label: {
+                                settingsRow(
+                                    icon: "textformat.size",
+                                    title: "字体、排版与自定义配色",
+                                    subtitle: "\(settings.activeFontDisplayName) · \(Int(settings.fontSize))pt · \(settings.theme.displayName)",
+                                    trailing: "定制"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            settingsRow(
+                                icon: "paintbrush.pointed.fill",
+                                title: "书房主题皮肤",
+                                subtitle: "已按 Token 层解耦，支持后续扩展多套皮肤",
+                                trailing: settings.appSkin.displayName,
+                                showChevron: false
+                            )
+                        }
+
+                        // Online Sources Card
+                        settingsGroup(title: "在线内容源") {
+                            NavigationLink {
+                                CustomAPISettingsView()
+                            } label: {
+                                settingsRow(
+                                    icon: "server.rack",
+                                    title: "自有后端 API",
+                                    subtitle: apiConfig.useMockMode ? "内置 Mock 示例书库已开启" : (apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL),
+                                    trailing: apiConfig.useMockMode ? "Mock" : (apiConfig.baseURL.isEmpty ? "未配置" : "已连接")
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
+                                BookSourceManagerView()
+                            } label: {
+                                settingsRow(
+                                    icon: "doc.text.magnifyingglass",
+                                    title: "开源书源 3.0（Legado）",
+                                    subtitle: "支持 jsLib、loginUi 动态表单与单源调试器",
+                                    trailing: "\(bookSources.filter(\.enabled).count) 启用"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // Local Format & About
+                        settingsGroup(title: "关于轻阅") {
+                            settingsRow(
+                                icon: "doc.plaintext",
+                                title: "本地阅读支持",
+                                subtitle: "TXT（UTF-8 / GB18030 自动分章）与 EPUB",
+                                trailing: "已启用",
+                                showChevron: false
+                            )
+                            Divider().opacity(0.35).padding(.leading, 44)
+                            settingsRow(
+                                icon: "info.circle",
+                                title: "版本",
+                                subtitle: "NovelReader · iOS 26 原生引擎",
+                                trailing: "0.2.0",
+                                showChevron: false
+                            )
+                        }
                     }
-
-                    NavigationLink {
-                        BookSourceManagerView()
-                    } label: {
-                        LabeledContent("开源书源 3.0", value: "\(bookSources.filter(\.enabled).count) 个已启用")
-                    }
-                }
-
-                Section("本地阅读") {
-                    LabeledContent("支持格式", value: "TXT / EPUB")
-                    LabeledContent("编码识别", value: "UTF-8 / GB18030 / UTF-16")
-                    Text("在阅读页点击屏幕中央即可呼出菜单，随时调整字号、行距、字体、主题与翻页动画。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                Section("关于") {
-                    LabeledContent("应用名称", value: "轻阅 (NovelReader)")
-                    LabeledContent("版本", value: "0.1.0")
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
                 }
             }
-            .navigationTitle("设置")
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showTypographySheet) {
+                ReaderSettingsSheet {}
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
         }
+    }
+
+    private func settingsGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.bookSerif(size: 16, weight: .semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.leading, 4)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+        }
+    }
+
+    private func settingsRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        trailing: String,
+        showChevron: Bool = true
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                .frame(width: 32, height: 32)
+                .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Text(trailing)
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+
+            if showChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.inkMuted)
+            }
+        }
+        .padding(.vertical, 10)
     }
 }
 

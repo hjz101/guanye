@@ -1,7 +1,13 @@
 import SwiftUI
 
 struct MainTabView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @State private var uiBridge = LegadoUIBridge.shared
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     var body: some View {
         TabView {
@@ -17,6 +23,7 @@ struct MainTabView: View {
                 SettingsView()
             }
         }
+        .tint(palette.accent)
         .overlay(alignment: .bottom) {
             if let toast = uiBridge.toastMessage {
                 Text(toast)

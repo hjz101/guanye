@@ -7,8 +7,13 @@ enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
     case green
     case dark
     case oledBlack
+    case custom
 
     var id: String { rawValue }
+
+    static var presetCases: [ReaderTheme] {
+        [.day, .paper, .green, .dark, .oledBlack]
+    }
 
     var displayName: String {
         switch self {
@@ -17,6 +22,7 @@ enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
         case .green: return "护眼"
         case .dark: return "夜间"
         case .oledBlack: return "纯黑"
+        case .custom: return "自定义"
         }
     }
 
@@ -31,6 +37,7 @@ enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
         case .green: return UIColor(red: 0.80, green: 0.91, blue: 0.81, alpha: 1)
         case .dark: return UIColor(red: 0.10, green: 0.10, blue: 0.12, alpha: 1)
         case .oledBlack: return UIColor.black
+        case .custom: return UIColor(red: 0.96, green: 0.92, blue: 0.84, alpha: 1)
         }
     }
 
@@ -41,6 +48,7 @@ enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
         case .green: return UIColor(red: 0.12, green: 0.21, blue: 0.14, alpha: 1)
         case .dark: return UIColor(red: 0.78, green: 0.78, blue: 0.82, alpha: 1)
         case .oledBlack: return UIColor(red: 0.72, green: 0.72, blue: 0.75, alpha: 1)
+        case .custom: return UIColor(red: 0.24, green: 0.18, blue: 0.13, alpha: 1)
         }
     }
 
@@ -66,6 +74,24 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
         case .slide: return "平移"
         case .vertical: return "滚动"
         }
+    }
+}
+
+enum ReaderTextAlignment: String, CaseIterable, Identifiable, Codable, Sendable {
+    case justified
+    case left
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .justified: return "两端对齐"
+        case .left: return "左对齐"
+        }
+    }
+
+    var nsTextAlignment: NSTextAlignment {
+        self == .justified ? .justified : .left
     }
 }
 
@@ -100,5 +126,37 @@ enum ReaderFontFamily: String, CaseIterable, Identifiable, Codable, Sendable {
             let name = weight == .bold || weight == .semibold ? "STKaitiSC-Bold" : "STKaitiSC-Regular"
             return UIFont(name: name, size: size) ?? UIFont(name: "Kaiti SC", size: size) ?? UIFont.systemFont(ofSize: size, weight: weight)
         }
+    }
+}
+
+extension UIColor {
+    convenience init?(hexString: String) {
+        let cleaned = hexString.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else {
+            return nil
+        }
+        let r = CGFloat((value >> 16) & 0xFF) / 255.0
+        let g = CGFloat((value >> 8) & 0xFF) / 255.0
+        let b = CGFloat(value & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    var hexString: String {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+    }
+
+    var isPerceivedDark: Bool {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        return luminance < 0.45
     }
 }

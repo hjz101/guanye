@@ -2,6 +2,8 @@ import SwiftData
 import SwiftUI
 
 struct DiscoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
     private var enabledBookSources: [BookSourceRecord]
@@ -11,91 +13,242 @@ struct DiscoverView: View {
     @State private var isSearching = false
     @State private var statusMessage: String?
 
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                if !results.isEmpty {
-                    Section("搜索结果（\(results.count)）") {
-                        ForEach(results) { item in
-                            NavigationLink {
-                                BookDetailView(result: item)
-                            } label: {
-                                searchResultRow(item)
+            ZStack {
+                palette.canvasGradient.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        headerSection
+                        searchBarCard
+                        sourceStatusStrip
+
+                        if !results.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("检索结果（\(results.count)）")
+                                    .font(.bookSerif(size: 17, weight: .semibold))
+                                    .foregroundStyle(palette.inkSecondary)
+
+                                ForEach(results) { item in
+                                    NavigationLink {
+                                        BookDetailView(result: item)
+                                    } label: {
+                                        searchResultCard(item)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
+                        } else if let statusMessage {
+                            VStack(spacing: 10) {
+                                Image(systemName: "text.magnifyingglass")
+                                    .font(.title2)
+                                    .foregroundStyle(palette.inkMuted)
+                                Text(statusMessage)
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(28)
+                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                        } else {
+                            quickStartCard
                         }
                     }
-                } else if let statusMessage {
-                    Section {
-                        Text(statusMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section("快速开始") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(apiConfig.useMockMode ? "当前已启用自有 API Mock 模式" : "当前已连接自定义后端 API")
-                                .font(.subheadline.weight(.medium))
-                            Text("在顶部输入关键词搜索（如「长安」「星环」），或点击下方按钮浏览示例书库。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("浏览推荐 / 示例书库") {
-                                Task { await performSearch(keyword: "") }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .padding(.top, 4)
-                        }
-                        .padding(.vertical, 6)
-                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
                 }
             }
-            .navigationTitle("发现")
-            .searchable(text: $searchText, prompt: "搜索书名或作者")
-            .onSubmit(of: .search) {
-                Task { await performSearch(keyword: searchText) }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .overlay {
                 if isSearching {
-                    ProgressView("正在搜索...")
-                        .padding(18)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    ProgressView("正在聚合检索...")
+                        .padding(20)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
         }
     }
 
-    private func searchResultRow(_ item: SearchBookResult) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(item.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer()
-                Text(item.sourceName)
-                    .font(.caption2)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(.tint.opacity(0.14), in: Capsule())
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("多源聚合检索")
+                .font(.caption)
+                .foregroundStyle(palette.inkMuted)
+            Text("发现")
+                .font(.bookSerif(size: 32, weight: .bold))
+                .foregroundStyle(palette.inkPrimary)
+        }
+    }
+
+    private var searchBarCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(palette.inkMuted)
+
+            TextField("输入书名、作者或快捷词（如 书名@来源）", text: $searchText)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .foregroundStyle(palette.inkPrimary)
+                .onSubmit {
+                    Task { await performSearch(keyword: searchText) }
+                }
+
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.inkMuted)
+                }
             }
 
-            Text(item.author)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            if !item.intro.isEmpty {
-                Text(item.intro)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            Button("搜索") {
+                Task { await performSearch(keyword: searchText) }
             }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.primaryButtonFg)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(palette.primaryButtonBg, in: Capsule())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+        .shadow(color: palette.shelfShadow.opacity(0.6), radius: 8, y: 4)
+    }
 
-            if let latest = item.latestChapter, !latest.isEmpty {
-                Text("最新：\(latest)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+    private var sourceStatusStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                statusPill(
+                    title: apiConfig.useMockMode ? "自有 API · Mock" : "自有 API",
+                    active: apiConfig.isEnabled
+                )
+                statusPill(
+                    title: "书源 3.0 · \(enabledBookSources.count) 启用",
+                    active: !enabledBookSources.isEmpty
+                )
             }
         }
-        .padding(.vertical, 4)
+    }
+
+    private func statusPill(title: String, active: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(active ? Color.green : palette.inkMuted)
+                .frame(width: 7, height: 7)
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(palette.cardSurface, in: Capsule())
+        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+    }
+
+    private var quickStartCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(apiConfig.useMockMode ? "案头推荐 · 示例书库已就绪" : "已连接自定义书库")
+                .font(.bookSerif(size: 18, weight: .semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            Text("你可以直接输入书名聚合搜索，或点击下方按钮浏览内置示例书库，体验详情、入架与仿真阅读。")
+                .font(.subheadline)
+                .foregroundStyle(palette.inkSecondary)
+
+            Button {
+                Task { await performSearch(keyword: "") }
+            } label: {
+                Label("浏览示例书库", systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 11)
+                    .background(palette.primaryButtonBg, in: Capsule())
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+    }
+
+    private func searchResultCard(_ item: SearchBookResult) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.25, green: 0.34, blue: 0.45), Color(red: 0.14, green: 0.20, blue: 0.29)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                if let cover = item.coverURL, let url = URL(string: cover) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Text(String(item.title.prefix(1)))
+                                .font(.bookSerif(size: 20, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
+                    }
+                } else {
+                    Text(String(item.title.prefix(1)))
+                        .font(.bookSerif(size: 20, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+            }
+            .frame(width: 56, height: 78)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .top) {
+                    Text(item.title)
+                        .font(.bookSerif(size: 16.5, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(item.sourceName)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                }
+
+                Text(item.author)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+
+                if !item.intro.isEmpty {
+                    Text(item.intro)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(2)
+                }
+
+                if let latest = item.latestChapter, !latest.isEmpty {
+                    Text("最新：\(latest)")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(14)
+        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
     }
 
     private func performSearch(keyword: String) async {
@@ -116,7 +269,6 @@ struct DiscoverView: View {
             }
         }
 
-        // Concurrent search across enabled Legado 3.0 sources when keyword is non-empty
         let trimmedKey = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
             let parsedSources = enabledBookSources.compactMap(\.parsedSource)

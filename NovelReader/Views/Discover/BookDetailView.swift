@@ -3,6 +3,8 @@ import SwiftUI
 
 struct BookDetailView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Query private var shelfBooks: [Book]
     @Query private var bookSources: [BookSourceRecord]
@@ -14,6 +16,10 @@ struct BookDetailView: View {
     @State private var errorMessage: String?
     @State private var readerBook: Book?
 
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
     private var existingBook: Book? {
         shelfBooks.first {
             $0.sourceType == result.sourceType &&
@@ -23,79 +29,131 @@ struct BookDetailView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(result.title)
-                        .font(.title2.bold())
-                    HStack(spacing: 10) {
-                        Label(result.author, systemImage: "person")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text(result.sourceName)
-                            .font(.caption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.tint.opacity(0.14), in: Capsule())
-                    }
-                    if !result.intro.isEmpty {
-                        Text(result.intro)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
-                    }
+        ZStack {
+            palette.canvasGradient.ignoresSafeArea()
 
-                    HStack(spacing: 12) {
-                        Button {
-                            let book = ensureBookInShelf()
-                            readerBook = book
-                        } label: {
-                            Label("立即阅读", systemImage: "book.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(chapters.isEmpty)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Hero Detail Card
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 16) {
+                            detailCover
+                                .frame(width: 88, height: 124)
 
-                        Button {
-                            _ = ensureBookInShelf()
-                        } label: {
-                            Label(existingBook == nil ? "加入书架" : "已在书架", systemImage: existingBook == nil ? "plus" : "checkmark")
-                                .frame(maxWidth: .infinity)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(result.sourceName)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accent.opacity(0.12), in: Capsule())
+
+                                Text(result.title)
+                                    .font(.bookSerif(size: 21, weight: .bold))
+                                    .foregroundStyle(palette.inkPrimary)
+
+                                Label(result.author, systemImage: "person")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkSecondary)
+
+                                if !chapters.isEmpty {
+                                    Text("共 \(chapters.count) 章")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(existingBook != nil || chapters.isEmpty)
+
+                        if !result.intro.isEmpty {
+                            Text(result.intro)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineSpacing(4)
+                        }
+
+                        HStack(spacing: 12) {
+                            Button {
+                                let book = ensureBookInShelf()
+                                readerBook = book
+                            } label: {
+                                Label("立即阅读", systemImage: "book.pages.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.primaryButtonFg)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(palette.primaryButtonBg, in: Capsule())
+                            }
+                            .disabled(chapters.isEmpty)
+
+                            Button {
+                                _ = ensureBookInShelf()
+                            } label: {
+                                Label(existingBook == nil ? "加入书架" : "已在书架", systemImage: existingBook == nil ? "plus" : "checkmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(palette.cardElevated, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.9))
+                            }
+                            .disabled(existingBook != nil || chapters.isEmpty)
+                        }
                     }
-                    .padding(.top, 8)
+                    .padding(18)
+                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+
+                    // TOC Preview Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("目录预览（共 \(chapters.count) 章）")
+                            .font(.bookSerif(size: 17, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+
+                        if isLoadingChapters {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("正在解析目录...")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            .padding(.vertical, 12)
+                        } else if let errorMessage {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(errorMessage)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.red)
+                                Button("重试") {
+                                    Task { await loadChapters() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(chapters.prefix(50), id: \.index) { chapter in
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(chapter.title)
+                                            .font(.subheadline)
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                            .padding(.vertical, 11)
+                                        Divider().opacity(0.4)
+                                    }
+                                }
+                            }
+                            if chapters.count > 50 {
+                                Text("其余 \(chapters.count - 50) 章加入书架后可完整浏览")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkMuted)
+                                    .padding(.top, 4)
+                            }
+                        }
+                    }
+                    .padding(18)
+                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
                 }
-                .padding(.vertical, 6)
-            }
-
-            Section("目录（共 \(chapters.count) 章）") {
-                if isLoadingChapters {
-                    HStack {
-                        ProgressView()
-                        Text("正在加载目录...")
-                            .foregroundStyle(.secondary)
-                    }
-                } else if let errorMessage {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(errorMessage).foregroundStyle(.red)
-                        Button("重试") {
-                            Task { await loadChapters() }
-                        }
-                    }
-                } else {
-                    ForEach(chapters.prefix(50), id: \.index) { chapter in
-                        Text(chapter.title)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                    }
-                    if chapters.count > 50 {
-                        Text("... 其余 \(chapters.count - 50) 章加入书架后可完整查看")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
             }
         }
         .navigationTitle("书籍详情")
@@ -106,6 +164,36 @@ struct BookDetailView: View {
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
         }
+    }
+
+    private var detailCover: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(red: 0.24, green: 0.34, blue: 0.46), Color(red: 0.13, green: 0.20, blue: 0.29)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            if let cover = result.coverURL, let url = URL(string: cover) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Text(String(result.title.prefix(1)))
+                            .font(.bookSerif(size: 30, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+            } else {
+                Text(String(result.title.prefix(1)))
+                    .font(.bookSerif(size: 30, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: palette.shelfShadow, radius: 8, y: 4)
     }
 
     private func loadChapters() async {

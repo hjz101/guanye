@@ -6,6 +6,10 @@ struct NovelReaderApp: App {
     @State private var settings = ReaderSettingsStore()
     @State private var apiConfig = CustomAPIConfigStore()
 
+    init() {
+        CustomFontManager.registerAllStoredFonts()
+    }
+
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
             Book.self,

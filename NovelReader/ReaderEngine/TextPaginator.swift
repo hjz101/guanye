@@ -4,13 +4,81 @@ import UIKit
 
 struct ReaderTypographyConfig: Equatable, Sendable {
     let fontFamily: ReaderFontFamily
+    let customFontPostScriptName: String?
     let fontSize: CGFloat
     let lineSpacing: CGFloat
     let paragraphSpacing: CGFloat
     let horizontalMargin: CGFloat
     let verticalInsetTop: CGFloat
     let verticalInsetBottom: CGFloat
+    let firstLineIndentEnabled: Bool
+    let textAlignment: ReaderTextAlignment
     let theme: ReaderTheme
+    let customBackgroundHex: String?
+    let customTextHex: String?
+
+    init(
+        fontFamily: ReaderFontFamily,
+        customFontPostScriptName: String? = nil,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        paragraphSpacing: CGFloat,
+        horizontalMargin: CGFloat,
+        verticalInsetTop: CGFloat,
+        verticalInsetBottom: CGFloat,
+        firstLineIndentEnabled: Bool = true,
+        textAlignment: ReaderTextAlignment = .justified,
+        theme: ReaderTheme,
+        customBackgroundHex: String? = nil,
+        customTextHex: String? = nil
+    ) {
+        self.fontFamily = fontFamily
+        self.customFontPostScriptName = customFontPostScriptName
+        self.fontSize = fontSize
+        self.lineSpacing = lineSpacing
+        self.paragraphSpacing = paragraphSpacing
+        self.horizontalMargin = horizontalMargin
+        self.verticalInsetTop = verticalInsetTop
+        self.verticalInsetBottom = verticalInsetBottom
+        self.firstLineIndentEnabled = firstLineIndentEnabled
+        self.textAlignment = textAlignment
+        self.theme = theme
+        self.customBackgroundHex = customBackgroundHex
+        self.customTextHex = customTextHex
+    }
+
+    var resolvedBackgroundUIColor: UIColor {
+        if theme == .custom, let hex = customBackgroundHex, let col = UIColor(hexString: hex) {
+            return col
+        }
+        return theme.backgroundUIColor
+    }
+
+    var resolvedTextUIColor: UIColor {
+        if theme == .custom, let hex = customTextHex, let col = UIColor(hexString: hex) {
+            return col
+        }
+        return theme.textUIColor
+    }
+
+    var resolvedSecondaryUIColor: UIColor {
+        resolvedTextUIColor.withAlphaComponent(0.55)
+    }
+
+    var resolvedIsDark: Bool {
+        if theme == .custom {
+            return resolvedBackgroundUIColor.isPerceivedDark
+        }
+        return theme.isDark
+    }
+
+    func resolvedUIFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+        if let psName = customFontPostScriptName, !psName.isEmpty,
+           let custom = UIFont(name: psName, size: size) {
+            return custom
+        }
+        return fontFamily.uiFont(size: size, weight: weight)
+    }
 }
 
 struct PageSlice: Equatable, Sendable {
@@ -39,8 +107,8 @@ enum TextPaginator {
             titleParagraph.alignment = .left
 
             let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: config.fontFamily.uiFont(size: config.fontSize + 4, weight: .semibold),
-                .foregroundColor: config.theme.textUIColor,
+                .font: config.resolvedUIFont(size: config.fontSize + 4, weight: .semibold),
+                .foregroundColor: config.resolvedTextUIColor,
                 .paragraphStyle: titleParagraph
             ]
             result.append(NSAttributedString(string: cleanTitle + "\n", attributes: titleAttrs))
@@ -50,13 +118,13 @@ enum TextPaginator {
         let bodyParagraph = NSMutableParagraphStyle()
         bodyParagraph.lineSpacing = config.lineSpacing
         bodyParagraph.paragraphSpacing = config.paragraphSpacing
-        bodyParagraph.firstLineHeadIndent = config.fontSize * 2
-        bodyParagraph.alignment = .justified
+        bodyParagraph.firstLineHeadIndent = config.firstLineIndentEnabled ? config.fontSize * 2 : 0
+        bodyParagraph.alignment = config.textAlignment.nsTextAlignment
         bodyParagraph.lineBreakMode = .byWordWrapping
 
         let bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: config.fontFamily.uiFont(size: config.fontSize, weight: .regular),
-            .foregroundColor: config.theme.textUIColor,
+            .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+            .foregroundColor: config.resolvedTextUIColor,
             .paragraphStyle: bodyParagraph
         ]
 

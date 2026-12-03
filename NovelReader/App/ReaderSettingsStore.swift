@@ -1,30 +1,51 @@
 import Foundation
 import Observation
+import SwiftUI
+import UIKit
 
 @Observable
 @MainActor
 final class ReaderSettingsStore {
     private enum Keys {
+        static let appSkin = "app.skin"
         static let theme = "reader.theme"
+        static let customBgHex = "reader.customBgHex"
+        static let customTextHex = "reader.customTextHex"
         static let pageTurnMode = "reader.pageTurnMode"
         static let fontFamily = "reader.fontFamily"
+        static let customFontPSName = "reader.customFontPSName"
         static let fontSize = "reader.fontSize"
         static let lineSpacing = "reader.lineSpacing"
         static let paragraphSpacing = "reader.paragraphSpacing"
         static let horizontalMargin = "reader.horizontalMargin"
+        static let firstLineIndent = "reader.firstLineIndent"
+        static let textAlignment = "reader.textAlignment"
         static let shelfIsGrid = "shelf.isGrid"
     }
 
     private let defaults: UserDefaults
 
+    var appSkin: AppSkinKind {
+        didSet { defaults.set(appSkin.rawValue, forKey: Keys.appSkin) }
+    }
     var theme: ReaderTheme {
         didSet { defaults.set(theme.rawValue, forKey: Keys.theme) }
+    }
+    var customBackgroundHex: String {
+        didSet { defaults.set(customBackgroundHex, forKey: Keys.customBgHex) }
+    }
+    var customTextHex: String {
+        didSet { defaults.set(customTextHex, forKey: Keys.customTextHex) }
     }
     var pageTurnMode: PageTurnMode {
         didSet { defaults.set(pageTurnMode.rawValue, forKey: Keys.pageTurnMode) }
     }
     var fontFamily: ReaderFontFamily {
         didSet { defaults.set(fontFamily.rawValue, forKey: Keys.fontFamily) }
+    }
+    /// Non-empty when user selected an imported `.ttf`/`.otf` font.
+    var customFontPostScriptName: String {
+        didSet { defaults.set(customFontPostScriptName, forKey: Keys.customFontPSName) }
     }
     var fontSize: Double {
         didSet { defaults.set(fontSize, forKey: Keys.fontSize) }
@@ -38,15 +59,27 @@ final class ReaderSettingsStore {
     var horizontalMargin: Double {
         didSet { defaults.set(horizontalMargin, forKey: Keys.horizontalMargin) }
     }
+    var firstLineIndentEnabled: Bool {
+        didSet { defaults.set(firstLineIndentEnabled, forKey: Keys.firstLineIndent) }
+    }
+    var textAlignment: ReaderTextAlignment {
+        didSet { defaults.set(textAlignment.rawValue, forKey: Keys.textAlignment) }
+    }
     var shelfIsGrid: Bool {
         didSet { defaults.set(shelfIsGrid, forKey: Keys.shelfIsGrid) }
     }
 
+    var importedFonts: [ImportedFont] = []
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .tactileBookcraft
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
+        self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
+        self.customTextHex = defaults.string(forKey: Keys.customTextHex) ?? "#2C241B"
         self.pageTurnMode = PageTurnMode(rawValue: defaults.string(forKey: Keys.pageTurnMode) ?? "") ?? .curl
-        self.fontFamily = ReaderFontFamily(rawValue: defaults.string(forKey: Keys.fontFamily) ?? "") ?? .pingfang
+        self.fontFamily = ReaderFontFamily(rawValue: defaults.string(forKey: Keys.fontFamily) ?? "") ?? .songti
+        self.customFontPostScriptName = defaults.string(forKey: Keys.customFontPSName) ?? ""
         let storedFontSize = defaults.double(forKey: Keys.fontSize)
         self.fontSize = storedFontSize > 0 ? storedFontSize : 19
         let storedLine = defaults.object(forKey: Keys.lineSpacing) as? Double
@@ -54,20 +87,67 @@ final class ReaderSettingsStore {
         let storedPara = defaults.object(forKey: Keys.paragraphSpacing) as? Double
         self.paragraphSpacing = storedPara ?? 14
         let storedMargin = defaults.object(forKey: Keys.horizontalMargin) as? Double
-        self.horizontalMargin = storedMargin ?? 20
+        self.horizontalMargin = storedMargin ?? 22
+        self.firstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
+        self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
         self.shelfIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool ?? true
+        self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
+    }
+
+    func refreshImportedFonts() {
+        importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
+        if !customFontPostScriptName.isEmpty && !importedFonts.contains(where: { $0.postScriptName == customFontPostScriptName }) {
+            customFontPostScriptName = ""
+        }
+    }
+
+    var effectiveBackgroundUIColor: UIColor {
+        if theme == .custom, let custom = UIColor(hexString: customBackgroundHex) {
+            return custom
+        }
+        return theme.backgroundUIColor
+    }
+
+    var effectiveTextUIColor: UIColor {
+        if theme == .custom, let custom = UIColor(hexString: customTextHex) {
+            return custom
+        }
+        return theme.textUIColor
+    }
+
+    var effectiveIsDark: Bool {
+        if theme == .custom {
+            return effectiveBackgroundUIColor.isPerceivedDark
+        }
+        return theme.isDark
+    }
+
+    var effectiveBackgroundColor: Color { Color(uiColor: effectiveBackgroundUIColor) }
+    var effectiveTextColor: Color { Color(uiColor: effectiveTextUIColor) }
+
+    var activeFontDisplayName: String {
+        if !customFontPostScriptName.isEmpty,
+           let matched = importedFonts.first(where: { $0.postScriptName == customFontPostScriptName }) {
+            return matched.displayName
+        }
+        return fontFamily.displayName
     }
 
     var typographyConfig: ReaderTypographyConfig {
         ReaderTypographyConfig(
             fontFamily: fontFamily,
+            customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
             fontSize: CGFloat(fontSize),
             lineSpacing: CGFloat(lineSpacing),
             paragraphSpacing: CGFloat(paragraphSpacing),
             horizontalMargin: CGFloat(horizontalMargin),
             verticalInsetTop: 52,
             verticalInsetBottom: 44,
-            theme: theme
+            firstLineIndentEnabled: firstLineIndentEnabled,
+            textAlignment: textAlignment,
+            theme: theme,
+            customBackgroundHex: theme == .custom ? customBackgroundHex : nil,
+            customTextHex: theme == .custom ? customTextHex : nil
         )
     }
 }

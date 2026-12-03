@@ -4,16 +4,25 @@ import UniformTypeIdentifiers
 
 struct BookshelfView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
     private var books: [Book]
 
+    @Namespace private var shelfNamespace
+
     @State private var isImportingFile = false
     @State private var activeBook: Book?
+    @State private var activeZoomSourceID: String = ""
     @State private var errorMessage: String?
     @State private var isProcessingImport = false
     @State private var searchText = ""
+    @State private var showSearchBar = false
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
 
     private var filteredBooks: [Book] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,36 +43,37 @@ struct BookshelfView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if books.isEmpty {
-                    emptyShelfView
-                } else if settings.shelfIsGrid {
-                    gridShelfView
-                } else {
-                    listShelfView
-                }
-            }
-            .navigationTitle("书架")
-            .searchable(text: $searchText, prompt: "搜索书名或作者")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        settings.shelfIsGrid.toggle()
-                    } label: {
-                        Image(systemName: settings.shelfIsGrid ? "list.bullet" : "square.grid.2x2")
-                    }
-                    .accessibilityLabel(settings.shelfIsGrid ? "切换列表视图" : "切换网格视图")
-                }
+            ZStack {
+                palette.canvasGradient.ignoresSafeArea()
 
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isImportingFile = true
-                    } label: {
-                        Label("导入书籍", systemImage: "plus")
+                if books.isEmpty {
+                    emptyStudyView
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 22) {
+                            studyHeader
+
+                            if showSearchBar {
+                                searchField
+                            }
+
+                            if searchText.isEmpty, let heroBook = books.first {
+                                heroReadingCard(book: heroBook)
+                            }
+
+                            if settings.shelfIsGrid {
+                                woodenShelfGrid
+                            } else {
+                                linenListSection
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, 32)
                     }
-                    .disabled(isProcessingImport)
                 }
             }
+            .toolbar(.hidden, for: .navigationBar)
             .fileImporter(
                 isPresented: $isImportingFile,
                 allowedContentTypes: supportedImportTypes,
@@ -73,12 +83,13 @@ struct BookshelfView: View {
             }
             .fullScreenCover(item: $activeBook) { book in
                 ReaderView(book: book)
+                    .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
             }
             .overlay {
                 if isProcessingImport {
-                    ProgressView("正在解析书籍...")
-                        .padding(20)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    ProgressView("正在装帧入架...")
+                        .padding(22)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .alert("导入失败", isPresented: Binding(
@@ -92,63 +103,319 @@ struct BookshelfView: View {
         }
     }
 
-    private var emptyShelfView: some View {
-        ContentUnavailableView {
-            Label("书架还是空的", systemImage: "book.closed")
-        } description: {
-            Text("点击右上角导入本地 TXT 或 EPUB 小说，自动识别编码与分章。")
-        } actions: {
-            Button("导入本地书籍") {
-                isImportingFile = true
+    // MARK: - Header & Search
+
+    private var studyHeader: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("私人书房 · \(books.count) 册藏书")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                Text("书架")
+                    .font(.bookSerif(size: 32, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
             }
-            .buttonStyle(.borderedProminent)
+
+            Spacer()
+
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        showSearchBar.toggle()
+                        if !showSearchBar { searchText = "" }
+                    }
+                } label: {
+                    Image(systemName: showSearchBar ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 38, height: 38)
+                        .background(palette.cardSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                }
+                .accessibilityLabel("搜索书架")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        settings.shelfIsGrid.toggle()
+                    }
+                } label: {
+                    Image(systemName: settings.shelfIsGrid ? "list.bullet" : "books.vertical")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 38, height: 38)
+                        .background(palette.cardSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                }
+                .accessibilityLabel(settings.shelfIsGrid ? "切换清单视图" : "切换书架视图")
+
+                Button {
+                    isImportingFile = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .frame(width: 38, height: 38)
+                        .background(palette.primaryButtonBg, in: Circle())
+                        .shadow(color: palette.shelfShadow, radius: 6, y: 3)
+                }
+                .disabled(isProcessingImport)
+                .accessibilityLabel("导入本地书籍")
+            }
         }
     }
 
-    private var gridShelfView: some View {
-        ScrollView {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 108, maximum: 140), spacing: 16)],
-                spacing: 20
-            ) {
-                ForEach(filteredBooks) { book in
-                    BookCardView(book: book)
-                        .onTapGesture {
-                            activeBook = book
-                        }
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                deleteBook(book)
-                            } label: {
-                                Label("移出书架", systemImage: "trash")
-                            }
-                        }
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(palette.inkMuted)
+            TextField("搜索书名或作者...", text: $searchText)
+                .textInputAutocapitalization(.never)
+                .foregroundStyle(palette.inkPrimary)
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.inkMuted)
                 }
             }
-            .padding()
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
     }
 
-    private var listShelfView: some View {
-        List {
-            ForEach(filteredBooks) { book in
+    // MARK: - Hero "Currently Reading" Stage
+
+    private func heroReadingCard(book: Book) -> some View {
+        let currentChapterTitle = book.sortedChapters.indices.contains(book.currentChapterIndex)
+            ? book.sortedChapters[book.currentChapterIndex].title
+            : "准备开始阅读"
+
+        return HStack(spacing: 18) {
+            HardcoverBookView(book: book, showBellyBand: true, cornerRadius: 8)
+                .frame(width: 102, height: 146)
+                .matchedTransitionSource(id: "hero-\(book.id)", in: shelfNamespace)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("正在阅读")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+
+                    Text(book.sourceType.displayName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.inkMuted)
+                }
+
+                Text(book.title)
+                    .font(.bookSerif(size: 20, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(2)
+
+                Text(currentChapterTitle)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+
+                HStack(spacing: 8) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(palette.inkPrimary.opacity(0.10))
+                            Capsule()
+                                .fill(palette.accent)
+                                .frame(width: max(6, geo.size.width * book.readingProgress))
+                        }
+                    }
+                    .frame(height: 5)
+
+                    Text("\(Int(book.readingProgress * 100))%")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .padding(.top, 2)
+
                 Button {
+                    activeZoomSourceID = "hero-\(book.id)"
                     activeBook = book
                 } label: {
-                    BookListRowView(book: book)
+                    HStack(spacing: 6) {
+                        Image(systemName: "book.pages.fill")
+                            .font(.caption)
+                        Text("继续阅读")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(palette.primaryButtonBg, in: Capsule())
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(18)
+        .background(
+            LinearGradient(
+                colors: [palette.cardSurface, palette.cardElevated],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: 1)
+        )
+        .shadow(color: palette.shelfShadow, radius: 14, y: 7)
+        .onTapGesture {
+            activeZoomSourceID = "hero-\(book.id)"
+            activeBook = book
+        }
+        .contextMenu {
+            Button(role: .destructive) { deleteBook(book) } label: {
+                Label("移出书架", systemImage: "trash")
+            }
+        }
+    }
+
+    // MARK: - Wooden Bookshelf Ledges (3 books per plank)
+
+    private var woodenShelfGrid: some View {
+        let chunked = stride(from: 0, to: filteredBooks.count, by: 3).map { start in
+            Array(filteredBooks[start..<min(start + 3, filteredBooks.count)])
+        }
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
+                    .font(.bookSerif(size: 17, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                Text("长按书籍可移出")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            if chunked.isEmpty {
+                Text("没有找到匹配的藏书")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkMuted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 32)
+            } else {
+                ForEach(Array(chunked.enumerated()), id: \.offset) { _, rowBooks in
+                    VStack(spacing: 0) {
+                        HStack(alignment: .bottom, spacing: 16) {
+                            ForEach(rowBooks) { book in
+                                BookCardView(book: book, palette: palette)
+                                    .frame(maxWidth: .infinity)
+                                    .matchedTransitionSource(id: "shelf-\(book.id)", in: shelfNamespace)
+                                    .onTapGesture {
+                                        activeZoomSourceID = "shelf-\(book.id)"
+                                        activeBook = book
+                                    }
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            deleteBook(book)
+                                        } label: {
+                                            Label("移出书架", systemImage: "trash")
+                                        }
+                                    }
+                            }
+                            if rowBooks.count < 3 {
+                                ForEach(0..<(3 - rowBooks.count), id: \.self) { _ in
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 8)
+
+                        // Warm beveled wooden shelf plank
+                        ZStack(alignment: .top) {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(palette.shelfGradient)
+                                .frame(height: 13)
+                                .shadow(color: palette.shelfShadow, radius: 8, y: 6)
+
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.38))
+                                .frame(height: 1.5)
+                                .padding(.horizontal, 2)
+                        }
+                    }
+                    .padding(.bottom, 10)
+                }
+            }
+        }
+    }
+
+    private var linenListSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
+                .font(.bookSerif(size: 17, weight: .semibold))
+                .foregroundStyle(palette.inkSecondary)
+
+            ForEach(filteredBooks) { book in
+                Button {
+                    activeZoomSourceID = "hero-\(book.id)"
+                    activeBook = book
+                } label: {
+                    BookListRowView(book: book, palette: palette)
                 }
                 .buttonStyle(.plain)
-                .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        deleteBook(book)
-                    } label: {
-                        Label("删除", systemImage: "trash")
+                .contextMenu {
+                    Button(role: .destructive) { deleteBook(book) } label: {
+                        Label("移出书架", systemImage: "trash")
                     }
                 }
             }
         }
-        .listStyle(.plain)
     }
+
+    // MARK: - Empty Study View
+
+    private var emptyStudyView: some View {
+        VStack(spacing: 20) {
+            ZStack {
+                Circle()
+                    .fill(palette.cardElevated)
+                    .frame(width: 96, height: 96)
+                Image(systemName: "books.vertical.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(palette.accent)
+            }
+
+            VStack(spacing: 8) {
+                Text("案头尚无藏书")
+                    .font(.bookSerif(size: 24, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text("导入本地 TXT / EPUB 小说，或前往「发现」页检索示例书库与自定义书源。")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
+            Button {
+                isImportingFile = true
+            } label: {
+                Label("导入本地书籍", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 13)
+                    .background(palette.primaryButtonBg, in: Capsule())
+                    .shadow(color: palette.shelfShadow, radius: 10, y: 5)
+            }
+            .padding(.top, 6)
+        }
+        .padding(32)
+    }
+
+    // MARK: - Import & Delete
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {

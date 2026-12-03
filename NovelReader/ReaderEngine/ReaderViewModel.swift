@@ -28,6 +28,7 @@ final class ReaderViewModel {
 
     /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
     private var pendingJumpToLastPage: Bool = false
+    private var preloadTask: Task<Void, Never>?
 
     init(
         book: Book,
@@ -88,9 +89,29 @@ final class ReaderViewModel {
             }
             saveProgress()
             isLoading = false
+            schedulePreloadNextChapters(after: index)
         } catch {
             isLoading = false
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Quietly caches the next 2 online chapters in the background for seamless page turning.
+    private func schedulePreloadNextChapters(after index: Int) {
+        preloadTask?.cancel()
+        guard book.sourceType == .customAPI || book.sourceType == .legadoSource else { return }
+
+        let targets = [index + 1, index + 2].filter { chapters.indices.contains($0) }
+        guard !targets.isEmpty else { return }
+
+        preloadTask = Task { [weak self] in
+            guard let self else { return }
+            for idx in targets {
+                if Task.isCancelled { return }
+                let chapter = self.chapters[idx]
+                if chapter.cachedContent?.isEmpty == false { continue }
+                _ = try? await self.resolveContent(for: chapter)
+            }
         }
     }
 

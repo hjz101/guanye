@@ -3,6 +3,8 @@ import SwiftUI
 
 struct DiscoverView: View {
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
+    private var enabledBookSources: [BookSourceRecord]
 
     @State private var searchText = ""
     @State private var results: [SearchBookResult] = []
@@ -111,6 +113,32 @@ struct DiscoverView: View {
                 aggregated.append(contentsOf: apiResults)
             } catch {
                 errors.append("自有 API：\(error.localizedDescription)")
+            }
+        }
+
+        // Concurrent search across enabled Legado 3.0 sources when keyword is non-empty
+        let trimmedKey = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            let parsedSources = enabledBookSources.compactMap(\.parsedSource)
+            await withTaskGroup(of: (String, Result<[SearchBookResult], Error>).self) { group in
+                for source in parsedSources {
+                    group.addTask {
+                        do {
+                            let items = try await LegadoProvider(source: source).search(keyword: trimmedKey)
+                            return (source.bookSourceName, .success(items))
+                        } catch {
+                            return (source.bookSourceName, .failure(error))
+                        }
+                    }
+                }
+                for await (name, outcome) in group {
+                    switch outcome {
+                    case .success(let items):
+                        aggregated.append(contentsOf: items)
+                    case .failure(let err):
+                        errors.append("\(name)：\(err.localizedDescription)")
+                    }
+                }
             }
         }
 

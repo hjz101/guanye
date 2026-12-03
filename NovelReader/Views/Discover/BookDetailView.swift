@@ -5,6 +5,7 @@ struct BookDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Query private var shelfBooks: [Book]
+    @Query private var bookSources: [BookSourceRecord]
 
     let result: SearchBookResult
 
@@ -125,7 +126,13 @@ struct BookDetailView: View {
             switch result.sourceType {
             case .customAPI:
                 chapters = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB, .legadoSource:
+            case .legadoSource:
+                guard let record = bookSources.first(where: { $0.sourceURL == result.sourceIdentifier }),
+                      let source = record.parsedSource else {
+                    throw BookProviderError.notConfigured("未找到对应的书源 3.0 配置")
+                }
+                chapters = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+            case .localTXT, .localEPUB:
                 chapters = []
             }
         } catch {

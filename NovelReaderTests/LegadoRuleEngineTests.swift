@@ -1,0 +1,122 @@
+import Foundation
+import XCTest
+@testable import NovelReader
+
+final class LegadoRuleEngineTests: XCTestCase {
+    func testLenientBookSourceDecodingSingleAndArray() throws {
+        let dirtyJSON = """
+        {
+          "bookSourceUrl": "https://demo.example.com",
+          "bookSourceName": "示例文学源",
+          "bookSourceGroup": "测试",
+          "bookSourceType": "0",
+          "enabled": 1,
+          "searchUrl": "/search?q={{key}}",
+          "ruleSearch": {
+            "bookList": ".book-item",
+            "name": "h3 a@text",
+            "bookUrl": "h3 a@href"
+          }
+        }
+        """
+        let sources = try LegadoBookSource.decodeSources(from: Data(dirtyJSON.utf8))
+        XCTAssertEqual(sources.count, 1)
+        XCTAssertEqual(sources[0].bookSourceName, "示例文学源")
+        XCTAssertEqual(sources[0].bookSourceType, 0)
+        XCTAssertTrue(sources[0].enabled)
+
+        let arrayJSON = "[\(dirtyJSON), {\"invalid\": true}]"
+        let arraySources = try LegadoBookSource.decodeSources(from: Data(arrayJSON.utf8))
+        XCTAssertEqual(arraySources.count, 1)
+    }
+
+    func testCSSLegadoShorthandAndRegex() throws {
+        let html = """
+        <div class="result-list">
+          <div class="item">
+            <a href="/book/100">书名A【精校】</a>
+            <span class="author">作者：林渊</span>
+          </div>
+          <div class="item">
+            <a href="/book/200">书名B</a>
+            <span class="author">作者：沈墨</span>
+          </div>
+        </div>
+        """
+        let engine = LegadoRuleEngine(baseUrl: "https://books.example.com/search")
+        let items = try engine.evaluateList(rule: "class.result-list@class.item", in: html)
+        XCTAssertEqual(items.count, 2)
+
+        let cleanTitle = try engine.evaluateString(rule: "tag.a.0@text##【.*?】##", in: items[0])
+        XCTAssertEqual(cleanTitle, "书名A")
+
+        let author = try engine.evaluateString(rule: "class.author@text##作者：##", in: items[0])
+        XCTAssertEqual(author, "林渊")
+
+        let resolvedURL = try engine.evaluateString(rule: "tag.a.0@href", in: items[0], isURL: true)
+        XCTAssertEqual(resolvedURL, "https://books.example.com/book/100")
+
+        // Exclusion `!0` skips first item
+        let skipped = try engine.evaluateList(rule: "class.item!0", in: html)
+        XCTAssertEqual(skipped.count, 1)
+        let secondTitle = try engine.evaluateString(rule: "a@text", in: skipped[0])
+        XCTAssertEqual(secondTitle, "书名B")
+    }
+
+    func testXPathRuleExtraction() throws {
+        let html = """
+        <div id="content">
+          <p>第一段文字。</p>
+          <p>第二段文字。</p>
+        </div>
+        <a class="next-page" href="/chapter/2.html">下一章</a>
+        """
+        let engine = LegadoRuleEngine(baseUrl: "https://books.example.com/chapter/1.html")
+        let text = try engine.evaluateString(rule: "//div[@id='content']/p/text()", in: html)
+        XCTAssertTrue(text.contains("第一段文字"))
+        XCTAssertTrue(text.contains("第二段文字"))
+
+        let nextURL = try engine.evaluateString(rule: "//a[@class='next-page']/@href", in: html, isURL: true)
+        XCTAssertEqual(nextURL, "https://books.example.com/chapter/2.html")
+    }
+
+    func testJSONPathAndCombinators() throws {
+        let json = """
+        {
+          "code": 200,
+          "data": {
+            "books": [
+              {"title": "苍穹微光", "author": "南风", "id": 101},
+              {"title": "山海旧梦", "author": "北辰", "id": 202}
+            ]
+          }
+        }
+        """
+        let engine = LegadoRuleEngine(baseUrl: "https://api.example.com")
+        let list = try engine.evaluateList(rule: "$.data.books[*]", in: json)
+        XCTAssertEqual(list.count, 2)
+
+        let title = try engine.evaluateString(rule: "$.missing || $.title", in: list[0])
+        XCTAssertEqual(title, "苍穹微光")
+
+        let combined = try engine.evaluateString(rule: "$.title && $.author", in: list[1])
+        XCTAssertEqual(combined, "山海旧梦\n北辰")
+    }
+
+    func testSandboxedJavaScriptRuleExecution() throws {
+        let html = "<div class='secret'>5rWL6K+V5q2j5paH</div>"
+        let engine = LegadoRuleEngine(baseUrl: "https://books.example.com")
+        let decoded = try engine.evaluateString(
+            rule: "class.secret@text@js:java.base64Decode(result)",
+            in: html
+        )
+        XCTAssertEqual(decoded, "测试正文")
+
+        let jsURL = try engine.evaluateString(
+            rule: "<js>baseUrl + '/read/' + key</js>",
+            in: "",
+            isURL: true
+        )
+        XCTAssertEqual(jsURL, "https://books.example.com/read/")
+    }
+}

@@ -214,7 +214,18 @@ final class ReaderViewModel {
             try? modelContext.save()
             return content
         case .legadoSource:
-            throw BookProviderError.notConfigured("开源书源 3.0 引擎将在 Milestone 3 接入")
+            let sourceURL = book.sourceIdentifier
+            let descriptorQuery = FetchDescriptor<BookSourceRecord>(
+                predicate: #Predicate { $0.sourceURL == sourceURL }
+            )
+            guard let record = try? modelContext.fetch(descriptorQuery).first,
+                  let source = record.parsedSource else {
+                throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置（可能已被删除）")
+            }
+            let content = try await LegadoProvider(source: source).fetchContent(for: descriptor, chapter: meta)
+            chapter.cachedContent = content
+            try? modelContext.save()
+            return content
         }
     }
 }

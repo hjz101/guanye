@@ -10,7 +10,8 @@ struct NovelReaderApp: App {
         let schema = Schema([
             Book.self,
             Chapter.self,
-            Bookmark.self
+            Bookmark.self,
+            BookSourceRecord.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {

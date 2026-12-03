@@ -1,7 +1,9 @@
+import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Query private var bookSources: [BookSourceRecord]
 
     var body: some View {
         NavigationStack {
@@ -11,6 +13,12 @@ struct SettingsView: View {
                         CustomAPISettingsView()
                     } label: {
                         LabeledContent("自有后端 API", value: apiConfig.useMockMode ? "Mock 示例" : (apiConfig.baseURL.isEmpty ? "未配置" : "已配置"))
+                    }
+
+                    NavigationLink {
+                        BookSourceManagerView()
+                    } label: {
+                        LabeledContent("开源书源 3.0", value: "\(bookSources.filter(\.enabled).count) 个已启用")
                     }
                 }
 

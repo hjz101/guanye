@@ -4,6 +4,7 @@ import SwiftUI
 struct SourceExploreView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
 
     let source: LegadoBookSource
 
@@ -16,12 +17,12 @@ struct SourceExploreView: View {
     @State private var errorMessage: String?
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {
         ZStack {
-            palette.canvasGradient.ignoresSafeArea()
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

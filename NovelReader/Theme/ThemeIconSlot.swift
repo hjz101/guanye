@@ -15,6 +15,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case tabBookshelf
     case tabDiscover
     case tabSettings
+    case tabSearch
 
     // Reader Top & Bottom HUD
     case readerBack
@@ -40,7 +41,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var group: ThemeIconGroup {
         switch self {
-        case .tabBookshelf, .tabDiscover, .tabSettings:
+        case .tabBookshelf, .tabDiscover, .tabSettings, .tabSearch:
             return .tabBar
         case .readerBack, .readerAutoPage, .readerSearch, .readerSourceSwitch, .readerBookmark,
              .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography:
@@ -55,6 +56,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabBookshelf: return "书架"
         case .tabDiscover: return "发现"
         case .tabSettings: return "设置"
+        case .tabSearch: return "搜索"
         case .readerBack: return "返回"
         case .readerAutoPage: return "自动翻页"
         case .readerSearch: return "书内搜索"
@@ -77,8 +79,9 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     var defaultSymbol: String {
         switch self {
         case .tabBookshelf: return "books.vertical.fill"
-        case .tabDiscover: return "magnifyingglass"
+        case .tabDiscover: return "safari"
         case .tabSettings: return "gearshape"
+        case .tabSearch: return "magnifyingglass"
         case .readerBack: return "chevron.left"
         case .readerAutoPage: return "play.circle"
         case .readerSearch: return "magnifyingglass"
@@ -103,9 +106,11 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabBookshelf:
             return ["books.vertical.fill", "books.vertical", "book.closed.fill", "book.pages", "text.book.closed.fill", "bookmark.square.fill"]
         case .tabDiscover:
-            return ["magnifyingglass", "safari", "safari.fill", "sparkles", "globe.asia.australia.fill", "compass.drawing"]
+            return ["safari", "safari.fill", "flame", "flame.fill", "sparkles", "globe.asia.australia.fill"]
         case .tabSettings:
             return ["gearshape", "gearshape.fill", "slider.horizontal.3", "paintpalette.fill", "wrench.and.screwdriver.fill", "switch.2"]
+        case .tabSearch:
+            return ["magnifyingglass", "magnifyingglass.circle.fill", "text.magnifyingglass", "doc.text.magnifyingglass", "sparkle.magnifyingglass"]
         case .readerBack:
             return ["chevron.left", "chevron.left.circle.fill", "arrow.left", "arrow.backward.circle", "xmark"]
         case .readerAutoPage:
@@ -163,6 +168,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
                 ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: "book.closed.fill"),
                 ThemeIconSlot.tabDiscover.rawValue: ThemeIconOverride(symbolName: "safari.fill"),
                 ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: "gearshape.fill"),
+                ThemeIconSlot.tabSearch.rawValue: ThemeIconOverride(symbolName: "text.magnifyingglass"),
                 ThemeIconSlot.readerAutoPage.rawValue: ThemeIconOverride(symbolName: "play.circle.fill"),
                 ThemeIconSlot.readerBookmark.rawValue: ThemeIconOverride(symbolName: "bookmark.fill"),
                 ThemeIconSlot.readerComments.rawValue: ThemeIconOverride(symbolName: "bubble.left.and.bubble.right.fill"),
@@ -176,6 +182,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
                 ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: "bookmark.square.fill"),
                 ThemeIconSlot.tabDiscover.rawValue: ThemeIconOverride(symbolName: "sparkles"),
                 ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: "slider.horizontal.3"),
+                ThemeIconSlot.tabSearch.rawValue: ThemeIconOverride(symbolName: "magnifyingglass.circle.fill"),
                 ThemeIconSlot.readerBack.rawValue: ThemeIconOverride(symbolName: "chevron.left.circle.fill"),
                 ThemeIconSlot.readerAutoPage.rawValue: ThemeIconOverride(symbolName: "forward.circle"),
                 ThemeIconSlot.readerSearch.rawValue: ThemeIconOverride(symbolName: "magnifyingglass.circle.fill"),

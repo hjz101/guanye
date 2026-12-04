@@ -32,6 +32,12 @@ struct MainTabView: View {
                 } label: {
                     ThemeTabLabel(title: "设置", slot: .tabSettings)
                 }
+
+                Tab(role: .search) {
+                    SourceSearchView()
+                } label: {
+                    ThemeTabLabel(title: "搜索", slot: .tabSearch)
+                }
             }
             .tint(palette.accent)
 

@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 
+/// Dedicated "发现" tab focused on book-source ranking lists & curated explore categories (`exploreUrl`).
 struct DiscoverView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
@@ -9,13 +10,34 @@ struct DiscoverView: View {
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
     private var enabledBookSources: [BookSourceRecord]
 
-    @State private var searchText = ""
-    @State private var results: [SearchBookResult] = []
-    @State private var isSearching = false
-    @State private var statusMessage: String?
+    @State private var selectedSourceURL: String?
+    @State private var kinds: [LegadoExploreKind] = []
+    @State private var selectedKind: LegadoExploreKind?
+    @State private var books: [SearchBookResult] = []
+    @State private var currentPage = 1
+    @State private var isLoadingKinds = false
+    @State private var isLoadingBooks = false
+    @State private var errorMessage: String?
+
+    @State private var fallbackBooks: [SearchBookResult] = []
+    @State private var isLoadingFallback = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var exploreSources: [LegadoBookSource] {
+        enabledBookSources
+            .compactMap(\.parsedSource)
+            .filter { !($0.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
+    }
+
+    private var activeSource: LegadoBookSource? {
+        if let selectedSourceURL,
+           let matched = exploreSources.first(where: { $0.bookSourceUrl == selectedSourceURL }) {
+            return matched
+        }
+        return exploreSources.first
     }
 
     var body: some View {
@@ -26,182 +48,106 @@ struct DiscoverView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         headerSection
-                        searchBarCard
-                        sourceStatusStrip
-                        exploreSourcesSection
 
-                        if !results.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("检索结果（\(results.count)）")
-                                    .font(.bookSerif(size: 17, weight: .semibold))
-                                    .foregroundStyle(palette.inkSecondary)
+                        if let source = activeSource {
+                            // 1. Source Switcher Strip
+                            sourceSwitcherStrip(active: source)
 
-                                ForEach(results) { item in
-                                    NavigationLink {
-                                        BookDetailView(result: item)
-                                    } label: {
-                                        searchResultCard(item)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        } else if let statusMessage {
-                            VStack(spacing: 10) {
-                                Image(systemName: "text.magnifyingglass")
-                                    .font(.title2)
-                                    .foregroundStyle(palette.inkMuted)
-                                Text(statusMessage)
-                                    .font(.subheadline)
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .multilineTextAlignment(.center)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(28)
-                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                            // 2. Active Source Explore Categories & Rankings
+                            activeSourceExploreContent(for: source)
                         } else {
-                            quickStartCard
+                            // Graceful fallback when no exploreUrl-capable source is imported yet
+                            noExploreSourcesFallback
                         }
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
                     .padding(.bottom, 32)
                 }
+                .refreshable {
+                    if let source = activeSource {
+                        if let kind = selectedKind {
+                            currentPage = 1
+                            await loadBooks(for: kind, from: source, page: 1, append: false)
+                        } else {
+                            await loadKinds(for: source)
+                        }
+                    } else {
+                        await loadFallbackCatalog()
+                    }
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .overlay {
-                if isSearching {
-                    ProgressView("正在聚合检索...")
-                        .padding(20)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .task(id: activeSource?.bookSourceUrl) {
+                if let source = activeSource {
+                    selectedSourceURL = source.bookSourceUrl
+                    await loadKinds(for: source)
+                } else {
+                    await loadFallbackCatalog()
                 }
             }
         }
     }
+
+    // MARK: - Header
 
     private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("多源聚合检索")
-                .font(.caption)
-                .foregroundStyle(palette.inkMuted)
-            Text("发现")
-                .font(.bookSerif(size: 32, weight: .bold))
-                .foregroundStyle(palette.inkPrimary)
+        HStack(alignment: .bottom) {
+            StudyPageHeader(
+                subtitle: exploreSources.isEmpty ? "案头精选与书源榜单" : "书源发现榜单 · \(exploreSources.count) 个榜单源",
+                title: "发现",
+                palette: palette
+            )
+
+            Spacer()
+
+            NavigationLink {
+                BookSourceManagerView()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption.weight(.semibold))
+                    Text("管理书源")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .studyCard(palette, cornerRadius: 999)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 4)
         }
     }
 
-    private var searchBarCard: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(palette.inkMuted)
+    // MARK: - Source Switcher & Inline Explore Rankings
 
-            TextField("输入书名、作者或快捷词（如 书名@来源）", text: $searchText)
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .foregroundStyle(palette.inkPrimary)
-                .onSubmit {
-                    Task { await performSearch(keyword: searchText) }
-                }
-
-            if !searchText.isEmpty {
-                Button { searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(palette.inkMuted)
-                }
-            }
-
-            Button("搜索") {
-                Task { await performSearch(keyword: searchText) }
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(palette.primaryButtonFg)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(palette.primaryButtonBg, in: Capsule())
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(palette.cardSurface)
-                .shadow(
-                    color: palette.usesHardShadow ? palette.shelfShadow : palette.shelfShadow.opacity(0.6),
-                    radius: palette.usesHardShadow ? 0 : 8,
-                    x: palette.usesHardShadow ? 2.5 : 0,
-                    y: palette.usesHardShadow ? 2.5 : 4
-                )
-        }
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
-    }
-
-    private var sourceStatusStrip: some View {
+    private func sourceSwitcherStrip(active: LegadoBookSource) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                statusPill(
-                    title: apiConfig.useMockMode ? "自有 API · Mock" : "自有 API",
-                    active: apiConfig.isEnabled
-                )
-                statusPill(
-                    title: "书源 3.0 · \(enabledBookSources.count) 启用",
-                    active: !enabledBookSources.isEmpty
-                )
-            }
-        }
-    }
-
-    private func statusPill(title: String, active: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(active ? Color.green : palette.inkMuted)
-                .frame(width: 7, height: 7)
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(palette.inkSecondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(palette.cardSurface, in: Capsule())
-        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
-    }
-
-    @ViewBuilder
-    private var exploreSourcesSection: some View {
-        let exploreCapable = enabledBookSources.compactMap(\.parsedSource).filter {
-            !($0.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        }
-        if !exploreCapable.isEmpty && results.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("书源发现榜单")
-                    .font(.bookSerif(size: 17, weight: .semibold))
-                    .foregroundStyle(palette.inkSecondary)
-
-                ForEach(exploreCapable, id: \.bookSourceUrl) { src in
-                    NavigationLink {
-                        SourceExploreView(source: src)
+                ForEach(exploreSources, id: \.bookSourceUrl) { src in
+                    let isSelected = (src.bookSourceUrl == active.bookSourceUrl)
+                    Button {
+                        guard selectedSourceURL != src.bookSourceUrl else { return }
+                        selectedSourceURL = src.bookSourceUrl
                     } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 15))
-                                .foregroundStyle(palette.accent)
-                                .frame(width: 34, height: 34)
-                                .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(src.bookSourceName)
-                                    .font(.bookSerif(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .lineLimit(1)
-                                Text("点击逛分类榜单与热门推荐")
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.inkMuted)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.inkMuted)
+                        HStack(spacing: 6) {
+                            Image(systemName: isSelected ? "flame.fill" : "flame")
+                                .font(.caption2)
+                            Text(src.bookSourceName)
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                .lineLimit(1)
                         }
-                        .padding(14)
-                        .studyCard(palette, cornerRadius: 18)
+                        .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            isSelected ? palette.primaryButtonBg : palette.cardSurface,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(isSelected ? .clear : palette.cardBorder, lineWidth: 0.8)
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -209,63 +155,305 @@ struct DiscoverView: View {
         }
     }
 
-    private var quickStartCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(apiConfig.useMockMode ? "案头推荐 · 示例书库已就绪" : "已连接自定义书库")
-                .font(.bookSerif(size: 18, weight: .semibold))
-                .foregroundStyle(palette.inkPrimary)
-
-            Text("你可以直接输入书名聚合搜索，或点击下方按钮浏览内置示例书库，体验详情、入架与仿真阅读。")
-                .font(.subheadline)
-                .foregroundStyle(palette.inkSecondary)
-
-            Button {
-                Task { await performSearch(keyword: "") }
-            } label: {
-                Label("浏览示例书库", systemImage: "sparkles")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 11)
-                    .background(palette.primaryButtonBg, in: Capsule())
+    @ViewBuilder
+    private func activeSourceExploreContent(for source: LegadoBookSource) -> some View {
+        if isLoadingKinds {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("正在加载「\(source.bookSourceName)」榜单分类...")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkSecondary)
             }
-            .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
-    }
-
-    private func searchResultCard(_ item: SearchBookResult) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.25, green: 0.34, blue: 0.45), Color(red: 0.14, green: 0.20, blue: 0.29)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                if let cover = item.coverURL, let url = URL(string: cover) {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Text(String(item.title.prefix(1)))
-                                .font(.bookSerif(size: 20, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.9))
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studyCard(palette)
+        } else if kinds.isEmpty {
+            VStack(spacing: 10) {
+                Text("「\(source.bookSourceName)」暂无可用发现分类")
+                    .font(.bookSerif(size: 16.5, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(palette.accent)
+                        .multilineTextAlignment(.center)
+                }
+                Button("重新拉取") {
+                    Task { await loadKinds(for: source) }
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(24)
+            .studyCard(palette)
+        } else {
+            // Ranking / Category Chips Strip
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(kinds.filter { !$0.isHeader }) { kind in
+                        let isSelected = (selectedKind?.id == kind.id)
+                        Button {
+                            selectedKind = kind
+                            currentPage = 1
+                            Task { await loadBooks(for: kind, from: source, page: 1, append: false) }
+                        } label: {
+                            Text(kind.title)
+                                .font(.caption.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? palette.accent : palette.inkSecondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    isSelected ? palette.accent.opacity(0.13) : palette.cardSurface,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        isSelected ? palette.accent : palette.cardBorder,
+                                        lineWidth: isSelected ? 1.2 : 0.7
+                                    )
+                                )
                         }
+                        .buttonStyle(.plain)
                     }
-                } else {
-                    Text(String(item.title.prefix(1)))
-                        .font(.bookSerif(size: 20, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.9))
                 }
             }
-            .frame(width: 56, height: 78)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            if isLoadingBooks && books.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在拉取榜单书籍...")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(28)
+                .studyCard(palette)
+            } else if let errorMessage, books.isEmpty {
+                VStack(spacing: 10) {
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.accent)
+                        .multilineTextAlignment(.center)
+                    if let selectedKind {
+                        Button("重试") {
+                            Task { await loadBooks(for: selectedKind, from: source, page: 1, append: false) }
+                        }
+                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
+                .studyCard(palette)
+            } else if books.isEmpty {
+                VStack(spacing: 8) {
+                    Text("该分类暂时没有返回书籍")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("可切换上方其他榜单标签或右上角切换书源。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
+                .studyCard(palette)
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(Array(books.enumerated()), id: \.element.id) { idx, item in
+                        NavigationLink {
+                            BookDetailView(result: item)
+                        } label: {
+                            DiscoverBookRow(item: item, rankNumber: idx + 1, palette: palette)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let selectedKind {
+                        Button {
+                            currentPage += 1
+                            Task { await loadBooks(for: selectedKind, from: source, page: currentPage, append: true) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isLoadingBooks { ProgressView() }
+                                Text(isLoadingBooks ? "加载中..." : "加载下一页（第 \(currentPage + 1) 页）")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                        .disabled(isLoadingBooks)
+                        .padding(.top, 4)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Fallback When No Explore Sources Are Enabled
+
+    private var noExploreSourcesFallback: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(palette.accent)
+                    Text("尚未启用带发现榜单的书源")
+                        .font(.bookSerif(size: 17, weight: .bold))
+                        .foregroundStyle(palette.inkPrimary)
+                }
+
+                Text("导入包含发现页规则（exploreUrl）的阅读 3.0 书源后，这里会自动展示各大站点的分类榜单与热推；若书源仅支持搜书，可点击底部最右侧的「搜索」按钮直接检索。")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineSpacing(3.5)
+
+                NavigationLink {
+                    BookSourceManagerView()
+                } label: {
+                    Label("前往书源管理导入书源", systemImage: "plus.circle.fill")
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .studyCard(palette)
+
+            if !fallbackBooks.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(apiConfig.useMockMode ? "案头示例推荐" : "自有书库推荐")
+                        .font(.bookSerif(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.leading, 4)
+
+                    ForEach(Array(fallbackBooks.enumerated()), id: \.element.id) { idx, item in
+                        NavigationLink {
+                            BookDetailView(result: item)
+                        } label: {
+                            DiscoverBookRow(item: item, rankNumber: idx + 1, palette: palette)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else if isLoadingFallback {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在载入推荐书单...")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(20)
+                .studyCard(palette)
+            }
+        }
+    }
+
+    // MARK: - Data Loading
+
+    private func loadKinds(for source: LegadoBookSource) async {
+        isLoadingKinds = true
+        errorMessage = nil
+        kinds = []
+        books = []
+        selectedKind = nil
+        currentPage = 1
+        defer { isLoadingKinds = false }
+
+        do {
+            let loaded = try await LegadoProvider(source: source).fetchExploreKinds()
+            kinds = loaded
+            if let firstActionable = loaded.first(where: { !$0.isHeader && !$0.url.contains("startBrowser") }) {
+                selectedKind = firstActionable
+                await loadBooks(for: firstActionable, from: source, page: 1, append: false)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadBooks(for kind: LegadoExploreKind, from source: LegadoBookSource, page: Int, append: Bool) async {
+        isLoadingBooks = true
+        errorMessage = nil
+        defer { isLoadingBooks = false }
+
+        do {
+            let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
+            if append {
+                let existingIDs = Set(books.map(\.id))
+                books.append(contentsOf: fetched.filter { !existingIDs.contains($0.id) })
+            } else {
+                books = fetched
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadFallbackCatalog() async {
+        guard apiConfig.isEnabled else {
+            fallbackBooks = []
+            return
+        }
+        isLoadingFallback = true
+        defer { isLoadingFallback = false }
+        let provider = CustomAPIProvider(config: apiConfig.snapshot)
+        fallbackBooks = (try? await provider.search(keyword: "")) ?? []
+    }
+}
+
+/// Shared book card row used by both `DiscoverView` rankings and `SourceSearchView` search results.
+struct DiscoverBookRow: View {
+    let item: SearchBookResult
+    var rankNumber: Int? = nil
+    let palette: AppSkinPalette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack(alignment: .topLeading) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.25, green: 0.34, blue: 0.45), Color(red: 0.14, green: 0.20, blue: 0.29)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    if let cover = item.coverURL, let url = URL(string: cover) {
+                        AsyncImage(url: url) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                            } else {
+                                Text(String(item.title.prefix(1)))
+                                    .font(.bookSerif(size: 20, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                        }
+                    } else {
+                        Text(String(item.title.prefix(1)))
+                            .font(.bookSerif(size: 20, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+                .frame(width: 56, height: 78)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                if let rankNumber, rankNumber <= 20 {
+                    Text("\(rankNumber)")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            rankNumber <= 3 ? palette.accent : Color.black.opacity(0.65),
+                            in: UnevenRoundedRectangle(
+                                topLeadingRadius: 8,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 7,
+                                topTrailingRadius: 0
+                            )
+                        )
+                }
+            }
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .top) {
@@ -285,6 +473,7 @@ struct DiscoverView: View {
                 Text(item.author)
                     .font(.caption)
                     .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
 
                 if !item.intro.isEmpty {
                     Text(item.intro)
@@ -302,56 +491,6 @@ struct DiscoverView: View {
             }
         }
         .padding(14)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
-    }
-
-    private func performSearch(keyword: String) async {
-        isSearching = true
-        statusMessage = nil
-        defer { isSearching = false }
-
-        var aggregated: [SearchBookResult] = []
-        var errors: [String] = []
-
-        if apiConfig.isEnabled {
-            let provider = CustomAPIProvider(config: apiConfig.snapshot)
-            do {
-                let apiResults = try await provider.search(keyword: keyword)
-                aggregated.append(contentsOf: apiResults)
-            } catch {
-                errors.append("自有 API：\(error.localizedDescription)")
-            }
-        }
-
-        let trimmedKey = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty {
-            let parsedSources = enabledBookSources.compactMap(\.parsedSource)
-            await withTaskGroup(of: (String, Result<[SearchBookResult], Error>).self) { group in
-                for source in parsedSources {
-                    group.addTask {
-                        do {
-                            let items = try await LegadoProvider(source: source).search(keyword: trimmedKey)
-                            return (source.bookSourceName, .success(items))
-                        } catch {
-                            return (source.bookSourceName, .failure(error))
-                        }
-                    }
-                }
-                for await (name, outcome) in group {
-                    switch outcome {
-                    case .success(let items):
-                        aggregated.append(contentsOf: items)
-                    case .failure(let err):
-                        errors.append("\(name)：\(err.localizedDescription)")
-                    }
-                }
-            }
-        }
-
-        results = aggregated
-        if aggregated.isEmpty {
-            statusMessage = errors.isEmpty ? "没有找到匹配的书籍" : errors.joined(separator: "\n")
-        }
+        .studyCard(palette)
     }
 }

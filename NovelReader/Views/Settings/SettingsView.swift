@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Environment(ThemeManager.self) private var themeManager
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -12,7 +13,7 @@ struct SettingsView: View {
     @State private var showTypographySheet = false
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var sessionSnapshots: [ReadingSessionSnapshot] {
@@ -44,7 +45,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                palette.canvasGradient.ignoresSafeArea()
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -135,26 +136,36 @@ struct SettingsView: View {
                             .buttonStyle(.plain)
                         }
 
-                        // 2. Standalone Full-Width 3-Card Skin Strip (No nested double borders)
+                        // 2. Standalone Full-Width 3-Card Skin Strip + Theme Studio Entry
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text("界面皮肤")
                                     .font(.bookSerif(size: 16, weight: .semibold))
                                     .foregroundStyle(palette.inkSecondary)
                                 Spacer()
-                                Text("切换全局书房气质")
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.inkMuted)
+                                NavigationLink {
+                                    ThemeStudioView()
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Text("主题工坊")
+                                            .font(.caption.weight(.semibold))
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    .foregroundStyle(palette.accent)
+                                }
+                                .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 4)
 
                             HStack(spacing: 10) {
                                 ForEach(AppSkinKind.allCases) { skin in
                                     let preview = AppSkinPalette.palette(for: skin, colorScheme: colorScheme)
-                                    let isSelected = (settings.appSkin == skin)
+                                    let isSelected = (themeManager.activePackID == ThemePack.builtInID(for: skin))
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.22)) {
                                             settings.appSkin = skin
+                                            themeManager.selectBuiltInSkin(skin)
                                         }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 8) {
@@ -211,6 +222,28 @@ struct SettingsView: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
+                            }
+
+                            if !themeManager.activePack.isBuiltIn {
+                                NavigationLink {
+                                    ThemeStudioView()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        StudyBadge(text: "自定义主题", palette: palette)
+                                        Text(themeManager.activePack.name)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("管理 ›")
+                                            .font(.caption)
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .studyCard(palette, cornerRadius: 14)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
 

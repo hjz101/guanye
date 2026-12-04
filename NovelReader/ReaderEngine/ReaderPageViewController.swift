@@ -189,6 +189,30 @@ private final class CoreTextPageView: UIView {
         config.resolvedBackgroundUIColor.setFill()
         ctx.fill(rect)
 
+        // Optional custom reading wallpaper (cached & downsampled for 120Hz scrolling/curling)
+        if let wallpaper = ThemeAssetStore.shared.image(named: config.paperBackgroundImageFilename) {
+            ctx.saveGState()
+            ctx.clip(to: bounds)
+            let imgSize = wallpaper.size
+            if imgSize.width > 0 && imgSize.height > 0 {
+                let scale = max(bounds.width / imgSize.width, bounds.height / imgSize.height)
+                let drawW = imgSize.width * scale
+                let drawH = imgSize.height * scale
+                let imgRect = CGRect(
+                    x: (bounds.width - drawW) * 0.5,
+                    y: (bounds.height - drawH) * 0.5,
+                    width: drawW,
+                    height: drawH
+                )
+                wallpaper.draw(in: imgRect)
+            }
+            config.resolvedBackgroundUIColor
+                .withAlphaComponent(CGFloat(min(max(config.paperBackgroundOverlayOpacity, 0.15), 0.92)))
+                .setFill()
+            ctx.fill(bounds)
+            ctx.restoreGState()
+        }
+
         let safeTop = safeAreaInsets.top
         let safeBottom = safeAreaInsets.bottom
         let availableSize = CGSize(width: bounds.width, height: max(80, bounds.height - safeTop - safeBottom))
@@ -205,8 +229,145 @@ private final class CoreTextPageView: UIView {
         lastCTFrame = frame
         lastDrawRect = drawRect
         lastSafeTop = safeTop
+
+        drawCustomDecorations(for: frame, in: ctx, drawWidth: drawRect.width)
         CTFrameDraw(frame, ctx)
         ctx.restoreGState()
+    }
+
+    private func drawCustomDecorations(for frame: CTFrame, in ctx: CGContext, drawWidth: CGFloat) {
+        let lines = CTFrameGetLines(frame) as NSArray
+        let lineCount = lines.count
+        guard lineCount > 0 else { return }
+
+        var origins = [CGPoint](repeating: .zero, count: lineCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+
+        let defaultAccent = config.resolvedIsDark
+            ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
+            : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+        let cStyle = config.commentStyle
+        let accentText = cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent
+        let bubbleFill = cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.14)
+        let bubbleBorder = cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.55)
+
+        func lineHasAttribute(_ line: CTLine, key: NSAttributedString.Key, equals expected: String? = nil) -> Bool {
+            let runs = CTLineGetGlyphRuns(line) as NSArray
+            for r in 0..<runs.count {
+                let run = runs[r] as! CTRun
+                let attrs = CTRunGetAttributes(run) as NSDictionary
+                if let val = attrs[key] {
+                    if let expected {
+                        if let str = val as? String, str == expected { return true }
+                    } else {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        for i in 0..<lineCount {
+            let line = lines[i] as! CTLine
+            let origin = origins[i]
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+
+            // 1. Chapter title decorative rules (drawn below the last line of the title)
+            let isTitleLine = lineHasAttribute(line, key: .novelChapterTitleLine)
+            let nextIsTitleLine = (i + 1 < lineCount) && lineHasAttribute(lines[i + 1] as! CTLine, key: .novelChapterTitleLine)
+            if isTitleLine && !nextIsTitleLine {
+                let ruleY = origin.y - descent - 7
+                switch config.chapterTitleStyle.decoration {
+                case .thinLine:
+                    let w = min(drawWidth * 0.42, 128)
+                    let x = config.chapterTitleStyle.alignment == .center ? (drawWidth - w) * 0.5 : 0
+                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.55).cgColor)
+                    ctx.fill(CGRect(x: x, y: ruleY, width: w, height: 1.2))
+                case .doubleBookLine:
+                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.52).cgColor)
+                    ctx.fill(CGRect(x: 0, y: ruleY, width: drawWidth, height: 1.2))
+                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.28).cgColor)
+                    ctx.fill(CGRect(x: 0, y: ruleY - 3.2, width: drawWidth, height: 0.7))
+                case .none, .cinnabarStamp:
+                    break
+                }
+            }
+
+            // 2. God comment line visual framing
+            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "god") {
+                let box = CGRect(x: 0, y: origin.y - descent - 2.5, width: drawWidth, height: ascent + descent + 5)
+                switch cStyle.godCommentStyle {
+                case .accentBar:
+                    let barPath = UIBezierPath(roundedRect: CGRect(x: 2, y: box.minY + 1, width: 2.6, height: max(8, box.height - 2)), cornerRadius: 1.3)
+                    ctx.setFillColor(accentText.withAlphaComponent(0.85).cgColor)
+                    ctx.addPath(barPath.cgPath)
+                    ctx.fillPath()
+                case .tintedCard:
+                    let bgPath = UIBezierPath(roundedRect: box, cornerRadius: 6)
+                    ctx.setFillColor(accentText.withAlphaComponent(0.08).cgColor)
+                    ctx.addPath(bgPath.cgPath)
+                    ctx.fillPath()
+                case .classicBox:
+                    let bgPath = UIBezierPath(roundedRect: box, cornerRadius: 4)
+                    ctx.setFillColor(accentText.withAlphaComponent(0.04).cgColor)
+                    ctx.addPath(bgPath.cgPath)
+                    ctx.fillPath()
+                    ctx.setStrokeColor(accentText.withAlphaComponent(0.32).cgColor)
+                    ctx.setLineWidth(0.75)
+                    ctx.addPath(bgPath.cgPath)
+                    ctx.strokePath()
+                }
+            }
+
+            // 3. Paragraph comment bubble framing (capsule / stamp)
+            if cStyle.bubbleStyle == .capsule || cStyle.bubbleStyle == .stamp {
+                let runs = CTLineGetGlyphRuns(line) as NSArray
+                for r in 0..<runs.count {
+                    let run = runs[r] as! CTRun
+                    let attrs = CTRunGetAttributes(run) as NSDictionary
+                    guard (attrs[NSAttributedString.Key.novelCommentBubbleKind] as? String) == "paragraph" else {
+                        continue
+                    }
+                    let runRange = CTRunGetStringRange(run)
+                    guard runRange.length > 0 else { continue }
+                    let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
+                    let endX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location + runRange.length, nil)
+                    var rAscent: CGFloat = 0
+                    var rDescent: CGFloat = 0
+                    var rLeading: CGFloat = 0
+                    _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &rAscent, &rDescent, &rLeading)
+
+                    let insetX: CGFloat = cStyle.bubbleStyle == .capsule ? 2.5 : 1.5
+                    let bRect = CGRect(
+                        x: startX + insetX,
+                        y: origin.y - rDescent - 1.5,
+                        width: max(16, (endX - startX) - insetX * 2),
+                        height: rAscent + rDescent + 3.5
+                    )
+                    let cornerRadius: CGFloat = cStyle.bubbleStyle == .stamp
+                        ? CGFloat(min(cStyle.bubbleCornerRadius, 4))
+                        : CGFloat(min(max(cStyle.bubbleCornerRadius, 4), bRect.height * 0.5))
+                    let path = UIBezierPath(roundedRect: bRect, cornerRadius: cornerRadius)
+
+                    if cStyle.bubbleStyle == .capsule {
+                        ctx.setFillColor(bubbleFill.cgColor)
+                        ctx.addPath(path.cgPath)
+                        ctx.fillPath()
+                    } else {
+                        ctx.setFillColor(bubbleFill.withAlphaComponent(0.08).cgColor)
+                        ctx.addPath(path.cgPath)
+                        ctx.fillPath()
+                    }
+                    ctx.setStrokeColor(bubbleBorder.cgColor)
+                    ctx.setLineWidth(cStyle.bubbleStyle == .stamp ? 1.1 : 0.75)
+                    ctx.addPath(path.cgPath)
+                    ctx.strokePath()
+                }
+            }
+        }
     }
 
     func commentAnchorID(at point: CGPoint) -> String? {

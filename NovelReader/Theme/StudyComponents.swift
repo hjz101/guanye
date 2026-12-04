@@ -49,18 +49,43 @@ struct StudyPrimaryPillButtonStyle: ButtonStyle {
     }
 }
 
+/// Unified study canvas renderer supporting solid/gradient skin surfaces as well as
+/// custom downsampled background wallpapers with blur & adaptive contrast scrim.
+struct StudyCanvasBackgroundView: View {
+    let palette: AppSkinPalette
+
+    var body: some View {
+        ZStack {
+            palette.canvasGradient
+
+            if let uiImage = ThemeAssetStore.shared.image(named: palette.backgroundImageFilename) {
+                GeometryReader { geo in
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: palette.backgroundBlur)
+                }
+                palette.canvasTop.opacity(palette.backgroundOverlayOpacity)
+            }
+        }
+    }
+}
+
 extension View {
-    /// Applies the unified warm linen (light) / mahogany study (dark) canvas behind a screen or Form.
+    /// Applies the unified warm linen (light) / mahogany study (dark) canvas or custom theme wallpaper.
     func studyCanvas(_ palette: AppSkinPalette) -> some View {
-        background(palette.canvasGradient.ignoresSafeArea())
+        background(StudyCanvasBackgroundView(palette: palette).ignoresSafeArea())
     }
 
-    /// Wraps content in the unified paper/ink card surface honoring the active skin's border & shadow rules.
+    /// Wraps content in the unified paper/ink card surface honoring the active skin's border, opacity & shadow rules.
     /// Shadow is scoped strictly to the background shape so inner text always stays razor-sharp.
-    func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat = 20, elevated: Bool = false) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(elevated ? palette.cardElevated : palette.cardSurface)
+    func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat? = nil, elevated: Bool = false) -> some View {
+        let radius = cornerRadius ?? palette.cardCornerRadius
+        return background {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill((elevated ? palette.cardElevated : palette.cardSurface).opacity(palette.cardOpacity))
                 .shadow(
                     color: palette.usesHardShadow ? palette.shelfShadow : .clear,
                     radius: 0,
@@ -69,7 +94,7 @@ extension View {
                 )
         }
         .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
         )
     }

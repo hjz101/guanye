@@ -44,6 +44,41 @@ struct AppSkinPalette {
     let shelfTop: Color
     let shelfBottom: Color
     let shelfShadow: Color
+    var cardCornerRadius: CGFloat = 18
+    var cardOpacity: Double = 1.0
+    var backgroundImageFilename: String? = nil
+    var backgroundBlur: CGFloat = 0
+    var backgroundOverlayOpacity: Double = 0.65
+
+    static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
+        let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
+        let customAccent: Color? = pack.chrome.accentHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let customCanvas: Color? = pack.chrome.canvasTintHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+
+        return AppSkinPalette(
+            canvasTop: customCanvas ?? base.canvasTop,
+            canvasBottom: customCanvas?.opacity(0.94) ?? base.canvasBottom,
+            cardSurface: base.cardSurface,
+            cardElevated: base.cardElevated,
+            cardBorder: base.cardBorder,
+            cardBorderWidth: base.cardBorderWidth,
+            usesHardShadow: base.usesHardShadow,
+            inkPrimary: base.inkPrimary,
+            inkSecondary: base.inkSecondary,
+            inkMuted: base.inkMuted,
+            accent: customAccent ?? base.accent,
+            primaryButtonBg: customAccent ?? base.primaryButtonBg,
+            primaryButtonFg: customAccent != nil ? .white : base.primaryButtonFg,
+            shelfTop: base.shelfTop,
+            shelfBottom: base.shelfBottom,
+            shelfShadow: base.shelfShadow,
+            cardCornerRadius: CGFloat(min(max(pack.chrome.cardCornerRadius, 8), 28)),
+            cardOpacity: min(max(pack.chrome.cardOpacity, 0.55), 1.0),
+            backgroundImageFilename: pack.chrome.backgroundImageFilename,
+            backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
+            backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92)
+        )
+    }
 
     static func palette(for skin: AppSkinKind = .tactileBookcraft, colorScheme: ColorScheme) -> AppSkinPalette {
         switch skin {

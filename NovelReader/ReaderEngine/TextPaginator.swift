@@ -16,6 +16,10 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let theme: ReaderTheme
     let customBackgroundHex: String?
     let customTextHex: String?
+    let chapterTitleStyle: ChapterTitleThemeConfig
+    let commentStyle: CommentStyleThemeConfig
+    let paperBackgroundImageFilename: String?
+    let paperBackgroundOverlayOpacity: Double
 
     init(
         fontFamily: ReaderFontFamily,
@@ -30,7 +34,11 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         textAlignment: ReaderTextAlignment = .justified,
         theme: ReaderTheme,
         customBackgroundHex: String? = nil,
-        customTextHex: String? = nil
+        customTextHex: String? = nil,
+        chapterTitleStyle: ChapterTitleThemeConfig = .default,
+        commentStyle: CommentStyleThemeConfig = .default,
+        paperBackgroundImageFilename: String? = nil,
+        paperBackgroundOverlayOpacity: Double = 0.65
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -45,6 +53,10 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.theme = theme
         self.customBackgroundHex = customBackgroundHex
         self.customTextHex = customTextHex
+        self.chapterTitleStyle = chapterTitleStyle
+        self.commentStyle = commentStyle
+        self.paperBackgroundImageFilename = paperBackgroundImageFilename
+        self.paperBackgroundOverlayOpacity = paperBackgroundOverlayOpacity
     }
 
     var resolvedBackgroundUIColor: UIColor {
@@ -92,6 +104,10 @@ extension NSAttributedString.Key {
     /// Marks inline paragraph comment badges (`〔12〕`), god-comment lines, and chapter-comment links
     /// inside CoreText attributed text for direct tap hit-testing.
     static let novelCommentAnchorID = NSAttributedString.Key("novelCommentAnchorID")
+    /// Marks visual decoration role (`"paragraph"`, `"god"`, `"chapter"`) for CoreText custom bubble rendering.
+    static let novelCommentBubbleKind = NSAttributedString.Key("novelCommentBubbleKind")
+    /// Marks chapter title lines so CoreText can draw decorative book-header rules underneath.
+    static let novelChapterTitleLine = NSAttributedString.Key("novelChapterTitleLine")
 }
 
 /// CoreText-based paginator that slices a single chapter into exact page ranges
@@ -106,19 +122,38 @@ enum TextPaginator {
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
 
-        // Chapter Title
+        let defaultAccentColor = config.resolvedIsDark
+            ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
+            : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+
+        // Chapter Title (honoring custom ThemePack `chapterTitleStyle`)
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanTitle.isEmpty {
+            let titleStyle = config.chapterTitleStyle
             let titleParagraph = NSMutableParagraphStyle()
             titleParagraph.lineSpacing = 6
-            titleParagraph.paragraphSpacing = 18
-            titleParagraph.alignment = .left
+            titleParagraph.paragraphSpacing = CGFloat(titleStyle.bottomSpacing)
+            titleParagraph.alignment = titleStyle.alignment.nsTextAlignment
+
+            let resolvedTitleColor: UIColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }
+                ?? config.resolvedTextUIColor
 
             let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: config.resolvedUIFont(size: config.fontSize + 4, weight: .semibold),
-                .foregroundColor: config.resolvedTextUIColor,
-                .paragraphStyle: titleParagraph
+                .font: config.resolvedUIFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: .semibold),
+                .foregroundColor: resolvedTitleColor,
+                .paragraphStyle: titleParagraph,
+                .novelChapterTitleLine: true
             ]
+
+            if titleStyle.decoration == .cinnabarStamp {
+                let stampAttrs: [NSAttributedString.Key: Any] = [
+                    .font: config.resolvedUIFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: .bold),
+                    .foregroundColor: defaultAccentColor,
+                    .paragraphStyle: titleParagraph,
+                    .novelChapterTitleLine: true
+                ]
+                result.append(NSAttributedString(string: "▍ ", attributes: stampAttrs))
+            }
             result.append(NSAttributedString(string: cleanTitle + "\n", attributes: titleAttrs))
         }
 
@@ -157,9 +192,8 @@ enum TextPaginator {
             return result
         }
 
-        let accentColor = config.resolvedIsDark
-            ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
-            : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+        let cStyle = config.commentStyle
+        let accentColor = cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
         let badgeFont = UIFont.monospacedDigitSystemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
         let godTagFont = UIFont.systemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
         let godBodyFont = config.resolvedUIFont(size: max(12, config.fontSize * 0.80), weight: .regular)
@@ -167,10 +201,10 @@ enum TextPaginator {
         let godParagraphStyle = NSMutableParagraphStyle()
         godParagraphStyle.lineSpacing = max(4, config.lineSpacing * 0.65)
         godParagraphStyle.paragraphSpacing = config.paragraphSpacing
-        godParagraphStyle.paragraphSpacingBefore = 2
-        godParagraphStyle.firstLineHeadIndent = 10
-        godParagraphStyle.headIndent = 10
-        godParagraphStyle.tailIndent = -6
+        godParagraphStyle.paragraphSpacingBefore = 3
+        godParagraphStyle.firstLineHeadIndent = 12
+        godParagraphStyle.headIndent = 12
+        godParagraphStyle.tailIndent = -8
         godParagraphStyle.alignment = .left
         godParagraphStyle.lineBreakMode = .byWordWrapping
 
@@ -195,13 +229,25 @@ enum TextPaginator {
             result.append(NSAttributedString(string: para, attributes: paraAttrs))
 
             if let anchor = paraAnchors[idx], anchor.count > 0 {
-                let badgeText = " 〔\(anchor.count)〕"
+                let badgeText: String
+                switch cStyle.bubbleStyle {
+                case .brackets:
+                    badgeText = " 〔\(anchor.count)〕"
+                case .capsule:
+                    badgeText = "  \(anchor.count)  "
+                case .stamp:
+                    badgeText = " \(anchor.count) "
+                case .minimal:
+                    badgeText = " \(anchor.count)"
+                }
+
                 let badgeAttrs: [NSAttributedString.Key: Any] = [
                     .font: badgeFont,
                     .foregroundColor: accentColor,
                     .paragraphStyle: paraStyle,
-                    .baselineOffset: 1.0,
-                    .novelCommentAnchorID: anchor.id
+                    .baselineOffset: cStyle.bubbleStyle == .minimal ? 3.0 : 1.0,
+                    .novelCommentAnchorID: anchor.id,
+                    .novelCommentBubbleKind: "paragraph"
                 ]
                 result.append(NSAttributedString(string: badgeText, attributes: badgeAttrs))
             }
@@ -217,13 +263,15 @@ enum TextPaginator {
                         .font: godTagFont,
                         .foregroundColor: accentColor,
                         .paragraphStyle: godParagraphStyle,
-                        .novelCommentAnchorID: god.id
+                        .novelCommentAnchorID: god.id,
+                        .novelCommentBubbleKind: "god"
                     ]
                     let textAttrs: [NSAttributedString.Key: Any] = [
                         .font: godBodyFont,
                         .foregroundColor: config.resolvedSecondaryUIColor,
                         .paragraphStyle: godParagraphStyle,
-                        .novelCommentAnchorID: god.id
+                        .novelCommentAnchorID: god.id,
+                        .novelCommentBubbleKind: "god"
                     ]
                     result.append(NSAttributedString(string: "神评｜", attributes: tagAttrs))
                     result.append(NSAttributedString(string: god.previewText, attributes: textAttrs))
@@ -247,7 +295,8 @@ enum TextPaginator {
                 .font: UIFont.monospacedDigitSystemFont(ofSize: max(12, config.fontSize * 0.78), weight: .medium),
                 .foregroundColor: accentColor,
                 .paragraphStyle: chapterStyle,
-                .novelCommentAnchorID: chapterAnchor.id
+                .novelCommentAnchorID: chapterAnchor.id,
+                .novelCommentBubbleKind: "chapter"
             ]
             result.append(NSAttributedString(string: label, attributes: chapterAttrs))
         }

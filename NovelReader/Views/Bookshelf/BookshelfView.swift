@@ -8,6 +8,7 @@ struct BookshelfView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Environment(ThemeManager.self) private var themeManager
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
     private var books: [Book]
@@ -31,7 +32,7 @@ struct BookshelfView: View {
     @State private var showCoverPicker = false
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var availableGroups: [String] {
@@ -80,7 +81,7 @@ struct BookshelfView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                palette.canvasGradient.ignoresSafeArea()
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 if books.isEmpty {
                     emptyStudyView

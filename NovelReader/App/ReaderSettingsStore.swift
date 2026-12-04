@@ -170,7 +170,8 @@ final class ReaderSettingsStore {
     }
 
     var typographyConfig: ReaderTypographyConfig {
-        ReaderTypographyConfig(
+        let pack = ThemeManager.shared.activePack
+        return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
             fontSize: CGFloat(fontSize),
@@ -183,7 +184,11 @@ final class ReaderSettingsStore {
             textAlignment: textAlignment,
             theme: theme,
             customBackgroundHex: theme == .custom ? customBackgroundHex : nil,
-            customTextHex: theme == .custom ? customTextHex : nil
+            customTextHex: theme == .custom ? customTextHex : nil,
+            chapterTitleStyle: pack.chapterTitle,
+            commentStyle: pack.commentStyle,
+            paperBackgroundImageFilename: pack.readerPaper.backgroundImageFilename,
+            paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity
         )
     }
 }

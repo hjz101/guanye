@@ -5,6 +5,7 @@ struct DiscoverView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Environment(ThemeManager.self) private var themeManager
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
     private var enabledBookSources: [BookSourceRecord]
 
@@ -14,13 +15,13 @@ struct DiscoverView: View {
     @State private var statusMessage: String?
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                palette.canvasGradient.ignoresSafeArea()
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {

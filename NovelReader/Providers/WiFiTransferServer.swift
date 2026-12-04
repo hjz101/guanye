@@ -280,11 +280,11 @@ final class WiFiTransferServer: @unchecked Sendable {
     <body>
       <div class="card">
         <h1>轻阅 · Wi-Fi 传书</h1>
-        <p class="sub">拖拽或选择本地 <b>.txt</b> / <b>.epub</b> 小说、<b>.json</b> 书源/净化规则、<b>.ttf/.otf</b> 字体直接传进手机。</p>
+        <p class="sub">拖拽或选择本地 <b>.txt</b> / <b>.epub</b> 小说、<b>.json</b> 书源/净化规则、<b>.ttf/.otf</b> 字体或 <b>.qtheme</b> 主题包直接传进手机。</p>
         <div id="drop" class="drop">
           <div>将文件拖到此处，或点击下方按钮选择</div>
           <button class="btn" type="button" onclick="document.getElementById('picker').click()">选择文件上传</button>
-          <input id="picker" type="file" multiple accept=".txt,.epub,.json,.ttf,.otf,.ttc" style="display:none" />
+          <input id="picker" type="file" multiple accept=".txt,.epub,.json,.ttf,.otf,.ttc,.qtheme,.zip" style="display:none" />
         </div>
         <ul id="list"></ul>
       </div>

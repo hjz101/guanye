@@ -15,16 +15,22 @@ struct MainTabView: View {
     var body: some View {
         ZStack {
             TabView {
-                Tab("书架", systemImage: "books.vertical.fill") {
+                Tab {
                     BookshelfView()
+                } label: {
+                    ThemeTabLabel(title: "书架", slot: .tabBookshelf)
                 }
 
-                Tab("发现", systemImage: "magnifyingglass") {
+                Tab {
                     DiscoverView()
+                } label: {
+                    ThemeTabLabel(title: "发现", slot: .tabDiscover)
                 }
 
-                Tab("设置", systemImage: "gearshape") {
+                Tab {
                     SettingsView()
+                } label: {
+                    ThemeTabLabel(title: "设置", slot: .tabSettings)
                 }
             }
             .tint(palette.accent)

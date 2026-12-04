@@ -100,4 +100,65 @@ struct ThemePackTests {
         #expect(foundParagraphBubble)
         #expect(foundGodBubble)
     }
+
+    @Test func qthemeZIPArchiveBundlesAndRestoresWallpapersAndCustomPNGIcons() throws {
+        let exportAssetsDir = FileManager.default.temporaryDirectory.appendingPathComponent("qtheme-src-\(UUID().uuidString)", isDirectory: true)
+        let importAssetsDir = FileManager.default.temporaryDirectory.appendingPathComponent("qtheme-dst-\(UUID().uuidString)", isDirectory: true)
+        let archiveOutDir = FileManager.default.temporaryDirectory.appendingPathComponent("qtheme-out-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: archiveOutDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: exportAssetsDir)
+            try? FileManager.default.removeItem(at: importAssetsDir)
+            try? FileManager.default.removeItem(at: archiveOutDir)
+        }
+
+        let srcStore = ThemeAssetStore(directoryURL: exportAssetsDir)
+        let dstStore = ThemeAssetStore(directoryURL: importAssetsDir)
+
+        // Generate tiny synthetic wallpaper & transparent PNG icon in memory
+        let sampleImage = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { ctx in
+            UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 8, y: 8, width: 48, height: 48))
+        }
+        let pngBytes = sampleImage.pngData()!
+        let wallpaperFilename = try srcStore.saveImage(from: pngBytes)
+        let iconFilename = try srcStore.saveIconImage(from: pngBytes)
+
+        var pack = ThemePack(
+            name: "山河手札包",
+            baseSkin: .songInk
+        )
+        pack.chrome.backgroundImageFilename = wallpaperFilename
+        pack.readerPaper.backgroundImageFilename = wallpaperFilename
+        pack.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue] = ThemeIconOverride(
+            symbolName: nil,
+            imageFilename: iconFilename,
+            useOriginalColors: true
+        )
+        pack.iconOverrides[ThemeIconSlot.readerComments.rawValue] = ThemeIconOverride(
+            symbolName: "quote.bubble.fill"
+        )
+
+        // Export to self-contained `.qtheme` ZIP archive
+        let archiveURL = try ThemeArchiveService.exportArchive(
+            pack: pack,
+            assetStore: srcStore,
+            outputDirectory: archiveOutDir
+        )
+        #expect(archiveURL.pathExtension == "qtheme")
+        #expect(FileManager.default.fileExists(atPath: archiveURL.path))
+
+        // Import into a completely clean destination ThemeAssetStore
+        let restored = try ThemeArchiveService.importArchive(from: archiveURL, assetStore: dstStore)
+        #expect(restored.name == "山河手札包")
+        #expect(restored.baseSkin == .songInk)
+        #expect(restored.chrome.backgroundImageFilename != nil)
+        #expect(restored.readerPaper.backgroundImageFilename != nil)
+        #expect(dstStore.image(named: restored.chrome.backgroundImageFilename) != nil)
+
+        let restoredTabIcon = restored.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue]
+        #expect(restoredTabIcon?.useOriginalColors == true)
+        #expect(dstStore.image(named: restoredTabIcon?.imageFilename) != nil)
+        #expect(restored.iconOverrides[ThemeIconSlot.readerComments.rawValue]?.symbolName == "quote.bubble.fill")
+    }
 }

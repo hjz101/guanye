@@ -253,7 +253,7 @@ struct SettingsView: View {
                                 BookSourceManagerView()
                             } label: {
                                 settingsRow(
-                                    icon: "doc.text.magnifyingglass",
+                                    slot: .settingsSources,
                                     title: "开源书源 3.0",
                                     subtitle: "支持 jsLib、loginUi 与单源调试器",
                                     badge: "\(enabledSourcesCount) 启用",
@@ -268,7 +268,7 @@ struct SettingsView: View {
                                 CustomAPISettingsView()
                             } label: {
                                 settingsRow(
-                                    icon: "server.rack",
+                                    slot: .settingsAPI,
                                     title: "自有后端 API",
                                     subtitle: apiConfig.useMockMode ? "内置示例书库已开启" : (apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL),
                                     badge: apiConfig.useMockMode ? "Mock" : (apiConfig.baseURL.isEmpty ? "未配置" : "已连接"),
@@ -283,7 +283,7 @@ struct SettingsView: View {
                                 ReplaceRulesView()
                             } label: {
                                 settingsRow(
-                                    icon: "wand.and.stars",
+                                    slot: .settingsReplace,
                                     title: "正文净化规则",
                                     subtitle: "正则过滤广告与错乱水印",
                                     badge: "\(enabledRulesCount) 启用",
@@ -299,9 +299,9 @@ struct SettingsView: View {
                                 WiFiTransferView()
                             } label: {
                                 settingsRow(
-                                    icon: "wifi",
+                                    slot: .settingsWiFi,
                                     title: "局域网 Wi-Fi 传书",
-                                    subtitle: "电脑拖拽导入书籍、书源与字体",
+                                    subtitle: "拖拽导入书籍、书源、字体与主题包",
                                     badge: "开启",
                                     accentBadge: true
                                 )
@@ -314,7 +314,7 @@ struct SettingsView: View {
                                 WebDAVSettingsView()
                             } label: {
                                 settingsRow(
-                                    icon: "externaldrive.badge.icloud",
+                                    slot: .settingsWebDAV,
                                     title: "WebDAV 云备份",
                                     subtitle: "坚果云 / NAS 进度与书源同步",
                                     badge: "配置",
@@ -327,8 +327,7 @@ struct SettingsView: View {
                         // 5. Privacy & Security
                         settingsGroup(title: "隐私与安全") {
                             HStack(spacing: 12) {
-                                Image(systemName: "faceid")
-                                    .font(.system(size: 15, weight: .semibold))
+                                ThemeSlotIconView(slot: .settingsPrivacy, size: 15, weight: .semibold)
                                     .foregroundStyle(palette.accent)
                                     .frame(width: 34, height: 34)
                                     .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -403,15 +402,14 @@ struct SettingsView: View {
     }
 
     private func settingsRow(
-        icon: String,
+        slot: ThemeIconSlot,
         title: String,
         subtitle: String,
         badge: String,
         accentBadge: Bool
     ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+            ThemeSlotIconView(slot: slot, size: 15, weight: .semibold)
                 .foregroundStyle(palette.accent)
                 .frame(width: 34, height: 34)
                 .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))

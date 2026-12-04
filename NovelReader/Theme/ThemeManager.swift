@@ -137,6 +137,19 @@ final class ThemeManager {
         return imported
     }
 
+    @discardableResult
+    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore = .shared) throws -> ThemePack {
+        let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: assetStore)
+        customPacks.insert(imported, at: 0)
+        persistCustomPacks()
+        activePackID = imported.id
+        return imported
+    }
+
+    func exportPackArchive(_ pack: ThemePack, assetStore: ThemeAssetStore = .shared) throws -> URL {
+        try ThemeArchiveService.exportArchive(pack: pack, assetStore: assetStore)
+    }
+
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
         AppSkinPalette.palette(for: activePack, colorScheme: colorScheme)
     }

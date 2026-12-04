@@ -586,8 +586,7 @@ struct ReaderView: View {
                 Button {
                     dismiss()
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                    ThemeSlotIconView(slot: .readerBack, size: 16, weight: .semibold)
                         .frame(width: 34, height: 34)
                 }
 
@@ -611,18 +610,21 @@ struct ReaderView: View {
                         startAutoPaging(vm: vm)
                     }
                 } label: {
-                    Image(systemName: isAutoPaging ? "pause.circle.fill" : "play.circle")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(isAutoPaging ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
-                        .frame(width: 30, height: 30)
+                    ThemeSlotIconView(
+                        slot: .readerAutoPage,
+                        size: 16,
+                        weight: .medium,
+                        fallbackSymbol: isAutoPaging ? "pause.circle.fill" : "play.circle"
+                    )
+                    .foregroundStyle(isAutoPaging ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
+                    .frame(width: 30, height: 30)
                 }
                 .accessibilityLabel("自动翻页")
 
                 Button {
                     showInBookSearch = true
                 } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
+                    ThemeSlotIconView(slot: .readerSearch, size: 15, weight: .medium)
                         .frame(width: 30, height: 30)
                 }
                 .accessibilityLabel("书内搜索")
@@ -630,8 +632,7 @@ struct ReaderView: View {
                 Button {
                     showSourceSwitch = true
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 15, weight: .medium))
+                    ThemeSlotIconView(slot: .readerSourceSwitch, size: 15, weight: .medium)
                         .frame(width: 32, height: 32)
                 }
                 .accessibilityLabel("切换书源")
@@ -639,10 +640,14 @@ struct ReaderView: View {
                 Button {
                     vm.toggleBookmark()
                 } label: {
-                    Image(systemName: vm.isCurrentPositionBookmarked ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(vm.isCurrentPositionBookmarked ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
-                        .frame(width: 34, height: 34)
+                    ThemeSlotIconView(
+                        slot: .readerBookmark,
+                        size: 16,
+                        weight: .medium,
+                        fallbackSymbol: vm.isCurrentPositionBookmarked ? "bookmark.fill" : "bookmark"
+                    )
+                    .foregroundStyle(vm.isCurrentPositionBookmarked ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
+                    .frame(width: 34, height: 34)
                 }
                 .accessibilityLabel("添加或移除书签")
             }
@@ -746,13 +751,13 @@ struct ReaderView: View {
                 Divider().opacity(0.4)
 
                 HStack {
-                    hudActionButton(title: "目录", icon: "list.bullet") {
+                    hudActionButton(title: "目录", slot: .readerTOC) {
                         showTOC = true
                     }
                     Spacer()
                     hudActionButton(
                         title: "章评",
-                        icon: "bubble.left.and.bubble.right",
+                        slot: .readerComments,
                         badgeCount: vm.totalChapterCommentCount
                     ) {
                         showHUD = false
@@ -761,7 +766,8 @@ struct ReaderView: View {
                     Spacer()
                     hudActionButton(
                         title: ttsPlayer.isActive ? "停止听书" : "听书",
-                        icon: ttsPlayer.isActive ? "stop.circle" : "headphones"
+                        slot: .readerTTS,
+                        fallbackSymbol: ttsPlayer.isActive ? "stop.circle" : "headphones"
                     ) {
                         if ttsPlayer.isActive {
                             ttsPlayer.stop()
@@ -771,13 +777,14 @@ struct ReaderView: View {
                         }
                     }
                     Spacer()
-                    hudActionButton(title: "书签", icon: "bookmark") {
+                    hudActionButton(title: "书签", slot: .readerBookmark) {
                         showBookmarks = true
                     }
                     Spacer()
                     hudActionButton(
                         title: settings.effectiveIsDark ? "日间" : "夜间",
-                        icon: settings.effectiveIsDark ? "sun.max.fill" : "moon.fill"
+                        slot: .readerNight,
+                        fallbackSymbol: settings.effectiveIsDark ? "sun.max.fill" : "moon.fill"
                     ) {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             settings.theme = settings.effectiveIsDark ? .paper : .dark
@@ -785,7 +792,7 @@ struct ReaderView: View {
                         vm.applyTypographyChange()
                     }
                     Spacer()
-                    hudActionButton(title: "排版", icon: "textformat.size") {
+                    hudActionButton(title: "排版", slot: .readerTypography) {
                         showHUD = false
                         showSettings = true
                     }
@@ -804,11 +811,16 @@ struct ReaderView: View {
         }
     }
 
-    private func hudActionButton(title: String, icon: String, badgeCount: Int = 0, action: @escaping () -> Void) -> some View {
+    private func hudActionButton(
+        title: String,
+        slot: ThemeIconSlot,
+        fallbackSymbol: String? = nil,
+        badgeCount: Int = 0,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 18))
+                ThemeSlotIconView(slot: slot, size: 18, weight: .regular, fallbackSymbol: fallbackSymbol)
                     .overlay(alignment: .topTrailing) {
                         if badgeCount > 0 {
                             Text(badgeCount > 99 ? "99+" : "\(badgeCount)")

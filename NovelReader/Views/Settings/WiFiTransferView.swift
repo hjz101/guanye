@@ -6,6 +6,7 @@ struct WiFiTransferView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
 
     @State private var server: WiFiTransferServer?
     @State private var serverURL: String?
@@ -14,12 +15,12 @@ struct WiFiTransferView: View {
     @State private var transferLogs: [String] = []
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {
         ZStack {
-            palette.canvasGradient.ignoresSafeArea()
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             ScrollView {
                 VStack(spacing: 18) {
@@ -38,7 +39,7 @@ struct WiFiTransferView: View {
                             .font(.bookSerif(size: 20, weight: .bold))
                             .foregroundStyle(palette.inkPrimary)
 
-                        Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入 TXT、EPUB、书源 JSON 与字体文件。")
+                        Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入 TXT、EPUB、书源、字体与 .qtheme 主题包。")
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
                             .multilineTextAlignment(.center)
@@ -176,8 +177,22 @@ struct WiFiTransferView: View {
                 transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                 return .success(msg)
 
+            case "qtheme":
+                let imported = try themeManager.importPackArchive(from: uploaded.tempFileURL)
+                settings.appSkin = imported.baseSkin
+                let msg = "已导入并启用主题包「\(imported.name)」"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
             case "json":
                 let data = try Data(contentsOf: uploaded.tempFileURL)
+                if uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil {
+                    let imported = try themeManager.importPackJSON(data)
+                    settings.appSkin = imported.baseSkin
+                    let msg = "已导入并启用主题「\(imported.name)」"
+                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                    return .success(msg)
+                }
                 if let sources = try? LegadoBookSource.decodeSources(from: data) {
                     let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
                     for src in sources {

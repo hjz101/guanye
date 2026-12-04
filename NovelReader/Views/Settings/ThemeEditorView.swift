@@ -11,6 +11,7 @@ struct ThemeEditorView: View {
     @State private var activeSection: EditorSection = .chrome
     @State private var globalPhotoItem: PhotosPickerItem?
     @State private var readerPhotoItem: PhotosPickerItem?
+    @State private var editingIconSlot: ThemeIconSlot?
     @State private var photoError: String?
 
     private enum PreviewMode: String, CaseIterable, Identifiable {
@@ -20,10 +21,11 @@ struct ThemeEditorView: View {
     }
 
     private enum EditorSection: String, CaseIterable, Identifiable {
-        case chrome = "全局背景"
-        case paper = "阅读壁纸"
-        case title = "章节标题"
-        case comments = "段评气泡"
+        case chrome = "全局"
+        case paper = "壁纸"
+        case title = "标题"
+        case comments = "段评"
+        case icons = "图标"
         var id: String { rawValue }
     }
 
@@ -104,6 +106,8 @@ struct ThemeEditorView: View {
                         chapterTitleControls
                     case .comments:
                         commentStyleControls
+                    case .icons:
+                        iconSlotControls
                     }
                 }
                 .padding(.horizontal, 16)
@@ -125,6 +129,22 @@ struct ThemeEditorView: View {
         }
         .onChange(of: readerPhotoItem) { _, item in
             Task { await importPhoto(item, forReader: true) }
+        }
+        .sheet(item: $editingIconSlot) { slot in
+            IconSlotPickerSheet(
+                slot: slot,
+                palette: previewPalette,
+                currentOverride: draft.iconOverrides[slot.rawValue]
+            ) { newOverride in
+                if let newOverride {
+                    draft.iconOverrides[slot.rawValue] = newOverride
+                } else {
+                    if let oldImg = draft.iconOverrides[slot.rawValue]?.imageFilename {
+                        ThemeAssetStore.shared.deleteImage(named: oldImg)
+                    }
+                    draft.iconOverrides.removeValue(forKey: slot.rawValue)
+                }
+            }
         }
     }
 
@@ -275,13 +295,18 @@ struct ThemeEditorView: View {
                         Text("卡片圆角 \(Int(draft.chrome.cardCornerRadius))pt")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(previewPalette.inkPrimary)
-                        Text("不透明度 \(Int(draft.chrome.cardOpacity * 100))%")
+                        Text("不透明度 \(Int(draft.chrome.cardOpacity * 100))% · 图标 \(draft.iconOverrides.count) 处定制")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(previewPalette.inkMuted)
                     }
                     Spacer()
-                    Image(systemName: "books.vertical.fill")
-                        .foregroundStyle(previewPalette.accent)
+                    HStack(spacing: 12) {
+                        ThemeSlotIconView(slot: .tabBookshelf, size: 15, explicitPack: draft)
+                        ThemeSlotIconView(slot: .tabDiscover, size: 15, explicitPack: draft)
+                        ThemeSlotIconView(slot: .readerComments, size: 15, explicitPack: draft)
+                        ThemeSlotIconView(slot: .tabSettings, size: 15, explicitPack: draft)
+                    }
+                    .foregroundStyle(previewPalette.accent)
                 }
                 .padding(12)
                 .studyCard(previewPalette)
@@ -621,6 +646,123 @@ struct ThemeEditorView: View {
         }
     }
 
+    // MARK: - Section 5: Interactive Icon Slot Customization
+
+    private var iconSlotControls: some View {
+        VStack(spacing: 12) {
+            // One-tap icon pack presets
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("一键套用图标风格")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(previewPalette.inkPrimary)
+                    Spacer()
+                    if !draft.iconOverrides.isEmpty {
+                        Button("重置全部") {
+                            for ov in draft.iconOverrides.values {
+                                ThemeAssetStore.shared.deleteImage(named: ov.imageFilename)
+                            }
+                            draft.iconOverrides = [:]
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(previewPalette.accent)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(ThemeIconPackPreset.allCases) { preset in
+                        Button {
+                            draft.iconOverrides = preset.overrides()
+                        } label: {
+                            Text(preset.rawValue)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(previewPalette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(previewPalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(previewPalette.cardBorder, lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(14)
+            .studyCard(previewPalette)
+
+            // Per-slot icon customization grouped by screen region
+            ForEach(ThemeIconGroup.allCases) { group in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(group.rawValue)
+                        .font(.bookSerif(size: 14.5, weight: .semibold))
+                        .foregroundStyle(previewPalette.inkSecondary)
+                        .padding(.leading, 4)
+
+                    VStack(spacing: 0) {
+                        let slots = ThemeIconSlot.slots(in: group)
+                        ForEach(Array(slots.enumerated()), id: \.element.id) { idx, slot in
+                            let isCustomized = (draft.iconOverrides[slot.rawValue] != nil)
+                            Button {
+                                editingIconSlot = slot
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ThemeSlotIconView(slot: slot, size: 16, weight: .semibold, explicitPack: draft)
+                                        .foregroundStyle(previewPalette.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(previewPalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(slot.displayName)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(previewPalette.inkPrimary)
+                                        Text(iconOverrideSubtitle(for: slot))
+                                            .font(.caption2)
+                                            .foregroundStyle(previewPalette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer()
+
+                                    if isCustomized {
+                                        StudyBadge(text: "已定制", palette: previewPalette)
+                                    }
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(previewPalette.inkMuted)
+                                }
+                                .padding(.vertical, 9)
+                            }
+                            .buttonStyle(.plain)
+
+                            if idx < slots.count - 1 {
+                                Divider().opacity(0.3).padding(.leading, 46)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                    .studyCard(previewPalette)
+                }
+            }
+        }
+    }
+
+    private func iconOverrideSubtitle(for slot: ThemeIconSlot) -> String {
+        guard let ov = draft.iconOverrides[slot.rawValue] else {
+            return "默认图标（\(slot.defaultSymbol)）"
+        }
+        if ov.imageFilename != nil {
+            return ov.useOriginalColors ? "自定义相册图片（原色）" : "自定义相册图片（跟随主题着色）"
+        }
+        if let sym = ov.symbolName, !sym.isEmpty {
+            return "SF Symbol：\(sym)"
+        }
+        return "默认图标"
+    }
+
     // MARK: - Helpers
 
     private func labeledSlider<Control: View>(
@@ -690,6 +832,199 @@ struct ThemeEditorView: View {
             }
         } catch {
             photoError = "背景图处理失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Per-Slot Icon Picker Sheet
+
+private struct IconSlotPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let slot: ThemeIconSlot
+    let palette: AppSkinPalette
+    let currentOverride: ThemeIconOverride?
+    let onApply: (ThemeIconOverride?) -> Void
+
+    @State private var selectedSymbol: String
+    @State private var customImageFilename: String?
+    @State private var useOriginalColors: Bool
+    @State private var photoItem: PhotosPickerItem?
+    @State private var errorMsg: String?
+
+    init(
+        slot: ThemeIconSlot,
+        palette: AppSkinPalette,
+        currentOverride: ThemeIconOverride?,
+        onApply: @escaping (ThemeIconOverride?) -> Void
+    ) {
+        self.slot = slot
+        self.palette = palette
+        self.currentOverride = currentOverride
+        self.onApply = onApply
+        _selectedSymbol = State(initialValue: currentOverride?.symbolName ?? slot.defaultSymbol)
+        _customImageFilename = State(initialValue: currentOverride?.imageFilename)
+        _useOriginalColors = State(initialValue: currentOverride?.useOriginalColors ?? false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Live Preview Tile
+                    HStack(spacing: 14) {
+                        Group {
+                            if let img = ThemeAssetStore.shared.image(named: customImageFilename) {
+                                Image(uiImage: img)
+                                    .renderingMode(useOriginalColors ? .original : .template)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 28, height: 28)
+                            } else {
+                                Image(systemName: selectedSymbol.isEmpty ? slot.defaultSymbol : selectedSymbol)
+                                    .font(.system(size: 24, weight: .semibold))
+                            }
+                        }
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 56, height: 56)
+                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("替换「\(slot.displayName)」图标")
+                                .font(.bookSerif(size: 17, weight: .bold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(customImageFilename != nil ? "当前使用相册自定义 PNG 图标" : "当前使用矢量图标 \(selectedSymbol)")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .studyCard(palette)
+
+                    // Curated SF Symbol Suggestions
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("精选矢量图标")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 54))], spacing: 10) {
+                            ForEach(slot.suggestedSymbols, id: \.self) { sym in
+                                let isChosen = (customImageFilename == nil && selectedSymbol == sym)
+                                Button {
+                                    customImageFilename = nil
+                                    selectedSymbol = sym
+                                    applyCurrent()
+                                } label: {
+                                    Image(systemName: sym)
+                                        .font(.system(size: 20, weight: .medium))
+                                        .foregroundStyle(isChosen ? palette.accent : palette.inkPrimary)
+                                        .frame(width: 54, height: 48)
+                                        .background(
+                                            isChosen ? palette.accent.opacity(0.14) : palette.cardElevated,
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .strokeBorder(isChosen ? palette.accent : .clear, lineWidth: 1.4)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .studyCard(palette)
+
+                    // Custom Image from Photos
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("从相册导入自定义图标（推荐透明 PNG）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+
+                        PhotosPicker(selection: $photoItem, matching: .images) {
+                            Label(
+                                customImageFilename == nil ? "选择自定义图标图片" : "更换图标图片",
+                                systemImage: "photo.badge.plus"
+                            )
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        if customImageFilename != nil {
+                            Toggle("保留图片原始色彩（关闭则随主题色着色）", isOn: $useOriginalColors)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                                .tint(palette.accent)
+                                .onChange(of: useOriginalColors) { _, _ in applyCurrent() }
+                        }
+
+                        if let errorMsg {
+                            Text(errorMsg)
+                                .font(.caption)
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+                    .padding(14)
+                    .studyCard(palette)
+
+                    if currentOverride != nil || customImageFilename != nil || selectedSymbol != slot.defaultSymbol {
+                        Button(role: .destructive) {
+                            onApply(nil)
+                            dismiss()
+                        } label: {
+                            Text("恢复默认图标")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .studyCard(palette, cornerRadius: 14)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(16)
+            }
+            .studyCanvas(palette)
+            .navigationTitle(slot.displayName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .onChange(of: photoItem) { _, item in
+                Task { await loadIconPhoto(item) }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func applyCurrent() {
+        if let customImageFilename {
+            onApply(ThemeIconOverride(symbolName: nil, imageFilename: customImageFilename, useOriginalColors: useOriginalColors))
+        } else if selectedSymbol == slot.defaultSymbol {
+            onApply(nil)
+        } else {
+            onApply(ThemeIconOverride(symbolName: selectedSymbol, imageFilename: nil, useOriginalColors: false))
+        }
+    }
+
+    private func loadIconPhoto(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        errorMsg = nil
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else { return }
+            let saved = try ThemeAssetStore.shared.saveIconImage(from: data)
+            customImageFilename = saved
+            useOriginalColors = true
+            applyCurrent()
+        } catch {
+            errorMsg = "图标保存失败：\(error.localizedDescription)"
         }
     }
 }

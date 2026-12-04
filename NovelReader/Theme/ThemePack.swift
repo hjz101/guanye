@@ -318,6 +318,41 @@ final class ThemeAssetStore: @unchecked Sendable {
         return filename
     }
 
+    /// Downsamples a custom icon image to at most `maxDimension` px and saves as PNG to preserve alpha transparency.
+    func saveIconImage(from rawData: Data, maxDimension: CGFloat = 192) throws -> String {
+        guard let original = UIImage(data: rawData) else {
+            throw NSError(domain: "ThemeAssetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析所选图标图片"])
+        }
+        let resized = downsample(original, maxDimension: maxDimension, opaque: false)
+        guard let pngData = resized.pngData() else {
+            throw NSError(domain: "ThemeAssetStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图标编码失败"])
+        }
+        let filename = "icon_\(UUID().uuidString).png"
+        let dest = directoryURL.appendingPathComponent(filename)
+        try pngData.write(to: dest, options: .atomic)
+        cache.setObject(resized, forKey: filename as NSString)
+        return filename
+    }
+
+    /// Saves raw already-encoded asset bytes (used when extracting bundled images from a `.qtheme` ZIP archive).
+    func saveRawAssetData(_ data: Data, preferredExtension: String) throws -> String {
+        let ext = preferredExtension.isEmpty ? "png" : preferredExtension.lowercased()
+        let prefix = ext == "png" ? "icon_" : "bg_"
+        let filename = "\(prefix)\(UUID().uuidString).\(ext)"
+        let dest = directoryURL.appendingPathComponent(filename)
+        try data.write(to: dest, options: .atomic)
+        if let img = UIImage(data: data) {
+            cache.setObject(img, forKey: filename as NSString)
+        }
+        return filename
+    }
+
+    func fileURL(for filename: String?) -> URL? {
+        guard let filename, !filename.isEmpty else { return nil }
+        let url = directoryURL.appendingPathComponent(filename)
+        return fileManager.fileExists(atPath: url.path) ? url : nil
+    }
+
     func image(named filename: String?) -> UIImage? {
         guard let filename, !filename.isEmpty else { return nil }
         if let cached = cache.object(forKey: filename as NSString) {
@@ -339,7 +374,7 @@ final class ThemeAssetStore: @unchecked Sendable {
         try? fileManager.removeItem(at: fileURL)
     }
 
-    private func downsample(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+    private func downsample(_ image: UIImage, maxDimension: CGFloat, opaque: Bool = true) -> UIImage {
         let size = image.size
         let longest = max(size.width, size.height)
         guard longest > maxDimension, longest > 0 else { return image }
@@ -347,7 +382,7 @@ final class ThemeAssetStore: @unchecked Sendable {
         let newSize = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
-        format.opaque = true
+        format.opaque = opaque
         let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
         return renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: newSize))

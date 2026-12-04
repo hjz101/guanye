@@ -33,7 +33,7 @@ struct ThemeStudioView: View {
                     Button {
                         isImportingJSON = true
                     } label: {
-                        Label("导入 JSON", systemImage: "square.and.arrow.down")
+                        Label("导入主题包", systemImage: "square.and.arrow.down")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(palette.inkPrimary)
                             .padding(.horizontal, 16)
@@ -108,7 +108,7 @@ struct ThemeStudioView: View {
         }
         .fileImporter(
             isPresented: $isImportingJSON,
-            allowedContentTypes: [.json],
+            allowedContentTypes: importableThemeTypes,
             allowsMultipleSelection: false
         ) { result in
             handleImport(result)
@@ -168,8 +168,11 @@ struct ThemeStudioView: View {
                     HStack(spacing: 6) {
                         miniTag("标题：\(pack.chapterTitle.decoration.displayName)", palette: preview)
                         miniTag("气泡：\(pack.commentStyle.bubbleStyle.displayName)", palette: preview)
+                        if !pack.iconOverrides.isEmpty {
+                            miniTag("\(pack.iconOverrides.count) 图标", palette: preview)
+                        }
                         if pack.chrome.backgroundImageFilename != nil || pack.readerPaper.backgroundImageFilename != nil {
-                            miniTag("含壁纸", palette: preview)
+                            miniTag("壁纸", palette: preview)
                         }
                     }
                 }
@@ -205,7 +208,7 @@ struct ThemeStudioView: View {
                 Button {
                     exportPack(pack)
                 } label: {
-                    Label("导出", systemImage: "square.and.arrow.up")
+                    Label("导出 .qtheme", systemImage: "square.and.arrow.up")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(preview.inkSecondary)
                 }
@@ -257,13 +260,17 @@ struct ThemeStudioView: View {
             .background(palette.cardElevated, in: Capsule())
     }
 
+    private var importableThemeTypes: [UTType] {
+        var types: [UTType] = [.json, .zip, .data]
+        if let qtheme = UTType(filenameExtension: "qtheme") {
+            types.insert(qtheme, at: 0)
+        }
+        return types
+    }
+
     private func exportPack(_ pack: ThemePack) {
         do {
-            let data = try themeManager.exportPackJSON(pack)
-            let safeName = pack.name.replacingOccurrences(of: "/", with: "_")
-            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).qtheme.json")
-            try data.write(to: tempURL, options: .atomic)
-            exportURL = tempURL
+            exportURL = try themeManager.exportPackArchive(pack)
         } catch {
             statusBanner = "导出失败：\(error.localizedDescription)"
         }
@@ -275,15 +282,12 @@ struct ThemeStudioView: View {
             statusBanner = "导入失败：\(error.localizedDescription)"
         case .success(let urls):
             guard let url = urls.first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
-                let data = try Data(contentsOf: url)
-                let imported = try themeManager.importPackJSON(data)
+                let imported = try themeManager.importPackArchive(from: url)
                 settings.appSkin = imported.baseSkin
-                statusBanner = "已导入并启用主题「\(imported.name)」"
+                statusBanner = "已导入并启用主题包「\(imported.name)」"
             } catch {
-                statusBanner = "主题 JSON 解析失败：\(error.localizedDescription)"
+                statusBanner = "主题包解析失败：\(error.localizedDescription)"
             }
         }
     }

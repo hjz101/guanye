@@ -30,8 +30,13 @@ struct HardcoverBookView: View {
                 .padding(.vertical, 3)
                 .offset(x: 4.5)
 
-            // Main front cover surface
-            coverContent
+            // Main front cover surface: lock layout strictly to proposed bounds via Color.clear.overlay
+            // so high-res remote/local `.scaledToFill()` images NEVER expand HStack/ScrollView wider than screen.
+            Color.clear
+                .overlay {
+                    coverContent
+                }
+                .clipped()
                 .clipShape(
                     UnevenRoundedRectangle(
                         topLeadingRadius: 3,

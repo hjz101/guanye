@@ -260,33 +260,33 @@ struct BookDetailView: View {
     }
 
     private var detailCover: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.24, green: 0.34, blue: 0.46), Color(red: 0.13, green: 0.20, blue: 0.29)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color(red: 0.24, green: 0.34, blue: 0.46), Color(red: 0.13, green: 0.20, blue: 0.29)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-            if let cover = result.coverURL, let url = URL(string: cover) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Text(String(result.title.prefix(1)))
-                            .font(.bookSerif(size: 30, weight: .bold))
-                            .foregroundStyle(.white)
+            )
+            .overlay {
+                if let cover = result.coverURL, let url = URL(string: cover) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Text(String(result.title.prefix(1)))
+                                .font(.bookSerif(size: 30, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
                     }
+                } else {
+                    Text(String(result.title.prefix(1)))
+                        .font(.bookSerif(size: 30, weight: .bold))
+                        .foregroundStyle(.white)
                 }
-            } else {
-                Text(String(result.title.prefix(1)))
-                    .font(.bookSerif(size: 30, weight: .bold))
-                    .foregroundStyle(.white)
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .shadow(color: palette.shelfShadow, radius: 8, y: 4)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: palette.shelfShadow, radius: 8, y: 4)
     }
 
     private func loadChapters() async {

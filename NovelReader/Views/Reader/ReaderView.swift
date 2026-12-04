@@ -16,6 +16,7 @@ struct ReaderView: View {
     @State private var showBookmarks = false
     @State private var showSettings = false
     @State private var showSourceSwitch = false
+    @State private var showInBookSearch = false
 
     var body: some View {
         ZStack {
@@ -117,6 +118,16 @@ struct ReaderView: View {
                     currentChapterTitle: vm.currentChapterTitle
                 ) {
                     Task { await vm.reloadAfterSourceSwitch() }
+                }
+            }
+        }
+        .sheet(isPresented: $showInBookSearch) {
+            if let vm = viewModel {
+                InBookSearchSheet(book: book, chapters: vm.chapters) { match in
+                    showHUD = false
+                    Task {
+                        await vm.loadChapter(at: match.chapterIndex, targetCharOffset: match.charOffset, jumpToLastPage: false)
+                    }
                 }
             }
         }
@@ -266,6 +277,15 @@ struct ReaderView: View {
                 }
 
                 Spacer()
+
+                Button {
+                    showInBookSearch = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel("书内搜索")
 
                 Button {
                     showSourceSwitch = true

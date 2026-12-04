@@ -85,7 +85,8 @@ final class ReaderViewModel {
         currentChapterTitle = chapter.title
 
         do {
-            let content = try await resolveContent(for: chapter)
+            let rawContent = try await resolveContent(for: chapter)
+            let content = applyActiveReplaceRules(to: rawContent)
             currentChapterText = content
             currentCharOffset = max(0, targetCharOffset)
             repaginate(preservingOffset: !jumpToLastPage)
@@ -256,6 +257,14 @@ final class ReaderViewModel {
         book.currentCharOffset = currentCharOffset
         book.lastReadAt = .now
         try? modelContext.save()
+    }
+
+    private func applyActiveReplaceRules(to raw: String) -> String {
+        let descriptor = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
+        guard let activeRules = try? modelContext.fetch(descriptor), !activeRules.isEmpty else {
+            return raw
+        }
+        return ReplaceRuleEngine.apply(rules: activeRules.map(\.snapshot), to: raw, bookTitle: book.title)
     }
 
     private func resolveContent(for chapter: Chapter) async throws -> String {

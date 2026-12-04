@@ -15,7 +15,8 @@ struct NovelReaderApp: App {
             Book.self,
             Chapter.self,
             Bookmark.self,
-            BookSourceRecord.self
+            BookSourceRecord.self,
+            ReplaceRule.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {

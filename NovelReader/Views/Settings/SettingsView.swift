@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Query private var bookSources: [BookSourceRecord]
+    @Query private var replaceRules: [ReplaceRule]
 
     @State private var showTypographySheet = false
 
@@ -78,6 +79,20 @@ struct SettingsView: View {
                                     title: "开源书源 3.0（Legado）",
                                     subtitle: "支持 jsLib、loginUi 动态表单与单源调试器",
                                     trailing: "\(bookSources.filter(\.enabled).count) 启用"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
+                                ReplaceRulesView()
+                            } label: {
+                                settingsRow(
+                                    icon: "wand.and.stars",
+                                    title: "正文净化替换规则",
+                                    subtitle: "正则去广告水印，兼容 Legado 净化规则导入",
+                                    trailing: "\(replaceRules.filter(\.isEnabled).count) 启用"
                                 )
                             }
                             .buttonStyle(.plain)

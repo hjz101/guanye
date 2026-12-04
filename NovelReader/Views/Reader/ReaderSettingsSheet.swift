@@ -8,6 +8,7 @@ struct ReaderSettingsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
+    var showHeaderPreview: Bool = false
     let onTypographyChanged: () -> Void
 
     @State private var subpage: SettingsSubpage = .main
@@ -117,6 +118,13 @@ struct ReaderSettingsSheet: View {
         VStack(spacing: 0) {
             if subpage != .main {
                 subpageHeader
+            }
+
+            if showHeaderPreview {
+                compactHeaderPreviewCard
+                    .padding(.horizontal, 18)
+                    .padding(.top, subpage == .main ? 18 : 2)
+                    .padding(.bottom, 6)
             }
 
             Group {
@@ -447,8 +455,33 @@ struct ReaderSettingsSheet: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 20)
+        .padding(.top, showHeaderPreview ? 6 : 20)
         .padding(.bottom, 16)
+    }
+
+    private var compactHeaderPreviewCard: some View {
+        let cfg = settings.typographyConfig
+        let previewFont = Font(cfg.resolvedUIFont(size: min(cfg.fontSize, 20)))
+        let indent = settings.firstLineIndentEnabled ? "　　" : ""
+
+        return VStack(alignment: .leading, spacing: min(settings.paragraphSpacing * 0.45, 10)) {
+            Text("\(indent)立秋后的长安城，暮色比往日来得更早些。")
+                .font(previewFont)
+                .lineSpacing(min(settings.lineSpacing * 0.65, 12))
+                .foregroundStyle(settings.effectiveTextColor)
+            Text("\(indent)檐下烛光轻晃，翻开书页即是另一个世界。")
+                .font(previewFont)
+                .lineSpacing(min(settings.lineSpacing * 0.65, 12))
+                .foregroundStyle(settings.effectiveTextColor)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, min(settings.horizontalMargin, 24))
+        .padding(.vertical, 12)
+        .background(settings.effectiveBackgroundColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+        )
     }
 
     // MARK: - Subpage 1: Fonts & Custom Import

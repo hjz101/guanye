@@ -83,6 +83,7 @@ struct WebDAVSettingsView: View {
                 }
             }
         }
+        .tint(palette.accent)
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("WebDAV 备份同步")

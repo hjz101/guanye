@@ -137,6 +137,7 @@ struct BookSourceLoginView: View {
                 }
             }
         }
+        .tint(palette.accent)
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("登录与书源配置")

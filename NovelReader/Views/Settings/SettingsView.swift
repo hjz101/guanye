@@ -7,11 +7,38 @@ struct SettingsView: View {
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
+    @Query private var readingSessions: [ReadingSession]
 
     @State private var showTypographySheet = false
 
     private var palette: AppSkinPalette {
         AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
+    private var sessionSnapshots: [ReadingSessionSnapshot] {
+        readingSessions.map {
+            ReadingSessionSnapshot(
+                bookTitle: $0.bookTitle,
+                dayKey: $0.dayKey,
+                durationSeconds: $0.durationSeconds
+            )
+        }
+    }
+
+    private var todayMinutes: Int {
+        ReadingStatsCalculator.todayMinutes(sessions: sessionSnapshots)
+    }
+
+    private var streakDays: Int {
+        ReadingStatsCalculator.streakDays(sessions: sessionSnapshots)
+    }
+
+    private var enabledSourcesCount: Int {
+        bookSources.filter(\.enabled).count
+    }
+
+    private var enabledRulesCount: Int {
+        replaceRules.filter(\.isEnabled).count
     }
 
     var body: some View {
@@ -21,152 +48,198 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("轻阅 · 书房偏好与内容源")
-                                .font(.caption)
-                                .foregroundStyle(palette.inkMuted)
-                            Text("设置")
-                                .font(.bookSerif(size: 32, weight: .bold))
-                                .foregroundStyle(palette.inkPrimary)
-                        }
+                        StudyPageHeader(
+                            subtitle: "轻阅 · 书房偏好与内容源",
+                            title: "设置",
+                            palette: palette
+                        )
 
-                        // Appearance & Reading Customization Card
-                        settingsGroup(title: "阅读外观与排版") {
-                            Button {
-                                showTypographySheet = true
-                            } label: {
-                                settingsRow(
-                                    icon: "textformat.size",
-                                    title: "字体、排版与自定义配色",
-                                    subtitle: "\(settings.activeFontDisplayName) · \(Int(settings.fontSize))pt · \(settings.theme.displayName)",
-                                    trailing: "定制"
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            Divider().opacity(0.35).padding(.leading, 44)
-
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text("界面皮肤")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(palette.inkPrimary)
-                                    Spacer()
-                                    Text(settings.appSkin.displayName)
-                                        .font(.caption)
-                                        .foregroundStyle(palette.accent)
-                                }
-
-                                HStack(spacing: 10) {
-                                    ForEach(AppSkinKind.allCases) { skin in
-                                        let preview = AppSkinPalette.palette(for: skin, colorScheme: colorScheme)
-                                        let isSelected = settings.appSkin == skin
-                                        Button {
-                                            withAnimation(.easeInOut(duration: 0.22)) {
-                                                settings.appSkin = skin
-                                            }
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 6) {
-                                                HStack(spacing: 5) {
-                                                    Circle().fill(preview.canvasTop).frame(width: 14, height: 14)
-                                                        .overlay(Circle().strokeBorder(preview.inkPrimary.opacity(0.25), lineWidth: 0.6))
-                                                    Circle().fill(preview.accent).frame(width: 14, height: 14)
-                                                    Spacer()
-                                                    if isSelected {
-                                                        Image(systemName: "checkmark.circle.fill")
-                                                            .font(.caption)
-                                                            .foregroundStyle(preview.accent)
-                                                    }
-                                                }
-                                                Text(skin.displayName)
-                                                    .font(.bookSerif(size: 13.5, weight: .semibold))
-                                                    .foregroundStyle(preview.inkPrimary)
-                                                Text(skin.tagline)
-                                                    .font(.system(size: 9.5))
-                                                    .foregroundStyle(preview.inkMuted)
-                                                    .lineLimit(1)
-                                            }
-                                            .padding(10)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(preview.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                    .strokeBorder(isSelected ? preview.accent : preview.cardBorder, lineWidth: isSelected ? 1.8 : 0.8)
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 10)
-
-                            Divider().opacity(0.35).padding(.leading, 44)
-
+                        // 1. Two-Column Hero Study Dashboard Cards
+                        HStack(spacing: 12) {
                             NavigationLink {
                                 ReadingStatsView()
                             } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text("今日阅读")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(palette.inkMuted)
+                                        Spacer()
+                                        HStack(spacing: 2) {
+                                            Text("手账")
+                                                .font(.caption.weight(.medium))
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9, weight: .semibold))
+                                        }
+                                        .foregroundStyle(palette.accent)
+                                    }
+
+                                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                        Text("\(todayMinutes)")
+                                            .font(.system(size: 26, weight: .bold).monospacedDigit())
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text("分钟")
+                                            .font(.caption)
+                                            .foregroundStyle(palette.inkSecondary)
+                                    }
+
+                                    Text(streakDays > 0 ? "连续打卡 \(streakDays) 天" : "开启今日阅读记录")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(palette.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .studyCard(palette, cornerRadius: 18)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                showTypographySheet = true
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text("默认排版")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(palette.inkMuted)
+                                        Spacer()
+                                        HStack(spacing: 2) {
+                                            Text("定制")
+                                                .font(.caption.weight(.medium))
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9, weight: .semibold))
+                                        }
+                                        .foregroundStyle(palette.accent)
+                                    }
+
+                                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                        Text(settings.activeFontDisplayName)
+                                            .font(Font(settings.typographyConfig.resolvedUIFont(size: 20, weight: .semibold)))
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Text("· \(Int(settings.fontSize))")
+                                            .font(.subheadline.monospacedDigit().weight(.medium))
+                                            .foregroundStyle(palette.inkSecondary)
+                                    }
+                                    .frame(height: 31, alignment: .bottomLeading)
+
+                                    Text("\(settings.theme.displayName)主题 · \(settings.pageTurnMode.displayName)翻页")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .studyCard(palette, cornerRadius: 18)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // 2. Standalone Full-Width 3-Card Skin Strip (No nested double borders)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("界面皮肤")
+                                    .font(.bookSerif(size: 16, weight: .semibold))
+                                    .foregroundStyle(palette.inkSecondary)
+                                Spacer()
+                                Text("切换全局书房气质")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .padding(.horizontal, 4)
+
+                            HStack(spacing: 10) {
+                                ForEach(AppSkinKind.allCases) { skin in
+                                    let preview = AppSkinPalette.palette(for: skin, colorScheme: colorScheme)
+                                    let isSelected = (settings.appSkin == skin)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.22)) {
+                                            settings.appSkin = skin
+                                        }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            // 3-segment color preview bar
+                                            HStack(spacing: 0) {
+                                                preview.accent
+                                                preview.cardElevated
+                                                preview.canvasTop
+                                            }
+                                            .frame(height: 8)
+                                            .clipShape(Capsule())
+                                            .overlay(
+                                                Capsule().strokeBorder(preview.cardBorder, lineWidth: 0.5)
+                                            )
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 4) {
+                                                    Text(skin.displayName)
+                                                        .font(.bookSerif(size: 13.5, weight: .bold))
+                                                        .foregroundStyle(preview.inkPrimary)
+                                                        .lineLimit(1)
+                                                    Spacer(minLength: 0)
+                                                    if isSelected {
+                                                        Image(systemName: "checkmark")
+                                                            .font(.system(size: 10.5, weight: .bold))
+                                                            .foregroundStyle(preview.accent)
+                                                    }
+                                                }
+                                                Text(skin.tagline)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(preview.inkMuted)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        .padding(11)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background {
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .fill(preview.cardSurface)
+                                                .shadow(
+                                                    color: preview.usesHardShadow ? preview.shelfShadow : .clear,
+                                                    radius: 0,
+                                                    x: preview.usesHardShadow ? 2 : 0,
+                                                    y: preview.usesHardShadow ? 2 : 0
+                                                )
+                                        }
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .strokeBorder(
+                                                    isSelected ? preview.accent : preview.cardBorder,
+                                                    lineWidth: isSelected ? 2 : preview.cardBorderWidth
+                                                )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        // 3. Content Sources & Purification
+                        settingsGroup(title: "内容源与净化") {
+                            NavigationLink {
+                                BookSourceManagerView()
+                            } label: {
                                 settingsRow(
-                                    icon: "chart.bar.doc.horizontal",
-                                    title: "阅读手账与统计",
-                                    subtitle: "今日时长、连续打卡天数与近七日阅读分布",
-                                    trailing: "查看"
+                                    icon: "doc.text.magnifyingglass",
+                                    title: "开源书源 3.0",
+                                    subtitle: "支持 jsLib、loginUi 与单源调试器",
+                                    badge: "\(enabledSourcesCount) 启用",
+                                    accentBadge: enabledSourcesCount > 0
                                 )
                             }
                             .buttonStyle(.plain)
 
                             Divider().opacity(0.35).padding(.leading, 44)
 
-                            HStack(spacing: 12) {
-                                Image(systemName: "faceid")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(palette.accent)
-                                    .frame(width: 32, height: 32)
-                                    .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("书房隐私锁（Face ID / 密码）")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(palette.inkPrimary)
-                                    Text("启动或返回前台时验证身份解锁")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.inkMuted)
-                                }
-
-                                Spacer()
-
-                                Toggle("", isOn: Binding(
-                                    get: { settings.appLockEnabled },
-                                    set: { settings.appLockEnabled = $0 }
-                                ))
-                                .labelsHidden()
-                            }
-                            .padding(.vertical, 10)
-                        }
-
-                        // Online Sources Card
-                        settingsGroup(title: "在线内容源") {
                             NavigationLink {
                                 CustomAPISettingsView()
                             } label: {
                                 settingsRow(
                                     icon: "server.rack",
                                     title: "自有后端 API",
-                                    subtitle: apiConfig.useMockMode ? "内置 Mock 示例书库已开启" : (apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL),
-                                    trailing: apiConfig.useMockMode ? "Mock" : (apiConfig.baseURL.isEmpty ? "未配置" : "已连接")
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            Divider().opacity(0.35).padding(.leading, 44)
-
-                            NavigationLink {
-                                BookSourceManagerView()
-                            } label: {
-                                settingsRow(
-                                    icon: "doc.text.magnifyingglass",
-                                    title: "开源书源 3.0（Legado）",
-                                    subtitle: "支持 jsLib、loginUi 动态表单与单源调试器",
-                                    trailing: "\(bookSources.filter(\.enabled).count) 启用"
+                                    subtitle: apiConfig.useMockMode ? "内置示例书库已开启" : (apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL),
+                                    badge: apiConfig.useMockMode ? "Mock" : (apiConfig.baseURL.isEmpty ? "未配置" : "已连接"),
+                                    accentBadge: false
                                 )
                             }
                             .buttonStyle(.plain)
@@ -178,24 +251,26 @@ struct SettingsView: View {
                             } label: {
                                 settingsRow(
                                     icon: "wand.and.stars",
-                                    title: "正文净化替换规则",
-                                    subtitle: "正则去广告水印，兼容 Legado 净化规则导入",
-                                    trailing: "\(replaceRules.filter(\.isEnabled).count) 启用"
+                                    title: "正文净化规则",
+                                    subtitle: "正则过滤广告与错乱水印",
+                                    badge: "\(enabledRulesCount) 启用",
+                                    accentBadge: false
                                 )
                             }
                             .buttonStyle(.plain)
                         }
 
-                        // Sync & Tools Card
-                        settingsGroup(title: "数据同步与传书") {
+                        // 4. Transfer & Cloud Sync
+                        settingsGroup(title: "传书与云同步") {
                             NavigationLink {
                                 WiFiTransferView()
                             } label: {
                                 settingsRow(
                                     icon: "wifi",
                                     title: "局域网 Wi-Fi 传书",
-                                    subtitle: "电脑浏览器拖拽导入 TXT / EPUB / 书源 / 字体",
-                                    trailing: "开启"
+                                    subtitle: "电脑拖拽导入书籍、书源与字体",
+                                    badge: "开启",
+                                    accentBadge: true
                                 )
                             }
                             .buttonStyle(.plain)
@@ -207,32 +282,61 @@ struct SettingsView: View {
                             } label: {
                                 settingsRow(
                                     icon: "externaldrive.badge.icloud",
-                                    title: "WebDAV 备份与恢复",
-                                    subtitle: "兼容坚果云 / NAS，同步进度、书签、书源与规则",
-                                    trailing: "配置"
+                                    title: "WebDAV 云备份",
+                                    subtitle: "坚果云 / NAS 进度与书源同步",
+                                    badge: "配置",
+                                    accentBadge: false
                                 )
                             }
                             .buttonStyle(.plain)
                         }
 
-                        // Local Format & About
-                        settingsGroup(title: "关于轻阅") {
-                            settingsRow(
-                                icon: "doc.plaintext",
-                                title: "本地阅读支持",
-                                subtitle: "TXT（UTF-8 / GB18030 自动分章）与 EPUB",
-                                trailing: "已启用",
-                                showChevron: false
-                            )
-                            Divider().opacity(0.35).padding(.leading, 44)
-                            settingsRow(
-                                icon: "info.circle",
-                                title: "版本",
-                                subtitle: "NovelReader · iOS 26 原生引擎",
-                                trailing: "0.2.0",
-                                showChevron: false
-                            )
+                        // 5. Privacy & Security
+                        settingsGroup(title: "隐私与安全") {
+                            HStack(spacing: 12) {
+                                Image(systemName: "faceid")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 34, height: 34)
+                                    .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("书房隐私锁")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text("返回前台时使用 Face ID / 密码解锁")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+
+                                Spacer()
+
+                                Toggle("", isOn: Binding(
+                                    get: { settings.appLockEnabled },
+                                    set: { settings.appLockEnabled = $0 }
+                                ))
+                                .labelsHidden()
+                                .tint(palette.accent)
+                            }
+                            .padding(.vertical, 10)
                         }
+
+                        // 6. Refined Book Colophon Footer
+                        VStack(spacing: 4) {
+                            HStack(spacing: 4) {
+                                Text("轻阅 NovelReader")
+                                    .font(.bookSerif(size: 13, weight: .semibold))
+                                    .foregroundStyle(palette.inkSecondary)
+                                Text("· v0.2.0")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            Text("本地 TXT / EPUB · 阅读 3.0 引擎")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 6)
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -241,9 +345,10 @@ struct SettingsView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showTypographySheet) {
-                ReaderSettingsSheet {}
-                    .presentationDetents([.large])
+                ReaderSettingsSheet(showHeaderPreview: true) {}
+                    .presentationDetents([.height(486), .large])
                     .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
             }
         }
     }
@@ -259,8 +364,8 @@ struct SettingsView: View {
                 content()
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .studyCard(palette, cornerRadius: 20)
+            .padding(.vertical, 4)
+            .studyCard(palette, cornerRadius: 18)
         }
     }
 
@@ -268,15 +373,15 @@ struct SettingsView: View {
         icon: String,
         title: String,
         subtitle: String,
-        trailing: String,
-        showChevron: Bool = true
+        badge: String,
+        accentBadge: Bool
     ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(palette.accent)
-                .frame(width: 32, height: 32)
-                .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .frame(width: 34, height: 34)
+                .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -290,15 +395,19 @@ struct SettingsView: View {
 
             Spacer(minLength: 8)
 
-            Text(trailing)
-                .font(.caption)
-                .foregroundStyle(palette.inkSecondary)
+            Text(badge)
+                .font(.caption2.monospacedDigit().weight(accentBadge ? .semibold : .medium))
+                .foregroundStyle(accentBadge ? palette.accent : palette.inkSecondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    accentBadge ? palette.accent.opacity(0.12) : palette.cardElevated,
+                    in: Capsule()
+                )
 
-            if showChevron {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.inkMuted)
-            }
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.inkMuted)
         }
         .padding(.vertical, 10)
     }
@@ -364,11 +473,13 @@ struct CustomAPISettingsView: View {
                 GET /api/v1/books/search?q={keyword}
                 GET /api/v1/books/{id}/chapters
                 GET /api/v1/chapters/{id}/content
+                GET /api/v1/chapters/{id}/comments
                 """)
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
             }
         }
+        .tint(palette.accent)
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("自有后端 API")

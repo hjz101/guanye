@@ -16,7 +16,6 @@ struct BookshelfView: View {
 
     @Namespace private var shelfNamespace
 
-    @State private var isImportingFile = false
     @State private var activeBook: Book?
     @State private var activeZoomSourceID: String = ""
     @State private var errorMessage: String?
@@ -161,13 +160,6 @@ struct BookshelfView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .fileImporter(
-                isPresented: $isImportingFile,
-                allowedContentTypes: supportedImportTypes,
-                allowsMultipleSelection: true
-            ) { result in
-                handleFileImport(result)
-            }
             .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem, let targetBook = coverPickingBook else { return }
@@ -304,7 +296,7 @@ struct BookshelfView: View {
                 .accessibilityLabel(settings.shelfIsGrid ? "切换清单视图" : "切换书架视图")
 
                 Button {
-                    isImportingFile = true
+                    presentBookFilePicker()
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .semibold))
@@ -788,7 +780,7 @@ struct BookshelfView: View {
             }
 
             Button {
-                isImportingFile = true
+                presentBookFilePicker()
             } label: {
                 Label("导入本地书籍", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
@@ -805,6 +797,12 @@ struct BookshelfView: View {
 
     // MARK: - Import & Delete
 
+    private func presentBookFilePicker() {
+        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: true) { urls in
+            handleFileImport(.success(urls))
+        }
+    }
+
     private func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let error):
@@ -815,9 +813,13 @@ struct BookshelfView: View {
             Task {
                 defer { isProcessingImport = false }
                 for url in urls {
+                    let ext = url.pathExtension.lowercased()
+                    if ext == "json" {
+                        errorMessage = "「\(url.lastPathComponent)」是 JSON 文件，导入书源请前往「设置 → 书源 3.0 管理」。"
+                        continue
+                    }
                     do {
                         let imported = try await Task.detached(priority: .userInitiated) {
-                            let ext = url.pathExtension.lowercased()
                             if ext == "epub" {
                                 return try LocalEPUBProvider().importFile(from: url)
                             } else {

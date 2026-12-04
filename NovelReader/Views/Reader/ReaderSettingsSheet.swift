@@ -22,7 +22,6 @@ struct ReaderSettingsSheet: View {
     let onTypographyChanged: () -> Void
 
     @State private var subpage: SettingsSubpage = .main
-    @State private var isImportingFont = false
     @State private var fontImportMessage: String?
     @State private var screenBrightness: Double = 0.5
 
@@ -165,13 +164,6 @@ struct ReaderSettingsSheet: View {
             if let screen = activeScreen {
                 screenBrightness = Double(screen.brightness)
             }
-        }
-        .fileImporter(
-            isPresented: $isImportingFont,
-            allowedContentTypes: fontFileTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            handleFontImport(result)
         }
     }
 
@@ -746,7 +738,9 @@ struct ReaderSettingsSheet: View {
                 }
 
                 Button {
-                    isImportingFont = true
+                    SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                        handleFontImport(.success(urls))
+                    }
                 } label: {
                     Label("从「文件」导入字体（.ttf / .otf）", systemImage: "square.and.arrow.down")
                         .font(.subheadline.weight(.medium))

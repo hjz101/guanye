@@ -12,7 +12,6 @@ struct ReplaceRulesView: View {
 
     @State private var showAddSheet = false
     @State private var showPasteSheet = false
-    @State private var showFileImporter = false
     @State private var statusBanner: String?
 
     private var palette: AppSkinPalette {
@@ -111,7 +110,15 @@ struct ReplaceRulesView: View {
                         Label("粘贴 Legado 规则 JSON", systemImage: "doc.on.clipboard")
                     }
                     Button {
-                        showFileImporter = true
+                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                            guard let url = urls.first else { return }
+                            do {
+                                let data = try SystemFilePicker.readFileData(from: url)
+                                importRules(from: data)
+                            } catch {
+                                statusBanner = "读取文件失败：\(error.localizedDescription)"
+                            }
+                        }
                     } label: {
                         Label("从文件导入 JSON", systemImage: "folder")
                     }
@@ -130,19 +137,6 @@ struct ReplaceRulesView: View {
         .sheet(isPresented: $showPasteSheet) {
             PasteReplaceRulesSheet { text in
                 importRules(from: Data(text.utf8))
-            }
-        }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.json, .plainText],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url) {
-                    importRules(from: data)
-                }
             }
         }
     }

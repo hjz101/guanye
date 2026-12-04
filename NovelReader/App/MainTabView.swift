@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct MainTabView: View {
@@ -25,6 +26,7 @@ struct MainTabView: View {
         }
     }
 
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
@@ -145,6 +147,108 @@ struct MainTabView: View {
         }
         .fullScreenCover(item: $audioReaderBook) { book in
             ReaderView(book: book)
+        }
+        .onOpenURL { url in
+            handleIncomingFileURL(url)
+        }
+    }
+
+    /// Handles files shared or opened into 「观页」 from the iOS Files app, WeChat, QQ, or AirDrop.
+    private func handleIncomingFileURL(_ url: URL) {
+        guard url.isFileURL else { return }
+        let ext = url.pathExtension.lowercased()
+
+        Task {
+            do {
+                switch ext {
+                case "epub", "txt":
+                    let imported = try await Task.detached(priority: .userInitiated) {
+                        if ext == "epub" {
+                            return try LocalEPUBProvider().importFile(from: url)
+                        } else {
+                            return try LocalTXTProvider().importFile(from: url)
+                        }
+                    }.value
+                    let book = Book(
+                        id: imported.bookID,
+                        title: imported.title,
+                        author: imported.author,
+                        intro: imported.intro,
+                        sourceType: imported.sourceType,
+                        sourceIdentifier: imported.bookID.uuidString,
+                        bookURL: url.lastPathComponent,
+                        coverLocalPath: imported.coverLocalPath,
+                        totalChapters: imported.chapters.count
+                    )
+                    modelContext.insert(book)
+                    for meta in imported.chapters {
+                        let ch = Chapter(
+                            index: meta.index,
+                            title: meta.title,
+                            url: meta.url,
+                            byteOffset: meta.byteOffset,
+                            byteLength: meta.byteLength,
+                            book: book
+                        )
+                        modelContext.insert(ch)
+                    }
+                    try modelContext.save()
+                    selectedTab = .bookshelf
+                    isSearchExpanded = false
+                    uiBridge.showToast("已导入《\(imported.title)》至书架")
+
+                case "json":
+                    let data = try SystemFilePicker.readFileData(from: url)
+                    if let decodedSources = try? LegadoBookSource.decodeSources(from: data), !decodedSources.isEmpty {
+                        let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+                        var inserted = 0
+                        var updated = 0
+                        for src in decodedSources {
+                            let rawJSON = src.toPrettyJSONString()
+                            if let match = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
+                                match.name = src.bookSourceName
+                                match.groupName = src.bookSourceGroup ?? ""
+                                match.enabled = src.enabled
+                                match.rawJSON = rawJSON
+                                match.updatedAt = .now
+                                updated += 1
+                            } else {
+                                modelContext.insert(BookSourceRecord(
+                                    sourceURL: src.bookSourceUrl,
+                                    name: src.bookSourceName,
+                                    groupName: src.bookSourceGroup ?? "",
+                                    enabled: src.enabled,
+                                    rawJSON: rawJSON
+                                ))
+                                inserted += 1
+                            }
+                        }
+                        try modelContext.save()
+                        uiBridge.showToast("书源导入完成：新增 \(inserted) 条，更新 \(updated) 条")
+                    } else if let pack = try? themeManager.importPackArchive(from: url) {
+                        settings.appSkin = pack.baseSkin
+                        uiBridge.showToast("已导入并启用主题「\(pack.name)」")
+                    } else {
+                        uiBridge.showToast("无法识别 JSON 文件格式")
+                    }
+
+                case "qtheme":
+                    let pack = try themeManager.importPackArchive(from: url)
+                    settings.appSkin = pack.baseSkin
+                    uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
+
+                case "ttf", "otf":
+                    let font = try CustomFontManager.importFont(from: url)
+                    settings.refreshImportedFonts()
+                    settings.customFontPostScriptName = font.postScriptName
+                    uiBridge.showToast("已导入并启用字体「\(font.displayName)」")
+
+                default:
+                    uiBridge.showToast("暂不支持导入 .\(ext.isEmpty ? "未知" : ext) 文件")
+                }
+            } catch {
+                uiBridge.showToast("导入失败：\(error.localizedDescription)")
+            }
         }
     }
 

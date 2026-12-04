@@ -28,7 +28,6 @@ struct BookSourceManagerView: View {
     @State private var healthFilter: HealthFilter = .all
     @State private var showPasteSheet = false
     @State private var showURLAlert = false
-    @State private var showFileImporter = false
     @State private var importURLString = ""
     @State private var statusBanner: String?
     @State private var isImporting = false
@@ -306,7 +305,15 @@ struct BookSourceManagerView: View {
                         Label("粘贴 JSON 导入", systemImage: "doc.on.clipboard")
                     }
                     Button {
-                        showFileImporter = true
+                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                            guard let url = urls.first else { return }
+                            do {
+                                let data = try SystemFilePicker.readFileData(from: url)
+                                importFromData(data)
+                            } catch {
+                                statusBanner = "读取文件失败：\(error.localizedDescription)"
+                            }
+                        }
                     } label: {
                         Label("从 JSON 文件导入", systemImage: "folder")
                     }
@@ -341,25 +348,6 @@ struct BookSourceManagerView: View {
         .sheet(isPresented: $showPasteSheet) {
             PasteBookSourceSheet { rawText in
                 importFromData(Data(rawText.utf8))
-            }
-        }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.json, .plainText],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .failure(let error):
-                statusBanner = "导入失败：\(error.localizedDescription)"
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url) {
-                    importFromData(data)
-                } else {
-                    statusBanner = "无法读取所选文件"
-                }
             }
         }
         .alert("从 URL 导入书源 JSON", isPresented: $showURLAlert) {

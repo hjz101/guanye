@@ -7,7 +7,6 @@ struct ThemeStudioView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     @State private var editingPack: ThemePack?
-    @State private var isImportingJSON = false
     @State private var statusBanner: String?
     @State private var exportURL: URL?
 
@@ -31,7 +30,9 @@ struct ThemeStudioView: View {
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
 
                     Button {
-                        isImportingJSON = true
+                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                            handleImport(.success(urls))
+                        }
                     } label: {
                         Label("导入主题包", systemImage: "square.and.arrow.down")
                             .font(.subheadline.weight(.medium))
@@ -105,13 +106,6 @@ struct ThemeStudioView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $editingPack) { pack in
             ThemeEditorView(pack: pack)
-        }
-        .fileImporter(
-            isPresented: $isImportingJSON,
-            allowedContentTypes: importableThemeTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            handleImport(result)
         }
         .sheet(item: $exportURL) { url in
             ShareActivitySheet(activityItems: [url])

@@ -1,4 +1,4 @@
-# 轻阅（NovelReader）
+# 观页（NovelReader）
 
 原生 iOS 26+ 小说阅读器（Swift 6 + SwiftUI + SwiftData + CoreText）。
 

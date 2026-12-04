@@ -243,7 +243,7 @@ final class TTSPlayer: NSObject {
     }
 
     /// Synthesizes and plays a short Chinese sample sentence using the currently configured engine.
-    func previewActiveEngine(sampleText: String = "你好，这是轻阅书房的语音试听效果，祝你阅读愉快。") async throws -> String {
+    func previewActiveEngine(sampleText: String = "你好，这是观页书房的语音试听效果，祝你阅读愉快。") async throws -> String {
         let startTime = Date()
         configureAudioSession()
 

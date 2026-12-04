@@ -267,7 +267,7 @@ struct AudiobookPlayerView: View {
                             Image(systemName: "headphones")
                                 .font(.system(size: 42))
                                 .foregroundStyle(palette.accent)
-                            Text(player.currentBookTitle.isEmpty ? "轻阅听书" : player.currentBookTitle)
+                            Text(player.currentBookTitle.isEmpty ? "观页听书" : player.currentBookTitle)
                                 .font(.bookSerif(size: 18, weight: .bold))
                                 .foregroundStyle(palette.inkPrimary)
                                 .multilineTextAlignment(.center)

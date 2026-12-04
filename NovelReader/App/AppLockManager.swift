@@ -50,7 +50,7 @@ final class AppLockManager {
         do {
             let success = try await ctx.evaluatePolicy(
                 .deviceOwnerAuthentication,
-                localizedReason: "解锁轻阅私人书房"
+                localizedReason: "解锁观页私人书房"
             )
             if success {
                 isLocked = false

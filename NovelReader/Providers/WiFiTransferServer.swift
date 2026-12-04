@@ -262,7 +262,7 @@ final class WiFiTransferServer: @unchecked Sendable {
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>轻阅 · Wi-Fi 传书</title>
+      <title>观页 · Wi-Fi 传书</title>
       <style>
         body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; background:#f6f1e6; color:#2b2118; display:flex; justify-content:center; padding:40px 20px; }
         .card { width:100%; max-width:520px; background:#fffdf8; border:1px solid rgba(120,96,68,0.18); border-radius:24px; padding:28px; box-shadow:0 14px 32px rgba(72,54,32,0.10); }
@@ -279,7 +279,7 @@ final class WiFiTransferServer: @unchecked Sendable {
     </head>
     <body>
       <div class="card">
-        <h1>轻阅 · Wi-Fi 传书</h1>
+        <h1>观页 · Wi-Fi 传书</h1>
         <p class="sub">拖拽或选择本地 <b>.txt</b> / <b>.epub</b> 小说、<b>.json</b> 书源/净化规则、<b>.ttf/.otf</b> 字体或 <b>.qtheme</b> 主题包直接传进手机。</p>
         <div id="drop" class="drop">
           <div>将文件拖到此处，或点击下方按钮选择</div>

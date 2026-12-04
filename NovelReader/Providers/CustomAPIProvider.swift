@@ -209,7 +209,7 @@ enum MockCustomAPIProvider {
         MockBook(
             id: "mock-changan",
             title: "长安夜行录（示例）",
-            author: "轻阅示例作者",
+            author: "观页示例作者",
             intro: "用于演示自有后端 API 接入的内置示例小说。盛唐秋夜，坊门落锁之后，一段围绕古卷与更夫的悬疑故事悄然展开。",
             chapters: [
                 (
@@ -245,7 +245,7 @@ enum MockCustomAPIProvider {
         MockBook(
             id: "mock-starlight",
             title: "星环守望者（示例）",
-            author: "轻阅示例作者",
+            author: "观页示例作者",
             intro: "木星轨道维修站的最后一名值守工程师，在例行巡检中截获了一段来自三十年前失联科考船的加密日志。",
             chapters: [
                 (
@@ -375,7 +375,7 @@ enum MockCustomAPIProvider {
                 previewText: "本章说 · 欢迎留下你的想法",
                 title: "本章说",
                 nativeComments: [
-                    ChapterCommentItem(author: "轻阅书友", content: "这一章的氛围描写很有画面感，期待后续展开。", likes: 18, isGodComment: true, createdAt: "刚刚")
+                    ChapterCommentItem(author: "观页书友", content: "这一章的氛围描写很有画面感，期待后续展开。", likes: 18, isGodComment: true, createdAt: "刚刚")
                 ]
             )
         ])

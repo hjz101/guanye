@@ -52,7 +52,7 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         StudyPageHeader(
-                            subtitle: "轻阅 · 书房偏好与内容源",
+                            subtitle: "观页 · 书房偏好与内容源",
                             title: "设置",
                             palette: palette
                         )
@@ -412,7 +412,7 @@ struct SettingsView: View {
                         // 6. Refined Book Colophon Footer
                         VStack(spacing: 4) {
                             HStack(spacing: 4) {
-                                Text("轻阅 NovelReader")
+                                Text("观页")
                                     .font(.bookSerif(size: 13, weight: .semibold))
                                     .foregroundStyle(palette.inkSecondary)
                                 Text("· v0.2.0")

@@ -664,7 +664,7 @@ struct ReaderSettingsSheet: View {
                         onTypographyChanged()
                     } label: {
                         HStack {
-                            Text("\(font.displayName) · 轻阅书房")
+                            Text("\(font.displayName) · 观页书房")
                                 .font(Font(font.uiFont(size: 16)))
                                 .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
                             Spacer()

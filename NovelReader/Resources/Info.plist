@@ -10,7 +10,7 @@
 		<true/>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>用于解锁你的轻阅私人书房，保护书架与阅读记录隐私。</string>
+	<string>用于解锁你的观页私人书房，保护书架与阅读记录隐私。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在局域网内启动 Wi-Fi 传书服务，方便电脑浏览器直接上传小说、字体与书源。</string>
 	<key>UIFileSharingEnabled</key>

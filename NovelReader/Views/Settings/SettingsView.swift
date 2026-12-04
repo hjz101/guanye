@@ -433,7 +433,7 @@ struct SettingsView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
-                coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes()
+                coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
             }
             .sheet(isPresented: $showTypographySheet) {
                 ReaderSettingsSheet(showHeaderPreview: true) {}
@@ -597,6 +597,7 @@ struct CacheStorageView: View {
     @Query private var chapters: [Chapter]
 
     @State private var coverBytes: Int64 = 0
+    @State private var audioCacheBytes: Int64 = 0
     @State private var localBooksBytes: Int64 = 0
     @State private var statusBanner: String?
 
@@ -680,14 +681,40 @@ struct CacheStorageView: View {
                         .foregroundStyle(palette.accent)
                 }
                 .disabled(cachedOnlineChapters.isEmpty)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("在线有声剧集缓存")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("预加载与离线缓存的在线有声书音频")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Text(formatBytes(audioCacheBytes))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
+                Button {
+                    AudioEpisodeCache.shared.clearCache()
+                    refreshSizes()
+                    statusBanner = "已清理在线有声剧集缓存。"
+                } label: {
+                    Label("清理有声缓存", systemImage: "headphones")
+                        .foregroundStyle(palette.accent)
+                }
+                .disabled(audioCacheBytes == 0)
             }
             .listRowBackground(palette.cardSurface)
 
             Section {
                 Button(role: .destructive) {
                     CoverImageCache.shared.clearCache()
+                    AudioEpisodeCache.shared.clearCache()
                     clearOnlineChapterCache()
-                    statusBanner = "已清理全部封面、正文与段评缓存。"
+                    statusBanner = "已清理全部封面、正文、段评与有声缓存。"
                 } label: {
                     HStack {
                         Spacer()
@@ -696,13 +723,13 @@ struct CacheStorageView: View {
                         Spacer()
                     }
                 }
-                .disabled(coverBytes == 0 && cachedOnlineChapters.isEmpty)
+                .disabled(coverBytes == 0 && audioCacheBytes == 0 && cachedOnlineChapters.isEmpty)
             }
             .listRowBackground(palette.cardSurface)
 
             Section("本地藏书占用（仅统计，不会清理）") {
                 HStack {
-                    Text("已导入 TXT / EPUB 与自定义书封")
+                    Text("已导入 TXT / EPUB / 有声书与自定义书封")
                         .font(.subheadline)
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
@@ -725,6 +752,7 @@ struct CacheStorageView: View {
 
     private func refreshSizes() {
         coverBytes = CoverImageCache.shared.diskCacheSizeBytes()
+        audioCacheBytes = AudioEpisodeCache.shared.diskCacheSizeBytes()
         localBooksBytes = LocalFileStorage.booksStorageSizeBytes()
     }
 

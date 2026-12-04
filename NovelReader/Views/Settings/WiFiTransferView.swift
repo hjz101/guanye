@@ -13,6 +13,7 @@ struct WiFiTransferView: View {
     @State private var errorMessage: String?
     @State private var copiedHint = false
     @State private var transferLogs: [String] = []
+    @State private var sessionAudioBook: Book? = nil
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -175,6 +176,63 @@ struct WiFiTransferView: View {
                 }
                 try modelContext.save()
                 let msg = "已入架《\(book.title)》（\(book.totalChapters) 章）"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
+            case "mp3", "m4a", "m4b", "aac", "wav", "flac":
+                let provider = LocalAudioProvider()
+                // If an audiobook was already started in this Wi-Fi session (and isn't a standalone multi-chapter M4B),
+                // append consecutive MP3/M4A tracks into the same multi-episode book automatically.
+                if ext != "m4b", let targetBook = sessionAudioBook {
+                    let nextIndex = targetBook.chapters.count
+                    let meta = try await provider.appendAudioFile(
+                        from: uploaded.tempFileURL,
+                        toBookID: targetBook.id,
+                        chapterIndex: nextIndex
+                    )
+                    modelContext.insert(Chapter(
+                        index: meta.index,
+                        title: meta.title,
+                        url: meta.url,
+                        byteOffset: meta.byteOffset,
+                        byteLength: meta.byteLength,
+                        book: targetBook
+                    ))
+                    targetBook.totalChapters = nextIndex + 1
+                    try modelContext.save()
+                    let msg = "已追加至《\(targetBook.title)》（第 \(nextIndex + 1) 集）"
+                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                    return .success(msg)
+                }
+
+                let imported = try await provider.importAudioFiles(from: [uploaded.tempFileURL])
+                let book = Book(
+                    id: imported.bookID,
+                    title: imported.title,
+                    author: imported.author,
+                    intro: imported.intro,
+                    sourceType: .localAudio,
+                    sourceIdentifier: imported.bookID.uuidString,
+                    bookURL: uploaded.fileName,
+                    coverLocalPath: imported.coverLocalPath,
+                    totalChapters: imported.chapters.count
+                )
+                modelContext.insert(book)
+                for meta in imported.chapters {
+                    modelContext.insert(Chapter(
+                        index: meta.index,
+                        title: meta.title,
+                        url: meta.url,
+                        byteOffset: meta.byteOffset,
+                        byteLength: meta.byteLength,
+                        book: book
+                    ))
+                }
+                try modelContext.save()
+                if ext != "m4b" {
+                    sessionAudioBook = book
+                }
+                let msg = "已入架有声书《\(book.title)》（\(book.totalChapters) 集）"
                 transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                 return .success(msg)
 

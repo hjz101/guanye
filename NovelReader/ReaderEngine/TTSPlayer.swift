@@ -3,6 +3,7 @@ import Foundation
 import MediaPlayer
 import Observation
 import SwiftData
+import UIKit
 
 struct TTSVoiceOption: Identifiable, Hashable, Sendable {
     let id: String
@@ -32,6 +33,9 @@ final class TTSPlayer: NSObject {
         static let rateMultiplier = "tts.rateMultiplier"
         static let legacyRate = "tts.speechRate"
         static let voiceID = "tts.voiceIdentifier"
+        static let voiceBoost = "audio.voiceBoostEnabled"
+        static func skipIntro(_ bookID: UUID) -> String { "audio.skipIntro.\(bookID.uuidString)" }
+        static func skipOutro(_ bookID: UUID) -> String { "audio.skipOutro.\(bookID.uuidString)" }
     }
 
     let engineConfig: TTSEngineConfigStore
@@ -46,6 +50,15 @@ final class TTSPlayer: NSObject {
     private var currentChapterBaseOffset: Double = 0
     private var currentChapterEndOffset: Double? = nil
     private var lastPersistedAudioSecond: Int = -1
+    private var pausedAt: Date? = nil
+    private var wasPlayingBeforeInterruption = false
+    private var listeningSessionStart: Date? = nil
+    private var cachedArtworkBookID: UUID? = nil
+    private var cachedNowPlayingArtwork: MPMediaItemArtwork? = nil
+    private var nextEpisodePrefetchTask: Task<Void, Never>? = nil
+    private var batchEpisodeCacheTask: Task<Void, Never>? = nil
+    nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var routeChangeObserver: NSObjectProtocol?
     private let defaults: UserDefaults
 
     // MARK: - Playback State
@@ -63,6 +76,50 @@ final class TTSPlayer: NSObject {
     var isAudioStreamMode: Bool = false
     var audioCurrentTime: Double = 0
     var audioDuration: Double = 0
+    var isCurrentEpisodeCached: Bool = false
+
+    /// Per-book intro/outro skip seconds (`0...90`).
+    var currentBookSkipIntro: Int = 0 {
+        didSet {
+            let clamped = min(max(0, currentBookSkipIntro), 90)
+            if clamped != currentBookSkipIntro { currentBookSkipIntro = clamped; return }
+            if let id = activeBook?.id {
+                defaults.set(clamped, forKey: Keys.skipIntro(id))
+            }
+        }
+    }
+
+    var currentBookSkipOutro: Int = 0 {
+        didSet {
+            let clamped = min(max(0, currentBookSkipOutro), 90)
+            if clamped != currentBookSkipOutro { currentBookSkipOutro = clamped; return }
+            if let id = activeBook?.id {
+                defaults.set(clamped, forKey: Keys.skipOutro(id))
+            }
+        }
+    }
+
+    /// Vocal clarity & soft-limiting loudness boost (`+7 dB`) for quiet audiobook recordings.
+    var voiceBoostEnabled: Bool {
+        didSet {
+            defaults.set(voiceBoostEnabled, forKey: Keys.voiceBoost)
+            applyVoiceBoostToActiveStream()
+        }
+    }
+
+    /// Offline episode caching progress & cached chapter index set for the active online audiobook.
+    var isCachingEpisodes: Bool = false
+    var episodeCacheCompleted: Int = 0
+    var episodeCacheTotal: Int = 0
+    var cachedEpisodeIndices: Set<Int> = []
+
+    /// Incremented whenever timestamped audio notes are added/deleted so SwiftUI lists refresh immediately.
+    var audioNotesRevision: UUID = UUID()
+
+    var currentBookAudioNotes: [Bookmark] {
+        _ = audioNotesRevision
+        return activeBook?.sortedBookmarks ?? []
+    }
 
     var formattedAudioCurrentTime: String {
         LocalAudioProvider.formatDuration(audioCurrentTime)
@@ -253,8 +310,19 @@ final class TTSPlayer: NSObject {
             }
         }
         self.selectedVoiceIdentifier = UserDefaults.standard.string(forKey: Keys.voiceID) ?? ""
+        self.voiceBoostEnabled = UserDefaults.standard.bool(forKey: Keys.voiceBoost)
         super.init()
         synthesizer.delegate = self
+        installAudioSessionObservers()
+    }
+
+    deinit {
+        if let obs = interruptionObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = routeChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     /// Call after changing engine/voice settings so active playback seamlessly picks up the new voice.
@@ -342,10 +410,12 @@ final class TTSPlayer: NSObject {
     }
 
     func start(bookTitle: String, chapterTitle: String, text: String, startingAt paragraphIndex: Int = 0) {
+        flushListeningSession()
         teardownAudioStream()
         isAudioStreamMode = false
         audioCurrentTime = 0
         audioDuration = 0
+        isCurrentEpisodeCached = false
 
         currentBookTitle = bookTitle
         currentChapterTitle = chapterTitle
@@ -358,6 +428,7 @@ final class TTSPlayer: NSObject {
         setupRemoteCommands()
 
         isActive = true
+        beginListeningSessionIfNeeded()
         currentParagraphIndex = min(max(0, paragraphIndex), paragraphs.count - 1)
         speakParagraph(at: currentParagraphIndex)
     }
@@ -371,7 +442,10 @@ final class TTSPlayer: NSObject {
         settings: ReaderSettingsStore,
         apiConfig: CustomAPISettingsSnapshot
     ) {
+        flushListeningSession()
         chapterLoadTask?.cancel()
+        nextEpisodePrefetchTask?.cancel()
+        cancelBatchCacheEpisodes()
         cancelActiveSpeechOutputs()
         teardownAudioStream()
 
@@ -386,12 +460,22 @@ final class TTSPlayer: NSObject {
         currentParagraphIndex = 0
         audioCurrentTime = 0
         audioDuration = 0
+        isCurrentEpisodeCached = false
         errorMessage = nil
         statusNotice = nil
         isActive = true
+        pausedAt = nil
+
+        currentBookSkipIntro = defaults.integer(forKey: Keys.skipIntro(book.id))
+        currentBookSkipOutro = defaults.integer(forKey: Keys.skipOutro(book.id))
+        cachedEpisodeIndices = AudioEpisodeCache.shared.cachedIndices(for: book.id)
+        cachedArtworkBookID = nil
+        cachedNowPlayingArtwork = nil
+        audioNotesRevision = UUID()
 
         configureAudioSession()
         setupRemoteCommands()
+        beginListeningSessionIfNeeded()
 
         let sorted = book.sortedChapters
         chapters = sorted
@@ -495,12 +579,24 @@ final class TTSPlayer: NSObject {
                 streamPlayer?.pause()
                 isPlaying = false
                 isPaused = true
+                pausedAt = .now
+                flushListeningSession()
                 persistAudioProgress(force: true)
                 updateNowPlayingInfo()
             } else if let sp = streamPlayer {
+                // Smart Resume: rewind 3 seconds when resuming after >30s pause for natural context continuity
+                if let pausedAt, Date().timeIntervalSince(pausedAt) >= 30, audioCurrentTime > 3 {
+                    let rewindTarget = max(Double(currentBookSkipIntro), audioCurrentTime - 3)
+                    let absoluteTarget = currentChapterBaseOffset + rewindTarget
+                    audioCurrentTime = rewindTarget
+                    sp.seek(to: CMTime(seconds: absoluteTarget, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+                pausedAt = nil
+                restorePlaybackVolume()
                 sp.playImmediately(atRate: Float(rateMultiplier))
                 isPlaying = true
                 isPaused = false
+                beginListeningSessionIfNeeded()
                 updateNowPlayingInfo()
             } else if isActive && chapters.indices.contains(currentChapterIndex) {
                 loadAndPlayAudioChapter(at: currentChapterIndex, resumeSeconds: audioCurrentTime)
@@ -518,22 +614,30 @@ final class TTSPlayer: NSObject {
             isSynthesizingAudio = false
             isPlaying = false
             isPaused = true
+            pausedAt = .now
+            flushListeningSession()
             updateNowPlayingInfo()
         } else if isPaused {
+            pausedAt = nil
+            restorePlaybackVolume()
             if let ap = audioPlayer {
                 ap.play()
                 isPlaying = true
                 isPaused = false
+                beginListeningSessionIfNeeded()
                 updateNowPlayingInfo()
             } else if synthesizer.isPaused {
                 synthesizer.continueSpeaking()
                 isPlaying = true
                 isPaused = false
+                beginListeningSessionIfNeeded()
                 updateNowPlayingInfo()
             } else if isActive && !paragraphs.isEmpty {
+                beginListeningSessionIfNeeded()
                 speakParagraph(at: currentParagraphIndex)
             }
         } else if isActive && !paragraphs.isEmpty {
+            beginListeningSessionIfNeeded()
             speakParagraph(at: currentParagraphIndex)
         }
     }
@@ -645,8 +749,12 @@ final class TTSPlayer: NSObject {
     }
 
     func stop() {
+        flushListeningSession()
         chapterLoadTask?.cancel()
         chapterLoadTask = nil
+        nextEpisodePrefetchTask?.cancel()
+        nextEpisodePrefetchTask = nil
+        cancelBatchCacheEpisodes()
         if isAudioStreamMode {
             persistAudioProgress(force: true)
             teardownAudioStream()
@@ -661,8 +769,10 @@ final class TTSPlayer: NSObject {
         isLoadingChapter = false
         isSynthesizingAudio = false
         isAudioStreamMode = false
+        isCurrentEpisodeCached = false
         audioCurrentTime = 0
         audioDuration = 0
+        pausedAt = nil
         errorMessage = nil
         statusNotice = nil
         currentExcerpt = ""
@@ -673,7 +783,7 @@ final class TTSPlayer: NSObject {
         }
     }
 
-    // MARK: - Sleep Timer
+    // MARK: - Sleep Timer (with Smooth 10s Volume Fade-Out)
 
     func setSleepTimer(minutes: Int?) {
         cancelSleepTimer()
@@ -683,9 +793,17 @@ final class TTSPlayer: NSObject {
             while let self, case .countdown(let remaining) = self.sleepTimerMode, remaining > 0 {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
-                self.sleepTimerMode = .countdown(remaining - 1)
+                let nextRemaining = remaining - 1
+                self.sleepTimerMode = .countdown(nextRemaining)
+                // Smooth 10-second fade-out before stopping so sleep isn't startled
+                if nextRemaining <= 10 {
+                    let level = max(0.05, Float(nextRemaining) / 10.0)
+                    self.streamPlayer?.volume = level
+                    self.audioPlayer?.volume = level
+                }
             }
             if !Task.isCancelled, case .countdown(let remaining) = self?.sleepTimerMode, remaining <= 0 {
+                self?.restorePlaybackVolume()
                 self?.stop()
             }
         }
@@ -700,6 +818,12 @@ final class TTSPlayer: NSObject {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerMode = .off
+        restorePlaybackVolume()
+    }
+
+    private func restorePlaybackVolume() {
+        streamPlayer?.volume = 1.0
+        audioPlayer?.volume = 1.0
     }
 
     // MARK: - Text Chunking & Rate Mapping
@@ -1001,14 +1125,23 @@ final class TTSPlayer: NSObject {
         cancelActiveSpeechOutputs()
 
         let chapter = chapters[targetIndex]
+        let effectiveStartSec: Double = {
+            if resumeSeconds > 0 { return resumeSeconds }
+            return Double(currentBookSkipIntro)
+        }()
+
         currentChapterIndex = targetIndex
         currentChapterTitle = chapter.title
-        currentExcerpt = book.sourceType == .localAudio ? "正在加载本地音频..." : "正在解析音频流..."
+        let localCachedURL = (book.sourceType == .legadoAudio)
+            ? AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: chapter.index)
+            : nil
+        isCurrentEpisodeCached = (book.sourceType == .localAudio || localCachedURL != nil)
+        currentExcerpt = isCurrentEpisodeCached ? "正在加载已缓存音频..." : "正在解析音频流..."
         isLoadingChapter = true
         isPlaying = false
         isPaused = false
         errorMessage = nil
-        audioCurrentTime = max(0, resumeSeconds)
+        audioCurrentTime = max(0, effectiveStartSec)
         audioDuration = chapter.byteLength > 0 ? Double(chapter.byteLength) : 0
         currentChapterBaseOffset = book.sourceType == .localAudio ? Double(max(0, chapter.byteOffset)) : 0
         currentChapterEndOffset = (book.sourceType == .localAudio && chapter.byteOffset > 0 && chapter.byteLength > 0)
@@ -1017,7 +1150,7 @@ final class TTSPlayer: NSObject {
         lastPersistedAudioSecond = -1
 
         book.currentChapterIndex = targetIndex
-        book.currentCharOffset = Int(max(0, resumeSeconds))
+        book.currentCharOffset = Int(max(0, effectiveStartSec))
         book.lastReadAt = .now
         try? boundModelContext?.save()
 
@@ -1044,18 +1177,22 @@ final class TTSPlayer: NSObject {
                     asset = AVURLAsset(url: fileURL)
 
                 case .legadoAudio, .legadoSource:
-                    let sourceURL = book.sourceIdentifier
-                    let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
-                    guard let record = try? modelContext?.fetch(query).first,
-                          let source = record.parsedSource else {
-                        throw BookProviderError.notConfigured("未找到对应的有声书源配置")
+                    if let cachedURL = localCachedURL {
+                        asset = AVURLAsset(url: cachedURL)
+                    } else {
+                        let sourceURL = book.sourceIdentifier
+                        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+                        guard let record = try? modelContext?.fetch(query).first,
+                              let source = record.parsedSource else {
+                            throw BookProviderError.notConfigured("未找到对应的有声书源配置")
+                        }
+                        let resolved = try await LegadoProvider(source: source).fetchAudioStream(for: descriptor, chapter: meta)
+                        if Task.isCancelled { return }
+                        asset = AVURLAsset(
+                            url: resolved.url,
+                            options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers]
+                        )
                     }
-                    let resolved = try await LegadoProvider(source: source).fetchAudioStream(for: descriptor, chapter: meta)
-                    if Task.isCancelled { return }
-                    asset = AVURLAsset(
-                        url: resolved.url,
-                        options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers]
-                    )
 
                 default:
                     throw BookProviderError.notConfigured("当前书籍不是有声书")
@@ -1065,6 +1202,11 @@ final class TTSPlayer: NSObject {
 
                 let item = AVPlayerItem(asset: asset)
                 item.audioTimePitchAlgorithm = .timeDomain
+                if self.voiceBoostEnabled {
+                    item.audioMix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset)
+                }
+                if Task.isCancelled { return }
+
                 let sp = AVPlayer(playerItem: item)
                 sp.automaticallyWaitsToMinimizeStalling = true
                 self.streamPlayer = sp
@@ -1079,7 +1221,8 @@ final class TTSPlayer: NSObject {
                                 self.audioDuration = rawDur
                             }
                             self.isLoadingChapter = false
-                            self.currentExcerpt = "\(self.currentChapterTitle) · \(self.formattedAudioDuration)"
+                            let cacheTag = self.isCurrentEpisodeCached ? " · 已缓存" : ""
+                            self.currentExcerpt = "\(self.currentChapterTitle) · \(self.formattedAudioDuration)\(cacheTag)"
                             self.updateNowPlayingInfo()
                         case .failed:
                             self.isLoadingChapter = false
@@ -1123,11 +1266,26 @@ final class TTSPlayer: NSObject {
                             }
                         }
 
+                        // Skip Outro: advance cleanly before episode end when episode is long enough
+                        if self.currentBookSkipOutro > 0,
+                           self.audioDuration > Double(self.currentBookSkipIntro + self.currentBookSkipOutro + 8),
+                           self.audioDuration - relativeSec <= Double(self.currentBookSkipOutro) {
+                            self.handleAudioEpisodeFinished()
+                            return
+                        }
+
                         self.persistAudioProgress(force: false)
                     }
                 }
 
-                let initialAbsolute = self.currentChapterBaseOffset + max(0, resumeSeconds)
+                // Respect skip-intro only when duration is unknown or clearly longer than intro+5s
+                let safeIntroStart: Double = {
+                    if self.audioDuration > 0 && effectiveStartSec >= self.audioDuration - 5 {
+                        return 0
+                    }
+                    return max(0, effectiveStartSec)
+                }()
+                let initialAbsolute = self.currentChapterBaseOffset + safeIntroStart
                 if initialAbsolute > 0.5 {
                     await sp.seek(to: CMTime(seconds: initialAbsolute, preferredTimescale: 600))
                 }
@@ -1135,11 +1293,17 @@ final class TTSPlayer: NSObject {
                 sp.playImmediately(atRate: Float(self.rateMultiplier))
                 self.isPlaying = true
                 self.isPaused = false
-                if book.sourceType == .localAudio {
+                self.beginListeningSessionIfNeeded()
+                if self.isCurrentEpisodeCached {
                     self.isLoadingChapter = false
                 }
                 self.currentExcerpt = chapter.title
                 self.updateNowPlayingInfo()
+
+                // Quietly pre-cache the next episode in the background for online audiobooks
+                if book.sourceType == .legadoAudio {
+                    self.scheduleNextEpisodePrefetch(for: book, afterIndex: targetIndex)
+                }
             } catch {
                 if Task.isCancelled { return }
                 self.isLoadingChapter = false
@@ -1216,12 +1380,308 @@ final class TTSPlayer: NSObject {
         }
     }
 
+    // MARK: - Voice Boost, Episode Offline Caching & Timestamped Audio Notes
+
+    private func applyVoiceBoostToActiveStream() {
+        guard let item = streamPlayer?.currentItem else { return }
+        if !voiceBoostEnabled {
+            item.audioMix = nil
+            return
+        }
+        let asset = item.asset
+        Task { [weak self, weak item] in
+            let mix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset)
+            guard let self, self.voiceBoostEnabled, let item, self.streamPlayer?.currentItem === item else { return }
+            item.audioMix = mix
+        }
+    }
+
+    private func scheduleNextEpisodePrefetch(for book: Book, afterIndex index: Int) {
+        nextEpisodePrefetchTask?.cancel()
+        let nextIdx = index + 1
+        guard chapters.indices.contains(nextIdx) else { return }
+        let nextChapter = chapters[nextIdx]
+        if AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: nextChapter.index) != nil {
+            cachedEpisodeIndices.insert(nextChapter.index)
+            return
+        }
+
+        let sourceURL = book.sourceIdentifier
+        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+        guard let source = (try? boundModelContext?.fetch(query).first)?.parsedSource else { return }
+
+        let bookID = book.id
+        let descriptor = BookDescriptor(book: book)
+        let meta = ChapterMeta(
+            index: nextChapter.index,
+            title: nextChapter.title,
+            url: nextChapter.url,
+            byteOffset: nextChapter.byteOffset,
+            byteLength: nextChapter.byteLength
+        )
+
+        nextEpisodePrefetchTask = Task { [weak self] in
+            do {
+                let resolved = try await LegadoProvider(source: source).fetchAudioStream(for: descriptor, chapter: meta)
+                if Task.isCancelled { return }
+                if let savedURL = try await AudioEpisodeCache.shared.downloadEpisode(
+                    bookID: bookID,
+                    chapterIndex: meta.index,
+                    stream: resolved
+                ), savedURL.isFileURL {
+                    self?.cachedEpisodeIndices.insert(meta.index)
+                }
+            } catch {
+                // Silent background prefetch failure
+            }
+        }
+    }
+
+    func startBatchCacheEpisodes(limit: Int?) {
+        cancelBatchCacheEpisodes()
+        guard let book = activeBook, book.sourceType == .legadoAudio, !chapters.isEmpty else { return }
+
+        let sourceURL = book.sourceIdentifier
+        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+        guard let source = (try? boundModelContext?.fetch(query).first)?.parsedSource else {
+            statusNotice = "未找到对应的有声书源配置"
+            return
+        }
+
+        let start = max(0, currentChapterIndex)
+        let end = limit.map { min(chapters.count, start + $0) } ?? chapters.count
+        let pending: [ChapterMeta] = (start..<end).compactMap { idx in
+            let ch = chapters[idx]
+            guard AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: ch.index) == nil else {
+                return nil
+            }
+            return ChapterMeta(index: ch.index, title: ch.title, url: ch.url, byteOffset: ch.byteOffset, byteLength: ch.byteLength)
+        }
+        guard !pending.isEmpty else {
+            statusNotice = "所选剧集均已离线缓存"
+            return
+        }
+
+        let bookID = book.id
+        let descriptor = BookDescriptor(book: book)
+        isCachingEpisodes = true
+        episodeCacheCompleted = 0
+        episodeCacheTotal = pending.count
+
+        batchEpisodeCacheTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.isCachingEpisodes = false }
+            let provider = LegadoProvider(source: source)
+            for meta in pending {
+                if Task.isCancelled { break }
+                if let stream = try? await provider.fetchAudioStream(for: descriptor, chapter: meta),
+                   let saved = try? await AudioEpisodeCache.shared.downloadEpisode(
+                       bookID: bookID,
+                       chapterIndex: meta.index,
+                       stream: stream
+                   ), saved.isFileURL {
+                    self.cachedEpisodeIndices.insert(meta.index)
+                    if meta.index == self.currentChapterIndex {
+                        self.isCurrentEpisodeCached = true
+                    }
+                }
+                self.episodeCacheCompleted += 1
+            }
+        }
+    }
+
+    func cancelBatchCacheEpisodes() {
+        batchEpisodeCacheTask?.cancel()
+        batchEpisodeCacheTask = nil
+        isCachingEpisodes = false
+    }
+
+    func addAudioNote(noteText: String) {
+        guard let book = activeBook, let modelContext = boundModelContext else { return }
+        let trimmed = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stamp = isAudioStreamMode ? formattedAudioCurrentTime : "第 \(currentParagraphIndex + 1) 段"
+        let excerpt = trimmed.isEmpty ? "声音标记 · \(stamp)" : trimmed
+        let offsetValue = isAudioStreamMode ? Int(max(0, audioCurrentTime)) : currentParagraphIndex
+        let bookmark = Bookmark(
+            chapterIndex: currentChapterIndex,
+            chapterTitle: currentChapterTitle,
+            charOffset: offsetValue,
+            excerpt: excerpt,
+            book: book
+        )
+        modelContext.insert(bookmark)
+        try? modelContext.save()
+        audioNotesRevision = UUID()
+        statusNotice = "已标记声音笔记（\(stamp)）"
+    }
+
+    func deleteAudioNote(_ note: Bookmark) {
+        guard let modelContext = boundModelContext else { return }
+        modelContext.delete(note)
+        try? modelContext.save()
+        audioNotesRevision = UUID()
+    }
+
+    func jumpToAudioNote(_ note: Bookmark) {
+        guard let book = activeBook, chapters.indices.contains(note.chapterIndex) else { return }
+        if isAudioStreamMode || book.isAudioBook {
+            if note.chapterIndex == currentChapterIndex && streamPlayer != nil {
+                seekAudio(to: Double(max(0, note.charOffset)))
+                if !isPlaying { togglePlayPause() }
+            } else {
+                loadAndPlayAudioChapter(at: note.chapterIndex, resumeSeconds: Double(max(0, note.charOffset)))
+            }
+        } else {
+            if note.chapterIndex == currentChapterIndex {
+                jumpToParagraph(note.charOffset)
+            } else {
+                jumpToChapter(at: note.chapterIndex)
+            }
+        }
+    }
+
+    // MARK: - Listening Stats (ReadingSession)
+
+    private func beginListeningSessionIfNeeded() {
+        if listeningSessionStart == nil {
+            listeningSessionStart = .now
+        }
+    }
+
+    private func flushListeningSession() {
+        guard let start = listeningSessionStart else { return }
+        listeningSessionStart = nil
+        let elapsed = Int(Date().timeIntervalSince(start))
+        guard elapsed >= 15, let book = activeBook, let modelContext = boundModelContext else { return }
+        let clamped = min(elapsed, 6 * 3600)
+        let session = ReadingSession(bookID: book.id, bookTitle: book.title, durationSeconds: clamped)
+        modelContext.insert(session)
+        try? modelContext.save()
+    }
+
+    // MARK: - Audio Session Interruptions & Headphone Route Protection
+
+    private func installAudioSessionObservers() {
+        let nc = NotificationCenter.default
+        interruptionObserver = nc.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+                return
+            }
+            let rawOpts = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+            let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                    if self.isPlaying {
+                        self.togglePlayPause()
+                    }
+                case .ended:
+                    if self.wasPlayingBeforeInterruption && opts.contains(.shouldResume) && self.isActive && !self.isPlaying {
+                        self.wasPlayingBeforeInterruption = false
+                        self.togglePlayPause()
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        routeChangeObserver = nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
+                  reason == .oldDeviceUnavailable else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.isPlaying else { return }
+                // Headphones/Bluetooth disconnected -> immediately pause to prevent speaker blast
+                self.togglePlayPause()
+                self.statusNotice = "耳机已断开，已自动暂停播放"
+            }
+        }
+    }
+
+    // MARK: - Lock Screen & Dynamic Island Artwork
+
+    private func resolveNowPlayingArtwork() -> MPMediaItemArtwork? {
+        guard let book = activeBook else { return nil }
+        if cachedArtworkBookID == book.id, let cachedNowPlayingArtwork {
+            return cachedNowPlayingArtwork
+        }
+
+        var sourceImage: UIImage? = nil
+        if let rel = book.coverLocalPath {
+            let localURL = LocalFileStorage.booksRootDirectory
+                .appendingPathComponent(book.id.uuidString, isDirectory: true)
+                .appendingPathComponent(rel)
+            sourceImage = UIImage(contentsOfFile: localURL.path)
+        }
+        if sourceImage == nil, let remote = book.coverRemoteURL, !remote.isEmpty {
+            sourceImage = CoverImageCache.shared.memoryImage(for: remote)
+            if sourceImage == nil, let parsed = CoverImageCache.parseCoverRequest(remote) {
+                let diskURL = CoverImageCache.shared.diskURL(for: parsed.cacheKey)
+                if let data = try? Data(contentsOf: diskURL) {
+                    sourceImage = UIImage(data: data)
+                }
+            }
+        }
+        if sourceImage == nil {
+            sourceImage = Self.synthesizeLockScreenCover(title: book.title)
+        }
+
+        guard let img = sourceImage else { return nil }
+        let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        cachedArtworkBookID = book.id
+        cachedNowPlayingArtwork = artwork
+        return artwork
+    }
+
+    private static func synthesizeLockScreenCover(title: String) -> UIImage {
+        let size = CGSize(width: 320, height: 320)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let colors = [
+                UIColor(red: 0.22, green: 0.17, blue: 0.13, alpha: 1).cgColor,
+                UIColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1).cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            let glyph = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
+            let text = glyph.isEmpty ? "观" : glyph
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont(name: "Songti SC", size: 120) ?? UIFont.systemFont(ofSize: 112, weight: .bold),
+                .foregroundColor: UIColor(red: 0.95, green: 0.91, blue: 0.84, alpha: 0.94)
+            ]
+            let attrStr = NSAttributedString(string: text, attributes: attrs)
+            let textSize = attrStr.size()
+            attrStr.draw(at: CGPoint(x: (size.width - textSize.width) * 0.5, y: (size.height - textSize.height) * 0.5))
+        }
+    }
+
     private func updateNowPlayingInfo() {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: currentChapterTitle,
             MPMediaItemPropertyAlbumTitle: currentBookTitle,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rateMultiplier : 0.0
         ]
+        if let artwork = resolveNowPlayingArtwork() {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
         if isAudioStreamMode {
             if audioDuration > 0 {
                 info[MPMediaItemPropertyPlaybackDuration] = audioDuration

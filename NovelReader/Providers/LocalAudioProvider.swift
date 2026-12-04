@@ -137,6 +137,34 @@ struct LocalAudioProvider: Sendable {
         )
     }
 
+    /// Appends a single uploaded audio track to an existing `.localAudio` book directory.
+    func appendAudioFile(from srcURL: URL, toBookID bookID: UUID, chapterIndex: Int) async throws -> ChapterMeta {
+        let bookDir = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
+        let ext = srcURL.pathExtension.lowercased()
+        let relName = String(format: "track_%04d_%d.%@", chapterIndex + 1, Int(Date().timeIntervalSince1970) % 10000, ext.isEmpty ? "mp3" : ext)
+        let destURL = bookDir.appendingPathComponent(relName)
+
+        let accessed = srcURL.startAccessingSecurityScopedResource()
+        defer { if accessed { srcURL.stopAccessingSecurityScopedResource() } }
+
+        if FileManager.default.fileExists(atPath: destURL.path) {
+            try FileManager.default.removeItem(at: destURL)
+        }
+        do {
+            try FileManager.default.copyItem(at: srcURL, to: destURL)
+        } catch {
+            let data = try Data(contentsOf: srcURL)
+            try data.write(to: destURL, options: .atomic)
+        }
+
+        let asset = AVURLAsset(url: destURL)
+        let meta = await Self.extractMetadata(from: asset)
+        let dur = await Self.loadDurationSeconds(of: asset)
+        let stem = srcURL.deletingPathExtension().lastPathComponent
+        let title = meta.title.isEmpty ? (stem.isEmpty ? "第 \(chapterIndex + 1) 集" : stem) : meta.title
+        return ChapterMeta(index: chapterIndex, title: title, url: relName, byteOffset: 0, byteLength: dur)
+    }
+
     // MARK: - AVFoundation Metadata & M4B Chapters
 
     private struct TrackMetadata {

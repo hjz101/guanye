@@ -280,11 +280,11 @@ final class WiFiTransferServer: @unchecked Sendable {
     <body>
       <div class="card">
         <h1>观页 · Wi-Fi 传书</h1>
-        <p class="sub">拖拽或选择本地 <b>.txt</b> / <b>.epub</b> 小说、<b>.json</b> 书源/净化规则、<b>.ttf/.otf</b> 字体或 <b>.qtheme</b> 主题包直接传进手机。</p>
+        <p class="sub">拖拽或选择本地 <b>.txt/.epub</b> 小说、<b>.mp3/.m4a/.m4b</b> 有声书（多选自动合并分集）、<b>.json</b> 书源/净化规则、<b>.ttf/.otf</b> 字体或 <b>.qtheme</b> 主题包直接传进手机。</p>
         <div id="drop" class="drop">
           <div>将文件拖到此处，或点击下方按钮选择</div>
           <button class="btn" type="button" onclick="document.getElementById('picker').click()">选择文件上传</button>
-          <input id="picker" type="file" multiple accept=".txt,.epub,.json,.ttf,.otf,.ttc,.qtheme,.zip" style="display:none" />
+          <input id="picker" type="file" multiple accept=".txt,.epub,.mp3,.m4a,.m4b,.aac,.wav,.flac,.json,.ttf,.otf,.ttc,.qtheme,.zip" style="display:none" />
         </div>
         <ul id="list"></ul>
       </div>
@@ -293,7 +293,8 @@ final class WiFiTransferServer: @unchecked Sendable {
         const picker = document.getElementById('picker');
         const list = document.getElementById('list');
         async function uploadFiles(files) {
-          for (const f of files) {
+          const ordered = Array.from(files).sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }));
+          for (const f of ordered) {
             const li = document.createElement('li');
             li.innerHTML = `<span>${f.name}</span><span>上传中...</span>`;
             list.prepend(li);

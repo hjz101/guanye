@@ -170,4 +170,47 @@ struct AppOptimizationTests {
         #expect(audioSource.isAudioSource)
         #expect(!audioSource.hasExploreRules)
     }
+
+    @Test func audioEpisodeCacheStoresListsSizesAndClearsCleanly() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AudioCacheTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        #expect(AudioEpisodeCache.isCacheableSingleFileStream(URL(string: "https://cdn.test/ep1.mp3")!))
+        #expect(AudioEpisodeCache.isCacheableSingleFileStream(URL(string: "https://cdn.test/ep2.m4a")!))
+        #expect(!AudioEpisodeCache.isCacheableSingleFileStream(URL(string: "https://cdn.test/live.m3u8")!))
+
+        let cache = AudioEpisodeCache(directory: tempDir)
+        let bookID = UUID()
+        let folder = cache.bookFolder(for: bookID)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let ep3 = folder.appendingPathComponent("ep_00003.mp3")
+        try Data(repeating: 0x11, count: 8192).write(to: ep3)
+
+        #expect(cache.cachedFileURL(bookID: bookID, chapterIndex: 3) == ep3)
+        #expect(cache.cachedFileURL(bookID: bookID, chapterIndex: 4) == nil)
+        #expect(cache.cachedIndices(for: bookID) == [3])
+        #expect(cache.diskCacheSizeBytes() == 8192)
+
+        cache.clearCache(for: bookID)
+        #expect(cache.cachedIndices(for: bookID).isEmpty)
+        #expect(cache.diskCacheSizeBytes() == 0)
+    }
+
+    @Test @MainActor func ttsPlayerSkipIntroOutroBoundsAndVoiceBoostToggleWork() {
+        let player = TTSPlayer()
+        player.currentBookSkipIntro = 120
+        #expect(player.currentBookSkipIntro == 90)
+        player.currentBookSkipIntro = -10
+        #expect(player.currentBookSkipIntro == 0)
+
+        player.currentBookSkipOutro = 25
+        #expect(player.currentBookSkipOutro == 25)
+
+        let originalBoost = player.voiceBoostEnabled
+        player.voiceBoostEnabled = !originalBoost
+        #expect(player.voiceBoostEnabled == !originalBoost)
+        player.voiceBoostEnabled = originalBoost
+    }
 }

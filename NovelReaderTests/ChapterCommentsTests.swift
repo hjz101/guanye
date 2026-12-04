@@ -97,4 +97,115 @@ struct ChapterCommentsTests {
         #expect(hiddenAnchorIDs.isEmpty)
         #expect(!withoutComments.string.contains("神评｜"))
     }
+
+    @Test func parserSupportsQidianIOSAndAndroidCommentMarkup() {
+        // 1. Qidian iOS branch (`qidianggetCommentsIOS`): `<comment onClick=.../>` + nested `<img .../>` inside `<div rs-native>` + `本章讨论`
+        let godSvg = #"<svg xmlns="http://www.w3.org/2000/svg"><text>热评</text><text>主角这一手反杀绝了</text></svg>"#
+        let godB64 = Data(godSvg.utf8).base64EncodedString()
+        let chapterSvg = #"<svg xmlns="http://www.w3.org/2000/svg"><text>本章说</text><text>128 条评论 〉</text></svg>"#
+        let chapterB64 = Data(chapterSvg.utf8).base64EncodedString()
+
+        let iosHTML = """
+        <div rs-native>第一段没有评论。</div>
+        <div rs-native>第二段有段评和嵌套热评。<comment count="36" onClick="java.startBrowser('https://qd.example.com/reviews?bookId=10&chapterId=20&paragraphId=2','起点段评')"/>
+        <img src="data:image/svg+xml;base64,\(godB64)" onClick="java.startBrowser('https://qd.example.com/reviews?bookId=10&chapterId=20&paragraphId=2','起点段评')"/></div>
+        <img src="data:image/svg+xml;base64,\(chapterB64)" onClick="java.startBrowser('https://qd.example.com/reviews?bookId=10&chapterId=20','本章讨论')"/>
+        """
+
+        let iosParsed = ChapterCommentParser.parse(iosHTML, sourceBaseURL: "https://qd.example.com")
+        #expect(iosParsed.plainText == "第一段没有评论。\n第二段有段评和嵌套热评。")
+        #expect(iosParsed.comments.paragraphAnchorsByIndex[1]?.count == 36)
+        #expect(iosParsed.comments.paragraphAnchorsByIndex[1]?.remoteURL == "https://qd.example.com/reviews?bookId=10&chapterId=20&paragraphId=2")
+        #expect(iosParsed.comments.paragraphAnchorsByIndex[1]?.title == "起点段评")
+        // Crucially, nested god comment MUST attach to paragraph 1 (NOT paragraph 0)
+        #expect(iosParsed.comments.godCommentsByParagraphIndex[1]?.first?.previewText == "主角这一手反杀绝了")
+        #expect(iosParsed.comments.godCommentsByParagraphIndex[0] == nil)
+        #expect(iosParsed.comments.chapterAnchor?.count == 128)
+        #expect(iosParsed.comments.chapterAnchor?.remoteURL == "https://qd.example.com/reviews?bookId=10&chapterId=20")
+
+        // 2. Qidian Android branch (`qidianggetComments`): inline `"style":"TEXT"` bubble + `showQdChapter` + VIP `buyChapter` ignored
+        let bubbleSvg = #"<svg xmlns="http://www.w3.org/2000/svg"><text>58</text></svg>"#
+        let bubbleB64 = Data(bubbleSvg.utf8).base64EncodedString()
+        let buySvg = #"<svg xmlns="http://www.w3.org/2000/svg"><text>点击购买</text></svg>"#
+        let buyB64 = Data(buySvg.utf8).base64EncodedString()
+
+        let androidHTML = """
+        第一段正文<img src="data:image/svg+xml;base64,\(bubbleB64),{"style":"TEXT","type":"qd","click":"showQdCmt('10','20','1','1700000')"}">
+        <img src="data:image/svg+xml;base64,\(godB64),{"style":"FULL","type":"god","click":"showQdCmt('10','20','1','1700000')"}">
+        <img src="data:image/svg+xml;base64,\(buyB64),{"style":"FULL","type":"qd","click":"buyChapter(10, 20, 'null')"}">
+        <img src="data:image/svg+xml;base64,\(chapterB64),{"style":"FULL","type":"chapter","click":"showQdChapter('10','20','1700000')"}">
+        """
+
+        let androidParsed = ChapterCommentParser.parse(androidHTML, sourceBaseURL: "https://qd.example.com")
+        #expect(androidParsed.plainText == "第一段正文")
+        #expect(androidParsed.comments.paragraphAnchorsByIndex[0]?.count == 58)
+        #expect(androidParsed.comments.paragraphAnchorsByIndex[0]?.remoteURL == "https://qd.example.com/reviews?bookId=10&chapterId=20&paragraphId=1")
+        #expect(androidParsed.comments.godCommentsByParagraphIndex[0]?.count == 1)
+        #expect(androidParsed.comments.godCommentsByParagraphIndex[0]?.first?.previewText == "主角这一手反杀绝了")
+        #expect(androidParsed.comments.chapterAnchor?.count == 128)
+        #expect(androidParsed.comments.chapterAnchor?.remoteURL == "https://qd.example.com/reviews?bookId=10&chapterId=20")
+    }
+
+    @Test func legadoEngineSupportsDynamicJSHeaderBalancedTemplatesBareJSONKeysAndCrossStagePutGet() async throws {
+        let suiteName = "test.legado.qdgo.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+
+        let sourceURL = "https://qd.test.local"
+        store.putLoginInfo(#"{"Token":"tok_abc123","每页书籍数量":"15"}"#, sourceKey: sourceURL)
+
+        let headerScript = """
+        <js>
+        const loginMap = source.getLoginInfoMap();
+        const token = String((function(m){return m ? (m.get ? m.get('Token') : m.Token) : '';})(loginMap) || '').trim();
+        const headers = {};
+        if (token) { headers.Authorization = `Bearer ${token}`; }
+        JSON.stringify(headers);
+        </js>
+        """
+        let source = LegadoBookSource(
+            bookSourceUrl: sourceURL,
+            bookSourceName: "测试书源",
+            header: headerScript
+        )
+
+        // 1. Dynamic JS header evaluation + `.get('Token')` map shim
+        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store)
+        #expect(resolvedHeader?.contains("Bearer tok_abc123") == true)
+
+        // 2. Balanced `{{...}}` template expansion with JS IIFE + preserved `{{key}}`/`{{page}}`
+        let searchTemplate = "{{source.bookSourceUrl}}/api/search?keyword={{key}}&page={{page}}&page_size={{(function(m){return m ? (m.get ? m.get('每页书籍数量') : m['每页书籍数量']) : null;})(source.getLoginInfoMap()) ?? 10}}"
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(source: source, baseUrl: sourceURL, store: store))
+        let expandedSearch = try await engine.expandURLTemplatesAsync(in: searchTemplate)
+        #expect(expandedSearch == "https://qd.test.local/api/search?keyword={{key}}&page={{page}}&page_size=15")
+
+        // 3. Bare JSON keys (`ChapterName`, `ChapterUrl`) + mixed `{{source.bookSourceUrl}}` & `{{$.BookId}}`
+        let chapterItemJSON = #"{"ChapterName":"第一章 启程","ChapterUrl":"data:chapter_info;base64,MTAwMSwyMDAy,{\"type\":\"qdreader\"}"}"#
+        let chapterName = try engine.evaluateString(rule: "ChapterName", in: chapterItemJSON)
+        let chapterUrl = try engine.evaluateString(rule: "ChapterUrl", in: chapterItemJSON, isURL: true)
+        #expect(chapterName == "第一章 启程")
+        #expect(chapterUrl.hasPrefix("data:chapter_info;base64,"))
+
+        let bookItemJSON = #"{"BookId":998877}"#
+        let bookUrl = try engine.evaluateString(rule: "{{source.bookSourceUrl}}/api/bookDetail?bookId={{$.BookId}}", in: bookItemJSON, isURL: true)
+        #expect(bookUrl == "https://qd.test.local/api/bookDetail?bookId=998877")
+
+        // 4. `data:chapter_info;base64,...,{"type":"qdreader"}` hex decoding + cross-stage `java.put("dev","ios")` -> `java.get("dev")`
+        let (parsedDataURL, _) = LegadoNetwork.parseURLSpec(chapterUrl)
+        let hexPayload = LegadoNetwork.decodeDataURLToHex(parsedDataURL)
+        #expect(LegadoJSSandbox.hexDecodeToString(hexPayload) == "1001,2002")
+
+        _ = try LegadoJSSandbox.evaluateSync(
+            script: #"java.put("dev", java.deviceID() ? "ios" : "android");"#,
+            result: "",
+            config: LegadoJSContextConfig(source: source, baseUrl: sourceURL, store: store)
+        )
+        let devInNextStage = try LegadoJSSandbox.evaluateSync(
+            script: #"java.get("dev")"#,
+            result: "",
+            config: LegadoJSContextConfig(source: source, baseUrl: sourceURL, store: store)
+        )
+        #expect(devInNextStage == "ios")
+    }
 }

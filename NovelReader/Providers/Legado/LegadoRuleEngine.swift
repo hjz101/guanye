@@ -53,7 +53,7 @@ struct LegadoRuleEngine: Sendable {
         }
 
         if rawRule.contains("{{") && rawRule.contains("}}") {
-            let expanded = try expandTemplates(in: rawRule, content: content)
+            let expanded = try expandTemplates(in: rawRule, content: content, preserveNetworkPlaceholders: false)
             let trimmed = expanded.trimmingCharacters(in: .whitespacesAndNewlines)
             return isURL ? resolveURL(trimmed) : trimmed
         }
@@ -117,6 +117,15 @@ struct LegadoRuleEngine: Sendable {
         }
 
         return try evaluateString(rule: rawRule, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
+    }
+
+    /// Expands `{{...}}` JS/JSONPath templates inside URL specs (`searchUrl`, `exploreUrl`)
+    /// while preserving `{{key}}` and `{{page}}` for charset-aware URL encoding in `LegadoNetwork`.
+    func expandURLTemplatesAsync(in rawURL: String) async throws -> String {
+        let engine = self
+        return try await Task.detached(priority: .userInitiated) {
+            try engine.expandTemplates(in: rawURL, content: "", preserveNetworkPlaceholders: true)
+        }.value
     }
 
     func evaluateListAsync(rule rawRule: String?, in content: String) async throws -> [String] {
@@ -230,11 +239,16 @@ struct LegadoRuleEngine: Sendable {
         let (baseRule, regexPattern, regexReplacement) = splitRegexSuffix(rule)
         var extracted: String
 
+        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isJSONContent = trimmedContent.hasPrefix("{") || trimmedContent.hasPrefix("[")
+
         if baseRule.isEmpty {
             extracted = content
         } else if isJSONRule(baseRule) {
             let path = stripPrefix(baseRule, prefixes: ["@json:", "json:"])
             extracted = evaluateJSONPathString(rule: path, in: content)
+        } else if isJSONContent && isBareJSONKeyPath(baseRule) {
+            extracted = evaluateJSONPathString(rule: baseRule, in: content)
         } else if isXPathRule(baseRule) {
             let xpath = stripPrefix(baseRule, prefixes: ["@XPath:", "@xpath:", "xpath:"])
             let translated = translateXPath(xpath)
@@ -294,23 +308,120 @@ struct LegadoRuleEngine: Sendable {
         return nil
     }
 
-    private func expandTemplates(in template: String, content: String) throws -> String {
-        let pattern = #"\{\{(.*?)\}\}"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
-            return template
-        }
-        let ns = template as NSString
-        let matches = regex.matches(in: template, range: NSRange(location: 0, length: ns.length))
-        var result = template
-        for match in matches.reversed() {
-            guard match.numberOfRanges >= 2 else { continue }
-            let expr = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-            let evaluated = try evaluateString(rule: expr, in: content)
-            if let swiftRange = Range(match.range, in: result) {
-                result.replaceSubrange(swiftRange, with: evaluated)
+    private func expandTemplates(
+        in template: String,
+        content: String,
+        preserveNetworkPlaceholders: Bool
+    ) throws -> String {
+        let chars = Array(template)
+        let count = chars.count
+        var output = ""
+        var i = 0
+
+        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isJSONContent = trimmedContent.hasPrefix("{") || trimmedContent.hasPrefix("[")
+
+        while i < count {
+            if i + 1 < count && chars[i] == "{" && chars[i + 1] == "{" {
+                let exprStart = i + 2
+                var j = exprStart
+                var braceDepth = 0
+                var quoteChar: Character?
+                var foundEnd: Int?
+
+                while j < count {
+                    let ch = chars[j]
+                    if let q = quoteChar {
+                        if ch == "\\" && j + 1 < count {
+                            j += 2
+                            continue
+                        }
+                        if ch == q { quoteChar = nil }
+                    } else {
+                        if ch == "'" || ch == "\"" || ch == "`" {
+                            quoteChar = ch
+                        } else if ch == "{" {
+                            braceDepth += 1
+                        } else if ch == "}" {
+                            if braceDepth == 0 && j + 1 < count && chars[j + 1] == "}" {
+                                foundEnd = j
+                                break
+                            } else if braceDepth > 0 {
+                                braceDepth -= 1
+                            }
+                        }
+                    }
+                    j += 1
+                }
+
+                if let endIdx = foundEnd {
+                    let expr = String(chars[exprStart..<endIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let evaluated = try evaluateTemplateExpression(
+                        expr,
+                        in: content,
+                        isJSONContent: isJSONContent,
+                        preserveNetworkPlaceholders: preserveNetworkPlaceholders
+                    )
+                    output.append(evaluated)
+                    i = endIdx + 2
+                    continue
+                }
             }
+            output.append(chars[i])
+            i += 1
         }
-        return result
+        return output
+    }
+
+    private func evaluateTemplateExpression(
+        _ expr: String,
+        in content: String,
+        isJSONContent: Bool,
+        preserveNetworkPlaceholders: Bool
+    ) throws -> String {
+        if preserveNetworkPlaceholders && (expr == "key" || expr == "page") {
+            return "{{\(expr)}}"
+        }
+        if expr == "key" { return config.keyword }
+        if expr == "page" { return "\(config.page)" }
+        if expr == "baseUrl" { return config.baseUrl }
+
+        if isJSONRule(expr) {
+            return evaluateJSONPathString(rule: stripPrefix(expr, prefixes: ["@json:", "json:"]), in: content)
+        }
+        if isXPathRule(expr) || expr.hasPrefix("@css:") || expr.hasPrefix("css:") {
+            return try evaluateRuleChainString(expr, in: content)
+        }
+        if looksLikeJSExpression(expr) {
+            return try LegadoJSSandbox.evaluateSync(
+                script: expr,
+                result: content,
+                config: config,
+                parseResultAsJSON: isJSONContent
+            )
+        }
+        let chainVal = (try? evaluateRuleChainString(expr, in: content)) ?? ""
+        if !chainVal.isEmpty {
+            return chainVal
+        }
+        return (try? LegadoJSSandbox.evaluateSync(
+            script: expr,
+            result: content,
+            config: config,
+            parseResultAsJSON: isJSONContent
+        )) ?? ""
+    }
+
+    private func looksLikeJSExpression(_ expr: String) -> Bool {
+        let jsMarkers = ["source.", "java.", "cookie.", "cache.", "book.", "chapter.", "baseUrl", "function", "=>", "??", "(", "?", "+"]
+        return jsMarkers.contains { expr.contains($0) }
+    }
+
+    private func isBareJSONKeyPath(_ rule: String) -> Bool {
+        guard !rule.isEmpty else { return false }
+        if rule.hasPrefix(".") || rule.hasPrefix("#") || rule.hasPrefix("/") { return false }
+        if rule.contains("@") || rule.contains("/") || rule.contains(" ") || rule.contains(":") { return false }
+        return true
     }
 
     // MARK: - HTML / CSS / Legado Shorthand

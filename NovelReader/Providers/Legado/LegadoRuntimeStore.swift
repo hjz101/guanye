@@ -13,6 +13,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     private enum Prefix {
         static let cookie = "legado.cookie."
         static let variable = "legado.sourceVar."
+        static let runtimeVar = "legado.runtimeVar."
         static let bookVariable = "legado.bookVar."
         static let diskCache = "legado.diskCache."
         static let deviceID = "legado.deviceID"
@@ -48,6 +49,20 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         defaults.set(value, forKey: Prefix.variable + normalizedKey(sourceKey))
+    }
+
+    /// Persists `java.put(key, value)` / `java.get(key)` per source so flags like `java.put("dev", "ios")`
+    /// written during `ruleToc` remain available later when `ruleContent` executes.
+    func putSourceRuntimeVar(sourceKey: String, key: String, value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        defaults.set(value, forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key))
+    }
+
+    func getSourceRuntimeVar(sourceKey: String, key: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return defaults.string(forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key)) ?? ""
     }
 
     func getLoginInfoJSON(sourceKey: String) -> String {

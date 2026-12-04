@@ -41,8 +41,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
         }
 
         let varBag = LegadoVarBag()
+        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
 
-        // Evaluate JS-based searchUrl if present (e.g. `<js> ... `${base_url}/search?...` </js>`)
+        // Evaluate JS-based or `{{...}}` template searchUrl (e.g. `{{source.bookSourceUrl}}/api/search?keyword={{key}}&...`)
         let resolvedSearchSpec: String
         if rawSearchUrl.contains("<js>") || rawSearchUrl.contains("@js:") {
             let urlConfig = LegadoJSContextConfig(
@@ -50,12 +51,26 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 baseUrl: source.bookSourceUrl,
                 keyword: keyword,
                 page: page,
+                resolvedHeaderJSON: resolvedHeader,
                 varBag: varBag,
                 store: store,
                 session: session
             )
             let urlEngine = LegadoRuleEngine(config: urlConfig)
             resolvedSearchSpec = try await urlEngine.evaluateStringAsync(rule: rawSearchUrl, in: "")
+        } else if rawSearchUrl.contains("{{") && rawSearchUrl.contains("}}") {
+            let urlConfig = LegadoJSContextConfig(
+                source: source,
+                baseUrl: source.bookSourceUrl,
+                keyword: keyword,
+                page: page,
+                resolvedHeaderJSON: resolvedHeader,
+                varBag: varBag,
+                store: store,
+                session: session
+            )
+            let urlEngine = LegadoRuleEngine(config: urlConfig)
+            resolvedSearchSpec = try await urlEngine.expandURLTemplatesAsync(in: rawSearchUrl)
         } else {
             resolvedSearchSpec = rawSearchUrl
         }
@@ -63,7 +78,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let response = try await LegadoNetwork.fetch(
             urlSpec: resolvedSearchSpec,
             baseUrl: source.bookSourceUrl,
-            sourceHeaderJSON: source.header,
+            sourceHeaderJSON: resolvedHeader,
             keyword: keyword,
             page: page,
             store: store,
@@ -75,6 +90,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             baseUrl: response.finalURL,
             keyword: keyword,
             page: page,
+            resolvedHeaderJSON: resolvedHeader,
             varBag: varBag,
             store: store,
             session: session
@@ -185,10 +201,12 @@ struct LegadoProvider: BookContentProvider, Sendable {
         guard !trimmed.isEmpty else { return [] }
 
         let varBag = LegadoVarBag()
+        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
         let urlConfig = LegadoJSContextConfig(
             source: source,
             baseUrl: source.bookSourceUrl,
             page: page,
+            resolvedHeaderJSON: resolvedHeader,
             varBag: varBag,
             store: store,
             session: session
@@ -197,8 +215,10 @@ struct LegadoProvider: BookContentProvider, Sendable {
 
         // Some explore items trigger an action like `{{java.startBrowser(...)}}`
         let resolvedURL: String
-        if trimmed.contains("<js>") || trimmed.contains("@js:") || (trimmed.contains("{{") && !trimmed.contains("{{page}}")) {
+        if trimmed.contains("<js>") || trimmed.contains("@js:") {
             resolvedURL = try await urlEngine.evaluateStringAsync(rule: trimmed, in: "")
+        } else if trimmed.contains("{{") && trimmed.contains("}}") {
+            resolvedURL = try await urlEngine.expandURLTemplatesAsync(in: trimmed)
         } else {
             resolvedURL = trimmed
         }
@@ -208,7 +228,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let response = try await LegadoNetwork.fetch(
             urlSpec: resolvedURL,
             baseUrl: source.bookSourceUrl,
-            sourceHeaderJSON: source.header,
+            sourceHeaderJSON: resolvedHeader,
             page: page,
             store: store,
             session: session
@@ -222,6 +242,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             source: source,
             baseUrl: response.finalURL,
             page: page,
+            resolvedHeaderJSON: resolvedHeader,
             varBag: varBag,
             store: store,
             session: session
@@ -265,6 +286,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         }
 
         let varBag = LegadoVarBag()
+        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
         let bookSnapshot = LegadoJSBookSnapshot(
             id: book.id.uuidString,
             name: book.title,
@@ -282,7 +304,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             let infoResp = try await LegadoNetwork.fetch(
                 urlSpec: book.bookURL,
                 baseUrl: source.bookSourceUrl,
-                sourceHeaderJSON: source.header,
+                sourceHeaderJSON: resolvedHeader,
                 store: store,
                 session: session
             )
@@ -290,6 +312,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 source: source,
                 baseUrl: infoResp.finalURL,
                 book: bookSnapshot,
+                resolvedHeaderJSON: resolvedHeader,
                 varBag: varBag,
                 store: store,
                 session: session
@@ -324,7 +347,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             let tocResp = try await LegadoNetwork.fetch(
                 urlSpec: targetTocURL,
                 baseUrl: source.bookSourceUrl,
-                sourceHeaderJSON: source.header,
+                sourceHeaderJSON: resolvedHeader,
                 store: store,
                 session: session
             )
@@ -336,6 +359,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             source: source,
             baseUrl: finalURL,
             book: bookSnapshot,
+            resolvedHeaderJSON: resolvedHeader,
             varBag: varBag,
             store: store,
             session: session
@@ -377,10 +401,12 @@ struct LegadoProvider: BookContentProvider, Sendable {
             throw BookProviderError.networkError("章节链接为空")
         }
 
+        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+
         let resp = try await LegadoNetwork.fetch(
             urlSpec: chapter.url,
             baseUrl: source.bookSourceUrl,
-            sourceHeaderJSON: source.header,
+            sourceHeaderJSON: resolvedHeader,
             store: store,
             session: session
         )
@@ -399,6 +425,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             baseUrl: resp.finalURL,
             book: bookSnapshot,
             chapterIndex: chapter.index,
+            resolvedHeaderJSON: resolvedHeader,
             store: store,
             session: session
         ))
@@ -412,7 +439,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             }
         }
 
-        let parsed = ChapterCommentParser.parse(text)
+        let parsed = ChapterCommentParser.parse(text, sourceBaseURL: source.bookSourceUrl)
         let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if cleanProse.isEmpty {

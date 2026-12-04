@@ -57,6 +57,18 @@ struct BookSourceLoginView: View {
                         }
                         .padding(.vertical, 2)
                     }
+
+                    Button {
+                        Task { await saveFormAndRunLogin() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("保存配置", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                        }
+                    }
+                    .disabled(isRunningAction)
                 }
             }
 
@@ -148,6 +160,29 @@ struct BookSourceLoginView: View {
             merged[item.name] = ""
         }
         formValues = merged
+    }
+
+    private func saveFormAndRunLogin() async {
+        isRunningAction = true
+        lastActionOutput = nil
+        defer { isRunningAction = false }
+
+        if let data = try? JSONSerialization.data(withJSONObject: formValues),
+           let jsonStr = String(data: data, encoding: .utf8) {
+            LegadoRuntimeStore.shared.putLoginInfo(jsonStr, sourceKey: source.bookSourceUrl)
+        }
+
+        if let loginUrl = source.loginUrl, loginUrl.contains("function login(") {
+            let provider = LegadoProvider(source: source)
+            do {
+                let output = try await provider.executeLoginAction(action: "login()", formValues: formValues)
+                lastActionOutput = output.isEmpty ? "配置已保存" : output
+            } catch {
+                lastActionOutput = "配置已保存（login() 提示：\(error.localizedDescription)）"
+            }
+        } else {
+            lastActionOutput = "配置已保存"
+        }
     }
 
     private func runAction(_ action: String, label: String) async {

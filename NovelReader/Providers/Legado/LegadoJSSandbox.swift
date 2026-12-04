@@ -29,6 +29,7 @@ struct LegadoJSBookSnapshot: Sendable {
     let id: String
     let name: String
     let author: String
+    let intro: String
     let bookUrl: String
     let tocUrl: String
     let durChapterIndex: Int
@@ -39,6 +40,7 @@ struct LegadoJSBookSnapshot: Sendable {
         id: String = "",
         name: String = "",
         author: String = "",
+        intro: String = "",
         bookUrl: String = "",
         tocUrl: String = "",
         durChapterIndex: Int = 0,
@@ -48,6 +50,7 @@ struct LegadoJSBookSnapshot: Sendable {
         self.id = id
         self.name = name
         self.author = author
+        self.intro = intro
         self.bookUrl = bookUrl
         self.tocUrl = tocUrl
         self.durChapterIndex = durChapterIndex
@@ -63,6 +66,7 @@ struct LegadoJSContextConfig: Sendable {
     let page: Int
     let book: LegadoJSBookSnapshot?
     let chapterIndex: Int
+    let resolvedHeaderJSON: String?
     let varBag: LegadoVarBag
     let store: LegadoRuntimeStore
     let session: URLSession
@@ -74,6 +78,7 @@ struct LegadoJSContextConfig: Sendable {
         page: Int = 1,
         book: LegadoJSBookSnapshot? = nil,
         chapterIndex: Int = 0,
+        resolvedHeaderJSON: String? = nil,
         varBag: LegadoVarBag = LegadoVarBag(),
         store: LegadoRuntimeStore = .shared,
         session: URLSession = .shared
@@ -84,6 +89,7 @@ struct LegadoJSContextConfig: Sendable {
         self.page = page
         self.book = book
         self.chapterIndex = chapterIndex
+        self.resolvedHeaderJSON = resolvedHeaderJSON
         self.varBag = varBag
         self.store = store
         self.session = session
@@ -158,7 +164,12 @@ enum LegadoJSSandbox {
         }
 
         let sourceKey = config.source?.bookSourceUrl ?? config.baseUrl
-        let sourceHeader = config.source?.header
+        let sourceHeader: String? = {
+            if let preResolved = config.resolvedHeaderJSON {
+                return preResolved.isEmpty ? nil : preResolved
+            }
+            return Self.resolveSourceHeaderJSONSync(source: config.source, store: config.store, session: config.session)
+        }()
         let bookKey = config.book?.bookUrl.isEmpty == false ? config.book!.bookUrl : "\(sourceKey)::\(config.book?.name ?? "")"
 
         // 1. Bind primitive globals
@@ -222,10 +233,13 @@ enum LegadoJSSandbox {
         let putFn: @convention(block) (String, JSValue?) -> String = { k, v in
             let str = Self.jsValueToString(v)
             config.varBag.put(k, str)
+            config.store.putSourceRuntimeVar(sourceKey: sourceKey, key: k, value: str)
             return str
         }
         let getFn: @convention(block) (String) -> String = { k in
-            config.varBag.get(k)
+            let local = config.varBag.get(k)
+            if !local.isEmpty { return local }
+            return config.store.getSourceRuntimeVar(sourceKey: sourceKey, key: k)
         }
         let logFn: @convention(block) (JSValue?) -> Void = { val in
             let msg = Self.jsValueToString(val)
@@ -307,10 +321,17 @@ enum LegadoJSSandbox {
                 LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "内置浏览器" : title)
             }
         }
-        let showBrowserHTMLFn: @convention(block) (String, JSValue?) -> Void = { html, titleVal in
+        let showBrowserFn: @convention(block) (String, JSValue?) -> Void = { urlOrHTML, titleVal in
             let title = Self.jsValueToString(titleVal)
+            let trimmed = urlOrHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = trimmed.lowercased()
+            let isURL = lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:")
             Task { @MainActor in
-                LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: html)
+                if isURL {
+                    LegadoUIBridge.shared.openBrowser(url: trimmed, title: title.isEmpty ? "内置浏览器" : title)
+                } else {
+                    LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: trimmed)
+                }
             }
         }
         let startBrowserAwaitFn: @convention(block) (String, JSValue?) -> [String: Any] = { url, titleVal in
@@ -364,7 +385,7 @@ enum LegadoJSSandbox {
             "startBrowser": startBrowserFn,
             "startBrowserDp": startBrowserFn,
             "showReadingBrowser": startBrowserFn,
-            "showBrowser": showBrowserHTMLFn,
+            "showBrowser": showBrowserFn,
             "startBrowserAwait": startBrowserAwaitFn,
             "refreshExplore": noopFn
         ]
@@ -474,6 +495,7 @@ enum LegadoJSSandbox {
         let bookObj: [String: Any] = [
             "name": bookSnapshot.name,
             "author": bookSnapshot.author,
+            "intro": bookSnapshot.intro,
             "bookUrl": bookSnapshot.bookUrl,
             "tocUrl": bookSnapshot.tocUrl,
             "type": bookSnapshot.type,
@@ -535,9 +557,81 @@ enum LegadoJSSandbox {
         return Self.jsValueToString(value)
     }
 
+    /// Evaluates dynamic `<js>...</js>` or `@js:` `source.header` definitions (e.g. injecting `Authorization: Bearer <Token>`).
+    static func resolveSourceHeaderJSONSync(
+        source: LegadoBookSource?,
+        store: LegadoRuntimeStore = .shared,
+        session: URLSession = .shared
+    ) -> String? {
+        guard let rawHeader = source?.header?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawHeader.isEmpty else {
+            return nil
+        }
+
+        let script: String
+        if let start = rawHeader.range(of: "<js>"),
+           let end = rawHeader.range(of: "</js>", range: start.upperBound..<rawHeader.endIndex) {
+            script = String(rawHeader[start.upperBound..<end.lowerBound])
+        } else if rawHeader.hasPrefix("@js:") {
+            script = String(rawHeader.dropFirst(4))
+        } else {
+            return rawHeader
+        }
+
+        let headerConfig = LegadoJSContextConfig(
+            source: source,
+            baseUrl: source?.bookSourceUrl ?? "",
+            resolvedHeaderJSON: "",
+            store: store,
+            session: session
+        )
+        let evaluated = (try? evaluateSync(script: script, result: "", config: headerConfig)) ?? ""
+        let trimmed = evaluated.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func resolveSourceHeaderJSONAsync(
+        source: LegadoBookSource?,
+        store: LegadoRuntimeStore = .shared,
+        session: URLSession = .shared
+    ) async -> String? {
+        guard let rawHeader = source?.header?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawHeader.isEmpty else {
+            return nil
+        }
+        guard rawHeader.contains("<js>") || rawHeader.hasPrefix("@js:") else {
+            return rawHeader
+        }
+        return await withCheckedContinuation { continuation in
+            workerQueue.async {
+                let resolved = resolveSourceHeaderJSONSync(source: source, store: store, session: session)
+                continuation.resume(returning: resolved)
+            }
+        }
+    }
+
     // MARK: - Rhino Compatibility Shim
 
     private static let rhinoCompatibilityShim = """
+    (function() {
+      if (typeof source !== 'undefined' && typeof source.getLoginInfoMap === 'function') {
+        var __origGetLoginInfoMap = source.getLoginInfoMap;
+        source.getLoginInfoMap = function() {
+          var obj = __origGetLoginInfoMap() || {};
+          if (typeof obj.get !== 'function') {
+            Object.defineProperty(obj, 'get', {
+              enumerable: false,
+              value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k) ? obj[k] : null; }
+            });
+            Object.defineProperty(obj, 'containsKey', {
+              enumerable: false,
+              value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+            });
+          }
+          return obj;
+        };
+      }
+    })();
     var Packages = {
       android: {
         util: {

@@ -134,9 +134,9 @@ final class LocalReaderNote {
 }
 
 /// Parses advanced Legado 3.0 chapter HTML/markup into clean paragraphs + structured
-/// Paragraph Comments (段评), God Comment cards (神评), and Chapter Comments (章评/本章说).
+/// Paragraph Comments (段评), God Comment cards (神评/热评), and Chapter Comments (章评/本章说/本章讨论).
 enum ChapterCommentParser {
-    static func parse(_ raw: String) -> ParsedStructuredChapter {
+    static func parse(_ raw: String, sourceBaseURL: String? = nil) -> ParsedStructuredChapter {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.contains("<") && trimmed.contains(">") else {
             return ParsedStructuredChapter(plainText: trimmed, comments: .empty)
@@ -163,7 +163,7 @@ enum ChapterCommentParser {
         }
         _ = try? body.select("script, style").remove()
 
-        func handleImageCard(_ img: Element) {
+        func handleImageCard(_ img: Element, attachedParagraph: Int? = nil) {
             let src: String
             if let b64 = try? img.attr("data-raw-b64"), !b64.isEmpty,
                let data = Data(base64Encoded: b64),
@@ -175,31 +175,75 @@ enum ChapterCommentParser {
                 return
             }
 
-            // Chapter comment card (`showFanqieComment("url","本章说")` or `qtbzs`)
-            if src.contains("showFanqieComment") || src.contains("本章说") || src.contains("qtbzs") {
-                if let url = extractFirstHTTPURL(in: src) {
+            // Skip VIP buy-chapter button cards so they aren't mistaken for god comments
+            if src.contains("buyChapter(") {
+                return
+            }
+
+            let svgTexts = extractSVGTexts(fromImgSrc: src)
+
+            // 1. Chapter comment card (`showFanqieComment`, `showQdChapter`, `本章说`, `本章讨论`, `type":"chapter"`, `qtbzs`)
+            let isChapterCard = src.contains("showFanqieComment")
+                || src.contains("showQdChapter")
+                || src.contains("\"type\":\"chapter\"")
+                || src.contains("本章说")
+                || src.contains("本章讨论")
+                || src.contains("qtbzs")
+                || svgTexts.contains("本章说")
+
+            if isChapterCard {
+                let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianChapterURL(from: src, baseURL: sourceBaseURL)
+                let count = extractChapterCommentCount(fromSVGTexts: svgTexts)
+                let title = extractSecondQuotedArg(in: src) ?? "本章说"
+                if targetURL != nil || count > 0 {
                     anchors.append(CommentAnchor(
                         id: "chapter-main",
                         paragraphIndex: -1,
                         kind: .chapter,
-                        count: 1,
+                        count: max(1, count),
                         previewText: "查看本章说与读者热评",
-                        remoteURL: url,
-                        title: "本章说"
+                        remoteURL: targetURL,
+                        title: title.isEmpty ? "本章说" : title
                     ))
                 }
                 return
             }
 
-            // God comment card (`神评论` base64 SVG or `shuqi_god_card_svg`)
-            if src.contains("showCmt") || src.contains("shuqi_god_card_svg") || src.contains("data:image/svg+xml;base64,") {
-                let godText = extractGodCommentText(fromImgSrc: src)
-                let targetURL = extractFirstHTTPURL(in: src)
-                if !godText.isEmpty || targetURL != nil {
-                    let attachedParagraph = max(0, paragraphs.count - 1)
+            let targetParagraph = attachedParagraph ?? max(0, paragraphs.count - 1)
+
+            // 2. Android-style inline SVG paragraph comment bubble (`"style":"TEXT"`, e.g. `showQdCmt`/`showFqCmt`)
+            if src.contains("\"style\":\"TEXT\"") || src.contains("style\":\"TEXT\"") {
+                let count = svgTexts.compactMap { Int($0.filter(\.isNumber)) }.first ?? 0
+                let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
+                if count > 0 {
+                    let excerpt = paragraphs.indices.contains(targetParagraph) ? String(paragraphs[targetParagraph].prefix(60)) : ""
                     anchors.append(CommentAnchor(
-                        id: "god-\(attachedParagraph)-\(anchors.count)",
-                        paragraphIndex: attachedParagraph,
+                        id: "para-\(targetParagraph)",
+                        paragraphIndex: targetParagraph,
+                        kind: .paragraph,
+                        count: count,
+                        previewText: excerpt,
+                        remoteURL: targetURL,
+                        title: "段评"
+                    ))
+                }
+                return
+            }
+
+            // 3. God comment card (`神评论` / `热评` base64 SVG, `showCmt`, `showQdCmt`, `shuqi_god_card_svg`)
+            if src.contains("showCmt")
+                || src.contains("showQdCmt")
+                || src.contains("showFqCmt")
+                || src.contains("showQmCmt")
+                || src.contains("\"type\":\"god\"")
+                || src.contains("shuqi_god_card_svg")
+                || src.contains("data:image/svg+xml;base64,") {
+                let godText = extractGodCommentText(fromImgSrc: src, predecodedSVGTexts: svgTexts)
+                let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
+                if !godText.isEmpty || targetURL != nil {
+                    anchors.append(CommentAnchor(
+                        id: "god-\(targetParagraph)-\(anchors.count)",
+                        paragraphIndex: targetParagraph,
                         kind: .godComment,
                         count: 1,
                         previewText: godText.isEmpty ? "精选神评" : godText,
@@ -211,24 +255,30 @@ enum ChapterCommentParser {
         }
 
         func handleTextBlock(_ element: Element) {
-            // 1. Inspect any nested <img> cards inside this block (e.g. `<div rs-native><img ...></div>`)
-            if let imgs = try? element.select("img"), !imgs.isEmpty() {
-                for img in imgs {
-                    handleImageCard(img)
-                }
-                _ = try? imgs.remove()
+            // 1. Collect and detach nested <img> cards BEFORE extracting paragraph text,
+            //    then process them AFTER appending this block's paragraphs so they attach to THIS paragraph!
+            let nestedImgs: [Element] = (try? element.select("img").array()) ?? []
+            for img in nestedImgs {
+                _ = try? img.remove()
             }
 
-            // 2. Inspect `<comment count="12" onPress="java.showReadingBrowser('url','番茄段评')">`
+            // 2. Inspect `<comment count="12" onPress="..." / onClick="...">`
             var paraCount: Int?
             var paraURL: String?
             var paraTitle = "段评"
             if let commentEl = try? element.select("comment").first() {
                 let countStr = (try? commentEl.attr("count")) ?? ""
                 paraCount = Int(countStr.filter(\.isNumber)) ?? (countStr.isEmpty ? nil : 1)
-                let onPress = (try? commentEl.attr("onPress")) ?? (try? commentEl.attr("ident")) ?? ""
-                paraURL = extractFirstHTTPURL(in: onPress)
-                if let extractedTitle = extractSecondQuotedArg(in: onPress), !extractedTitle.isEmpty {
+                let handlerAttr: String = {
+                    for attrName in ["onPress", "onClick", "onclick", "ident"] {
+                        if let val = try? commentEl.attr(attrName), !val.isEmpty {
+                            return val
+                        }
+                    }
+                    return ""
+                }()
+                paraURL = extractFirstHTTPURL(in: handlerAttr)
+                if let extractedTitle = extractSecondQuotedArg(in: handlerAttr), !extractedTitle.isEmpty {
                     paraTitle = extractedTitle
                 }
                 _ = try? commentEl.remove()
@@ -244,9 +294,11 @@ enum ChapterCommentParser {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
 
+            var lastParagraphIdx: Int?
             for line in lines {
                 let idx = paragraphs.count
                 paragraphs.append(line)
+                lastParagraphIdx = idx
                 if let count = paraCount, count > 0, line == lines.last {
                     anchors.append(CommentAnchor(
                         id: "para-\(idx)",
@@ -258,6 +310,12 @@ enum ChapterCommentParser {
                         title: paraTitle
                     ))
                 }
+            }
+
+            // 3. Now attach any nested <img> cards (e.g. Qidian iOS `<div rs-native>正文<comment .../>\n<img .../></div>`)
+            //    to the exact paragraph just appended above!
+            for img in nestedImgs {
+                handleImageCard(img, attachedParagraph: lastParagraphIdx)
             }
         }
 
@@ -329,7 +387,62 @@ enum ChapterCommentParser {
         return (text as NSString).substring(with: match.range(at: 2))
     }
 
-    private static func extractGodCommentText(fromImgSrc src: String) -> String {
+    private static func extractSVGTexts(fromImgSrc src: String) -> [String] {
+        guard let b64Start = src.range(of: "data:image/svg+xml;base64,") else { return [] }
+        let tail = String(src[b64Start.upperBound...])
+        let b64 = tail.components(separatedBy: CharacterSet(charactersIn: ",\"'>")).first ?? ""
+        guard let svgData = Data(base64Encoded: b64),
+              let svgStr = String(data: svgData, encoding: .utf8),
+              let svgDoc = try? SwiftSoup.parse(svgStr),
+              let textEls = try? svgDoc.select("text") else {
+            return []
+        }
+        return textEls.array().compactMap { try? $0.text().trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func extractChapterCommentCount(fromSVGTexts texts: [String]) -> Int {
+        for t in texts {
+            if t.contains("条评论") || t.contains("条热评") {
+                let digits = t.filter(\.isNumber)
+                if let n = Int(digits), n > 0 { return n }
+            }
+        }
+        return 0
+    }
+
+    private static func synthesizeQidianParaURL(from src: String, baseURL: String?) -> String? {
+        guard let baseURL, !baseURL.isEmpty else { return nil }
+        let cleanBase = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        let pattern = #"showQdCmt\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: src, range: NSRange(location: 0, length: (src as NSString).length)),
+              match.numberOfRanges >= 4 else {
+            return nil
+        }
+        let ns = src as NSString
+        let bid = ns.substring(with: match.range(at: 1))
+        let cid = ns.substring(with: match.range(at: 2))
+        let para = ns.substring(with: match.range(at: 3))
+        return "\(cleanBase)/reviews?bookId=\(bid)&chapterId=\(cid)&paragraphId=\(para)"
+    }
+
+    private static func synthesizeQidianChapterURL(from src: String, baseURL: String?) -> String? {
+        guard let baseURL, !baseURL.isEmpty else { return nil }
+        let cleanBase = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        let pattern = #"showQdChapter\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: src, range: NSRange(location: 0, length: (src as NSString).length)),
+              match.numberOfRanges >= 3 else {
+            return nil
+        }
+        let ns = src as NSString
+        let bid = ns.substring(with: match.range(at: 1))
+        let cid = ns.substring(with: match.range(at: 2))
+        return "\(cleanBase)/reviews?bookId=\(bid)&chapterId=\(cid)"
+    }
+
+    private static func extractGodCommentText(fromImgSrc src: String, predecodedSVGTexts: [String]? = nil) -> String {
         // Case 1: `shuqi_god_card_svg?text=<encoded>&v=4`
         if let range = src.range(of: "text=") {
             let tail = String(src[range.upperBound...])
@@ -341,19 +454,10 @@ enum ChapterCommentParser {
         }
 
         // Case 2: `data:image/svg+xml;base64,<b64>,{meta}`
-        if let b64Start = src.range(of: "data:image/svg+xml;base64,") {
-            let tail = String(src[b64Start.upperBound...])
-            let b64 = tail.components(separatedBy: CharacterSet(charactersIn: ",\"'>")).first ?? ""
-            if let svgData = Data(base64Encoded: b64),
-               let svgStr = String(data: svgData, encoding: .utf8),
-               let svgDoc = try? SwiftSoup.parse(svgStr),
-               let textEls = try? svgDoc.select("text") {
-                let texts = textEls.array().compactMap { try? $0.text().trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty && $0 != "神评论" && $0 != "神评" }
-                if !texts.isEmpty {
-                    return texts.joined(separator: " ")
-                }
-            }
+        let texts = (predecodedSVGTexts ?? extractSVGTexts(fromImgSrc: src))
+            .filter { !$0.isEmpty && $0 != "神评论" && $0 != "神评" && $0 != "热评" }
+        if !texts.isEmpty {
+            return texts.joined(separator: " ")
         }
         return ""
     }

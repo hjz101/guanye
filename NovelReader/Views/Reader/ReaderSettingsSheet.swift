@@ -9,6 +9,9 @@ struct ReaderSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
     var showHeaderPreview: Bool = false
+    var isAutoPaging: Bool = false
+    var onToggleAutoPaging: (() -> Void)? = nil
+    var onOpenInBookSearch: (() -> Void)? = nil
     let onTypographyChanged: () -> Void
 
     @State private var subpage: SettingsSubpage = .main
@@ -430,28 +433,95 @@ struct ReaderSettingsSheet: View {
                 .padding(4)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
 
-                Button {
-                    subpage = .ergonomics
-                } label: {
-                    HStack {
-                        Text("段评显示 · 音量键 · 亮度手势 · 常亮")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(1)
-                        Spacer()
-                        HStack(spacing: 3) {
-                            Text("更多")
-                                .font(.caption.weight(.semibold))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
+                if onOpenInBookSearch != nil || onToggleAutoPaging != nil {
+                    HStack(spacing: 8) {
+                        if let onOpenInBookSearch {
+                            Button(action: onOpenInBookSearch) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text("书内搜索")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .studyCard(palette, cornerRadius: 14)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .foregroundStyle(palette.accent)
+
+                        if let onToggleAutoPaging {
+                            Button(action: onToggleAutoPaging) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: isAutoPaging ? "pause.circle.fill" : "play.circle")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(isAutoPaging ? palette.accent : palette.inkPrimary)
+                                    Text(isAutoPaging ? "停止自动" : "自动翻页")
+                                        .font(.caption.weight(isAutoPaging ? .semibold : .medium))
+                                        .foregroundStyle(isAutoPaging ? palette.accent : palette.inkPrimary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(
+                                    isAutoPaging ? palette.accent.opacity(0.12) : palette.cardSurface,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(
+                                            isAutoPaging ? palette.accent : palette.cardBorder,
+                                            lineWidth: isAutoPaging ? 1.4 : palette.cardBorderWidth
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            subpage = .ergonomics
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("更多设置")
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .studyCard(palette, cornerRadius: 14)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .studyCard(palette, cornerRadius: 14)
+                } else {
+                    Button {
+                        subpage = .ergonomics
+                    } label: {
+                        HStack {
+                            Text("段评显示 · 音量键 · 亮度手势 · 常亮")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                            Spacer()
+                            HStack(spacing: 3) {
+                                Text("更多")
+                                    .font(.caption.weight(.semibold))
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(palette.accent)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .studyCard(palette, cornerRadius: 14)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 18)

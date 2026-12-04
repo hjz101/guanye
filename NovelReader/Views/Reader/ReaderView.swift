@@ -252,11 +252,27 @@ struct ReaderView: View {
             }
         }
         .sheet(isPresented: $showSettings) {
-            ReaderSettingsSheet {
+            ReaderSettingsSheet(
+                isAutoPaging: isAutoPaging,
+                onToggleAutoPaging: {
+                    showSettings = false
+                    if isAutoPaging {
+                        stopAutoPaging()
+                    } else if let vm = viewModel {
+                        startAutoPaging(vm: vm)
+                    }
+                },
+                onOpenInBookSearch: {
+                    showSettings = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showInBookSearch = true
+                    }
+                }
+            ) {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.height(372), .large])
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(372)))
+            .presentationDetents([.height(384), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(384)))
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
@@ -630,42 +646,21 @@ struct ReaderView: View {
                     .buttonStyle(.plain)
                 }
 
-                Menu {
-                    Button {
-                        showInBookSearch = true
-                    } label: {
-                        Label("书内搜索", systemImage: "magnifyingglass")
-                    }
-
-                    Button {
-                        showSourceSwitch = true
-                    } label: {
-                        Label("切换书源", systemImage: "arrow.triangle.2.circlepath")
-                    }
-
-                    Divider()
-
-                    Button {
-                        if isAutoPaging {
-                            stopAutoPaging()
-                        } else {
-                            showHUD = false
-                            startAutoPaging(vm: vm)
-                        }
-                    } label: {
-                        Label(
-                            isAutoPaging ? "停止自动翻页" : "开启自动翻页",
-                            systemImage: isAutoPaging ? "pause.circle" : "play.circle"
-                        )
-                    }
+                Button {
+                    showSourceSwitch = true
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(palette.cardElevated.opacity(0.75), in: Circle())
+                    HStack(spacing: 4) {
+                        ThemeSlotIconView(slot: .readerSourceSwitch, size: 14, weight: .semibold)
+                        Text("换源")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(palette.cardElevated.opacity(0.82), in: Capsule())
                 }
-                .accessibilityLabel("更多阅读工具")
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换书源")
             }
             .padding(.leading, 8)
             .padding(.trailing, 10)
@@ -762,7 +757,11 @@ struct ReaderView: View {
                         vm.applyTypographyChange()
                     }
                     Spacer()
-                    hudActionButton(title: "排版", slot: .readerTypography) {
+                    hudActionButton(
+                        title: "设置",
+                        slot: .readerTypography,
+                        fallbackSymbol: "gearshape"
+                    ) {
                         showHUD = false
                         showSettings = true
                     }

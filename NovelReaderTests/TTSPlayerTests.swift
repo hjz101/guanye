@@ -66,4 +66,49 @@ struct TTSPlayerTests {
         player.previousParagraph()
         #expect(player.currentParagraphIndex == 2)
     }
+
+    @Test func edgeTTSv2DRMTokensMatchReferenceGoldenVectorsByteForByte() {
+        #expect(
+            EdgeTTSDRM.generateSecMSGECv2(unixTimestamp: 1_764_840_000.0)
+                == "A1B558EC66B2E7BB-49FF0BF2E1DC73A1DE1A751F11568F30BB398216768FED227AC295A041950427"
+        )
+        #expect(
+            EdgeTTSDRM.generateSecMSGECv2(unixTimestamp: 1_700_000_000.0)
+                == "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2"
+        )
+    }
+
+    @Test func openAISpeechURLResolverHandlesAllBaseURLForms() {
+        #expect(TTSRemoteSynthesizer.resolveOpenAISpeechURL(baseURL: "https://api.openai.com/v1") == "https://api.openai.com/v1/audio/speech")
+        #expect(TTSRemoteSynthesizer.resolveOpenAISpeechURL(baseURL: "https://api.siliconflow.cn/") == "https://api.siliconflow.cn/v1/audio/speech")
+        #expect(TTSRemoteSynthesizer.resolveOpenAISpeechURL(baseURL: "https://my-proxy.dev/v1/audio/speech") == "https://my-proxy.dev/v1/audio/speech")
+    }
+
+    @Test func customHTTPTemplateRenderingAndLegadoImportWorkCleanly() {
+        let renderedJSON = TTSRemoteSynthesizer.renderTemplate(
+            #"{"text":"{{speakText}}","voice":"{{voice}}","speed":{{speakSpeed}},"pct":"{{ratePercent}}"}"#,
+            text: "他说：\"你好\"\n世界",
+            rateMultiplier: 1.2,
+            voice: "zh-CN-XiaoxiaoNeural",
+            forURL: false,
+            escapeJSON: true
+        )
+        #expect(renderedJSON.contains(#"\"你好\"\n世界"#))
+        #expect(renderedJSON.contains("\"speed\":1.20"))
+        #expect(renderedJSON.contains("\"pct\":\"+20%\""))
+
+        let legadoJSON = """
+        [{
+          "name": "自建 Edge 代理",
+          "url": "https://tts.example.com/api/speak,{\\"method\\":\\"POST\\",\\"body\\":\\"{\\\\\\"text\\\\\\":\\\\\\"{{speakText}}\\\\\\",\\\\\\"speed\\\\\\":{{speakSpeed}}}\\",\\"headers\\":{\\"Authorization\\":\\"Bearer demo\\"}}"
+        }]
+        """
+        let parsed = CustomHTTPTTSConfig.parseLegadoHttpTTSJSON(legadoJSON)
+        #expect(parsed != nil)
+        #expect(parsed?.name == "自建 Edge 代理")
+        #expect(parsed?.method == "POST")
+        #expect(parsed?.urlTemplate == "https://tts.example.com/api/speak")
+        #expect(parsed?.headersJSON.contains("Bearer demo") == true)
+        #expect(parsed?.bodyTemplate.contains("{{speakText}}") == true)
+    }
 }

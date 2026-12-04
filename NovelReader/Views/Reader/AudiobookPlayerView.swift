@@ -73,6 +73,8 @@ struct AudiobookPlayerView: View {
 
                 if let err = player.errorMessage {
                     errorBanner(err)
+                } else if let notice = player.statusNotice {
+                    noticeBanner(notice)
                 }
 
                 // Fused Middle Stage: Style 1 (Cover Studio) <-> Style 2 (Synced Transcript Desk)
@@ -98,8 +100,8 @@ struct AudiobookPlayerView: View {
                 .presentationCornerRadius(26)
         }
         .sheet(isPresented: $showVoiceSheet) {
-            voicePickerSheet
-                .presentationDetents([.medium, .large])
+            TTSEngineConfigView(isSheet: true)
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }
@@ -193,6 +195,32 @@ struct AudiobookPlayerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
+    }
+
+    private func noticeBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .font(.caption)
+                .foregroundStyle(palette.accent)
+            Text(message)
+                .font(.caption2)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(2)
+            Spacer()
+            Button {
+                player.statusNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .studyCard(palette, cornerRadius: 12)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -542,7 +570,7 @@ struct AudiobookPlayerView: View {
                     player.togglePlayPause()
                 } label: {
                     Group {
-                        if player.isLoadingChapter {
+                        if player.isLoadingChapter || player.isSynthesizingAudio {
                             ProgressView()
                                 .tint(palette.primaryButtonFg)
                         } else {
@@ -610,7 +638,7 @@ struct AudiobookPlayerView: View {
                     topText: nil,
                     icon: "person.wave.2",
                     label: player.selectedVoiceDisplayName,
-                    isHighlighted: !player.selectedVoiceIdentifier.isEmpty
+                    isHighlighted: player.engineConfig.activeEngine != .system || !player.selectedVoiceIdentifier.isEmpty
                 ) {
                     showVoiceSheet = true
                 }
@@ -759,84 +787,5 @@ struct AudiobookPlayerView: View {
         .padding(.top, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .studyCanvas(palette)
-    }
-
-    // MARK: - Voice Picker Sheet
-
-    private var voicePickerSheet: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button {
-                        player.selectedVoiceIdentifier = ""
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("系统默认中文语音")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(palette.inkPrimary)
-                                Text("跟随 iOS 默认朗读声音")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkSecondary)
-                            }
-                            Spacer()
-                            if player.selectedVoiceIdentifier.isEmpty {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(palette.accent)
-                            }
-                        }
-                    }
-
-                    ForEach(player.availableVoices) { voice in
-                        Button {
-                            player.selectedVoiceIdentifier = voice.id
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(voice.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(palette.inkPrimary)
-                                        Text(voice.qualityLabel)
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(voice.qualityLabel == "标准" ? palette.inkMuted : palette.accent)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1.5)
-                                            .background(
-                                                (voice.qualityLabel == "标准" ? palette.cardElevated : palette.accent.opacity(0.12)),
-                                                in: Capsule()
-                                            )
-                                    }
-                                    Text(voice.language)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(palette.inkMuted)
-                                }
-                                Spacer()
-                                if player.selectedVoiceIdentifier == voice.id {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(palette.accent)
-                                }
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("提示：若觉得标准声音偏机械，可在 iOS「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」中免费下载「增强 / 高级」语音，下载后即可在此直接选用。")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .studyCanvas(palette)
-            .navigationTitle("选择朗读音色")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        showVoiceSheet = false
-                    }
-                    .foregroundStyle(palette.accent)
-                }
-            }
-        }
     }
 }

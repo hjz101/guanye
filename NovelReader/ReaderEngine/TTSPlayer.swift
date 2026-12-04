@@ -17,10 +17,14 @@ enum TTSSleepTimerMode: Equatable, Sendable {
     case endOfChapter
 }
 
-/// App-wide native iOS TTS audiobook engine backed by AVSpeechSynthesizer + MPNowPlayingInfoCenter.
-/// Persists across Bookshelf / Discover / Search / Reader screens, supports paragraph-level scrubbing
-/// & tap-to-jump, autonomous multi-source chapter auto-advance, voice/rate selection, sleep timers
-/// (including end-of-chapter), and Lock Screen / headphone remote controls.
+/// App-wide native iOS audiobook controller supporting 4 pluggable engines:
+/// - System offline `AVSpeechSynthesizer`
+/// - Microsoft Edge TTS neural WebSocket engine (v2 DRM)
+/// - OpenAI-compatible AI TTS (`/v1/audio/speech`: OpenAI, SiliconFlow CosyVoice/FishSpeech, etc.)
+/// - Legado-compatible Custom HTTP audio API (`httpTTS` templates)
+///
+/// Features next-paragraph background prefetching, LRU audio cache, cross-tab persistence,
+/// paragraph scrubbing & tap-to-jump, autonomous chapter auto-advance, and Lock Screen controls.
 @Observable
 @MainActor
 final class TTSPlayer: NSObject {
@@ -30,7 +34,11 @@ final class TTSPlayer: NSObject {
         static let voiceID = "tts.voiceIdentifier"
     }
 
+    let engineConfig: TTSEngineConfigStore
+
     private let synthesizer = AVSpeechSynthesizer()
+    private var audioPlayer: AVAudioPlayer?
+    private var previewAudioPlayer: AVAudioPlayer?
     private let defaults: UserDefaults
 
     // MARK: - Playback State
@@ -39,7 +47,9 @@ final class TTSPlayer: NSObject {
     var isPlaying: Bool = false
     var isPaused: Bool = false
     var isLoadingChapter: Bool = false
+    var isSynthesizingAudio: Bool = false
     var errorMessage: String? = nil
+    var statusNotice: String? = nil
 
     private(set) var activeBook: Book? = nil
     private(set) var chapters: [Chapter] = []
@@ -52,7 +62,7 @@ final class TTSPlayer: NSObject {
     var currentExcerpt: String = ""
     var sleepTimerMode: TTSSleepTimerMode = .off
 
-    /// User-facing speed multiplier in `[0.5, 2.0]`, mapped smoothly onto iOS AVSpeechUtterance rate.
+    /// User-facing speed multiplier in `[0.5, 2.0]`.
     var rateMultiplier: Double {
         didSet {
             let clamped = min(max(rateMultiplier, 0.5), 2.0)
@@ -79,7 +89,7 @@ final class TTSPlayer: NSObject {
     var selectedVoiceIdentifier: String {
         didSet {
             defaults.set(selectedVoiceIdentifier, forKey: Keys.voiceID)
-            if isPlaying {
+            if isPlaying && engineConfig.activeEngine == .system {
                 restartCurrentParagraph()
             }
         }
@@ -96,7 +106,15 @@ final class TTSPlayer: NSObject {
 
     private var sleepTimerTask: Task<Void, Never>?
     private var chapterLoadTask: Task<Void, Never>?
+    private var synthesisTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
     private var isStoppingIntentionally = false
+    private var playbackEpoch: Int = 0
+
+    // Lightweight in-memory LRU cache for recently synthesized remote audio chunks
+    private var audioCache: [String: Data] = [:]
+    private var audioCacheOrder: [String] = []
+    private let maxCachedClips = 12
 
     private weak var boundModelContext: ModelContext?
     private weak var boundSettings: ReaderSettingsStore?
@@ -129,7 +147,7 @@ final class TTSPlayer: NSObject {
             }
     }
 
-    var selectedVoiceDisplayName: String {
+    var selectedSystemVoiceName: String {
         if selectedVoiceIdentifier.isEmpty {
             return "系统默认"
         }
@@ -137,6 +155,15 @@ final class TTSPlayer: NSObject {
             return match.name
         }
         return "系统默认"
+    }
+
+    var selectedVoiceDisplayName: String {
+        switch engineConfig.activeEngine {
+        case .system:
+            return selectedSystemVoiceName
+        case .edgeTTS, .openAICompat, .customHTTP:
+            return engineConfig.activeVoiceShortLabel
+        }
     }
 
     var formattedRate: String {
@@ -184,7 +211,8 @@ final class TTSPlayer: NSObject {
 
     // MARK: - Init
 
-    override init() {
+    init(engineConfig: TTSEngineConfigStore = TTSEngineConfigStore()) {
+        self.engineConfig = engineConfig
         self.defaults = .standard
         let savedMult = UserDefaults.standard.double(forKey: Keys.rateMultiplier)
         if savedMult >= 0.5 && savedMult <= 2.0 {
@@ -203,10 +231,59 @@ final class TTSPlayer: NSObject {
         synthesizer.delegate = self
     }
 
+    /// Call after changing engine/voice settings so active playback seamlessly picks up the new voice.
+    func applyEngineSettingsChange() {
+        audioCache.removeAll()
+        audioCacheOrder.removeAll()
+        statusNotice = nil
+        errorMessage = nil
+        if isPlaying {
+            restartCurrentParagraph()
+        }
+    }
+
+    /// Synthesizes and plays a short Chinese sample sentence using the currently configured engine.
+    func previewActiveEngine(sampleText: String = "你好，这是轻阅书房的语音试听效果，祝你阅读愉快。") async throws -> String {
+        let startTime = Date()
+        configureAudioSession()
+
+        let snapshot = engineConfig.snapshot
+        if snapshot.activeEngine == .system {
+            let utt = AVSpeechUtterance(string: sampleText)
+            utt.rate = Float(Self.utteranceRate(forMultiplier: rateMultiplier))
+            if !selectedVoiceIdentifier.isEmpty,
+               let voice = AVSpeechSynthesisVoice(identifier: selectedVoiceIdentifier) {
+                utt.voice = voice
+            } else {
+                utt.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+            }
+            isStoppingIntentionally = true
+            synthesizer.stopSpeaking(at: .immediate)
+            isStoppingIntentionally = false
+            synthesizer.speak(utt)
+            return "已使用系统离线语音试听（\(selectedSystemVoiceName)）"
+        }
+
+        let data = try await TTSRemoteSynthesizer.synthesize(
+            text: sampleText,
+            rateMultiplier: rateMultiplier,
+            config: snapshot
+        )
+        let elapsed = Date().timeIntervalSince(startTime)
+
+        previewAudioPlayer?.stop()
+        let player = try AVAudioPlayer(data: data)
+        player.enableRate = true
+        player.prepareToPlay()
+        player.play()
+        previewAudioPlayer = player
+
+        let kb = max(1, data.count / 1024)
+        return String(format: "试听成功 · %d KB · %.2fs", kb, elapsed)
+    }
+
     // MARK: - Start Playback
 
-    /// Starts global audiobook playback bound to a real SwiftData `Book`, enabling seamless
-    /// chapter auto-advance and TOC switching even after leaving `ReaderView`.
     func startBookPlayback(
         book: Book,
         chapters: [Chapter],
@@ -220,6 +297,7 @@ final class TTSPlayer: NSObject {
     ) {
         chapterLoadTask?.cancel()
         errorMessage = nil
+        statusNotice = nil
         isLoadingChapter = false
 
         self.activeBook = book
@@ -237,11 +315,11 @@ final class TTSPlayer: NSObject {
         )
     }
 
-    /// Starts playback for a raw chapter title + prose string (used directly or in unit tests).
     func start(bookTitle: String, chapterTitle: String, text: String, startingAt paragraphIndex: Int = 0) {
         currentBookTitle = bookTitle
         currentChapterTitle = chapterTitle
         errorMessage = nil
+        statusNotice = nil
         paragraphs = Self.splitSpeakableChunks(title: chapterTitle, text: text)
         guard !paragraphs.isEmpty else { return }
 
@@ -253,7 +331,6 @@ final class TTSPlayer: NSObject {
         speakParagraph(at: currentParagraphIndex)
     }
 
-    /// Updates chapter content when the user manually turns chapters inside `ReaderView` while TTS is active.
     func syncExternalChapter(chapterIndex: Int, chapterTitle: String, text: String) {
         guard isActive else { return }
         chapterLoadTask?.cancel()
@@ -275,15 +352,30 @@ final class TTSPlayer: NSObject {
 
     func togglePlayPause() {
         if isPlaying {
-            synthesizer.pauseSpeaking(at: .word)
+            if let ap = audioPlayer, ap.isPlaying {
+                ap.pause()
+            } else {
+                synthesisTask?.cancel()
+                synthesizer.pauseSpeaking(at: .word)
+            }
+            isSynthesizingAudio = false
             isPlaying = false
             isPaused = true
             updateNowPlayingInfo()
         } else if isPaused {
-            synthesizer.continueSpeaking()
-            isPlaying = true
-            isPaused = false
-            updateNowPlayingInfo()
+            if let ap = audioPlayer {
+                ap.play()
+                isPlaying = true
+                isPaused = false
+                updateNowPlayingInfo()
+            } else if synthesizer.isPaused {
+                synthesizer.continueSpeaking()
+                isPlaying = true
+                isPaused = false
+                updateNowPlayingInfo()
+            } else if isActive && !paragraphs.isEmpty {
+                speakParagraph(at: currentParagraphIndex)
+            }
         } else if isActive && !paragraphs.isEmpty {
             speakParagraph(at: currentParagraphIndex)
         }
@@ -335,12 +427,11 @@ final class TTSPlayer: NSObject {
               chapters.indices.contains(targetIndex) else { return }
 
         chapterLoadTask?.cancel()
-        isStoppingIntentionally = true
-        synthesizer.stopSpeaking(at: .immediate)
-        isStoppingIntentionally = false
+        cancelActiveSpeechOutputs()
 
         isPlaying = false
         isPaused = false
+        isSynthesizingAudio = false
         isLoadingChapter = true
         errorMessage = nil
 
@@ -393,15 +484,17 @@ final class TTSPlayer: NSObject {
     func stop() {
         chapterLoadTask?.cancel()
         chapterLoadTask = nil
-        isStoppingIntentionally = true
-        synthesizer.stopSpeaking(at: .immediate)
-        isStoppingIntentionally = false
+        cancelActiveSpeechOutputs()
+        previewAudioPlayer?.stop()
+        previewAudioPlayer = nil
 
         isActive = false
         isPlaying = false
         isPaused = false
         isLoadingChapter = false
+        isSynthesizingAudio = false
         errorMessage = nil
+        statusNotice = nil
         currentExcerpt = ""
         cancelSleepTimer()
         teardownRemoteCommands()
@@ -456,7 +549,7 @@ final class TTSPlayer: NSObject {
 
     static func utteranceRate(forMultiplier multiplier: Double) -> Double {
         let m = min(max(multiplier, 0.5), 2.0)
-        let defaultRate = Double(AVSpeechUtteranceDefaultSpeechRate) // 0.5 on iOS
+        let defaultRate = Double(AVSpeechUtteranceDefaultSpeechRate)
         let mapped: Double
         if m <= 1.0 {
             mapped = defaultRate * (0.5 + 0.5 * m)
@@ -469,19 +562,82 @@ final class TTSPlayer: NSObject {
         )
     }
 
-    // MARK: - Internal Speech Pipeline
+    // MARK: - Internal Multi-Engine Speech Pipeline
+
+    private func cancelActiveSpeechOutputs() {
+        playbackEpoch &+= 1
+        synthesisTask?.cancel()
+        synthesisTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+
+        isStoppingIntentionally = true
+        synthesizer.stopSpeaking(at: .immediate)
+        audioPlayer?.delegate = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        isStoppingIntentionally = false
+    }
 
     private func speakParagraph(at index: Int) {
         guard paragraphs.indices.contains(index) else { return }
-        isStoppingIntentionally = true
-        synthesizer.stopSpeaking(at: .immediate)
-        isStoppingIntentionally = false
+        cancelActiveSpeechOutputs()
 
+        let epoch = playbackEpoch
         let text = paragraphs[index]
         currentParagraphIndex = index
         currentExcerpt = text
         errorMessage = nil
 
+        let snapshot = engineConfig.snapshot
+        if snapshot.activeEngine == .system {
+            speakWithSystemVoice(text: text)
+            return
+        }
+
+        // Check in-memory LRU cache first for instant 0ms playback!
+        let key = cacheKey(for: text, rate: rateMultiplier, config: snapshot)
+        if let cachedAudio = audioCache[key] {
+            playSynthesizedAudio(cachedAudio, at: index, snapshot: snapshot)
+            return
+        }
+
+        isPlaying = true
+        isPaused = false
+        isSynthesizingAudio = true
+        updateNowPlayingInfo()
+
+        let rate = rateMultiplier
+        synthesisTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let data = try await TTSRemoteSynthesizer.synthesize(
+                    text: text,
+                    rateMultiplier: rate,
+                    config: snapshot
+                )
+                guard !Task.isCancelled, self.isActive, self.playbackEpoch == epoch else { return }
+                self.storeInAudioCache(key: key, data: data)
+                self.isSynthesizingAudio = false
+                self.statusNotice = nil
+                self.playSynthesizedAudio(data, at: index, snapshot: snapshot)
+            } catch {
+                guard !Task.isCancelled, self.isActive, self.playbackEpoch == epoch else { return }
+                self.isSynthesizingAudio = false
+                if snapshot.autoFallbackToSystem {
+                    self.statusNotice = "\(snapshot.activeEngine.shortName) 合成失败（\(error.localizedDescription)），已临时回退系统离线语音"
+                    self.speakWithSystemVoice(text: text)
+                } else {
+                    self.isPlaying = false
+                    self.isPaused = false
+                    self.errorMessage = error.localizedDescription
+                    self.updateNowPlayingInfo()
+                }
+            }
+        }
+    }
+
+    private func speakWithSystemVoice(text: String) {
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = Float(Self.utteranceRate(forMultiplier: rateMultiplier))
         utterance.pitchMultiplier = 1.0
@@ -496,14 +652,125 @@ final class TTSPlayer: NSObject {
 
         isPlaying = true
         isPaused = false
+        isSynthesizingAudio = false
         updateNowPlayingInfo()
         synthesizer.speak(utterance)
+    }
+
+    private func playSynthesizedAudio(_ data: Data, at index: Int, snapshot: TTSEngineConfigSnapshot) {
+        do {
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = self
+            player.enableRate = true
+            // For custom HTTP APIs that don't embed `{{speakSpeed}}` in URL/body, apply client-side rate cleanly
+            if snapshot.activeEngine == .customHTTP {
+                let usesSpeedPlaceholder = snapshot.customHTTP.urlTemplate.contains("Speed")
+                    || snapshot.customHTTP.urlTemplate.contains("ratePercent")
+                    || snapshot.customHTTP.bodyTemplate.contains("Speed")
+                    || snapshot.customHTTP.bodyTemplate.contains("ratePercent")
+                if !usesSpeedPlaceholder {
+                    player.rate = Float(min(max(rateMultiplier, 0.5), 2.0))
+                }
+            }
+            player.prepareToPlay()
+            player.play()
+            audioPlayer = player
+            isPlaying = true
+            isPaused = false
+            isSynthesizingAudio = false
+            updateNowPlayingInfo()
+
+            // Quietly prefetch next paragraph for 0ms gapless transition!
+            scheduleNextParagraphPrefetch(after: index, snapshot: snapshot)
+        } catch {
+            if snapshot.autoFallbackToSystem {
+                statusNotice = "音频解码失败，已临时回退系统离线语音"
+                speakWithSystemVoice(text: paragraphs[index])
+            } else {
+                isPlaying = false
+                isPaused = false
+                errorMessage = "音频解码失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func scheduleNextParagraphPrefetch(after index: Int, snapshot: TTSEngineConfigSnapshot) {
+        let nextIdx = index + 1
+        guard snapshot.activeEngine != .system,
+              paragraphs.indices.contains(nextIdx) else { return }
+
+        let nextText = paragraphs[nextIdx]
+        let rate = rateMultiplier
+        let key = cacheKey(for: nextText, rate: rate, config: snapshot)
+        guard audioCache[key] == nil else { return }
+
+        let epoch = playbackEpoch
+        prefetchTask?.cancel()
+        prefetchTask = Task { [weak self] in
+            guard let self else { return }
+            if let data = try? await TTSRemoteSynthesizer.synthesize(
+                text: nextText,
+                rateMultiplier: rate,
+                config: snapshot
+            ), !Task.isCancelled, self.playbackEpoch == epoch {
+                self.storeInAudioCache(key: key, data: data)
+            }
+        }
+    }
+
+    private func cacheKey(for text: String, rate: Double, config: TTSEngineConfigSnapshot) -> String {
+        let voiceSig: String
+        switch config.activeEngine {
+        case .system: voiceSig = selectedVoiceIdentifier
+        case .edgeTTS: voiceSig = config.edgeVoiceID
+        case .openAICompat: voiceSig = "\(config.openAIBaseURL)|\(config.openAIModel)|\(config.openAIVoice)"
+        case .customHTTP: voiceSig = "\(config.customHTTP.urlTemplate)|\(config.customHTTP.voiceName)"
+        }
+        return "\(config.activeEngine.rawValue)|\(voiceSig)|\(String(format: "%.1f", rate))|\(text)"
+    }
+
+    private func storeInAudioCache(key: String, data: Data) {
+        if audioCache[key] == nil {
+            audioCacheOrder.append(key)
+        }
+        audioCache[key] = data
+        while audioCacheOrder.count > maxCachedClips {
+            let evicted = audioCacheOrder.removeFirst()
+            audioCache.removeValue(forKey: evicted)
+        }
     }
 
     private func restartCurrentParagraph() {
         guard isActive, paragraphs.indices.contains(currentParagraphIndex) else { return }
         speakParagraph(at: currentParagraphIndex)
     }
+
+    private func handleCurrentParagraphFinished() {
+        guard isActive, !isStoppingIntentionally else { return }
+        let nextIndex = currentParagraphIndex + 1
+        if paragraphs.indices.contains(nextIndex) {
+            speakParagraph(at: nextIndex)
+        } else {
+            if sleepTimerMode == .endOfChapter {
+                stop()
+                return
+            }
+            if !chapters.isEmpty && activeBook != nil {
+                if currentChapterIndex + 1 < chapters.count {
+                    jumpToChapter(at: currentChapterIndex + 1)
+                } else {
+                    isPlaying = false
+                    isPaused = false
+                    updateNowPlayingInfo()
+                }
+            } else {
+                isPlaying = false
+                onChapterCompleted?()
+            }
+        }
+    }
+
+    // MARK: - Chapter Content Resolution
 
     private func resolveChapterPlainText(
         book: Book,
@@ -632,28 +899,16 @@ final class TTSPlayer: NSObject {
 extension TTSPlayer: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            guard self.isActive, !self.isStoppingIntentionally else { return }
-            let nextIndex = self.currentParagraphIndex + 1
-            if self.paragraphs.indices.contains(nextIndex) {
-                self.speakParagraph(at: nextIndex)
-            } else {
-                if self.sleepTimerMode == .endOfChapter {
-                    self.stop()
-                    return
-                }
-                if !self.chapters.isEmpty && self.activeBook != nil {
-                    if self.currentChapterIndex + 1 < self.chapters.count {
-                        self.jumpToChapter(at: self.currentChapterIndex + 1)
-                    } else {
-                        self.isPlaying = false
-                        self.isPaused = false
-                        self.updateNowPlayingInfo()
-                    }
-                } else {
-                    self.isPlaying = false
-                    self.onChapterCompleted?()
-                }
-            }
+            self.handleCurrentParagraphFinished()
+        }
+    }
+}
+
+extension TTSPlayer: AVAudioPlayerDelegate {
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            guard self.audioPlayer === player else { return }
+            self.handleCurrentParagraphFinished()
         }
     }
 }

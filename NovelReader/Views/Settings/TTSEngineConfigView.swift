@@ -1,0 +1,701 @@
+import SwiftUI
+
+/// Unified Voice Engine & Audio API configuration view used both:
+/// - In-place as a sheet from `AudiobookPlayerView` ("音色 / 引擎")
+/// - From `SettingsView` ("听书引擎与 AI 语音")
+struct TTSEngineConfigView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var player
+
+    var isSheet: Bool = false
+
+    @State private var isTesting = false
+    @State private var testStatusMessage: String?
+    @State private var testSucceeded = false
+    @State private var isLoadingEdgeVoices = false
+    @State private var edgeLoadMessage: String?
+    @State private var showLegadoImport = false
+    @State private var legadoImportText = ""
+    @State private var legadoImportFeedback: String?
+
+    @Namespace private var engineNamespace
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var config: TTSEngineConfigStore {
+        player.engineConfig
+    }
+
+    var body: some View {
+        Group {
+            if isSheet {
+                NavigationStack {
+                    contentScroll
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") {
+                                    player.applyEngineSettingsChange()
+                                    dismiss()
+                                }
+                                .foregroundStyle(palette.accent)
+                            }
+                        }
+                }
+            } else {
+                contentScroll
+            }
+        }
+    }
+
+    private var contentScroll: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                enginePickerBar
+                testAndFallbackCard
+
+                switch config.activeEngine {
+                case .system:
+                    systemVoiceSection
+                case .edgeTTS:
+                    edgeTTSSection
+                case .openAICompat:
+                    openAICompatSection
+                case .customHTTP:
+                    customHTTPSection
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 34)
+        }
+        .studyCanvas(palette)
+        .navigationTitle("听书引擎与音色")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: - 4-Engine Segmented Selector
+
+    private var enginePickerBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(TTSEngineKind.allCases) { kind in
+                    let isSelected = (config.activeEngine == kind)
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                            config.activeEngine = kind
+                            testStatusMessage = nil
+                        }
+                        player.applyEngineSettingsChange()
+                    } label: {
+                        Text(kind.shortName)
+                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8.5)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(palette.cardSurface)
+                                        .shadow(color: palette.shelfShadow.opacity(0.55), radius: 4, y: 2)
+                                        .matchedGeometryEffect(id: "ttsEngineTab", in: engineNamespace)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(4)
+            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+            )
+
+            Text("\(config.activeEngine.displayName) · \(config.activeEngine.tagline)")
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    // MARK: - Preview & Fallback Card
+
+    private var testAndFallbackCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Button {
+                    runEnginePreview()
+                } label: {
+                    HStack(spacing: 7) {
+                        if isTesting {
+                            ProgressView()
+                                .tint(palette.primaryButtonFg)
+                                .scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.caption.weight(.bold))
+                        }
+                        Text(isTesting ? "合成试听中..." : "试听当前音色")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isTesting)
+
+                Spacer()
+
+                Text(player.selectedVoiceDisplayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            if let msg = testStatusMessage {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(testSucceeded ? palette.accent : .orange)
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if config.activeEngine != .system {
+                Divider().opacity(0.35)
+                Toggle(isOn: Binding(
+                    get: { config.autoFallbackToSystem },
+                    set: { config.autoFallbackToSystem = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("网络异常时自动回退系统语音")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("避免断网或接口超时导致听书中断")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+                .tint(palette.accent)
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    // MARK: - 1. System Offline Voices
+
+    private var systemVoiceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("系统离线中文音色")
+
+            VStack(spacing: 0) {
+                systemVoiceRow(
+                    title: "系统默认中文语音",
+                    subtitle: "跟随 iOS 默认朗读设置",
+                    badge: nil,
+                    isSelected: player.selectedVoiceIdentifier.isEmpty
+                ) {
+                    player.selectedVoiceIdentifier = ""
+                }
+
+                ForEach(player.availableVoices) { voice in
+                    Divider().opacity(0.3).padding(.leading, 14)
+                    systemVoiceRow(
+                        title: voice.name,
+                        subtitle: voice.language,
+                        badge: voice.qualityLabel,
+                        isSelected: player.selectedVoiceIdentifier == voice.id
+                    ) {
+                        player.selectedVoiceIdentifier = voice.id
+                    }
+                }
+            }
+            .studyCard(palette, cornerRadius: 18)
+
+            Text("提示：可在 iOS「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」中免费下载「增强 / 高级」离线语音包。")
+                .font(.caption)
+                .foregroundStyle(palette.inkMuted)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func systemVoiceRow(
+        title: String,
+        subtitle: String,
+        badge: String?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        if let badge {
+                            Text(badge)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(badge == "标准" ? palette.inkMuted : palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    badge == "标准" ? palette.cardElevated : palette.accent.opacity(0.12),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(palette.inkMuted)
+                }
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 2. Microsoft Edge TTS Neural Voices
+
+    private var edgeTTSSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                sectionTitle("微软 Edge 神经音色（免费免 Key）")
+                Spacer()
+                Button {
+                    refreshOnlineEdgeVoices()
+                } label: {
+                    HStack(spacing: 4) {
+                        if isLoadingEdgeVoices {
+                            ProgressView().scaleEffect(0.65)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        Text("拉取全部")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(isLoadingEdgeVoices)
+            }
+
+            if let edgeMsg = edgeLoadMessage {
+                Text(edgeMsg)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 4)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(config.edgeVoices) { voice in
+                    let selected = (config.edgeVoiceID == voice.id)
+                    Button {
+                        config.edgeVoiceID = voice.id
+                        player.applyEngineSettingsChange()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(voice.displayName)
+                                    .font(.bookSerif(size: 15.5, weight: .bold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                            Text(voice.styleNote)
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                            Text(voice.id)
+                                .font(.system(size: 9.5).monospaced())
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(selected ? palette.accent.opacity(0.10) : palette.cardSurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(
+                                    selected ? palette.accent : palette.cardBorder,
+                                    lineWidth: selected ? 1.6 : palette.cardBorderWidth
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - 3. OpenAI-Compatible AI Voice API
+
+    private var openAICompatSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("快捷接入模板")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(OpenAITTSPreset.presets) { preset in
+                        let isActive = config.openAIBaseURL == preset.baseURL && config.openAIModel == preset.model
+                        Button {
+                            config.applyOpenAIPreset(preset)
+                            player.applyEngineSettingsChange()
+                        } label: {
+                            Text(preset.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(isActive ? palette.primaryButtonFg : palette.inkPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    Capsule().fill(isActive ? palette.accent : palette.cardSurface)
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(isActive ? Color.clear : palette.cardBorder, lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            sectionTitle("接口参数（标准 /v1/audio/speech 协议）")
+
+            VStack(spacing: 12) {
+                labeledField("Base URL", placeholder: "https://api.openai.com/v1", text: Binding(
+                    get: { config.openAIBaseURL },
+                    set: { config.openAIBaseURL = $0 }
+                ), isMonospaced: true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("API Key（安全存储于系统钥匙串）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    SecureField("sk-...", text: Binding(
+                        get: { config.openAIAPIKey },
+                        set: { config.openAIAPIKey = $0 }
+                    ))
+                    .font(.footnote.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                labeledField("Model 模型名", placeholder: "gpt-4o-mini-tts / FunAudioLLM/CosyVoice2-0.5B", text: Binding(
+                    get: { config.openAIModel },
+                    set: { config.openAIModel = $0 }
+                ), isMonospaced: true)
+
+                labeledField("Voice 音色 ID", placeholder: "nova / alloy / 模型:音色名", text: Binding(
+                    get: { config.openAIVoice },
+                    set: { config.openAIVoice = $0 }
+                ), isMonospaced: true)
+
+                // Quick voice chips matching current preset
+                if let matchedPreset = OpenAITTSPreset.presets.first(where: { $0.model == config.openAIModel }) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(matchedPreset.suggestedVoices, id: \.self) { v in
+                                let short = v.components(separatedBy: ":").last ?? v
+                                let picked = config.openAIVoice == v
+                                Button {
+                                    config.openAIVoice = v
+                                    player.applyEngineSettingsChange()
+                                } label: {
+                                    Text(short)
+                                        .font(.caption2.monospaced().weight(.medium))
+                                        .foregroundStyle(picked ? palette.accent : palette.inkSecondary)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            Capsule().fill(picked ? palette.accent.opacity(0.14) : palette.cardElevated)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("返回音频格式")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { config.openAIResponseFormat },
+                        set: { config.openAIResponseFormat = $0 }
+                    )) {
+                        Text("MP3").tag("mp3")
+                        Text("WAV").tag("wav")
+                        Text("AAC").tag("aac")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 190)
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 18)
+        }
+    }
+
+    // MARK: - 4. Custom HTTP Audio API (Legado httpTTS Compatible)
+
+    private var customHTTPSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                sectionTitle("自定义音频接口配置")
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showLegadoImport.toggle()
+                    }
+                } label: {
+                    Label(showLegadoImport ? "收起导入" : "导入 Legado httpTTS", systemImage: "square.and.arrow.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if showLegadoImport {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("粘贴阅读 Legado 的 httpTTS JSON（支持单条对象或数组），将自动解析 URL、Method、Headers 与 Body 模板：")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+
+                    TextEditor(text: $legadoImportText)
+                        .font(.caption.monospaced())
+                        .frame(height: 92)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    HStack {
+                        if let fb = legadoImportFeedback {
+                            Text(fb)
+                                .font(.caption2)
+                                .foregroundStyle(palette.accent)
+                        }
+                        Spacer()
+                        Button("解析并填入") {
+                            if let parsed = CustomHTTPTTSConfig.parseLegadoHttpTTSJSON(legadoImportText) {
+                                config.customHTTP = parsed
+                                legadoImportFeedback = "已导入「\(parsed.name)」"
+                                player.applyEngineSettingsChange()
+                            } else {
+                                legadoImportFeedback = "JSON 格式无效或缺少 url 字段"
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(palette.accent, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+                .studyCard(palette, cornerRadius: 16)
+            }
+
+            VStack(spacing: 12) {
+                labeledField("接口名称", placeholder: "例如：本地 GPT-SoVITS / 豆包代理", text: Binding(
+                    get: { config.customHTTP.name },
+                    set: { config.customHTTP.name = $0 }
+                ))
+
+                HStack {
+                    Text("请求方式")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { config.customHTTP.method },
+                        set: { config.customHTTP.method = $0 }
+                    )) {
+                        Text("GET").tag("GET")
+                        Text("POST").tag("POST")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                }
+
+                labeledField("URL 模板", placeholder: "https://example.com/tts?text={{speakText}}&speed={{speakSpeed}}", text: Binding(
+                    get: { config.customHTTP.urlTemplate },
+                    set: { config.customHTTP.urlTemplate = $0 }
+                ), isMonospaced: true)
+
+                labeledField("默认音色变量 {{voice}}", placeholder: "zh-CN-XiaoxiaoNeural / default", text: Binding(
+                    get: { config.customHTTP.voiceName },
+                    set: { config.customHTTP.voiceName = $0 }
+                ), isMonospaced: true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("请求头 JSON（可选）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    TextEditor(text: Binding(
+                        get: { config.customHTTP.headersJSON },
+                        set: { config.customHTTP.headersJSON = $0 }
+                    ))
+                    .font(.caption.monospaced())
+                    .frame(height: 62)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                if config.customHTTP.method.uppercased() == "POST" {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("POST Body 模板")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        TextEditor(text: Binding(
+                            get: { config.customHTTP.bodyTemplate },
+                            set: { config.customHTTP.bodyTemplate = $0 }
+                        ))
+                        .font(.caption.monospaced())
+                        .frame(height: 76)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+
+                HStack {
+                    Text("响应解析模式")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { config.customHTTP.responseMode },
+                        set: { config.customHTTP.responseMode = $0 }
+                    )) {
+                        ForEach(CustomHTTPResponseMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .tint(palette.accent)
+                }
+
+                if config.customHTTP.responseMode != .rawAudio {
+                    labeledField("JSON 音频字段路径（留空自动探测）", placeholder: "例如：data.audio_url 或 audio", text: Binding(
+                        get: { config.customHTTP.jsonFieldPath },
+                        set: { config.customHTTP.jsonFieldPath = $0 }
+                    ), isMonospaced: true)
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 18)
+
+            // Placeholder legend
+            VStack(alignment: .leading, spacing: 4) {
+                Text("支持的模板变量")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Text("{{speakText}} 朗读正文 · {{urlEncode(speakText)}} URL 编码正文 · {{speakSpeed}} 倍速(0.50~2.00) · {{legadoSpeed}} 阅读语速(5~20) · {{ratePercent}} 百分比(+20%) · {{voice}} 音色名")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(palette.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.bookSerif(size: 15.5, weight: .semibold))
+            .foregroundStyle(palette.inkSecondary)
+            .padding(.horizontal, 4)
+    }
+
+    private func labeledField(
+        _ title: String,
+        placeholder: String,
+        text: Binding<String>,
+        isMonospaced: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+            TextField(placeholder, text: text)
+                .font(isMonospaced ? .footnote.monospaced() : .footnote)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func runEnginePreview() {
+        isTesting = true
+        testStatusMessage = nil
+        Task {
+            do {
+                let msg = try await player.previewActiveEngine()
+                testSucceeded = true
+                testStatusMessage = msg
+            } catch {
+                testSucceeded = false
+                testStatusMessage = error.localizedDescription
+            }
+            isTesting = false
+        }
+    }
+
+    private func refreshOnlineEdgeVoices() {
+        isLoadingEdgeVoices = true
+        edgeLoadMessage = nil
+        Task {
+            do {
+                let fetched = try await TTSRemoteSynthesizer.fetchOnlineEdgeChineseVoices()
+                if !fetched.isEmpty {
+                    config.edgeVoices = fetched
+                    edgeLoadMessage = "已同步 \(fetched.count) 个微软中文神经音色"
+                } else {
+                    edgeLoadMessage = "未返回中文音色，继续保留内置精选"
+                }
+            } catch {
+                edgeLoadMessage = error.localizedDescription
+            }
+            isLoadingEdgeVoices = false
+        }
+    }
+}

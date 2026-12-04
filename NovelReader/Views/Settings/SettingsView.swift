@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -288,6 +289,21 @@ struct SettingsView: View {
                                     subtitle: "正则过滤广告与错乱水印",
                                     badge: "\(enabledRulesCount) 启用",
                                     accentBadge: false
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
+                                TTSEngineConfigView()
+                            } label: {
+                                settingsRow(
+                                    slot: .readerTTS,
+                                    title: "听书引擎与 AI 语音",
+                                    subtitle: ttsPlayer.engineConfig.activeEngine.tagline,
+                                    badge: ttsPlayer.selectedVoiceDisplayName,
+                                    accentBadge: ttsPlayer.engineConfig.activeEngine != .system
                                 )
                             }
                             .buttonStyle(.plain)

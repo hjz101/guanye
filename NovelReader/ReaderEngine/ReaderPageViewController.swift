@@ -109,12 +109,14 @@ final class ReaderPageContentViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = config.resolvedBackgroundUIColor
         view.isOpaque = true
+        view.clipsToBounds = true
 
         let renderView = CoreTextPageView(
             attributedText: pageAttributedText,
             config: config
         )
-        renderView.translatesAutoresizingMaskIntoConstraints = false
+        renderView.frame = view.bounds
+        renderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(renderView)
         self.renderView = renderView
 
@@ -180,11 +182,6 @@ final class ReaderPageContentViewController: UIViewController {
         view.addSubview(footerRight)
 
         NSLayoutConstraint.activate([
-            renderView.topAnchor.constraint(equalTo: view.topAnchor),
-            renderView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            renderView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            renderView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
             headerLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             headerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
             headerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
@@ -227,16 +224,20 @@ final class ReaderPageContentViewController: UIViewController {
 
     /// Captures a mirrored, softly tinted image of this page for realistic double-sided curl backface.
     func makeMirroredBackSnapshot() -> UIImage? {
+        view.layoutIfNeeded()
         let size = view.bounds.size
         guard size.width > 10, size.height > 10 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
-        format.scale = view.window?.screen.scale ?? 2.0
+        format.scale = view.window?.screen.scale
+            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
+            ?? 3.0
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { ctx in
             let cg = ctx.cgContext
+            let fullRect = CGRect(origin: .zero, size: size)
             config.resolvedBackgroundUIColor.setFill()
-            cg.fill(CGRect(origin: .zero, size: size))
+            cg.fill(fullRect)
 
             cg.saveGState()
             cg.translateBy(x: size.width, y: 0)
@@ -245,7 +246,7 @@ final class ReaderPageContentViewController: UIViewController {
             cg.restoreGState()
 
             config.resolvedBackgroundUIColor.withAlphaComponent(config.resolvedIsDark ? 0.88 : 0.82).setFill()
-            cg.fill(CGRect(origin: .zero, size: size))
+            cg.fill(fullRect)
         }
     }
 }
@@ -279,18 +280,16 @@ final class ReaderPageBackViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = backgroundColor
         view.isOpaque = true
+        view.clipsToBounds = true
 
         if let snapshot {
             let imageView = UIImageView(image: snapshot)
             imageView.contentMode = .scaleToFill
-            imageView.translatesAutoresizingMaskIntoConstraints = false
+            imageView.isOpaque = true
+            imageView.backgroundColor = backgroundColor
+            imageView.frame = view.bounds
+            imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(imageView)
-            NSLayoutConstraint.activate([
-                imageView.topAnchor.constraint(equalTo: view.topAnchor),
-                imageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                imageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                imageView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-            ])
         }
     }
 }
@@ -675,6 +674,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.delegate = context.coordinator
         pvc.isDoubleSided = (transitionStyle == .pageCurl)
         pvc.view.backgroundColor = config.resolvedBackgroundUIColor
+        pvc.view.isOpaque = true
+        pvc.view.clipsToBounds = true
 
         var panGestures: [UIGestureRecognizer] = []
         for recognizer in pvc.gestureRecognizers {
@@ -712,7 +713,11 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIPageViewController, context: Context) {
         let coord = context.coordinator
         coord.parent = self
-        uiViewController.view.backgroundColor = config.resolvedBackgroundUIColor
+        let bg = config.resolvedBackgroundUIColor
+        uiViewController.view.backgroundColor = bg
+        uiViewController.view.clipsToBounds = true
+        uiViewController.view.superview?.backgroundColor = bg
+        uiViewController.view.superview?.clipsToBounds = true
 
         if let currentVC = uiViewController.viewControllers?.first as? ReaderPageContentViewController {
             currentVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
@@ -760,17 +765,25 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 boundaryRole: .current
             )
             vc.setHighlightedParagraphIndex(parent.highlightedParagraphIndex)
+            preLayoutIfPossible(vc)
             return vc
         }
 
+        private func preLayoutIfPossible(_ vc: UIViewController) {
+            guard let bounds = pageViewController?.view.bounds, bounds.width > 10, bounds.height > 10 else { return }
+            vc.view.frame = CGRect(x: 0, y: 0, width: ceil(bounds.width), height: ceil(bounds.height))
+            vc.view.layoutIfNeeded()
+        }
+
         private func makeAdjacentBoundaryVC(role: ReaderPageBoundaryRole) -> ReaderPageContentViewController? {
+            let vc: ReaderPageContentViewController
             switch role {
             case .current:
                 return nil
             case .nextChapter:
                 guard parent.hasNextChapter else { return nil }
                 if let preview = parent.nextChapterFirstPage {
-                    return ReaderPageContentViewController(
+                    vc = ReaderPageContentViewController(
                         pageIndex: preview.pageIndex,
                         pageCount: preview.pageCount,
                         chapterTitle: preview.chapterTitle,
@@ -779,28 +792,29 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         config: parent.config,
                         boundaryRole: .nextChapter
                     )
+                } else {
+                    let loadingAttr = NSAttributedString(
+                        string: "\n\n正在加载下一章...",
+                        attributes: [
+                            .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
+                            .foregroundColor: parent.config.resolvedSecondaryUIColor
+                        ]
+                    )
+                    vc = ReaderPageContentViewController(
+                        pageIndex: 0,
+                        pageCount: 1,
+                        chapterTitle: "即将进入下一章",
+                        chapterProgressText: parent.chapterProgressText,
+                        pageAttributedText: loadingAttr,
+                        config: parent.config,
+                        boundaryRole: .nextChapter
+                    )
                 }
-                let loadingAttr = NSAttributedString(
-                    string: "\n\n正在加载下一章...",
-                    attributes: [
-                        .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
-                        .foregroundColor: parent.config.resolvedSecondaryUIColor
-                    ]
-                )
-                return ReaderPageContentViewController(
-                    pageIndex: 0,
-                    pageCount: 1,
-                    chapterTitle: "即将进入下一章",
-                    chapterProgressText: parent.chapterProgressText,
-                    pageAttributedText: loadingAttr,
-                    config: parent.config,
-                    boundaryRole: .nextChapter
-                )
 
             case .previousChapter:
                 guard parent.hasPreviousChapter else { return nil }
                 if let preview = parent.previousChapterLastPage {
-                    return ReaderPageContentViewController(
+                    vc = ReaderPageContentViewController(
                         pageIndex: preview.pageIndex,
                         pageCount: preview.pageCount,
                         chapterTitle: preview.chapterTitle,
@@ -809,24 +823,27 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         config: parent.config,
                         boundaryRole: .previousChapter
                     )
+                } else {
+                    let loadingAttr = NSAttributedString(
+                        string: "\n\n正在返回上一章...",
+                        attributes: [
+                            .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
+                            .foregroundColor: parent.config.resolvedSecondaryUIColor
+                        ]
+                    )
+                    vc = ReaderPageContentViewController(
+                        pageIndex: 0,
+                        pageCount: 1,
+                        chapterTitle: "即将返回上一章",
+                        chapterProgressText: parent.chapterProgressText,
+                        pageAttributedText: loadingAttr,
+                        config: parent.config,
+                        boundaryRole: .previousChapter
+                    )
                 }
-                let loadingAttr = NSAttributedString(
-                    string: "\n\n正在返回上一章...",
-                    attributes: [
-                        .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
-                        .foregroundColor: parent.config.resolvedSecondaryUIColor
-                    ]
-                )
-                return ReaderPageContentViewController(
-                    pageIndex: 0,
-                    pageCount: 1,
-                    chapterTitle: "即将返回上一章",
-                    chapterProgressText: parent.chapterProgressText,
-                    pageAttributedText: loadingAttr,
-                    config: parent.config,
-                    boundaryRole: .previousChapter
-                )
             }
+            preLayoutIfPossible(vc)
+            return vc
         }
 
         private func makeBackVC(
@@ -834,12 +851,14 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             boundaryRole: ReaderPageBoundaryRole = .current
         ) -> ReaderPageBackViewController {
             let snapshot = frontVC.makeMirroredBackSnapshot()
-            return ReaderPageBackViewController(
+            let back = ReaderPageBackViewController(
                 frontPageIndex: frontVC.pageIndex,
                 backgroundColor: parent.config.resolvedBackgroundUIColor,
                 snapshot: snapshot,
                 boundaryRole: boundaryRole
             )
+            preLayoutIfPossible(back)
+            return back
         }
 
         func pageViewController(
@@ -988,8 +1007,17 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             }
         }
 
-        func navigate(to targetIndex: Int, direction: UIPageViewController.NavigationDirection, animated: Bool) {
+        func navigate(
+            to targetIndex: Int,
+            direction: UIPageViewController.NavigationDirection,
+            animated: Bool,
+            completion: (() -> Void)? = nil
+        ) {
             guard let pvc = pageViewController else { return }
+            let bg = parent.config.resolvedBackgroundUIColor
+            pvc.view.backgroundColor = bg
+            pvc.view.superview?.backgroundColor = bg
+
             let targetVC = makePageVC(at: targetIndex)
             let previousFront = pvc.viewControllers?.first as? ReaderPageContentViewController
             lastDisplayedPage = targetIndex
@@ -1000,8 +1028,6 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 if direction == .forward, let previousFront {
                     backSource = previousFront
                 } else {
-                    targetVC.view.frame = pvc.view.bounds
-                    targetVC.view.layoutIfNeeded()
                     backSource = targetVC
                 }
                 let backVC = makeBackVC(for: backSource)
@@ -1013,18 +1039,22 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if animated {
                 isTransitioning = true
                 pvc.setViewControllers(controllers, direction: direction, animated: true) { [weak self] _ in
-                    self?.isTransitioning = false
+                    guard let self else { return }
+                    self.isTransitioning = false
+                    completion?()
                 }
             } else {
                 pvc.setViewControllers(controllers, direction: direction, animated: false)
+                completion?()
             }
         }
 
         private func goToPreviousPage() {
             if lastDisplayedPage > 0 {
                 let target = lastDisplayedPage - 1
-                navigate(to: target, direction: .reverse, animated: true)
-                parent.onPageChanged(target)
+                navigate(to: target, direction: .reverse, animated: true) { [weak self] in
+                    self?.parent.onPageChanged(target)
+                }
             } else {
                 parent.onRequestPreviousChapter()
             }
@@ -1033,8 +1063,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         private func goToNextPage() {
             if lastDisplayedPage + 1 < parent.slices.count {
                 let target = lastDisplayedPage + 1
-                navigate(to: target, direction: .forward, animated: true)
-                parent.onPageChanged(target)
+                navigate(to: target, direction: .forward, animated: true) { [weak self] in
+                    self?.parent.onPageChanged(target)
+                }
             } else {
                 parent.onRequestNextChapter()
             }

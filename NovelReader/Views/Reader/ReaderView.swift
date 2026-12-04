@@ -391,7 +391,9 @@ struct ReaderView: View {
                         }
                     }
                 )
-                .frame(width: geo.size.width, height: geo.size.height)
+                .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
+                .background(settings.effectiveBackgroundColor)
+                .clipped()
                 .id(settings.pageTurnMode)
                 .onAppear {
                     vm.updateViewportSize(safeSize)

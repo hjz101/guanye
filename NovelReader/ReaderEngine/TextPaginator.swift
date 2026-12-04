@@ -88,13 +88,21 @@ struct PageSlice: Equatable, Sendable {
     let plainTextPreview: String
 }
 
+extension NSAttributedString.Key {
+    /// Marks inline paragraph comment badges (`〔12〕`), god-comment lines, and chapter-comment links
+    /// inside CoreText attributed text for direct tap hit-testing.
+    static let novelCommentAnchorID = NSAttributedString.Key("novelCommentAnchorID")
+}
+
 /// CoreText-based paginator that slices a single chapter into exact page ranges
 /// and supports character-offset anchoring across font/layout changes.
 enum TextPaginator {
     static func buildAttributedChapter(
         title: String,
         content: String,
-        config: ReaderTypographyConfig
+        config: ReaderTypographyConfig,
+        comments: ChapterCommentsBundle? = nil,
+        showComments: Bool = true
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
 
@@ -134,8 +142,115 @@ enum TextPaginator {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
 
-        let joinedBody = paragraphs.isEmpty ? "（本章暂无内容）" : paragraphs.joined(separator: "\n")
-        result.append(NSAttributedString(string: joinedBody, attributes: bodyAttrs))
+        guard !paragraphs.isEmpty else {
+            result.append(NSAttributedString(string: "（本章暂无内容）", attributes: bodyAttrs))
+            return result
+        }
+
+        let activeComments = showComments ? comments : nil
+        let paraAnchors = activeComments?.paragraphAnchorsByIndex ?? [:]
+        let godAnchors = activeComments?.godCommentsByParagraphIndex ?? [:]
+        let chapterAnchor = activeComments?.chapterAnchor
+
+        if paraAnchors.isEmpty && godAnchors.isEmpty && chapterAnchor == nil {
+            result.append(NSAttributedString(string: paragraphs.joined(separator: "\n"), attributes: bodyAttrs))
+            return result
+        }
+
+        let accentColor = config.resolvedIsDark
+            ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
+            : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+        let badgeFont = UIFont.monospacedDigitSystemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
+        let godTagFont = UIFont.systemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
+        let godBodyFont = config.resolvedUIFont(size: max(12, config.fontSize * 0.80), weight: .regular)
+
+        let godParagraphStyle = NSMutableParagraphStyle()
+        godParagraphStyle.lineSpacing = max(4, config.lineSpacing * 0.65)
+        godParagraphStyle.paragraphSpacing = config.paragraphSpacing
+        godParagraphStyle.paragraphSpacingBefore = 2
+        godParagraphStyle.firstLineHeadIndent = 10
+        godParagraphStyle.headIndent = 10
+        godParagraphStyle.tailIndent = -6
+        godParagraphStyle.alignment = .left
+        godParagraphStyle.lineBreakMode = .byWordWrapping
+
+        for (idx, para) in paragraphs.enumerated() {
+            let hasGodBelow = !(godAnchors[idx]?.isEmpty ?? true)
+            let isLast = (idx == paragraphs.count - 1)
+
+            // Tighter bottom spacing on a paragraph immediately followed by its God Comment
+            let paraStyle: NSMutableParagraphStyle
+            if hasGodBelow {
+                paraStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                paraStyle.paragraphSpacing = max(4, config.paragraphSpacing * 0.35)
+            } else {
+                paraStyle = bodyParagraph
+            }
+
+            let paraAttrs: [NSAttributedString.Key: Any] = [
+                .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+                .foregroundColor: config.resolvedTextUIColor,
+                .paragraphStyle: paraStyle
+            ]
+            result.append(NSAttributedString(string: para, attributes: paraAttrs))
+
+            if let anchor = paraAnchors[idx], anchor.count > 0 {
+                let badgeText = " 〔\(anchor.count)〕"
+                let badgeAttrs: [NSAttributedString.Key: Any] = [
+                    .font: badgeFont,
+                    .foregroundColor: accentColor,
+                    .paragraphStyle: paraStyle,
+                    .baselineOffset: 1.0,
+                    .novelCommentAnchorID: anchor.id
+                ]
+                result.append(NSAttributedString(string: badgeText, attributes: badgeAttrs))
+            }
+
+            if !isLast || hasGodBelow || chapterAnchor != nil {
+                result.append(NSAttributedString(string: "\n", attributes: paraAttrs))
+            }
+
+            if let gods = godAnchors[idx], !gods.isEmpty {
+                for (gIdx, god) in gods.enumerated() {
+                    let isLastGod = (gIdx == gods.count - 1)
+                    let tagAttrs: [NSAttributedString.Key: Any] = [
+                        .font: godTagFont,
+                        .foregroundColor: accentColor,
+                        .paragraphStyle: godParagraphStyle,
+                        .novelCommentAnchorID: god.id
+                    ]
+                    let textAttrs: [NSAttributedString.Key: Any] = [
+                        .font: godBodyFont,
+                        .foregroundColor: config.resolvedSecondaryUIColor,
+                        .paragraphStyle: godParagraphStyle,
+                        .novelCommentAnchorID: god.id
+                    ]
+                    result.append(NSAttributedString(string: "神评｜", attributes: tagAttrs))
+                    result.append(NSAttributedString(string: god.previewText, attributes: textAttrs))
+                    if !isLast || !isLastGod || chapterAnchor != nil {
+                        result.append(NSAttributedString(string: "\n", attributes: textAttrs))
+                    }
+                }
+            }
+        }
+
+        if let chapterAnchor {
+            let chapterStyle = NSMutableParagraphStyle()
+            chapterStyle.paragraphSpacingBefore = 12
+            chapterStyle.paragraphSpacing = 8
+            chapterStyle.alignment = .center
+
+            let label = chapterAnchor.count > 0
+                ? "〔 本章说 · \(chapterAnchor.count) 条热评 › 〕"
+                : "〔 本章说 · 写下本章章评 › 〕"
+            let chapterAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: max(12, config.fontSize * 0.78), weight: .medium),
+                .foregroundColor: accentColor,
+                .paragraphStyle: chapterStyle,
+                .novelCommentAnchorID: chapterAnchor.id
+            ]
+            result.append(NSAttributedString(string: label, attributes: chapterAttrs))
+        }
 
         return result
     }

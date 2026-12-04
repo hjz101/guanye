@@ -18,6 +18,7 @@ struct ReaderView: View {
     @State private var showSettings = false
     @State private var showSourceSwitch = false
     @State private var showInBookSearch = false
+    @State private var activeCommentAnchor: CommentAnchor?
 
     @State private var isAutoPaging = false
     @State private var autoPageTask: Task<Void, Never>?
@@ -245,6 +246,26 @@ struct ReaderView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(item: $activeCommentAnchor) { anchor in
+            if let vm = viewModel {
+                ChapterCommentsSheet(
+                    chapterTitle: vm.currentChapterTitle,
+                    anchor: anchor,
+                    chapterGodHighlights: vm.chapterGodHighlights,
+                    localNotes: vm.localNotes(for: anchor.paragraphIndex),
+                    onAddLocalNote: { content in
+                        vm.addLocalNote(
+                            paragraphIndex: anchor.paragraphIndex,
+                            excerpt: anchor.previewText,
+                            content: content
+                        )
+                    },
+                    onDeleteLocalNote: { note in
+                        vm.deleteLocalNote(note)
+                    }
+                )
+            }
+        }
     }
 
     @ViewBuilder
@@ -279,6 +300,11 @@ struct ReaderView: View {
                         withAnimation(.easeInOut(duration: 0.22)) {
                             showHUD.toggle()
                         }
+                    },
+                    onSelectCommentAnchor: { anchorID in
+                        if let anchor = vm.chapterComments.anchor(withID: anchorID) {
+                            activeCommentAnchor = anchor
+                        }
                     }
                 )
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -299,6 +325,12 @@ struct ReaderView: View {
         let bodyFont = Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular))
         let titleFont = Font(cfg.resolvedUIFont(size: cfg.fontSize + 4, weight: .semibold))
         let indentPrefix = settings.firstLineIndentEnabled ? "　　" : ""
+        let accentColor = settings.effectiveIsDark
+            ? Color(red: 0.88, green: 0.44, blue: 0.36)
+            : Color(red: 0.72, green: 0.24, blue: 0.17)
+        let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
+        let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
+        let paragraphs = vm.cleanedParagraphs
 
         return ScrollView {
             VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
@@ -308,14 +340,87 @@ struct ReaderView: View {
                     .padding(.top, 20)
                     .padding(.bottom, 6)
 
-                ForEach(Array(vm.currentChapterText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, para in
-                    if !para.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Text(indentPrefix + para)
-                            .font(bodyFont)
-                            .lineSpacing(settings.lineSpacing)
-                            .foregroundStyle(settings.effectiveTextColor)
+                ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .bottom, spacing: 6) {
+                            Text(indentPrefix + para)
+                                .font(bodyFont)
+                                .lineSpacing(settings.lineSpacing)
+                                .foregroundStyle(settings.effectiveTextColor)
+                                .contextMenu {
+                                    Button {
+                                        activeCommentAnchor = vm.paragraphCommentAnchor(for: idx, paragraphText: para)
+                                    } label: {
+                                        Label("写段评 / 查看批注", systemImage: "text.bubble")
+                                    }
+                                }
+
+                            if let anchor = paraAnchors[idx], anchor.count > 0 {
+                                Button {
+                                    activeCommentAnchor = anchor
+                                } label: {
+                                    Text("〔\(anchor.count)〕")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(accentColor)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(accentColor.opacity(0.11), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if let gods = godAnchors[idx], !gods.isEmpty {
+                            ForEach(gods) { god in
+                                Button {
+                                    activeCommentAnchor = god
+                                } label: {
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Text("神评")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(accentColor)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(accentColor.opacity(0.12), in: Capsule())
+                                        Text(god.previewText)
+                                            .font(.footnote)
+                                            .foregroundStyle(settings.effectiveTextColor.opacity(0.74))
+                                            .multilineTextAlignment(.leading)
+                                            .lineSpacing(3)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(settings.effectiveTextColor.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
+
+                // Chapter-level 本章说 card
+                Button {
+                    activeCommentAnchor = vm.chapterCommentAnchor()
+                } label: {
+                    let chapterAnchor = vm.chapterCommentAnchor()
+                    HStack(spacing: 8) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .foregroundStyle(accentColor)
+                        Text(chapterAnchor.count > 0 ? "本章说 · \(chapterAnchor.count) 条热评与书评" : "本章说 · 写下你的本章书评")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(settings.effectiveTextColor)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(settings.effectiveTextColor.opacity(0.5))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(settings.effectiveTextColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 12)
 
                 HStack(spacing: 16) {
                     Button("上一章") {
@@ -332,7 +437,7 @@ struct ReaderView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
                 }
-                .padding(.vertical, 28)
+                .padding(.vertical, 20)
             }
             .padding(.horizontal, settings.horizontalMargin)
         }
@@ -517,6 +622,15 @@ struct ReaderView: View {
                     }
                     Spacer()
                     hudActionButton(
+                        title: "章评",
+                        icon: "bubble.left.and.bubble.right",
+                        badgeCount: vm.totalChapterCommentCount
+                    ) {
+                        showHUD = false
+                        activeCommentAnchor = vm.chapterCommentAnchor()
+                    }
+                    Spacer()
+                    hudActionButton(
                         title: ttsPlayer.isActive ? "停止听书" : "听书",
                         icon: ttsPlayer.isActive ? "stop.circle" : "headphones"
                     ) {
@@ -560,15 +674,27 @@ struct ReaderView: View {
         }
     }
 
-    private func hudActionButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func hudActionButton(title: String, icon: String, badgeCount: Int = 0, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.system(size: 18))
+                    .overlay(alignment: .topTrailing) {
+                        if badgeCount > 0 {
+                            Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
+                                .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color(red: 0.72, green: 0.24, blue: 0.17), in: Capsule())
+                                .offset(x: 11, y: -6)
+                        }
+                    }
                 Text(title)
                     .font(.caption2)
+                    .lineLimit(1)
             }
-            .frame(minWidth: 48)
+            .frame(minWidth: 42)
         }
         .buttonStyle(.plain)
     }

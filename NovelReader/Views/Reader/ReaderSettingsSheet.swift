@@ -222,6 +222,8 @@ struct ReaderSettingsSheet: View {
 
                 // Reading Ergonomics & Gestures
                 Section("阅读手感与交互") {
+                    Toggle("显示正文段评与神评", isOn: $settings.showInlineComments)
+                        .onChange(of: settings.showInlineComments) { _, _ in onTypographyChanged() }
                     Toggle("音量键单手翻页（听书时自动暂停）", isOn: $settings.volumeKeyPagingEnabled)
                     Toggle("左边缘上下滑调节亮度", isOn: $settings.brightnessGestureEnabled)
                     Toggle("阅读时保持屏幕常亮", isOn: $settings.keepScreenAwake)

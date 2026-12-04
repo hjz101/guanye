@@ -10,6 +10,7 @@ final class ReaderPageContentViewController: UIViewController {
     private let pageCount: Int
     private let chapterProgressText: String
     private let config: ReaderTypographyConfig
+    private var renderView: CoreTextPageView?
 
     init(
         pageIndex: Int,
@@ -44,6 +45,7 @@ final class ReaderPageContentViewController: UIViewController {
         )
         renderView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(renderView)
+        self.renderView = renderView
 
         let headerLabel = UILabel()
         headerLabel.text = chapterTitle
@@ -83,6 +85,13 @@ final class ReaderPageContentViewController: UIViewController {
             footerRight.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
             footerRight.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin)
         ])
+    }
+
+    /// Hit-tests whether a tap in this view controller's coordinate space landed on an inline comment anchor.
+    func commentAnchorID(at pointInView: CGPoint) -> String? {
+        guard let renderView else { return nil }
+        let pointInRender = renderView.convert(pointInView, from: view)
+        return renderView.commentAnchorID(at: pointInRender)
     }
 
     /// Captures a mirrored, softly tinted image of this page for realistic double-sided curl backface.
@@ -152,6 +161,9 @@ final class ReaderPageBackViewController: UIViewController {
 private final class CoreTextPageView: UIView {
     private let attributedText: NSAttributedString
     private let config: ReaderTypographyConfig
+    private var lastCTFrame: CTFrame?
+    private var lastDrawRect: CGRect = .zero
+    private var lastSafeTop: CGFloat = 0
 
     init(attributedText: NSAttributedString, config: ReaderTypographyConfig) {
         self.attributedText = attributedText
@@ -190,8 +202,59 @@ private final class CoreTextPageView: UIView {
         let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
         let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
+        lastCTFrame = frame
+        lastDrawRect = drawRect
+        lastSafeTop = safeTop
         CTFrameDraw(frame, ctx)
         ctx.restoreGState()
+    }
+
+    func commentAnchorID(at point: CGPoint) -> String? {
+        guard let frame = lastCTFrame, attributedText.length > 0 else { return nil }
+        let localX = point.x - lastDrawRect.minX
+        let localY = (lastSafeTop + lastDrawRect.minY + lastDrawRect.height) - point.y
+        guard localX >= -12, localX <= lastDrawRect.width + 24,
+              localY >= -12, localY <= lastDrawRect.height + 12 else {
+            return nil
+        }
+
+        let lines = CTFrameGetLines(frame) as NSArray
+        let lineCount = lines.count
+        guard lineCount > 0 else { return nil }
+
+        var origins = [CGPoint](repeating: .zero, count: lineCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+
+        for i in 0..<lineCount {
+            let line = lines[i] as! CTLine
+            let origin = origins[i]
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            let lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+
+            let minY = origin.y - descent - 8
+            let maxY = origin.y + ascent + 8
+            guard localY >= minY && localY <= maxY else { continue }
+            guard localX >= origin.x - 10 && localX <= origin.x + lineWidth + 24 else { continue }
+
+            let lineRange = CTLineGetStringRange(line)
+            guard lineRange.length > 0 else { continue }
+            let rawIdx = CTLineGetStringIndexForPosition(line, CGPoint(x: max(0, localX - origin.x), y: 0))
+            let minIdx = max(0, lineRange.location)
+            let maxIdx = min(attributedText.length - 1, lineRange.location + lineRange.length - 1)
+            guard minIdx <= maxIdx else { continue }
+
+            let baseIdx = min(max(rawIdx, minIdx), maxIdx)
+            for delta in [0, -1, 1, -2, 2, -3, 3, -4, 4] {
+                let candidate = baseIdx + delta
+                guard candidate >= minIdx && candidate <= maxIdx else { continue }
+                if let anchorID = attributedText.attribute(.novelCommentAnchorID, at: candidate, effectiveRange: nil) as? String {
+                    return anchorID
+                }
+            }
+        }
+        return nil
     }
 }
 
@@ -211,6 +274,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     let onRequestNextChapter: () -> Void
     let onRequestPreviousChapter: () -> Void
     let onToggleHUD: () -> Void
+    var onSelectCommentAnchor: ((String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -389,6 +453,15 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             let location = gesture.location(in: view)
             let width = view.bounds.width
             guard width > 0 else { return }
+
+            if let onSelectCommentAnchor = parent.onSelectCommentAnchor,
+               let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController {
+                let pointInPage = currentVC.view.convert(location, from: view)
+                if let anchorID = currentVC.commentAnchorID(at: pointInPage) {
+                    onSelectCommentAnchor(anchorID)
+                    return
+                }
+            }
 
             if location.x < width * 0.30 {
                 goToPreviousPage()

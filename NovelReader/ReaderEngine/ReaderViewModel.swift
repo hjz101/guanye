@@ -20,6 +20,9 @@ final class ReaderViewModel {
     var currentChapterText: String = ""
     private var rawChapterTitle: String = ""
     private var rawChapterText: String = ""
+    private var baseChapterComments: ChapterCommentsBundle = .empty
+    var chapterComments: ChapterCommentsBundle = .empty
+    var currentChapterLocalNotes: [LocalReaderNote] = []
     var fullAttributedText: NSAttributedString = NSAttributedString()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
@@ -88,10 +91,12 @@ final class ReaderViewModel {
         currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
 
         do {
-            let rawContent = try await resolveContent(for: chapter)
-            let cleaned = applyActiveReplaceRules(to: rawContent)
+            let structured = try await resolveStructuredContent(for: chapter)
+            let cleaned = applyActiveReplaceRules(to: structured.plainText)
             rawChapterText = cleaned
             currentChapterText = settings.chineseScriptMode.convert(cleaned)
+            baseChapterComments = structured.comments
+            reloadLocalNotesAndMergeComments()
             currentCharOffset = max(0, targetCharOffset)
             repaginate(preservingOffset: !jumpToLastPage)
             if jumpToLastPage, !pageSlices.isEmpty {
@@ -121,7 +126,7 @@ final class ReaderViewModel {
                 if Task.isCancelled { return }
                 let chapter = self.chapters[idx]
                 if chapter.cachedContent?.isEmpty == false { continue }
-                _ = try? await self.resolveContent(for: chapter)
+                _ = try? await self.resolveStructuredContent(for: chapter)
             }
         }
     }
@@ -149,7 +154,7 @@ final class ReaderViewModel {
             for idx in pendingIndices {
                 if Task.isCancelled { break }
                 let ch = self.chapters[idx]
-                _ = try? await self.resolveContent(for: ch)
+                _ = try? await self.resolveStructuredContent(for: ch)
                 self.batchCacheCompleted += 1
             }
         }
@@ -190,7 +195,9 @@ final class ReaderViewModel {
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
             content: currentChapterText,
-            config: config
+            config: config,
+            comments: chapterComments,
+            showComments: settings.showInlineComments
         )
         fullAttributedText = attr
 
@@ -278,6 +285,153 @@ final class ReaderViewModel {
         await loadChapter(at: bookmark.chapterIndex, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
     }
 
+    // MARK: - Paragraph / God / Chapter Comments & Local Notes
+
+    var cleanedParagraphs: [String] {
+        currentChapterText
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    var chapterGodHighlights: [CommentAnchor] {
+        chapterComments.anchors.filter { $0.kind == .godComment }
+    }
+
+    var totalChapterCommentCount: Int {
+        let chapterCount = chapterComments.chapterAnchor?.count ?? 0
+        if chapterCount > 0 { return chapterCount }
+        return chapterComments.anchors.reduce(0) { $0 + $1.count }
+    }
+
+    func chapterCommentAnchor() -> CommentAnchor {
+        if let existing = chapterComments.chapterAnchor {
+            return existing
+        }
+        let localCount = localNotes(for: -1).count
+        return CommentAnchor(
+            id: "local-chapter-\(currentChapterIndex)",
+            paragraphIndex: -1,
+            kind: .chapter,
+            count: localCount,
+            previewText: "",
+            remoteURL: nil,
+            title: "本章说"
+        )
+    }
+
+    func paragraphCommentAnchor(for paragraphIndex: Int, paragraphText: String) -> CommentAnchor {
+        if let existing = chapterComments.paragraphAnchorsByIndex[paragraphIndex] {
+            return existing
+        }
+        return CommentAnchor(
+            id: "local-para-\(paragraphIndex)",
+            paragraphIndex: paragraphIndex,
+            kind: .paragraph,
+            count: localNotes(for: paragraphIndex).count,
+            previewText: String(paragraphText.prefix(60)),
+            remoteURL: nil,
+            title: "段评批注"
+        )
+    }
+
+    func localNotes(for paragraphIndex: Int) -> [LocalReaderNote] {
+        currentChapterLocalNotes.filter { $0.paragraphIndex == paragraphIndex }
+    }
+
+    func addLocalNote(paragraphIndex: Int, excerpt: String, content: String) {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let note = LocalReaderNote(
+            bookID: book.id,
+            chapterIndex: currentChapterIndex,
+            paragraphIndex: paragraphIndex,
+            paragraphExcerpt: excerpt,
+            content: trimmed
+        )
+        modelContext.insert(note)
+        try? modelContext.save()
+        reloadLocalNotesAndMergeComments()
+        repaginate(preservingOffset: true)
+    }
+
+    func deleteLocalNote(_ note: LocalReaderNote) {
+        modelContext.delete(note)
+        try? modelContext.save()
+        reloadLocalNotesAndMergeComments()
+        repaginate(preservingOffset: true)
+    }
+
+    private func reloadLocalNotesAndMergeComments() {
+        let targetBookID = book.id
+        let targetChapterIndex = currentChapterIndex
+        let descriptor = FetchDescriptor<LocalReaderNote>(
+            predicate: #Predicate { $0.bookID == targetBookID && $0.chapterIndex == targetChapterIndex },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        let notes = (try? modelContext.fetch(descriptor)) ?? []
+        currentChapterLocalNotes = notes
+
+        var mergedAnchors = baseChapterComments.anchors
+        let notesByPara = Dictionary(grouping: notes, by: \.paragraphIndex)
+
+        for (paraIdx, paraNotes) in notesByPara {
+            guard !paraNotes.isEmpty else { continue }
+            if paraIdx < 0 {
+                if let existingIdx = mergedAnchors.firstIndex(where: { $0.kind == .chapter }) {
+                    let old = mergedAnchors[existingIdx]
+                    mergedAnchors[existingIdx] = CommentAnchor(
+                        id: old.id,
+                        paragraphIndex: -1,
+                        kind: .chapter,
+                        count: old.count + paraNotes.count,
+                        previewText: old.previewText,
+                        remoteURL: old.remoteURL,
+                        title: old.title,
+                        nativeComments: old.nativeComments
+                    )
+                } else {
+                    mergedAnchors.append(CommentAnchor(
+                        id: "local-chapter-\(targetChapterIndex)",
+                        paragraphIndex: -1,
+                        kind: .chapter,
+                        count: paraNotes.count,
+                        previewText: "",
+                        remoteURL: nil,
+                        title: "本章说"
+                    ))
+                }
+            } else {
+                if let existingIdx = mergedAnchors.firstIndex(where: { $0.kind == .paragraph && $0.paragraphIndex == paraIdx }) {
+                    let old = mergedAnchors[existingIdx]
+                    mergedAnchors[existingIdx] = CommentAnchor(
+                        id: old.id,
+                        paragraphIndex: paraIdx,
+                        kind: .paragraph,
+                        count: old.count + paraNotes.count,
+                        previewText: old.previewText,
+                        remoteURL: old.remoteURL,
+                        title: old.title,
+                        nativeComments: old.nativeComments
+                    )
+                } else {
+                    mergedAnchors.append(CommentAnchor(
+                        id: "local-para-\(paraIdx)",
+                        paragraphIndex: paraIdx,
+                        kind: .paragraph,
+                        count: paraNotes.count,
+                        previewText: paraNotes.first?.paragraphExcerpt ?? "",
+                        remoteURL: nil,
+                        title: "段评批注"
+                    ))
+                }
+            }
+        }
+
+        chapterComments = ChapterCommentsBundle(anchors: mergedAnchors)
+    }
+
     private func saveProgress() {
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
@@ -293,10 +447,34 @@ final class ReaderViewModel {
         return ReplaceRuleEngine.apply(rules: activeRules.map(\.snapshot), to: raw, bookTitle: book.title)
     }
 
-    private func resolveContent(for chapter: Chapter) async throws -> String {
-        if let cached = chapter.cachedContent, !cached.isEmpty {
-            return cached
+    private func decodeCachedComments(from json: String?) -> ChapterCommentsBundle {
+        guard let json, let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(ChapterCommentsBundle.self, from: data) else {
+            return .empty
         }
+        return decoded
+    }
+
+    private func encodeCommentsJSON(_ bundle: ChapterCommentsBundle) -> String? {
+        guard !bundle.anchors.isEmpty,
+              let data = try? JSONEncoder().encode(bundle) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func resolveStructuredContent(for chapter: Chapter) async throws -> ParsedStructuredChapter {
+        if let cached = chapter.cachedContent, !cached.isEmpty {
+            var comments = decodeCachedComments(from: chapter.cachedCommentsJSON)
+            if comments.anchors.isEmpty && book.sourceType == .customAPI &&
+                (apiConfigSnapshot.useMockMode || book.sourceIdentifier.hasPrefix("mock-")) {
+                comments = MockCustomAPIProvider.comments(bookID: book.sourceIdentifier, chapterIndex: chapter.index)
+                chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
+                try? modelContext.save()
+            }
+            return ParsedStructuredChapter(plainText: cached, comments: comments)
+        }
+
         let descriptor = BookDescriptor(book: book)
         let meta = ChapterMeta(
             index: chapter.index,
@@ -308,14 +486,19 @@ final class ReaderViewModel {
 
         switch book.sourceType {
         case .localTXT:
-            return try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
+            let text = try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
+            return ParsedStructuredChapter(plainText: text, comments: .empty)
         case .localEPUB:
-            return try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
+            let text = try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
+            return ParsedStructuredChapter(plainText: text, comments: .empty)
         case .customAPI:
-            let content = try await CustomAPIProvider(config: apiConfigSnapshot).fetchContent(for: descriptor, chapter: meta)
+            let provider = CustomAPIProvider(config: apiConfigSnapshot)
+            let content = try await provider.fetchContent(for: descriptor, chapter: meta)
+            let comments = await provider.fetchComments(for: descriptor, chapter: meta)
             chapter.cachedContent = content
+            chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
             try? modelContext.save()
-            return content
+            return ParsedStructuredChapter(plainText: content, comments: comments)
         case .legadoSource:
             let sourceURL = book.sourceIdentifier
             let descriptorQuery = FetchDescriptor<BookSourceRecord>(
@@ -325,10 +508,11 @@ final class ReaderViewModel {
                   let source = record.parsedSource else {
                 throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置（可能已被删除）")
             }
-            let content = try await LegadoProvider(source: source).fetchContent(for: descriptor, chapter: meta)
-            chapter.cachedContent = content
+            let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
+            chapter.cachedContent = parsed.plainText
+            chapter.cachedCommentsJSON = encodeCommentsJSON(parsed.comments)
             try? modelContext.save()
-            return content
+            return parsed
         }
     }
 }

@@ -27,6 +27,7 @@ final class ReaderSettingsStore {
         static let brightnessGesture = "reader.brightnessGesture"
         static let autoPageInterval = "reader.autoPageInterval"
         static let appLockEnabled = "security.appLockEnabled"
+        static let showInlineComments = "reader.showInlineComments"
     }
 
     private let defaults: UserDefaults
@@ -92,6 +93,9 @@ final class ReaderSettingsStore {
     var appLockEnabled: Bool {
         didSet { defaults.set(appLockEnabled, forKey: Keys.appLockEnabled) }
     }
+    var showInlineComments: Bool {
+        didSet { defaults.set(showInlineComments, forKey: Keys.showInlineComments) }
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -122,6 +126,7 @@ final class ReaderSettingsStore {
         let storedAuto = defaults.double(forKey: Keys.autoPageInterval)
         self.autoPageIntervalSeconds = storedAuto > 0 ? storedAuto : 8
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
+        self.showInlineComments = defaults.object(forKey: Keys.showInlineComments) as? Bool ?? true
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 

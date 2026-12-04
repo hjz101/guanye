@@ -122,6 +122,27 @@ struct CustomAPIProvider: BookContentProvider, Sendable {
         throw BookProviderError.parseError("章节正文响应格式无法解析")
     }
 
+    func fetchComments(for book: BookDescriptor, chapter: ChapterMeta) async -> ChapterCommentsBundle {
+        if config.useMockMode || book.sourceIdentifier.hasPrefix("mock-") {
+            return MockCustomAPIProvider.comments(bookID: book.sourceIdentifier, chapterIndex: chapter.index)
+        }
+        guard let base = normalizedBaseURL, !chapter.url.isEmpty else {
+            return .empty
+        }
+        let url: URL
+        if chapter.url.lowercased().hasPrefix("http://") || chapter.url.lowercased().hasPrefix("https://"),
+           let absolute = URL(string: chapter.url + "/comments") {
+            url = absolute
+        } else {
+            url = base.appendingPathComponent("api/v1/chapters/\(chapter.url)/comments")
+        }
+        guard let data = try? await sendGET(url: url),
+              let bundle = try? JSONDecoder().decode(ChapterCommentsBundle.self, from: data) else {
+            return .empty
+        }
+        return bundle
+    }
+
     func testConnection() async throws -> String {
         if config.useMockMode {
             return "当前为内置 Mock 模式，共 \(MockCustomAPIProvider.allBooks.count) 本示例书籍可用。"
@@ -289,5 +310,74 @@ enum MockCustomAPIProvider {
             return "未找到该章节内容。"
         }
         return book.chapters[chapterIndex].body
+    }
+
+    static func comments(bookID: String, chapterIndex: Int) -> ChapterCommentsBundle {
+        if bookID == "mock-changan" && chapterIndex == 0 {
+            return ChapterCommentsBundle(anchors: [
+                CommentAnchor(
+                    id: "mock-p0",
+                    paragraphIndex: 0,
+                    kind: .paragraph,
+                    count: 28,
+                    previewText: "立秋后的长安城，暮色比往日来得更早些。",
+                    title: "段评",
+                    nativeComments: [
+                        ChapterCommentItem(author: "长安夜游神", content: "开篇一句暮鼓三百声，盛唐宵禁的氛围直接拉满了！", likes: 164, isGodComment: true, createdAt: "2小时前"),
+                        ChapterCommentItem(author: "青衫客", content: "唐代长安一百零八坊，日落闭坊门，这个细节很考究。", likes: 52, isGodComment: false, createdAt: "5小时前"),
+                        ChapterCommentItem(author: "秋风细雨", content: "每次看悬疑古风最喜欢雨夜开场。", likes: 19, isGodComment: false, createdAt: "昨天")
+                    ]
+                ),
+                CommentAnchor(
+                    id: "mock-god-1",
+                    paragraphIndex: 1,
+                    kind: .godComment,
+                    count: 1,
+                    previewText: "半截铜鱼符刻着“肆”字，前面肯定还有壹贰叁，大伏笔预警！",
+                    title: "神评",
+                    nativeComments: [
+                        ChapterCommentItem(author: "逻辑推理机", content: "半截铜鱼符刻着“肆”字，前面肯定还有壹贰叁，大伏笔预警！", likes: 312, isGodComment: true, createdAt: "1天前"),
+                        ChapterCommentItem(author: "二刷读者", content: "剧透警告：第三章的青衫书生腰间就有线索，先插个眼。", likes: 89, isGodComment: false, createdAt: "18小时前")
+                    ]
+                ),
+                CommentAnchor(
+                    id: "mock-p2",
+                    paragraphIndex: 2,
+                    kind: .paragraph,
+                    count: 14,
+                    previewText: "三年前东市火灾之前，司天监曾丢过一匣星图",
+                    title: "段评",
+                    nativeComments: [
+                        ChapterCommentItem(author: "司天监摸鱼员", content: "老掌柜绝对不简单，一个当铺掌柜怎么知道司天监暗扣制式？", likes: 96, isGodComment: true, createdAt: "3小时前")
+                    ]
+                ),
+                CommentAnchor(
+                    id: "mock-ch0",
+                    paragraphIndex: -1,
+                    kind: .chapter,
+                    count: 46,
+                    previewText: "本章说 · 46 条热议",
+                    title: "本章说",
+                    nativeComments: [
+                        ChapterCommentItem(author: "盛唐考据党", content: "第一章节奏极稳，鱼符、星图、雨夜马蹄三个钩子一气呵成。", likes: 208, isGodComment: true, createdAt: "4小时前"),
+                        ChapterCommentItem(author: "熬夜追更人", content: "刚打开就停不下来了，求加更！", likes: 41, isGodComment: false, createdAt: "1小时前")
+                    ]
+                )
+            ])
+        }
+
+        return ChapterCommentsBundle(anchors: [
+            CommentAnchor(
+                id: "mock-ch-generic-\(chapterIndex)",
+                paragraphIndex: -1,
+                kind: .chapter,
+                count: 6,
+                previewText: "本章说 · 欢迎留下你的想法",
+                title: "本章说",
+                nativeComments: [
+                    ChapterCommentItem(author: "轻阅书友", content: "这一章的氛围描写很有画面感，期待后续展开。", likes: 18, isGodComment: true, createdAt: "刚刚")
+                ]
+            )
+        ])
     }
 }

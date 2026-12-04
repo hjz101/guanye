@@ -364,6 +364,12 @@ struct LegadoProvider: BookContentProvider, Sendable {
     // MARK: - Chapter Content
 
     func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String {
+        try await fetchStructuredContent(for: book, chapter: chapter).plainText
+    }
+
+    /// Extracts both clean chapter prose and structured Paragraph/God/Chapter comments
+    /// emitted by Legado 3.0 book sources (e.g. `<div rs-native>...<comment>`, SVG god-comment cards, `本章说`).
+    func fetchStructuredContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ParsedStructuredChapter {
         guard let ruleContent = source.ruleContent else {
             throw BookProviderError.notConfigured("书源未配置 ruleContent")
         }
@@ -406,13 +412,14 @@ struct LegadoProvider: BookContentProvider, Sendable {
             }
         }
 
-        text = Self.sanitizeChapterProse(text)
+        let parsed = ChapterCommentParser.parse(text)
+        let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if cleanProse.isEmpty {
             throw BookProviderError.parseError("未从页面提取到正文内容")
         }
 
-        return text
+        return ParsedStructuredChapter(plainText: cleanProse, comments: parsed.comments)
     }
 
     // MARK: - Login UI Action Runner

@@ -14,6 +14,8 @@ final class Chapter {
     var byteLength: Int
     /// Cached chapter plain text for online books (nil if not yet fetched).
     var cachedContent: String?
+    /// Cached serialized `ChapterCommentsBundle` JSON for paragraph/god/chapter comments.
+    var cachedCommentsJSON: String?
 
     var book: Book?
 

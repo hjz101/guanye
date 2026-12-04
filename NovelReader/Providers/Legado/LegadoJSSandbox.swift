@@ -571,39 +571,20 @@ enum LegadoJSSandbox {
 
         private func runScriptBody(_ script: String) throws -> String {
             let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return "" }
+
             jsExceptionMessage = nil
-            // Wrap inside an isolated IIFE when script declares `let`/`const` so repeated evaluations
-            // in the same `JSContext` NEVER collide with `SyntaxError: Can't create duplicate variable`.
-            var value: JSValue?
-            if trimmed.contains("let ") || trimmed.contains("const ") {
+            // Wrap in an ES block `{ ... }` so `let`/`const` stay block-scoped across repeated
+            // evaluations in a reused `JSContext` while preserving the exact completion value
+            // and executing the script strictly ONCE (never double-executing side-effecting scripts!).
+            let wrapped = "{\n\(trimmed)\n}"
+            var value = context.evaluateScript(wrapped)
+
+            // Parse-time SyntaxError for top-level `return ...` (0 statements executed) -> wrap in IIFE
+            if let err = jsExceptionMessage,
+               err.lowercased().contains("syntaxerror") && err.lowercased().contains("return") {
+                jsExceptionMessage = nil
                 value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
-                // If an expression statement wasn't returned inside the IIFE, evaluate cleanly in a block-scoped wrapper
-                if jsExceptionMessage == nil && (value == nil || value!.isUndefined) {
-                    let lines = trimmed.components(separatedBy: .newlines)
-                    if let lastNonEmptyIdx = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                        var patched = lines
-                        let lastLine = patched[lastNonEmptyIdx].trimmingCharacters(in: .whitespaces)
-                        if !lastLine.hasPrefix("return ") && !lastLine.hasPrefix("if") && !lastLine.hasPrefix("for") && !lastLine.hasPrefix("while") && !lastLine.hasPrefix("}") {
-                            patched[lastNonEmptyIdx] = "return (\(lastLine.hasSuffix(";") ? String(lastLine.dropLast()) : lastLine));"
-                            jsExceptionMessage = nil
-                            let retry = context.evaluateScript("(function(){\n\(patched.joined(separator: "\n"))\n})()")
-                            if jsExceptionMessage == nil, let retry, !retry.isUndefined {
-                                value = retry
-                            } else {
-                                jsExceptionMessage = nil
-                                value = context.evaluateScript(trimmed)
-                            }
-                        } else {
-                            value = context.evaluateScript(trimmed)
-                        }
-                    }
-                }
-            } else {
-                value = context.evaluateScript(trimmed)
-                if let err = jsExceptionMessage, err.lowercased().contains("return") && err.lowercased().contains("syntaxerror") {
-                    jsExceptionMessage = nil
-                    value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
-                }
             }
 
             if let err = jsExceptionMessage {

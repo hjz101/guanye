@@ -306,4 +306,23 @@ struct ChapterCommentsTests {
         #expect(books.first?.bookURL != books.last?.bookURL)
         #expect(elapsed < 2.0)
     }
+
+    @Test func jsSessionExecutesMutatingLetScriptStrictlyOnceWithoutDoubleRun() throws {
+        let hexPayload = Data(#"{"book_id":"42","sources":"番茄"}"#.utf8).map { String(format: "%02x", $0) }.joined()
+        let script = """
+        let res = JSON.parse(java.hexDecodeToString(result));
+        let count = Number(java.get("runCount") || 0) + 1;
+        java.put("runCount", String(count));
+        result = JSON.stringify({ id: res.book_id, runs: count });
+        result
+        """
+
+        let varBag = LegadoVarBag()
+        let config = LegadoJSContextConfig(baseUrl: "data:;base64,test", varBag: varBag)
+        let output = try LegadoJSSandbox.evaluateSync(script: script, result: hexPayload, config: config)
+
+        #expect(output.contains("\"id\":\"42\""))
+        #expect(output.contains("\"runs\":1"))
+        #expect(varBag.get("runCount") == "1")
+    }
 }

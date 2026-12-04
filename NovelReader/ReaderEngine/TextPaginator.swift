@@ -20,6 +20,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let commentStyle: CommentStyleThemeConfig
     let paperBackgroundImageFilename: String?
     let paperBackgroundOverlayOpacity: Double
+    let showFooterTimeAndBattery: Bool
 
     init(
         fontFamily: ReaderFontFamily,
@@ -38,7 +39,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         chapterTitleStyle: ChapterTitleThemeConfig = .default,
         commentStyle: CommentStyleThemeConfig = .default,
         paperBackgroundImageFilename: String? = nil,
-        paperBackgroundOverlayOpacity: Double = 0.65
+        paperBackgroundOverlayOpacity: Double = 0.65,
+        showFooterTimeAndBattery: Bool = true
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -57,6 +59,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.commentStyle = commentStyle
         self.paperBackgroundImageFilename = paperBackgroundImageFilename
         self.paperBackgroundOverlayOpacity = paperBackgroundOverlayOpacity
+        self.showFooterTimeAndBattery = showFooterTimeAndBattery
     }
 
     var resolvedBackgroundUIColor: UIColor {
@@ -108,11 +111,45 @@ extension NSAttributedString.Key {
     static let novelCommentBubbleKind = NSAttributedString.Key("novelCommentBubbleKind")
     /// Marks chapter title lines so CoreText can draw decorative book-header rules underneath.
     static let novelChapterTitleLine = NSAttributedString.Key("novelChapterTitleLine")
+    /// Marks 0-based body paragraph index so CoreText long-press can highlight and act on exact paragraphs.
+    static let novelParagraphIndex = NSAttributedString.Key("novelParagraphIndex")
 }
 
 /// CoreText-based paginator that slices a single chapter into exact page ranges
 /// and supports character-offset anchoring across font/layout changes.
 enum TextPaginator {
+    /// Removes a duplicated leading chapter title line that many online book sources repeat at the top of prose.
+    static func stripDuplicateLeadingTitle(chapterTitle: String, content: String) -> String {
+        let normalizedTitle = normalizeHeadingForMatch(chapterTitle)
+        guard normalizedTitle.count >= 2 else { return content }
+
+        let lines = content.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard let firstNonEmptyIdx = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return content
+        }
+        let firstLine = lines[firstNonEmptyIdx]
+        let normalizedFirst = normalizeHeadingForMatch(firstLine)
+        guard !normalizedFirst.isEmpty else { return content }
+
+        if normalizedFirst == normalizedTitle
+            || (normalizedFirst.count <= normalizedTitle.count + 6 && normalizedFirst.contains(normalizedTitle))
+            || (normalizedTitle.count <= normalizedFirst.count + 6 && normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4) {
+            var remaining = lines
+            remaining.remove(at: firstNonEmptyIdx)
+            return remaining.joined(separator: "\n")
+        }
+        return content
+    }
+
+    private static func normalizeHeadingForMatch(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scalars = trimmed.unicodeScalars.filter { scalar in
+            !CharacterSet.whitespacesAndNewlines.contains(scalar)
+                && !CharacterSet.punctuationCharacters.contains(scalar)
+                && !CharacterSet.symbols.contains(scalar)
+        }
+        return String(String.UnicodeScalarView(scalars)).lowercased()
+    }
     static func buildAttributedChapter(
         title: String,
         content: String,
@@ -188,7 +225,12 @@ enum TextPaginator {
         let chapterAnchor = activeComments?.chapterAnchor
 
         if paraAnchors.isEmpty && godAnchors.isEmpty && chapterAnchor == nil {
-            result.append(NSAttributedString(string: paragraphs.joined(separator: "\n"), attributes: bodyAttrs))
+            for (idx, para) in paragraphs.enumerated() {
+                var attrs = bodyAttrs
+                attrs[.novelParagraphIndex] = idx
+                let line = idx == paragraphs.count - 1 ? para : (para + "\n")
+                result.append(NSAttributedString(string: line, attributes: attrs))
+            }
             return result
         }
 
@@ -224,7 +266,8 @@ enum TextPaginator {
             let paraAttrs: [NSAttributedString.Key: Any] = [
                 .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
                 .foregroundColor: config.resolvedTextUIColor,
-                .paragraphStyle: paraStyle
+                .paragraphStyle: paraStyle,
+                .novelParagraphIndex: idx
             ]
             result.append(NSAttributedString(string: para, attributes: paraAttrs))
 

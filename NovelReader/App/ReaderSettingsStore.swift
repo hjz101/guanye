@@ -3,6 +3,30 @@ import Observation
 import SwiftUI
 import UIKit
 
+enum TapPagingLayout: String, CaseIterable, Identifiable, Sendable {
+    case standard = "standard"
+    case oneHandForward = "oneHandForward"
+    case leftHanded = "leftHanded"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .standard: return "标准（左退右进）"
+        case .oneHandForward: return "单手（左右皆进）"
+        case .leftHanded: return "左手（左进右退）"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .standard: return "标准"
+        case .oneHandForward: return "单手皆进"
+        case .leftHanded: return "左手"
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class ReaderSettingsStore {
@@ -28,6 +52,8 @@ final class ReaderSettingsStore {
         static let autoPageInterval = "reader.autoPageInterval"
         static let appLockEnabled = "security.appLockEnabled"
         static let showInlineComments = "reader.showInlineComments"
+        static let tapPagingLayout = "reader.tapPagingLayout"
+        static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
     }
 
     private let defaults: UserDefaults
@@ -96,6 +122,12 @@ final class ReaderSettingsStore {
     var showInlineComments: Bool {
         didSet { defaults.set(showInlineComments, forKey: Keys.showInlineComments) }
     }
+    var tapPagingLayout: TapPagingLayout {
+        didSet { defaults.set(tapPagingLayout.rawValue, forKey: Keys.tapPagingLayout) }
+    }
+    var showFooterTimeAndBattery: Bool {
+        didSet { defaults.set(showFooterTimeAndBattery, forKey: Keys.showFooterTimeAndBattery) }
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -127,6 +159,8 @@ final class ReaderSettingsStore {
         self.autoPageIntervalSeconds = storedAuto > 0 ? storedAuto : 8
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.showInlineComments = defaults.object(forKey: Keys.showInlineComments) as? Bool ?? true
+        self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
+        self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 
@@ -188,7 +222,8 @@ final class ReaderSettingsStore {
             chapterTitleStyle: pack.chapterTitle,
             commentStyle: pack.commentStyle,
             paperBackgroundImageFilename: pack.readerPaper.backgroundImageFilename,
-            paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity
+            paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
+            showFooterTimeAndBattery: showFooterTimeAndBattery
         )
     }
 }

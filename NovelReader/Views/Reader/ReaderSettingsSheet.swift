@@ -915,6 +915,9 @@ struct ReaderSettingsSheet: View {
         return ScrollView {
             VStack(spacing: 12) {
                 VStack(spacing: 10) {
+                    Toggle("页脚显示实时时间与电量", isOn: $settings.showFooterTimeAndBattery)
+                        .onChange(of: settings.showFooterTimeAndBattery) { _, _ in onTypographyChanged() }
+                    Divider().opacity(0.35)
                     Toggle("显示正文段评与神评", isOn: $settings.showInlineComments)
                         .onChange(of: settings.showInlineComments) { _, _ in onTypographyChanged() }
                     Divider().opacity(0.35)
@@ -927,6 +930,40 @@ struct ReaderSettingsSheet: View {
                 .font(.subheadline)
                 .foregroundStyle(palette.inkPrimary)
                 .tint(palette.accent)
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("单手点击翻页习惯")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                    HStack(spacing: 6) {
+                        ForEach(TapPagingLayout.allCases) { layout in
+                            let selected = (settings.tapPagingLayout == layout)
+                            Button {
+                                settings.tapPagingLayout = layout
+                            } label: {
+                                Text(layout.shortName)
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        selected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text(settings.tapPagingLayout.displayName + "（滑屏翻页始终可用，长按任意段落可复制/听书/净化）")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 

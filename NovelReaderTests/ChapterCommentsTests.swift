@@ -326,4 +326,40 @@ struct ChapterCommentsTests {
         #expect(output.contains("\"runs\":1"))
         #expect(varBag.get(runKey) == "1")
     }
+
+    @Test func stripDuplicateLeadingTitleRemovesRepeatedHeadingOnly() {
+        let withDuplicate = "\n  第1章：初入长安  \n夜色微凉，灯火初上。\n第二段正文。"
+        let cleaned = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第 1 章 初入长安", content: withDuplicate)
+        #expect(!cleaned.contains("初入长安"))
+        #expect(cleaned.contains("夜色微凉，灯火初上。"))
+
+        let withoutDuplicate = "夜色微凉，灯火初上。\n第二段正文。"
+        let preserved = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第 1 章 初入长安", content: withoutDuplicate)
+        #expect(preserved == withoutDuplicate)
+    }
+
+    @Test func paginatorEmbedsParagraphIndicesForLongPressHitTesting() {
+        let cfg = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 52,
+            verticalInsetBottom: 44,
+            theme: .paper
+        )
+        let attr = TextPaginator.buildAttributedChapter(
+            title: "第 1 章 测试",
+            content: "第一段内容。\n第二段内容。",
+            config: cfg
+        )
+        var foundIndices = Set<Int>()
+        attr.enumerateAttribute(.novelParagraphIndex, in: NSRange(location: 0, length: attr.length)) { value, _, _ in
+            if let idx = value as? Int {
+                foundIndices.insert(idx)
+            }
+        }
+        #expect(foundIndices == Set([0, 1]))
+    }
 }

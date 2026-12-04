@@ -3,6 +3,15 @@ import Observation
 import SwiftData
 import UIKit
 
+struct AdjacentPagePreview {
+    let chapterIndex: Int
+    let chapterTitle: String
+    let chapterProgressText: String
+    let pageIndex: Int
+    let pageCount: Int
+    let pageAttributedText: NSAttributedString
+}
+
 @Observable
 @MainActor
 final class ReaderViewModel {
@@ -26,6 +35,11 @@ final class ReaderViewModel {
     var fullAttributedText: NSAttributedString = NSAttributedString()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
+    var previousChapterLastPage: AdjacentPagePreview? = nil
+    var nextChapterFirstPage: AdjacentPagePreview? = nil
+
+    var hasPreviousChapter: Bool { currentChapterIndex > 0 }
+    var hasNextChapter: Bool { currentChapterIndex + 1 < chapters.count }
 
     var isLoading: Bool = false
     var errorMessage: String?
@@ -141,18 +155,23 @@ final class ReaderViewModel {
 
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
         guard chapters.indices.contains(index) else { return }
-        isLoading = true
+        let chapter = chapters[index]
+        let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
+            || (chapter.cachedContent?.isEmpty == false)
+        if !isInstantAvailable {
+            isLoading = true
+        }
         errorMessage = nil
         pendingJumpToLastPage = jumpToLastPage
 
-        let chapter = chapters[index]
         currentChapterIndex = index
         rawChapterTitle = chapter.title
         currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
 
         do {
             let structured = try await resolveStructuredContent(for: chapter)
-            let cleaned = applyActiveReplaceRules(to: structured.plainText)
+            let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
+            let cleaned = applyActiveReplaceRules(to: stripped)
             rawChapterText = cleaned
             currentChapterText = settings.chineseScriptMode.convert(cleaned)
             baseChapterComments = structured.comments
@@ -165,29 +184,89 @@ final class ReaderViewModel {
             }
             saveProgress()
             isLoading = false
-            schedulePreloadNextChapters(after: index)
+            schedulePreloadAndAdjacentPages(around: index)
         } catch {
             isLoading = false
             errorMessage = error.localizedDescription
         }
     }
 
-    /// Quietly caches the next 2 online chapters in the background for seamless page turning.
-    private func schedulePreloadNextChapters(after index: Int) {
+    /// Quietly caches the next 2 online chapters and pre-paginates adjacent boundary pages
+    /// so horizontal swipe/curl smoothly turns across chapters without getting stuck.
+    private func schedulePreloadAndAdjacentPages(around index: Int) {
         preloadTask?.cancel()
-        guard book.sourceType == .customAPI || book.sourceType == .legadoSource else { return }
-
-        let targets = [index + 1, index + 2].filter { chapters.indices.contains($0) }
-        guard !targets.isEmpty else { return }
+        previousChapterLastPage = nil
+        nextChapterFirstPage = nil
 
         preloadTask = Task { [weak self] in
             guard let self else { return }
+            // 1. Build previews immediately for any already-cached / local neighbors
+            await self.refreshAdjacentPagePreview(forChapterIndex: index + 1, isNext: true)
+            await self.refreshAdjacentPagePreview(forChapterIndex: index - 1, isNext: false)
+
+            // 2. For online books, quietly cache the next 2 chapters and refresh next-chapter preview once ready
+            guard self.book.sourceType == .customAPI || self.book.sourceType == .legadoSource else { return }
+            let targets = [index + 1, index + 2].filter { self.chapters.indices.contains($0) }
             for idx in targets {
                 if Task.isCancelled { return }
-                let chapter = self.chapters[idx]
-                if chapter.cachedContent?.isEmpty == false { continue }
-                _ = try? await self.resolveStructuredContent(for: chapter)
+                let ch = self.chapters[idx]
+                if ch.cachedContent?.isEmpty != false {
+                    _ = try? await self.resolveStructuredContent(for: ch)
+                }
+                if idx == index + 1 && !Task.isCancelled {
+                    await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
+                }
             }
+        }
+    }
+
+    private func refreshAdjacentPagePreview(forChapterIndex targetIndex: Int, isNext: Bool) async {
+        guard chapters.indices.contains(targetIndex) else {
+            if isNext { nextChapterFirstPage = nil } else { previousChapterLastPage = nil }
+            return
+        }
+        let chapter = chapters[targetIndex]
+        // Only build preview from local or already-cached content (never block UI with extra network requests)
+        let isReadyLocally = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
+            || (chapter.cachedContent?.isEmpty == false)
+        guard isReadyLocally else { return }
+
+        guard let structured = try? await resolveStructuredContent(for: chapter) else { return }
+        if Task.isCancelled { return }
+
+        let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
+        let cleaned = applyActiveReplaceRules(to: stripped)
+        let displayTitle = settings.chineseScriptMode.convert(chapter.title)
+        let displayText = settings.chineseScriptMode.convert(cleaned)
+        let config = settings.typographyConfig
+        let attr = TextPaginator.buildAttributedChapter(
+            title: displayTitle,
+            content: displayText,
+            config: config,
+            comments: structured.comments,
+            showComments: settings.showInlineComments
+        )
+        let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        guard !slices.isEmpty else { return }
+
+        let pageIdx = isNext ? 0 : (slices.count - 1)
+        let slice = slices[pageIdx]
+        guard NSMaxRange(slice.range) <= attr.length else { return }
+        let pageAttr = attr.attributedSubstring(from: slice.range)
+        let pct = Double(targetIndex + 1) / Double(max(1, chapters.count)) * 100
+        let preview = AdjacentPagePreview(
+            chapterIndex: targetIndex,
+            chapterTitle: displayTitle,
+            chapterProgressText: String(format: "%.1f%%", pct),
+            pageIndex: pageIdx,
+            pageCount: slices.count,
+            pageAttributedText: pageAttr
+        )
+        if isNext {
+            nextChapterFirstPage = preview
+        } else {
+            previousChapterLastPage = preview
         }
     }
 
@@ -492,6 +571,28 @@ final class ReaderViewModel {
         modelContext.delete(note)
         try? modelContext.save()
         reloadLocalNotesAndMergeComments()
+        repaginate(preservingOffset: true)
+    }
+
+    /// Adds a one-tap plain-text purification rule scoped to this book and immediately refreshes the chapter.
+    func addQuickReplaceRule(for targetText: String) {
+        let trimmed = targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let shortLabel = String(trimmed.prefix(16))
+        let rule = ReplaceRule(
+            name: "快捷净化：\(shortLabel)",
+            pattern: trimmed,
+            replacement: "",
+            isRegex: false,
+            isEnabled: true,
+            scope: book.title
+        )
+        modelContext.insert(rule)
+        try? modelContext.save()
+
+        let cleaned = applyActiveReplaceRules(to: rawChapterText)
+        rawChapterText = cleaned
+        currentChapterText = settings.chineseScriptMode.convert(cleaned)
         repaginate(preservingOffset: true)
     }
 

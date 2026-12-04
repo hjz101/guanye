@@ -2,6 +2,11 @@ import SwiftData
 import SwiftUI
 
 struct ReaderView: View {
+    private struct SelectedParagraph: Equatable {
+        let index: Int
+        let text: String
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -21,6 +26,9 @@ struct ReaderView: View {
     @State private var showInBookSearch = false
     @State private var showAudioPlayer = false
     @State private var activeCommentAnchor: CommentAnchor?
+    @State private var selectedParagraph: SelectedParagraph? = nil
+    @State private var quickToast: String? = nil
+    @State private var toastTask: Task<Void, Never>? = nil
 
     @State private var isAutoPaging = false
     @State private var autoPageTask: Task<Void, Never>?
@@ -68,7 +76,7 @@ struct ReaderView: View {
                         }
                     }
 
-                if showSettings && !showHUD {
+                if (showSettings && !showHUD) || selectedParagraph != nil {
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
@@ -77,7 +85,10 @@ struct ReaderView: View {
                         }
                 }
 
-                if showHUD {
+                if let para = selectedParagraph {
+                    paragraphActionDock(para: para, vm: vm)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if showHUD {
                     hudOverlay(vm: vm)
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 } else if ttsPlayer.isActive {
@@ -143,6 +154,24 @@ struct ReaderView: View {
                         Spacer()
                     }
                     .ignoresSafeArea()
+                }
+
+                // Quick action toast pill (e.g. Copy / Purify feedback)
+                if let toast = quickToast {
+                    VStack {
+                        Text(toast)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                            .shadow(color: palette.shelfShadow, radius: 10, y: 4)
+                            .padding(.top, 56)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
 
                 // Brightness visual HUD pill
@@ -325,21 +354,40 @@ struct ReaderView: View {
                     currentPageIndex: vm.currentPageIndex,
                     config: settings.typographyConfig,
                     renderToken: vm.renderToken,
+                    hasPreviousChapter: vm.hasPreviousChapter,
+                    hasNextChapter: vm.hasNextChapter,
+                    previousChapterLastPage: vm.previousChapterLastPage,
+                    nextChapterFirstPage: vm.nextChapterFirstPage,
+                    tapPagingLayout: settings.tapPagingLayout,
+                    highlightedParagraphIndex: selectedParagraph?.index,
                     onPageChanged: { index in
+                        selectedParagraph = nil
                         vm.handlePageChanged(to: index)
                     },
                     onRequestNextChapter: {
+                        selectedParagraph = nil
                         Task { await vm.goToNextChapter() }
                     },
                     onRequestPreviousChapter: {
+                        selectedParagraph = nil
                         Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
                     },
                     onToggleHUD: {
                         toggleOrDismissHUD()
                     },
                     onSelectCommentAnchor: { anchorID in
+                        selectedParagraph = nil
                         if let anchor = vm.chapterComments.anchor(withID: anchorID) {
                             activeCommentAnchor = anchor
+                        }
+                    },
+                    onLongPressParagraph: { paraIdx in
+                        let paras = vm.cleanedParagraphs
+                        guard paras.indices.contains(paraIdx) else { return }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            showHUD = false
+                            showSettings = false
+                            selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
                         }
                     }
                 )
@@ -391,9 +439,12 @@ struct ReaderView: View {
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
         let paragraphs = vm.cleanedParagraphs
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
-                // Custom Chapter Title Header
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+                    Color.clear.frame(height: 1).id("vertical-chapter-top")
+
+                    // Custom Chapter Title Header
                 VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         if titleStyle.decoration == .cinnabarStamp {
@@ -430,9 +481,27 @@ struct ReaderView: View {
                                 .foregroundStyle(settings.effectiveTextColor)
                                 .contextMenu {
                                     Button {
+                                        startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
+                                        showAudioPlayer = true
+                                    } label: {
+                                        Label("从此段开始听书", systemImage: "headphones")
+                                    }
+                                    Button {
                                         activeCommentAnchor = vm.paragraphCommentAnchor(for: idx, paragraphText: para)
                                     } label: {
                                         Label("写段评 / 查看批注", systemImage: "text.bubble")
+                                    }
+                                    Button {
+                                        UIPasteboard.general.string = para
+                                        showQuickToast("已复制该段正文")
+                                    } label: {
+                                        Label("复制本段", systemImage: "doc.on.doc")
+                                    }
+                                    Button {
+                                        vm.addQuickReplaceRule(for: para)
+                                        showQuickToast("已加入正文净化规则")
+                                    } label: {
+                                        Label("一键净化此句", systemImage: "wand.and.stars")
                                     }
                                 }
 
@@ -492,28 +561,49 @@ struct ReaderView: View {
                 .buttonStyle(.plain)
                 .padding(.top, 12)
 
-                HStack(spacing: 16) {
-                    Button("上一章") {
+                HStack(spacing: 14) {
+                    Button {
                         Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
+                    } label: {
+                        Text("上一章")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .studyCard(palette, cornerRadius: 14)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .disabled(vm.currentChapterIndex == 0)
 
-                    Spacer()
-
-                    Button("下一章") {
+                    Button {
                         Task { await vm.goToNextChapter() }
+                    } label: {
+                        Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至最新章")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.inkMuted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(
+                                vm.hasNextChapter ? palette.accent : palette.cardElevated,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
+                    .buttonStyle(.plain)
+                    .disabled(!vm.hasNextChapter)
                 }
                 .padding(.vertical, 20)
             }
             .padding(.horizontal, settings.horizontalMargin)
         }
+        .onChange(of: vm.currentChapterIndex) { _, _ in
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo("vertical-chapter-top", anchor: .top)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture {
             toggleOrDismissHUD()
+        }
         }
     }
 
@@ -816,18 +906,136 @@ struct ReaderView: View {
         }
     }
 
+    private func paragraphActionDock(para: SelectedParagraph, vm: ReaderViewModel) -> some View {
+        VStack(spacing: 0) {
+            Spacer()
+
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(para.text)
+                        .font(.bookSerif(size: 13, weight: .regular))
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedParagraph = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 26, height: 26)
+                            .background(palette.cardElevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider().opacity(0.32)
+
+                HStack(spacing: 8) {
+                    paragraphActionPill(title: "从此段听书", icon: "headphones", accent: true) {
+                        selectedParagraph = nil
+                        let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
+                        startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
+                        showAudioPlayer = true
+                    }
+
+                    paragraphActionPill(title: "写段评", icon: "text.bubble") {
+                        selectedParagraph = nil
+                        activeCommentAnchor = vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text)
+                    }
+
+                    paragraphActionPill(title: "复制", icon: "doc.on.doc") {
+                        UIPasteboard.general.string = para.text
+                        selectedParagraph = nil
+                        showQuickToast("已复制该段正文")
+                    }
+
+                    paragraphActionPill(title: "净化此句", icon: "wand.and.stars") {
+                        vm.addQuickReplaceRule(for: para.text)
+                        selectedParagraph = nil
+                        showQuickToast("已加入正文净化规则")
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(palette.cardSurface.opacity(0.84))
+                    )
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func paragraphActionPill(
+        title: String,
+        icon: String,
+        accent: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent ? palette.accent : palette.inkPrimary)
+                Text(title)
+                    .font(.caption2.weight(accent ? .semibold : .medium))
+                    .foregroundStyle(accent ? palette.accent : palette.inkSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(
+                accent ? palette.accent.opacity(0.11) : palette.cardElevated.opacity(0.72),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func showQuickToast(_ text: String) {
+        toastTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            quickToast = text
+        }
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    quickToast = nil
+                }
+            }
+        }
+    }
+
     private func dismissAllReaderOverlays() {
         withAnimation(.easeInOut(duration: 0.2)) {
             showSettings = false
             showHUD = false
+            selectedParagraph = nil
         }
     }
 
     private func toggleOrDismissHUD() {
         withAnimation(.easeInOut(duration: 0.22)) {
-            if showSettings || showHUD {
+            if showSettings || showHUD || selectedParagraph != nil {
                 showSettings = false
                 showHUD = false
+                selectedParagraph = nil
             } else {
                 showHUD = true
             }
@@ -877,7 +1085,7 @@ struct ReaderView: View {
         }
     }
 
-    private func startTTSForCurrentChapter(vm: ReaderViewModel) {
+    private func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
         bindTTSChapterSync(vm: vm)
         ttsPlayer.startBookPlayback(
             book: book,
@@ -887,7 +1095,8 @@ struct ReaderView: View {
             text: vm.currentChapterText,
             modelContext: modelContext,
             settings: settings,
-            apiConfigSnapshot: apiConfig.snapshot
+            apiConfigSnapshot: apiConfig.snapshot,
+            startingAt: paragraphIndex
         )
         volumeMonitor.stop()
     }

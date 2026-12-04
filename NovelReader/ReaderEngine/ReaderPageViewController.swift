@@ -2,15 +2,80 @@ import CoreText
 import SwiftUI
 import UIKit
 
+enum ReaderPageBoundaryRole {
+    case current
+    case previousChapter
+    case nextChapter
+}
+
+/// Minimal crisp vector battery gauge drawn natively for the immersive reader footer.
+private final class ReaderBatteryIconView: UIView {
+    var level: Float = 1.0 { didSet { setNeedsDisplay() } }
+    var isCharging: Bool = false { didSet { setNeedsDisplay() } }
+    var inkColor: UIColor = .secondaryLabel { didSet { setNeedsDisplay() } }
+    var lowBatteryColor: UIColor = UIColor(red: 0.78, green: 0.24, blue: 0.17, alpha: 1) { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: 21, height: 10) }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let bodyRect = CGRect(x: 0.75, y: 1.0, width: rect.width - 3.5, height: rect.height - 2.0)
+        let strokeColor = (level >= 0 && level <= 0.20 && !isCharging) ? lowBatteryColor : inkColor
+
+        ctx.setStrokeColor(strokeColor.cgColor)
+        ctx.setLineWidth(1.0)
+        let outline = UIBezierPath(roundedRect: bodyRect, cornerRadius: 2.2)
+        ctx.addPath(outline.cgPath)
+        ctx.strokePath()
+
+        // Positive battery nub
+        let nubRect = CGRect(x: bodyRect.maxX + 1.0, y: bodyRect.midY - 2.0, width: 1.6, height: 4.0)
+        ctx.setFillColor(strokeColor.cgColor)
+        ctx.addPath(UIBezierPath(roundedRect: nubRect, cornerRadius: 0.8).cgPath)
+        ctx.fillPath()
+
+        // Inner fill bar
+        let normalized = level < 0 ? 1.0 : CGFloat(min(max(level, 0.05), 1.0))
+        let maxFillW = max(1, bodyRect.width - 3.4)
+        let fillRect = CGRect(
+            x: bodyRect.minX + 1.7,
+            y: bodyRect.minY + 1.7,
+            width: maxFillW * normalized,
+            height: max(1, bodyRect.height - 3.4)
+        )
+        let fillColor: UIColor = isCharging
+            ? UIColor(red: 0.22, green: 0.62, blue: 0.44, alpha: 0.9)
+            : strokeColor.withAlphaComponent(0.85)
+        ctx.setFillColor(fillColor.cgColor)
+        ctx.addPath(UIBezierPath(roundedRect: fillRect, cornerRadius: 1.0).cgPath)
+        ctx.fillPath()
+    }
+}
+
 /// Single rendered page drawn directly via CoreText for 120Hz crisp typography.
 final class ReaderPageContentViewController: UIViewController {
     let pageIndex: Int
+    let boundaryRole: ReaderPageBoundaryRole
     private let chapterTitle: String
     private let pageAttributedText: NSAttributedString
     private let pageCount: Int
     private let chapterProgressText: String
     private let config: ReaderTypographyConfig
     private var renderView: CoreTextPageView?
+    private var timeLabel: UILabel?
+    private var batteryIcon: ReaderBatteryIconView?
+    nonisolated(unsafe) private var statusTimer: Timer?
 
     init(
         pageIndex: Int,
@@ -18,7 +83,8 @@ final class ReaderPageContentViewController: UIViewController {
         chapterTitle: String,
         chapterProgressText: String,
         pageAttributedText: NSAttributedString,
-        config: ReaderTypographyConfig
+        config: ReaderTypographyConfig,
+        boundaryRole: ReaderPageBoundaryRole = .current
     ) {
         self.pageIndex = pageIndex
         self.pageCount = pageCount
@@ -26,12 +92,17 @@ final class ReaderPageContentViewController: UIViewController {
         self.chapterProgressText = chapterProgressText
         self.pageAttributedText = pageAttributedText
         self.config = config
+        self.boundaryRole = boundaryRole
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        statusTimer?.invalidate()
     }
 
     override func viewDidLoad() {
@@ -55,16 +126,55 @@ final class ReaderPageContentViewController: UIViewController {
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerLabel)
 
-        let footerLeft = UILabel()
-        footerLeft.text = chapterProgressText
-        footerLeft.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        footerLeft.textColor = config.resolvedSecondaryUIColor
-        footerLeft.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(footerLeft)
+        let footerStack = UIStackView()
+        footerStack.axis = .horizontal
+        footerStack.alignment = .center
+        footerStack.spacing = 6
+        footerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let footerProgress = UILabel()
+        footerProgress.text = chapterProgressText
+        footerProgress.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        footerProgress.textColor = config.resolvedSecondaryUIColor
+        footerStack.addArrangedSubview(footerProgress)
+
+        if config.showFooterTimeAndBattery {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+
+            let dot = UILabel()
+            dot.text = "·"
+            dot.font = .systemFont(ofSize: 11.5, weight: .regular)
+            dot.textColor = config.resolvedSecondaryUIColor.withAlphaComponent(0.6)
+            footerStack.addArrangedSubview(dot)
+
+            let clock = UILabel()
+            clock.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+            clock.textColor = config.resolvedSecondaryUIColor
+            footerStack.addArrangedSubview(clock)
+            self.timeLabel = clock
+
+            let battery = ReaderBatteryIconView()
+            battery.inkColor = config.resolvedSecondaryUIColor
+            battery.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                battery.widthAnchor.constraint(equalToConstant: 21),
+                battery.heightAnchor.constraint(equalToConstant: 10)
+            ])
+            footerStack.addArrangedSubview(battery)
+            self.batteryIcon = battery
+
+            refreshFooterClockAndBattery()
+            statusTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshFooterClockAndBattery()
+                }
+            }
+        }
+        view.addSubview(footerStack)
 
         let footerRight = UILabel()
         footerRight.text = "\(pageIndex + 1) / \(max(1, pageCount))"
-        footerRight.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        footerRight.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         footerRight.textColor = config.resolvedSecondaryUIColor
         footerRight.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerRight)
@@ -79,12 +189,26 @@ final class ReaderPageContentViewController: UIViewController {
             headerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
             headerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
 
-            footerLeft.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            footerLeft.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
+            footerStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            footerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
 
             footerRight.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
             footerRight.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin)
         ])
+    }
+
+    private func refreshFooterClockAndBattery() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        timeLabel?.text = formatter.string(from: Date())
+        let level = UIDevice.current.batteryLevel
+        batteryIcon?.level = level >= 0 ? level : 1.0
+        let bState = UIDevice.current.batteryState
+        batteryIcon?.isCharging = (bState == .charging || bState == .full)
+    }
+
+    func setHighlightedParagraphIndex(_ index: Int?) {
+        renderView?.highlightedParagraphIndex = index
     }
 
     /// Hit-tests whether a tap in this view controller's coordinate space landed on an inline comment anchor.
@@ -92,6 +216,13 @@ final class ReaderPageContentViewController: UIViewController {
         guard let renderView else { return nil }
         let pointInRender = renderView.convert(pointInView, from: view)
         return renderView.commentAnchorID(at: pointInRender)
+    }
+
+    /// Hit-tests which 0-based body paragraph lies under a long-press point.
+    func paragraphIndex(at pointInView: CGPoint) -> Int? {
+        guard let renderView else { return nil }
+        let pointInRender = renderView.convert(pointInView, from: view)
+        return renderView.paragraphIndex(at: pointInRender)
     }
 
     /// Captures a mirrored, softly tinted image of this page for realistic double-sided curl backface.
@@ -113,7 +244,6 @@ final class ReaderPageContentViewController: UIViewController {
             view.layer.render(in: cg)
             cg.restoreGState()
 
-            // Soft paper-back veil so text shows subtly like thin real paper (and dark themes stay dark)
             config.resolvedBackgroundUIColor.withAlphaComponent(config.resolvedIsDark ? 0.88 : 0.82).setFill()
             cg.fill(CGRect(origin: .zero, size: size))
         }
@@ -123,13 +253,20 @@ final class ReaderPageContentViewController: UIViewController {
 /// Reverse side of a curling page used when `UIPageViewController.isDoubleSided == true`.
 final class ReaderPageBackViewController: UIViewController {
     let frontPageIndex: Int
+    let boundaryRole: ReaderPageBoundaryRole
     private let backgroundColor: UIColor
     private let snapshot: UIImage?
 
-    init(frontPageIndex: Int, backgroundColor: UIColor, snapshot: UIImage?) {
+    init(
+        frontPageIndex: Int,
+        backgroundColor: UIColor,
+        snapshot: UIImage?,
+        boundaryRole: ReaderPageBoundaryRole = .current
+    ) {
         self.frontPageIndex = frontPageIndex
         self.backgroundColor = backgroundColor
         self.snapshot = snapshot
+        self.boundaryRole = boundaryRole
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -164,6 +301,14 @@ private final class CoreTextPageView: UIView {
     private var lastCTFrame: CTFrame?
     private var lastDrawRect: CGRect = .zero
     private var lastSafeTop: CGFloat = 0
+
+    var highlightedParagraphIndex: Int? = nil {
+        didSet {
+            if oldValue != highlightedParagraphIndex {
+                setNeedsDisplay()
+            }
+        }
+    }
 
     init(attributedText: NSAttributedString, config: ReaderTypographyConfig) {
         self.attributedText = attributedText
@@ -267,15 +412,41 @@ private final class CoreTextPageView: UIView {
             return false
         }
 
+        func lineParagraphIndex(_ line: CTLine) -> Int? {
+            let runs = CTLineGetGlyphRuns(line) as NSArray
+            for r in 0..<runs.count {
+                let run = runs[r] as! CTRun
+                let attrs = CTRunGetAttributes(run) as NSDictionary
+                if let idx = attrs[NSAttributedString.Key.novelParagraphIndex] as? Int {
+                    return idx
+                }
+            }
+            return nil
+        }
+
         for i in 0..<lineCount {
             let line = lines[i] as! CTLine
             let origin = origins[i]
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
             var leading: CGFloat = 0
-            _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            let lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
 
-            // 1. Chapter title decorative rules (drawn below the last line of the title)
+            // 0. Active long-pressed paragraph warm highlight
+            if let targetPara = highlightedParagraphIndex, lineParagraphIndex(line) == targetPara {
+                let hiRect = CGRect(
+                    x: origin.x - 4,
+                    y: origin.y - descent - 2,
+                    width: min(drawWidth - origin.x + 8, lineWidth + 8),
+                    height: ascent + descent + 4
+                )
+                let hiPath = UIBezierPath(roundedRect: hiRect, cornerRadius: 5)
+                ctx.setFillColor(defaultAccent.withAlphaComponent(config.resolvedIsDark ? 0.24 : 0.14).cgColor)
+                ctx.addPath(hiPath.cgPath)
+                ctx.fillPath()
+            }
+
+            // 1. Chapter title decorative rules
             let isTitleLine = lineHasAttribute(line, key: .novelChapterTitleLine)
             let nextIsTitleLine = (i + 1 < lineCount) && lineHasAttribute(lines[i + 1] as! CTLine, key: .novelChapterTitleLine)
             if isTitleLine && !nextIsTitleLine {
@@ -417,10 +588,51 @@ private final class CoreTextPageView: UIView {
         }
         return nil
     }
+
+    func paragraphIndex(at point: CGPoint) -> Int? {
+        guard let frame = lastCTFrame, attributedText.length > 0 else { return nil }
+        let localX = point.x - lastDrawRect.minX
+        let localY = (lastSafeTop + lastDrawRect.minY + lastDrawRect.height) - point.y
+        guard localX >= -12, localX <= lastDrawRect.width + 12,
+              localY >= -12, localY <= lastDrawRect.height + 12 else {
+            return nil
+        }
+
+        let lines = CTFrameGetLines(frame) as NSArray
+        let lineCount = lines.count
+        guard lineCount > 0 else { return nil }
+
+        var origins = [CGPoint](repeating: .zero, count: lineCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+
+        for i in 0..<lineCount {
+            let line = lines[i] as! CTLine
+            let origin = origins[i]
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+
+            let minY = origin.y - descent - 10
+            let maxY = origin.y + ascent + 10
+            guard localY >= minY && localY <= maxY else { continue }
+
+            let runs = CTLineGetGlyphRuns(line) as NSArray
+            for r in 0..<runs.count {
+                let run = runs[r] as! CTRun
+                let attrs = CTRunGetAttributes(run) as NSDictionary
+                if let paraIdx = attrs[NSAttributedString.Key.novelParagraphIndex] as? Int {
+                    return paraIdx
+                }
+            }
+        }
+        return nil
+    }
 }
 
 /// UIKit UIPageViewController bridge supporting full-screen pageCurl (仿真) and scroll (平移) modes
-/// with single-authority tap handling, double-sided paper curl backface, and transition locking.
+/// with seamless cross-chapter swipe turning, custom tap-zone layouts, double-sided paper curl backface,
+/// and CoreText long-press paragraph selection.
 struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     let transitionStyle: UIPageViewController.TransitionStyle
     let chapterTitle: String
@@ -431,11 +643,19 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     let config: ReaderTypographyConfig
     let renderToken: UUID
 
+    var hasPreviousChapter: Bool = false
+    var hasNextChapter: Bool = false
+    var previousChapterLastPage: AdjacentPagePreview? = nil
+    var nextChapterFirstPage: AdjacentPagePreview? = nil
+    var tapPagingLayout: TapPagingLayout = .standard
+    var highlightedParagraphIndex: Int? = nil
+
     let onPageChanged: (Int) -> Void
     let onRequestNextChapter: () -> Void
     let onRequestPreviousChapter: () -> Void
     let onToggleHUD: () -> Void
     var onSelectCommentAnchor: ((String) -> Void)? = nil
+    var onLongPressParagraph: ((Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -456,8 +676,6 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.isDoubleSided = (transitionStyle == .pageCurl)
         pvc.view.backgroundColor = config.resolvedBackgroundUIColor
 
-        // Disable UIKit's built-in pageCurl tap gestures so they never collide with our 3-zone tap handler
-        // while keeping UIKit's interactive pan gesture intact for smooth finger-drag page curling.
         var panGestures: [UIGestureRecognizer] = []
         for recognizer in pvc.gestureRecognizers {
             if recognizer is UITapGestureRecognizer {
@@ -467,15 +685,24 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             }
         }
 
+        let longPress = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLongPress(_:))
+        )
+        longPress.minimumPressDuration = 0.42
+        pvc.view.addGestureRecognizer(longPress)
+
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = true
         for pan in panGestures {
             tap.require(toFail: pan)
         }
+        tap.require(toFail: longPress)
         pvc.view.addGestureRecognizer(tap)
 
         context.coordinator.pageViewController = pvc
         let initialVC = context.coordinator.makePageVC(at: currentPageIndex)
+        initialVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
         pvc.setViewControllers([initialVC], direction: .forward, animated: false)
         context.coordinator.lastRenderToken = renderToken
         context.coordinator.lastDisplayedPage = currentPageIndex
@@ -486,6 +713,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         let coord = context.coordinator
         coord.parent = self
         uiViewController.view.backgroundColor = config.resolvedBackgroundUIColor
+
+        if let currentVC = uiViewController.viewControllers?.first as? ReaderPageContentViewController {
+            currentVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
+        }
 
         let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
         if coord.lastRenderToken != renderToken || coord.lastDisplayedPage != safePage {
@@ -519,22 +750,95 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             } else {
                 sliceText = parent.fullAttributedText
             }
-            return ReaderPageContentViewController(
+            let vc = ReaderPageContentViewController(
                 pageIndex: safeIndex,
                 pageCount: max(1, parent.slices.count),
                 chapterTitle: parent.chapterTitle,
                 chapterProgressText: parent.chapterProgressText,
                 pageAttributedText: sliceText,
-                config: parent.config
+                config: parent.config,
+                boundaryRole: .current
             )
+            vc.setHighlightedParagraphIndex(parent.highlightedParagraphIndex)
+            return vc
         }
 
-        private func makeBackVC(for frontVC: ReaderPageContentViewController) -> ReaderPageBackViewController {
+        private func makeAdjacentBoundaryVC(role: ReaderPageBoundaryRole) -> ReaderPageContentViewController? {
+            switch role {
+            case .current:
+                return nil
+            case .nextChapter:
+                guard parent.hasNextChapter else { return nil }
+                if let preview = parent.nextChapterFirstPage {
+                    return ReaderPageContentViewController(
+                        pageIndex: preview.pageIndex,
+                        pageCount: preview.pageCount,
+                        chapterTitle: preview.chapterTitle,
+                        chapterProgressText: preview.chapterProgressText,
+                        pageAttributedText: preview.pageAttributedText,
+                        config: parent.config,
+                        boundaryRole: .nextChapter
+                    )
+                }
+                let loadingAttr = NSAttributedString(
+                    string: "\n\n正在加载下一章...",
+                    attributes: [
+                        .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
+                        .foregroundColor: parent.config.resolvedSecondaryUIColor
+                    ]
+                )
+                return ReaderPageContentViewController(
+                    pageIndex: 0,
+                    pageCount: 1,
+                    chapterTitle: "即将进入下一章",
+                    chapterProgressText: parent.chapterProgressText,
+                    pageAttributedText: loadingAttr,
+                    config: parent.config,
+                    boundaryRole: .nextChapter
+                )
+
+            case .previousChapter:
+                guard parent.hasPreviousChapter else { return nil }
+                if let preview = parent.previousChapterLastPage {
+                    return ReaderPageContentViewController(
+                        pageIndex: preview.pageIndex,
+                        pageCount: preview.pageCount,
+                        chapterTitle: preview.chapterTitle,
+                        chapterProgressText: preview.chapterProgressText,
+                        pageAttributedText: preview.pageAttributedText,
+                        config: parent.config,
+                        boundaryRole: .previousChapter
+                    )
+                }
+                let loadingAttr = NSAttributedString(
+                    string: "\n\n正在返回上一章...",
+                    attributes: [
+                        .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
+                        .foregroundColor: parent.config.resolvedSecondaryUIColor
+                    ]
+                )
+                return ReaderPageContentViewController(
+                    pageIndex: 0,
+                    pageCount: 1,
+                    chapterTitle: "即将返回上一章",
+                    chapterProgressText: parent.chapterProgressText,
+                    pageAttributedText: loadingAttr,
+                    config: parent.config,
+                    boundaryRole: .previousChapter
+                )
+            }
+        }
+
+        private func makeBackVC(
+            for frontVC: ReaderPageContentViewController,
+            boundaryRole: ReaderPageBoundaryRole = .current
+        ) -> ReaderPageBackViewController {
             let snapshot = frontVC.makeMirroredBackSnapshot()
             return ReaderPageBackViewController(
                 frontPageIndex: frontVC.pageIndex,
                 backgroundColor: parent.config.resolvedBackgroundUIColor,
-                snapshot: snapshot
+                snapshot: snapshot,
+                boundaryRole: boundaryRole
             )
         }
 
@@ -544,24 +848,33 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         ) -> UIViewController? {
             if parent.transitionStyle == .pageCurl {
                 if let backVC = viewController as? ReaderPageBackViewController {
+                    if backVC.boundaryRole == .previousChapter {
+                        return makeAdjacentBoundaryVC(role: .previousChapter)
+                    }
                     return makePageVC(at: backVC.frontPageIndex)
                 }
                 if let frontVC = viewController as? ReaderPageContentViewController {
-                    guard frontVC.pageIndex > 0 else { return nil }
-                    let prevFront = makePageVC(at: frontVC.pageIndex - 1)
-                    // Layout offscreen briefly so the back snapshot matches exact screen dimensions
-                    prevFront.view.frame = pageViewController.view.bounds
-                    prevFront.view.layoutIfNeeded()
-                    return makeBackVC(for: prevFront)
+                    guard frontVC.boundaryRole == .current else { return nil }
+                    if frontVC.pageIndex > 0 {
+                        let prevFront = makePageVC(at: frontVC.pageIndex - 1)
+                        prevFront.view.frame = pageViewController.view.bounds
+                        prevFront.view.layoutIfNeeded()
+                        return makeBackVC(for: prevFront, boundaryRole: .current)
+                    } else if let prevChapterVC = makeAdjacentBoundaryVC(role: .previousChapter) {
+                        prevChapterVC.view.frame = pageViewController.view.bounds
+                        prevChapterVC.view.layoutIfNeeded()
+                        return makeBackVC(for: prevChapterVC, boundaryRole: .previousChapter)
+                    }
                 }
                 return nil
             }
 
-            guard let pageVC = viewController as? ReaderPageContentViewController else { return nil }
+            guard let pageVC = viewController as? ReaderPageContentViewController,
+                  pageVC.boundaryRole == .current else { return nil }
             if pageVC.pageIndex > 0 {
                 return makePageVC(at: pageVC.pageIndex - 1)
             }
-            return nil
+            return makeAdjacentBoundaryVC(role: .previousChapter)
         }
 
         func pageViewController(
@@ -570,21 +883,30 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         ) -> UIViewController? {
             if parent.transitionStyle == .pageCurl {
                 if let frontVC = viewController as? ReaderPageContentViewController {
-                    guard frontVC.pageIndex + 1 < parent.slices.count else { return nil }
-                    return makeBackVC(for: frontVC)
+                    guard frontVC.boundaryRole == .current else { return nil }
+                    if frontVC.pageIndex + 1 < parent.slices.count {
+                        return makeBackVC(for: frontVC, boundaryRole: .current)
+                    } else if parent.hasNextChapter {
+                        return makeBackVC(for: frontVC, boundaryRole: .nextChapter)
+                    }
+                    return nil
                 }
                 if let backVC = viewController as? ReaderPageBackViewController {
+                    if backVC.boundaryRole == .nextChapter {
+                        return makeAdjacentBoundaryVC(role: .nextChapter)
+                    }
                     guard backVC.frontPageIndex + 1 < parent.slices.count else { return nil }
                     return makePageVC(at: backVC.frontPageIndex + 1)
                 }
                 return nil
             }
 
-            guard let pageVC = viewController as? ReaderPageContentViewController else { return nil }
+            guard let pageVC = viewController as? ReaderPageContentViewController,
+                  pageVC.boundaryRole == .current else { return nil }
             if pageVC.pageIndex + 1 < parent.slices.count {
                 return makePageVC(at: pageVC.pageIndex + 1)
             }
-            return nil
+            return makeAdjacentBoundaryVC(role: .nextChapter)
         }
 
         func pageViewController(
@@ -605,8 +927,15 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                   let currentVC = pageViewController.viewControllers?.first as? ReaderPageContentViewController else {
                 return
             }
-            lastDisplayedPage = currentVC.pageIndex
-            parent.onPageChanged(currentVC.pageIndex)
+            switch currentVC.boundaryRole {
+            case .current:
+                lastDisplayedPage = currentVC.pageIndex
+                parent.onPageChanged(currentVC.pageIndex)
+            case .nextChapter:
+                parent.onRequestNextChapter()
+            case .previousChapter:
+                parent.onRequestPreviousChapter()
+            }
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
@@ -625,11 +954,37 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             }
 
             if location.x < width * 0.30 {
-                goToPreviousPage()
+                switch parent.tapPagingLayout {
+                case .standard:
+                    goToPreviousPage()
+                case .oneHandForward, .leftHanded:
+                    goToNextPage()
+                }
             } else if location.x > width * 0.70 {
-                goToNextPage()
+                switch parent.tapPagingLayout {
+                case .standard, .oneHandForward:
+                    goToNextPage()
+                case .leftHanded:
+                    goToPreviousPage()
+                }
             } else {
                 parent.onToggleHUD()
+            }
+        }
+
+        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began,
+                  !isTransitioning,
+                  let view = gesture.view,
+                  let onLongPressParagraph = parent.onLongPressParagraph,
+                  let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController else {
+                return
+            }
+            let location = gesture.location(in: view)
+            let pointInPage = currentVC.view.convert(location, from: view)
+            if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                onLongPressParagraph(paraIdx)
             }
         }
 

@@ -192,7 +192,7 @@ struct LegadoRuleEngine: Sendable {
                 let trimmed = jsOutput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.hasPrefix("[") {
                     let engineCopy = self
-                    return try await Task.detached(priority: .userInitiated) {
+                    return await Task.detached(priority: .userInitiated) {
                         engineCopy.extractChaptersFromJSONArrayString(
                             trimmed,
                             nameRule: cleanNameRule,
@@ -254,6 +254,132 @@ struct LegadoRuleEngine: Sendable {
             urlRule: cleanURLRule,
             fallbackURL: fallbackURL
         )
+    }
+
+    /// High-throughput background book list extraction for `ruleSearch` & `ruleExplore`.
+    /// Compiles `jsLib` ONCE in a single reusable `LegadoJSSession` and avoids per-field JSON re-parsing.
+    func extractBookResultsAsync(
+        rule: LegadoRuleSearch,
+        in content: String,
+        sourceName: String,
+        sourceIdentifier: String,
+        limit: Int = 50
+    ) async throws -> [SearchBookResult] {
+        let items = try await evaluateListAsync(rule: rule.bookList, in: content)
+        let limited = Array(items.prefix(limit))
+        guard !limited.isEmpty else { return [] }
+
+        let engineCopy = self
+        return try await Task.detached(priority: .userInitiated) {
+            var sharedJSSession: LegadoJSSandbox.LegadoJSSession?
+            func getSession() throws -> LegadoJSSandbox.LegadoJSSession {
+                if let existing = sharedJSSession { return existing }
+                let created = try LegadoJSSandbox.LegadoJSSession(config: engineCopy.config)
+                sharedJSSession = created
+                return created
+            }
+
+            func evalField(
+                _ rawRule: String?,
+                itemRaw: String,
+                parsedJSON: Any?,
+                isURL: Bool
+            ) throws -> String {
+                guard let trimmedRule = rawRule?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !trimmedRule.isEmpty else {
+                    return ""
+                }
+
+                // Fast path 1: simple static JSON field directly on pre-parsed JSON object
+                if let parsedJSON, engineCopy.isSimpleStaticJSONFieldRule(trimmedRule) {
+                    let path = engineCopy.stripPrefix(trimmedRule, prefixes: ["@json:", "json:"])
+                    let val: String
+                    if !path.contains(".") && !path.contains("[") && !path.hasPrefix("$"),
+                       let dict = parsedJSON as? [String: Any],
+                       let direct = dict[path] {
+                        val = engineCopy.stringifyJSONValue(direct).trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else {
+                        val = engineCopy.resolveJSONPath(path, in: parsedJSON)
+                            .map { engineCopy.stringifyJSONValue($0) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: "\n")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    return isURL ? engineCopy.resolveURL(val) : val
+                }
+
+                // Fast path 2: JS rule reusing ONE shared JSContext (avoids re-compiling 30KB+ jsLib 50 times!)
+                if let split = engineCopy.extractJSSection(from: trimmedRule) {
+                    let session = try getSession()
+                    let jsOutput: String
+                    if split.prefix.isEmpty, let parsedJSON {
+                        jsOutput = try session.evaluate(script: split.script, jsonObject: parsedJSON)
+                    } else {
+                        var intermediate = itemRaw
+                        if !split.prefix.isEmpty {
+                            intermediate = try engineCopy.evaluateRuleChainString(split.prefix, in: itemRaw)
+                        }
+                        jsOutput = try session.evaluate(
+                            script: split.script,
+                            result: intermediate,
+                            parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
+                        )
+                    }
+                    let finalOutput: String
+                    if !split.suffix.isEmpty {
+                        finalOutput = try engineCopy.evaluateString(rule: split.suffix, in: jsOutput, isURL: false)
+                    } else {
+                        finalOutput = jsOutput
+                    }
+                    let cleaned = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return isURL ? engineCopy.resolveURL(cleaned) : cleaned
+                }
+
+                // Fallback: general template / XPath / CSS evaluation
+                return try engineCopy.evaluateString(
+                    rule: trimmedRule,
+                    in: itemRaw,
+                    isURL: isURL,
+                    parseJSResultAsJSON: parsedJSON != nil
+                )
+            }
+
+            var results: [SearchBookResult] = []
+            results.reserveCapacity(limited.count)
+
+            for itemRaw in limited {
+                try Task.checkCancellation()
+                let trimmedItem = itemRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                let parsedJSON: Any? = (trimmedItem.hasPrefix("{") || trimmedItem.hasPrefix("["))
+                    ? trimmedItem.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+                    : nil
+
+                let title = try evalField(rule.name, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
+                let bookUrl = try evalField(rule.bookUrl, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: true)
+                guard !title.isEmpty, !bookUrl.isEmpty else { continue }
+
+                let author = (try? evalField(rule.author, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)) ?? ""
+                let intro = (try? evalField(rule.intro, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)) ?? ""
+                let cover = try? evalField(rule.coverUrl, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: true)
+                let latest = try? evalField(rule.lastChapter, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
+
+                results.append(SearchBookResult(
+                    id: "legado:\(sourceIdentifier):\(bookUrl)",
+                    title: title,
+                    author: author.isEmpty ? "未知作者" : author,
+                    intro: intro,
+                    coverURL: (cover?.isEmpty == false) ? cover : nil,
+                    bookURL: bookUrl,
+                    tocURL: bookUrl,
+                    latestChapter: (latest?.isEmpty == false) ? latest : nil,
+                    sourceName: sourceName,
+                    sourceIdentifier: sourceIdentifier,
+                    sourceType: .legadoSource
+                ))
+            }
+
+            return results
+        }.value
     }
 
     private func isSimpleStaticJSONFieldRule(_ rule: String) -> Bool {

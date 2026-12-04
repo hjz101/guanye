@@ -1,6 +1,21 @@
 import SwiftData
 import SwiftUI
 
+/// Lightweight in-memory session cache so returning to the Discover tab or switching back
+/// between sources/rankings renders instantaneously (0ms) without re-executing heavy `exploreUrl` JS.
+@MainActor
+private final class DiscoverExploreCache {
+    static let shared = DiscoverExploreCache()
+
+    var kindsBySource: [String: [LegadoExploreKind]] = [:]
+    var lastSelectedKindBySource: [String: LegadoExploreKind] = [:]
+    var booksByKey: [String: [SearchBookResult]] = [:]
+
+    func cacheKey(sourceURL: String, kindID: String) -> String {
+        "\(sourceURL)::\(kindID)"
+    }
+}
+
 /// Dedicated "发现" tab focused on book-source ranking lists & curated explore categories (`exploreUrl`).
 struct DiscoverView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -18,6 +33,7 @@ struct DiscoverView: View {
     @State private var isLoadingKinds = false
     @State private var isLoadingBooks = false
     @State private var errorMessage: String?
+    @State private var activeLoadTask: Task<Void, Never>?
 
     @State private var fallbackBooks: [SearchBookResult] = []
     @State private var isLoadingFallback = false
@@ -68,9 +84,9 @@ struct DiscoverView: View {
                     if let source = activeSource {
                         if let kind = selectedKind {
                             currentPage = 1
-                            await loadBooks(for: kind, from: source, page: 1, append: false)
+                            await loadBooks(for: kind, from: source, page: 1, append: false, forceRefresh: true)
                         } else {
-                            await loadKinds(for: source)
+                            await loadKinds(for: source, forceRefresh: true)
                         }
                     } else {
                         await loadFallbackCatalog()
@@ -81,10 +97,13 @@ struct DiscoverView: View {
             .task(id: activeSource?.bookSourceUrl) {
                 if let source = activeSource {
                     selectedSourceURL = source.bookSourceUrl
-                    await loadKinds(for: source)
+                    await loadKinds(for: source, forceRefresh: false)
                 } else {
                     await loadFallbackCatalog()
                 }
+            }
+            .onDisappear {
+                activeLoadTask?.cancel()
             }
         }
     }
@@ -179,7 +198,8 @@ struct DiscoverView: View {
                         .multilineTextAlignment(.center)
                 }
                 Button("重新拉取") {
-                    Task { await loadKinds(for: source) }
+                    activeLoadTask?.cancel()
+                    activeLoadTask = Task { await loadKinds(for: source, forceRefresh: true) }
                 }
                 .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
             }
@@ -194,8 +214,18 @@ struct DiscoverView: View {
                         let isSelected = (selectedKind?.id == kind.id)
                         Button {
                             selectedKind = kind
+                            DiscoverExploreCache.shared.lastSelectedKindBySource[source.bookSourceUrl] = kind
                             currentPage = 1
-                            Task { await loadBooks(for: kind, from: source, page: 1, append: false) }
+                            activeLoadTask?.cancel()
+                            activeLoadTask = Task {
+                                if Self.isSettingsActionKind(kind) {
+                                    // Action chip (e.g. switch male/female channel): run it then refresh kinds!
+                                    _ = try? await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
+                                    await loadKinds(for: source, forceRefresh: true)
+                                } else {
+                                    await loadBooks(for: kind, from: source, page: 1, append: false, forceRefresh: false)
+                                }
+                            }
                         } label: {
                             Text(kind.title)
                                 .font(.caption.weight(isSelected ? .semibold : .regular))
@@ -236,7 +266,8 @@ struct DiscoverView: View {
                         .multilineTextAlignment(.center)
                     if let selectedKind {
                         Button("重试") {
-                            Task { await loadBooks(for: selectedKind, from: source, page: 1, append: false) }
+                            activeLoadTask?.cancel()
+                            activeLoadTask = Task { await loadBooks(for: selectedKind, from: source, page: 1, append: false, forceRefresh: true) }
                         }
                         .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     }
@@ -270,7 +301,8 @@ struct DiscoverView: View {
                     if let selectedKind {
                         Button {
                             currentPage += 1
-                            Task { await loadBooks(for: selectedKind, from: source, page: currentPage, append: true) }
+                            activeLoadTask?.cancel()
+                            activeLoadTask = Task { await loadBooks(for: selectedKind, from: source, page: currentPage, append: true, forceRefresh: true) }
                         } label: {
                             HStack(spacing: 8) {
                                 if isLoadingBooks { ProgressView() }
@@ -347,42 +379,106 @@ struct DiscoverView: View {
         }
     }
 
-    // MARK: - Data Loading
+    // MARK: - Data Loading & Instant Cache
 
-    private func loadKinds(for source: LegadoBookSource) async {
-        isLoadingKinds = true
+    private static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
+        let u = kind.url
+        return u.contains("setVariable") || u.contains("refreshExplore") || u.contains("startBrowser") || u.contains("longToast")
+    }
+
+    private static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
+        // 1. Prefer real HTTP/relative book-list ranking URLs over JS settings/login buttons
+        if let realList = loaded.first(where: { !$0.isHeader && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }) {
+            return realList
+        }
+        // 2. Fallback to any non-actionable-button kind
+        return loaded.first(where: { !$0.isHeader && !isSettingsActionKind($0) })
+    }
+
+    private func loadKinds(for source: LegadoBookSource, forceRefresh: Bool) async {
+        let cache = DiscoverExploreCache.shared
         errorMessage = nil
-        kinds = []
-        books = []
+
+        // Instant hit from in-memory session cache (0ms render on tab switches!)
+        if !forceRefresh, let cachedKinds = cache.kindsBySource[source.bookSourceUrl], !cachedKinds.isEmpty {
+            kinds = cachedKinds
+            let targetKind = cache.lastSelectedKindBySource[source.bookSourceUrl] ?? Self.preferredInitialKind(in: cachedKinds)
+            selectedKind = targetKind
+            if let targetKind {
+                let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: targetKind.id)
+                if let cachedBooks = cache.booksByKey[key], !cachedBooks.isEmpty {
+                    books = cachedBooks
+                    isLoadingKinds = false
+                    isLoadingBooks = false
+                    return
+                }
+                await loadBooks(for: targetKind, from: source, page: 1, append: false, forceRefresh: false)
+            }
+            return
+        }
+
+        isLoadingKinds = true
+        if forceRefresh {
+            books = []
+        }
         selectedKind = nil
         currentPage = 1
         defer { isLoadingKinds = false }
 
         do {
             let loaded = try await LegadoProvider(source: source).fetchExploreKinds()
+            try Task.checkCancellation()
             kinds = loaded
-            if let firstActionable = loaded.first(where: { !$0.isHeader && !$0.url.contains("startBrowser") }) {
+            cache.kindsBySource[source.bookSourceUrl] = loaded
+
+            if let firstActionable = Self.preferredInitialKind(in: loaded) {
                 selectedKind = firstActionable
-                await loadBooks(for: firstActionable, from: source, page: 1, append: false)
+                cache.lastSelectedKindBySource[source.bookSourceUrl] = firstActionable
+                await loadBooks(for: firstActionable, from: source, page: 1, append: false, forceRefresh: forceRefresh)
             }
+        } catch is CancellationError {
+            // Switched source before completion
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func loadBooks(for kind: LegadoExploreKind, from source: LegadoBookSource, page: Int, append: Bool) async {
+    private func loadBooks(
+        for kind: LegadoExploreKind,
+        from source: LegadoBookSource,
+        page: Int,
+        append: Bool,
+        forceRefresh: Bool
+    ) async {
+        let cache = DiscoverExploreCache.shared
+        let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+
+        if !append && !forceRefresh, let cachedBooks = cache.booksByKey[key], !cachedBooks.isEmpty {
+            books = cachedBooks
+            errorMessage = nil
+            isLoadingBooks = false
+            return
+        }
+
         isLoadingBooks = true
         errorMessage = nil
+        if !append {
+            books = []
+        }
         defer { isLoadingBooks = false }
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
+            try Task.checkCancellation()
             if append {
                 let existingIDs = Set(books.map(\.id))
                 books.append(contentsOf: fetched.filter { !existingIDs.contains($0.id) })
             } else {
                 books = fetched
             }
+            cache.booksByKey[key] = books
+        } catch is CancellationError {
+            // User switched category/source before completion
         } catch {
             errorMessage = error.localizedDescription
         }

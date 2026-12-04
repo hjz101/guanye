@@ -248,4 +248,62 @@ struct ChapterCommentsTests {
         #expect(chapters.first?.url.hasPrefix("data:chapter_info;base64,") == true)
         #expect(elapsed < 3.0)
     }
+
+    @Test func reusableJSSessionParses50ExploreBooksWith32KBJsLibFast() async throws {
+        // Simulate a 32KB jsLib + 50 explore books whose `bookUrl` is `<js>` with `let` declarations
+        let bigJsLib = (0..<400).map { i in "function helper_\(i)(x){ return String(x || '') + '_\(i)'; }" }.joined(separator: "\n")
+        let source = LegadoBookSource(
+            bookSourceUrl: "https://explore.test.local",
+            bookSourceName: "重型榜单测试源",
+            jsLib: bigJsLib
+        )
+
+        let items: [[String: Any]] = (1...50).map { i in
+            [
+                "book_id": "id_\(i)",
+                "book_name": "测试榜单书籍 \(i)",
+                "author": "作者 \(i)",
+                "abstract": "简介内容 \(i)",
+                "thumb_url": "https://img.test.local/\(i).jpg",
+                "source": "番茄"
+            ]
+        }
+        let bodyData = try JSONSerialization.data(withJSONObject: ["data": items])
+        let bodyJSON = String(data: bodyData, encoding: .utf8)!
+
+        let rule = LegadoRuleSearch(
+            bookList: "$.data",
+            name: "$.book_name",
+            author: "$.author",
+            intro: "$.abstract",
+            lastChapter: nil,
+            coverUrl: "$.thumb_url",
+            bookUrl: """
+            <js>
+            let book_id = result.book_id;
+            let src = result.source;
+            let payload = java.base64Encode(JSON.stringify({ book_id: book_id, src: src }));
+            `data:;base64,${payload},{"type":"demo"}`
+            </js>
+            """
+        )
+
+        let start = Date()
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(source: source, baseUrl: source.bookSourceUrl))
+        let books = try await engine.extractBookResultsAsync(
+            rule: rule,
+            in: bodyJSON,
+            sourceName: source.bookSourceName,
+            sourceIdentifier: source.bookSourceUrl,
+            limit: 50
+        )
+        let elapsed = Date().timeIntervalSince(start)
+
+        #expect(books.count == 50)
+        #expect(books.first?.title == "测试榜单书籍 1")
+        #expect(books.last?.title == "测试榜单书籍 50")
+        #expect(books.first?.bookURL.hasPrefix("data:;base64,") == true)
+        #expect(books.first?.bookURL != books.last?.bookURL)
+        #expect(elapsed < 2.0)
+    }
 }

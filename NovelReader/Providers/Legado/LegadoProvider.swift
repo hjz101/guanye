@@ -96,36 +96,13 @@ struct LegadoProvider: BookContentProvider, Sendable {
             session: session
         ))
 
-        let items = try await engine.evaluateListAsync(rule: ruleSearch.bookList, in: response.body)
-
-        var results: [SearchBookResult] = []
-        for itemRaw in items.prefix(40) {
-            let isJSONItem = itemRaw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
-            let title = try await engine.evaluateStringAsync(rule: ruleSearch.name, in: itemRaw, parseJSResultAsJSON: isJSONItem)
-            let bookUrl = try await engine.evaluateStringAsync(rule: ruleSearch.bookUrl, in: itemRaw, isURL: true, parseJSResultAsJSON: isJSONItem)
-            guard !title.isEmpty, !bookUrl.isEmpty else { continue }
-
-            let author = (try? await engine.evaluateStringAsync(rule: ruleSearch.author, in: itemRaw, parseJSResultAsJSON: isJSONItem)) ?? ""
-            let intro = (try? await engine.evaluateStringAsync(rule: ruleSearch.intro, in: itemRaw, parseJSResultAsJSON: isJSONItem)) ?? ""
-            let cover = try? await engine.evaluateStringAsync(rule: ruleSearch.coverUrl, in: itemRaw, isURL: true, parseJSResultAsJSON: isJSONItem)
-            let latest = try? await engine.evaluateStringAsync(rule: ruleSearch.lastChapter, in: itemRaw, parseJSResultAsJSON: isJSONItem)
-
-            results.append(SearchBookResult(
-                id: "legado:\(source.bookSourceUrl):\(bookUrl)",
-                title: title,
-                author: author.isEmpty ? "未知作者" : author,
-                intro: intro,
-                coverURL: (cover?.isEmpty == false) ? cover : nil,
-                bookURL: bookUrl,
-                tocURL: bookUrl,
-                latestChapter: (latest?.isEmpty == false) ? latest : nil,
-                sourceName: source.bookSourceName,
-                sourceIdentifier: source.bookSourceUrl,
-                sourceType: .legadoSource
-            ))
-        }
-
-        return results
+        return try await engine.extractBookResultsAsync(
+            rule: ruleSearch,
+            in: response.body,
+            sourceName: source.bookSourceName,
+            sourceIdentifier: source.bookSourceUrl,
+            limit: 40
+        )
     }
 
     // MARK: - Explore Categories & Lists (`exploreUrl` / `ruleExplore`)
@@ -248,34 +225,13 @@ struct LegadoProvider: BookContentProvider, Sendable {
             session: session
         ))
 
-        let items = try await engine.evaluateListAsync(rule: rule.bookList, in: response.body)
-        var results: [SearchBookResult] = []
-        for itemRaw in items.prefix(50) {
-            let isJSONItem = itemRaw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
-            let title = try await engine.evaluateStringAsync(rule: rule.name, in: itemRaw, parseJSResultAsJSON: isJSONItem)
-            let bookUrl = try await engine.evaluateStringAsync(rule: rule.bookUrl, in: itemRaw, isURL: true, parseJSResultAsJSON: isJSONItem)
-            guard !title.isEmpty, !bookUrl.isEmpty else { continue }
-
-            let author = (try? await engine.evaluateStringAsync(rule: rule.author, in: itemRaw, parseJSResultAsJSON: isJSONItem)) ?? ""
-            let intro = (try? await engine.evaluateStringAsync(rule: rule.intro, in: itemRaw, parseJSResultAsJSON: isJSONItem)) ?? ""
-            let cover = try? await engine.evaluateStringAsync(rule: rule.coverUrl, in: itemRaw, isURL: true, parseJSResultAsJSON: isJSONItem)
-            let latest = try? await engine.evaluateStringAsync(rule: rule.lastChapter, in: itemRaw, parseJSResultAsJSON: isJSONItem)
-
-            results.append(SearchBookResult(
-                id: "legado:\(source.bookSourceUrl):\(bookUrl)",
-                title: title,
-                author: author.isEmpty ? "未知作者" : author,
-                intro: intro,
-                coverURL: (cover?.isEmpty == false) ? cover : nil,
-                bookURL: bookUrl,
-                tocURL: bookUrl,
-                latestChapter: (latest?.isEmpty == false) ? latest : nil,
-                sourceName: source.bookSourceName,
-                sourceIdentifier: source.bookSourceUrl,
-                sourceType: .legadoSource
-            ))
-        }
-        return results
+        return try await engine.extractBookResultsAsync(
+            rule: rule,
+            in: response.body,
+            sourceName: source.bookSourceName,
+            sourceIdentifier: source.bookSourceUrl,
+            limit: 50
+        )
     }
 
     // MARK: - Book Info & Chapters (TOC)

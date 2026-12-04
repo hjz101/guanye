@@ -154,416 +154,464 @@ enum LegadoJSSandbox {
         parseResultAsJSON: Bool = false,
         extraPrelude: String? = nil
     ) throws -> String {
-        guard let context = JSContext() else {
-            throw BookProviderError.parseError("无法创建 JavaScriptCore 执行环境")
-        }
+        let session = try LegadoJSSession(config: config, extraPrelude: extraPrelude)
+        return try session.evaluate(script: script, result: result, parseResultAsJSON: parseResultAsJSON)
+    }
 
-        var jsExceptionMessage: String?
-        context.exceptionHandler = { _, exception in
-            jsExceptionMessage = exception?.toString() ?? "JS 执行异常"
-        }
+    /// Creates a reusable `JSContext` with `jsLib` & bridges compiled ONCE so multi-item rules
+    /// (e.g. 50 books in `ruleExplore.bookUrl` / `ruleSearch.bookUrl`) run 20-50x faster.
+    final class LegadoJSSession {
+        private let context: JSContext
+        private var jsExceptionMessage: String?
 
-        let sourceKey = config.source?.bookSourceUrl ?? config.baseUrl
-        let sourceHeader: String? = {
-            if let preResolved = config.resolvedHeaderJSON {
-                return preResolved.isEmpty ? nil : preResolved
+        init(config: LegadoJSContextConfig, extraPrelude: String? = nil) throws {
+            guard let context = JSContext() else {
+                throw BookProviderError.parseError("无法创建 JavaScriptCore 执行环境")
             }
-            return Self.resolveSourceHeaderJSONSync(source: config.source, store: config.store, session: config.session)
-        }()
-        let bookKey = config.book?.bookUrl.isEmpty == false ? config.book!.bookUrl : "\(sourceKey)::\(config.book?.name ?? "")"
+            self.context = context
 
-        // 1. Bind primitive globals
-        context.setObject(config.baseUrl, forKeyedSubscript: "baseUrl" as NSString)
-        context.setObject(config.keyword, forKeyedSubscript: "key" as NSString)
-        context.setObject(config.page, forKeyedSubscript: "page" as NSString)
+            context.exceptionHandler = { [weak self] _, exception in
+                self?.jsExceptionMessage = exception?.toString() ?? "JS 执行异常"
+            }
 
-        if parseResultAsJSON,
-           let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
-           (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),
-           let jsonData = trimmed.data(using: .utf8),
-           let jsonObject = try? JSONSerialization.jsonObject(with: jsonData) {
-            context.setObject(jsonObject, forKeyedSubscript: "result" as NSString)
-        } else {
-            context.setObject(result, forKeyedSubscript: "result" as NSString)
-        }
+            let sourceKey = config.source?.bookSourceUrl ?? config.baseUrl
+            let sourceHeader: String? = {
+                if let preResolved = config.resolvedHeaderJSON {
+                    return preResolved.isEmpty ? nil : preResolved
+                }
+                return LegadoJSSandbox.resolveSourceHeaderJSONSync(source: config.source, store: config.store, session: config.session)
+            }()
+            let bookKey = config.book?.bookUrl.isEmpty == false ? config.book!.bookUrl : "\(sourceKey)::\(config.book?.name ?? "")"
 
-        // 2. Bind `java` bridge
-        let ajaxFn: @convention(block) (String) -> String = { urlSpec in
-            do {
-                let resp = try LegadoNetwork.fetchSync(
-                    urlSpec: urlSpec,
-                    baseUrl: config.baseUrl,
-                    sourceHeaderJSON: sourceHeader,
-                    keyword: config.keyword,
-                    page: config.page,
-                    store: config.store,
-                    session: config.session
+            // 1. Bind primitive globals
+            context.setObject(config.baseUrl, forKeyedSubscript: "baseUrl" as NSString)
+            context.setObject(config.keyword, forKeyedSubscript: "key" as NSString)
+            context.setObject(config.page, forKeyedSubscript: "page" as NSString)
+
+            // 2. Bind `java` bridge
+            let ajaxFn: @convention(block) (String) -> String = { urlSpec in
+                do {
+                    let resp = try LegadoNetwork.fetchSync(
+                        urlSpec: urlSpec,
+                        baseUrl: config.baseUrl,
+                        sourceHeaderJSON: sourceHeader,
+                        keyword: config.keyword,
+                        page: config.page,
+                        store: config.store,
+                        session: config.session
+                    )
+                    return resp.body
+                } catch {
+                    Task { @MainActor in LegadoUIBridge.shared.appendLog("[ajax error] \(error.localizedDescription)") }
+                    return ""
+                }
+            }
+
+            let connectFn: @convention(block) (String) -> [String: Any] = { urlSpec in
+                do {
+                    let resp = try LegadoNetwork.fetchSync(
+                        urlSpec: urlSpec,
+                        baseUrl: config.baseUrl,
+                        sourceHeaderJSON: sourceHeader,
+                        keyword: config.keyword,
+                        page: config.page,
+                        store: config.store,
+                        session: config.session
+                    )
+                    let bodyFn: @convention(block) () -> String = { resp.body }
+                    let urlFn: @convention(block) () -> String = { resp.finalURL }
+                    let codeFn: @convention(block) () -> Int = { resp.statusCode }
+                    let headerFn: @convention(block) (String) -> String = { k in resp.headers[k.lowercased()] ?? "" }
+                    return ["body": bodyFn, "url": urlFn, "code": codeFn, "header": headerFn]
+                } catch {
+                    let emptyFn: @convention(block) () -> String = { "" }
+                    let zeroFn: @convention(block) () -> Int = { 0 }
+                    let hFn: @convention(block) (String) -> String = { _ in "" }
+                    return ["body": emptyFn, "url": emptyFn, "code": zeroFn, "header": hFn]
+                }
+            }
+
+            let putFn: @convention(block) (String, JSValue?) -> String = { k, v in
+                let str = LegadoJSSandbox.jsValueToString(v)
+                config.varBag.put(k, str)
+                config.store.putSourceRuntimeVar(sourceKey: sourceKey, key: k, value: str)
+                return str
+            }
+            let getFn: @convention(block) (String) -> String = { k in
+                let local = config.varBag.get(k)
+                if !local.isEmpty { return local }
+                return config.store.getSourceRuntimeVar(sourceKey: sourceKey, key: k)
+            }
+            let logFn: @convention(block) (JSValue?) -> Void = { val in
+                let msg = LegadoJSSandbox.jsValueToString(val)
+                Task { @MainActor in LegadoUIBridge.shared.appendLog(msg) }
+            }
+            let toastFn: @convention(block) (JSValue?) -> Void = { val in
+                let msg = LegadoJSSandbox.jsValueToString(val)
+                Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: false) }
+            }
+            let longToastFn: @convention(block) (JSValue?) -> Void = { val in
+                let msg = LegadoJSSandbox.jsValueToString(val)
+                Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: true) }
+            }
+            let base64EncodeFn: @convention(block) (String) -> String = { text in
+                Data(text.utf8).base64EncodedString()
+            }
+            let base64DecodeFn: @convention(block) (String) -> String = { b64 in
+                let cleaned = b64.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
+                guard let data = Data(base64Encoded: cleaned) else { return "" }
+                return String(data: data, encoding: .utf8) ?? ""
+            }
+            let hexDecodeFn: @convention(block) (String) -> String = { hex in
+                LegadoJSSandbox.hexDecodeToString(hex)
+            }
+            let hexEncodeFn: @convention(block) (String) -> String = { text in
+                Data(text.utf8).map { String(format: "%02x", $0) }.joined()
+            }
+            let md5Fn: @convention(block) (String) -> String = { text in
+                let digest = Insecure.MD5.hash(data: Data(text.utf8))
+                return digest.map { String(format: "%02x", $0) }.joined()
+            }
+            let md516Fn: @convention(block) (String) -> String = { text in
+                let full = Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                let start = full.index(full.startIndex, offsetBy: 8)
+                let end = full.index(start, offsetBy: 16)
+                return String(full[start..<end])
+            }
+            let encodeURIFn: @convention(block) (String) -> String = { text in
+                text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+            }
+            let timeFormatFn: @convention(block) (Double) -> String = { ts in
+                guard ts.isFinite else { return "" }
+                let seconds = ts > 10_000_000_000 ? ts / 1000.0 : ts
+                var t = time_t(seconds)
+                var tmVal = tm()
+                localtime_r(&t, &tmVal)
+                return String(
+                    format: "%04d-%02d-%02d %02d:%02d:%02d",
+                    Int(tmVal.tm_year) + 1900,
+                    Int(tmVal.tm_mon) + 1,
+                    Int(tmVal.tm_mday),
+                    Int(tmVal.tm_hour),
+                    Int(tmVal.tm_min),
+                    Int(tmVal.tm_sec)
                 )
-                return resp.body
-            } catch {
-                Task { @MainActor in LegadoUIBridge.shared.appendLog("[ajax error] \(error.localizedDescription)") }
-                return ""
             }
-        }
+            let deviceIDFn: @convention(block) () -> String = {
+                config.store.deviceID
+            }
+            let getWebViewUAFn: @convention(block) () -> String = {
+                LegadoNetwork.defaultUserAgent
+            }
+            let javaGetCookieFn: @convention(block) (String, JSValue?) -> String = { url, keyVal in
+                let key = LegadoJSSandbox.jsValueToString(keyVal)
+                if !key.isEmpty {
+                    return config.store.getCookieValue(for: url, key: key)
+                }
+                return config.store.getCookie(for: url)
+            }
+            let aesCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let encryptFn: @convention(block) (String) -> String = { plain in
+                    LegadoJSSandbox.aesCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
+                }
+                let decryptFn: @convention(block) (String) -> String = { cipher in
+                    LegadoJSSandbox.aesCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                }
+                return [
+                    "encrypt": encryptFn,
+                    "encryptBase64": encryptFn,
+                    "decrypt": decryptFn,
+                    "decryptStr": decryptFn
+                ]
+            }
+            let startBrowserFn: @convention(block) (String, JSValue?) -> Void = { url, titleVal in
+                let title = LegadoJSSandbox.jsValueToString(titleVal)
+                Task { @MainActor in
+                    LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "内置浏览器" : title)
+                }
+            }
+            let showBrowserFn: @convention(block) (String, JSValue?) -> Void = { urlOrHTML, titleVal in
+                let title = LegadoJSSandbox.jsValueToString(titleVal)
+                let trimmed = urlOrHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lower = trimmed.lowercased()
+                let isURL = lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:")
+                Task { @MainActor in
+                    if isURL {
+                        LegadoUIBridge.shared.openBrowser(url: trimmed, title: title.isEmpty ? "内置浏览器" : title)
+                    } else {
+                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: trimmed)
+                    }
+                }
+            }
+            let startBrowserAwaitFn: @convention(block) (String, JSValue?) -> [String: Any] = { url, titleVal in
+                let title = LegadoJSSandbox.jsValueToString(titleVal)
+                if Thread.isMainThread {
+                    let emptyFn: @convention(block) () -> String = { "" }
+                    return ["body": emptyFn, "url": { url } as @convention(block) () -> String]
+                }
+                final class BrowserBox: @unchecked Sendable {
+                    var result: LegadoBrowserResult
+                    init(url: String) {
+                        self.result = LegadoBrowserResult(url: url, body: "")
+                    }
+                }
+                let box = BrowserBox(url: url)
+                let sem = DispatchSemaphore(value: 0)
+                Task { @MainActor in
+                    LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title) { res in
+                        box.result = res
+                        sem.signal()
+                    }
+                }
+                _ = sem.wait(timeout: .now() + 180)
+                let bodyFn: @convention(block) () -> String = { box.result.body }
+                let urlFn: @convention(block) () -> String = { box.result.url }
+                return ["body": bodyFn, "url": urlFn]
+            }
+            let noopFn: @convention(block) () -> Void = {}
 
-        let connectFn: @convention(block) (String) -> [String: Any] = { urlSpec in
-            do {
-                let resp = try LegadoNetwork.fetchSync(
-                    urlSpec: urlSpec,
-                    baseUrl: config.baseUrl,
-                    sourceHeaderJSON: sourceHeader,
-                    keyword: config.keyword,
-                    page: config.page,
-                    store: config.store,
-                    session: config.session
-                )
-                let bodyFn: @convention(block) () -> String = { resp.body }
-                let urlFn: @convention(block) () -> String = { resp.finalURL }
-                let codeFn: @convention(block) () -> Int = { resp.statusCode }
-                let headerFn: @convention(block) (String) -> String = { k in resp.headers[k.lowercased()] ?? "" }
-                return ["body": bodyFn, "url": urlFn, "code": codeFn, "header": headerFn]
-            } catch {
-                let emptyFn: @convention(block) () -> String = { "" }
-                let zeroFn: @convention(block) () -> Int = { 0 }
-                let hFn: @convention(block) (String) -> String = { _ in "" }
-                return ["body": emptyFn, "url": emptyFn, "code": zeroFn, "header": hFn]
-            }
-        }
-
-        let putFn: @convention(block) (String, JSValue?) -> String = { k, v in
-            let str = Self.jsValueToString(v)
-            config.varBag.put(k, str)
-            config.store.putSourceRuntimeVar(sourceKey: sourceKey, key: k, value: str)
-            return str
-        }
-        let getFn: @convention(block) (String) -> String = { k in
-            let local = config.varBag.get(k)
-            if !local.isEmpty { return local }
-            return config.store.getSourceRuntimeVar(sourceKey: sourceKey, key: k)
-        }
-        let logFn: @convention(block) (JSValue?) -> Void = { val in
-            let msg = Self.jsValueToString(val)
-            Task { @MainActor in LegadoUIBridge.shared.appendLog(msg) }
-        }
-        let toastFn: @convention(block) (JSValue?) -> Void = { val in
-            let msg = Self.jsValueToString(val)
-            Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: false) }
-        }
-        let longToastFn: @convention(block) (JSValue?) -> Void = { val in
-            let msg = Self.jsValueToString(val)
-            Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: true) }
-        }
-        let base64EncodeFn: @convention(block) (String) -> String = { text in
-            Data(text.utf8).base64EncodedString()
-        }
-        let base64DecodeFn: @convention(block) (String) -> String = { b64 in
-            let cleaned = b64.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
-            guard let data = Data(base64Encoded: cleaned) else { return "" }
-            return String(data: data, encoding: .utf8) ?? ""
-        }
-        let hexDecodeFn: @convention(block) (String) -> String = { hex in
-            Self.hexDecodeToString(hex)
-        }
-        let hexEncodeFn: @convention(block) (String) -> String = { text in
-            Data(text.utf8).map { String(format: "%02x", $0) }.joined()
-        }
-        let md5Fn: @convention(block) (String) -> String = { text in
-            let digest = Insecure.MD5.hash(data: Data(text.utf8))
-            return digest.map { String(format: "%02x", $0) }.joined()
-        }
-        let md516Fn: @convention(block) (String) -> String = { text in
-            let full = Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-            let start = full.index(full.startIndex, offsetBy: 8)
-            let end = full.index(start, offsetBy: 16)
-            return String(full[start..<end])
-        }
-        let encodeURIFn: @convention(block) (String) -> String = { text in
-            text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
-        }
-        let timeFormatFn: @convention(block) (Double) -> String = { ts in
-            guard ts.isFinite else { return "" }
-            let seconds = ts > 10_000_000_000 ? ts / 1000.0 : ts
-            var t = time_t(seconds)
-            var tmVal = tm()
-            localtime_r(&t, &tmVal)
-            return String(
-                format: "%04d-%02d-%02d %02d:%02d:%02d",
-                Int(tmVal.tm_year) + 1900,
-                Int(tmVal.tm_mon) + 1,
-                Int(tmVal.tm_mday),
-                Int(tmVal.tm_hour),
-                Int(tmVal.tm_min),
-                Int(tmVal.tm_sec)
-            )
-        }
-        let deviceIDFn: @convention(block) () -> String = {
-            config.store.deviceID
-        }
-        let getWebViewUAFn: @convention(block) () -> String = {
-            LegadoNetwork.defaultUserAgent
-        }
-        let javaGetCookieFn: @convention(block) (String, JSValue?) -> String = { url, keyVal in
-            let key = Self.jsValueToString(keyVal)
-            if !key.isEmpty {
-                return config.store.getCookieValue(for: url, key: key)
-            }
-            return config.store.getCookie(for: url)
-        }
-        let aesCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
-            let ivStr = Self.jsValueToString(ivVal)
-            let encryptFn: @convention(block) (String) -> String = { plain in
-                Self.aesCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
-            }
-            let decryptFn: @convention(block) (String) -> String = { cipher in
-                Self.aesCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
-            }
-            return [
-                "encrypt": encryptFn,
-                "encryptBase64": encryptFn,
-                "decrypt": decryptFn,
-                "decryptStr": decryptFn
+            let javaObj: [String: Any] = [
+                "ajax": ajaxFn,
+                "connect": connectFn,
+                "put": putFn,
+                "get": getFn,
+                "log": logFn,
+                "toast": toastFn,
+                "longToast": longToastFn,
+                "base64Encode": base64EncodeFn,
+                "base64Decode": base64DecodeFn,
+                "hexDecodeToString": hexDecodeFn,
+                "hexEncodeToString": hexEncodeFn,
+                "md5Encode": md5Fn,
+                "md5Encode16": md516Fn,
+                "encodeURI": encodeURIFn,
+                "timeFormat": timeFormatFn,
+                "deviceID": deviceIDFn,
+                "androidId": deviceIDFn,
+                "getWebViewUA": getWebViewUAFn,
+                "getCookie": javaGetCookieFn,
+                "createSymmetricCrypto": aesCryptoFn,
+                "startBrowser": startBrowserFn,
+                "startBrowserDp": startBrowserFn,
+                "showReadingBrowser": startBrowserFn,
+                "showBrowser": showBrowserFn,
+                "startBrowserAwait": startBrowserAwaitFn,
+                "refreshExplore": noopFn
             ]
-        }
-        let startBrowserFn: @convention(block) (String, JSValue?) -> Void = { url, titleVal in
-            let title = Self.jsValueToString(titleVal)
-            Task { @MainActor in
-                LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "内置浏览器" : title)
+            context.setObject(javaObj, forKeyedSubscript: "java" as NSString)
+
+            // 3. Bind `source` bridge
+            let getSourceVarFn: @convention(block) () -> String = {
+                config.store.getSourceVariable(sourceKey: sourceKey)
             }
-        }
-        let showBrowserFn: @convention(block) (String, JSValue?) -> Void = { urlOrHTML, titleVal in
-            let title = Self.jsValueToString(titleVal)
-            let trimmed = urlOrHTML.trimmingCharacters(in: .whitespacesAndNewlines)
-            let lower = trimmed.lowercased()
-            let isURL = lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:")
-            Task { @MainActor in
-                if isURL {
-                    LegadoUIBridge.shared.openBrowser(url: trimmed, title: title.isEmpty ? "内置浏览器" : title)
-                } else {
-                    LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: trimmed)
-                }
+            let setSourceVarFn: @convention(block) (JSValue?) -> String = { val in
+                let str = LegadoJSSandbox.jsValueToString(val)
+                config.store.setSourceVariable(str, sourceKey: sourceKey)
+                return str
             }
-        }
-        let startBrowserAwaitFn: @convention(block) (String, JSValue?) -> [String: Any] = { url, titleVal in
-            let title = Self.jsValueToString(titleVal)
-            if Thread.isMainThread {
-                let emptyFn: @convention(block) () -> String = { "" }
-                return ["body": emptyFn, "url": { url } as @convention(block) () -> String]
+            let getLoginInfoFn: @convention(block) () -> String = {
+                let info = config.store.getLoginInfoJSON(sourceKey: sourceKey)
+                return info.isEmpty ? "{}" : info
             }
-            final class BrowserBox: @unchecked Sendable {
-                var result: LegadoBrowserResult
-                init(url: String) {
-                    self.result = LegadoBrowserResult(url: url, body: "")
-                }
+            let getLoginInfoMapFn: @convention(block) () -> [String: String] = {
+                config.store.getLoginInfoMap(sourceKey: sourceKey)
             }
-            let box = BrowserBox(url: url)
-            let sem = DispatchSemaphore(value: 0)
-            Task { @MainActor in
-                LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title) { res in
-                    box.result = res
-                    sem.signal()
-                }
+            let putLoginInfoFn: @convention(block) (JSValue?) -> Bool = { val in
+                let str = LegadoJSSandbox.jsValueToString(val)
+                config.store.putLoginInfo(str, sourceKey: sourceKey)
+                return true
             }
-            _ = sem.wait(timeout: .now() + 180)
-            let bodyFn: @convention(block) () -> String = { box.result.body }
-            let urlFn: @convention(block) () -> String = { box.result.url }
-            return ["body": bodyFn, "url": urlFn]
-        }
-        let noopFn: @convention(block) () -> Void = {}
+            let getSourceKeyFn: @convention(block) () -> String = { sourceKey }
 
-        let javaObj: [String: Any] = [
-            "ajax": ajaxFn,
-            "connect": connectFn,
-            "put": putFn,
-            "get": getFn,
-            "log": logFn,
-            "toast": toastFn,
-            "longToast": longToastFn,
-            "base64Encode": base64EncodeFn,
-            "base64Decode": base64DecodeFn,
-            "hexDecodeToString": hexDecodeFn,
-            "hexEncodeToString": hexEncodeFn,
-            "md5Encode": md5Fn,
-            "md5Encode16": md516Fn,
-            "encodeURI": encodeURIFn,
-            "timeFormat": timeFormatFn,
-            "deviceID": deviceIDFn,
-            "androidId": deviceIDFn,
-            "getWebViewUA": getWebViewUAFn,
-            "getCookie": javaGetCookieFn,
-            "createSymmetricCrypto": aesCryptoFn,
-            "startBrowser": startBrowserFn,
-            "startBrowserDp": startBrowserFn,
-            "showReadingBrowser": startBrowserFn,
-            "showBrowser": showBrowserFn,
-            "startBrowserAwait": startBrowserAwaitFn,
-            "refreshExplore": noopFn
-        ]
-        context.setObject(javaObj, forKeyedSubscript: "java" as NSString)
+            let sourceObj: [String: Any] = [
+                "getVariable": getSourceVarFn,
+                "setVariable": setSourceVarFn,
+                "getLoginInfo": getLoginInfoFn,
+                "getLoginInfoMap": getLoginInfoMapFn,
+                "putLoginInfo": putLoginInfoFn,
+                "getKey": getSourceKeyFn,
+                "bookSourceUrl": sourceKey,
+                "bookSourceName": config.source?.bookSourceName ?? ""
+            ]
+            context.setObject(sourceObj, forKeyedSubscript: "source" as NSString)
 
-        // 3. Bind `source` bridge
-        let getSourceVarFn: @convention(block) () -> String = {
-            config.store.getSourceVariable(sourceKey: sourceKey)
-        }
-        let setSourceVarFn: @convention(block) (JSValue?) -> String = { val in
-            let str = Self.jsValueToString(val)
-            config.store.setSourceVariable(str, sourceKey: sourceKey)
-            return str
-        }
-        let getLoginInfoFn: @convention(block) () -> String = {
-            let info = config.store.getLoginInfoJSON(sourceKey: sourceKey)
-            return info.isEmpty ? "{}" : info
-        }
-        let getLoginInfoMapFn: @convention(block) () -> [String: String] = {
-            config.store.getLoginInfoMap(sourceKey: sourceKey)
-        }
-        let putLoginInfoFn: @convention(block) (JSValue?) -> Bool = { val in
-            let str = Self.jsValueToString(val)
-            config.store.putLoginInfo(str, sourceKey: sourceKey)
-            return true
-        }
-        let getSourceKeyFn: @convention(block) () -> String = { sourceKey }
+            // 4. Bind `cookie` bridge
+            let cookieGetFn: @convention(block) (String) -> String = { url in
+                config.store.getCookie(for: url)
+            }
+            let cookieSetFn: @convention(block) (String, String) -> Void = { url, c in
+                config.store.setCookie(c, for: url)
+            }
+            let cookieReplaceFn: @convention(block) (String, String) -> Void = { url, c in
+                config.store.replaceCookie(c, for: url)
+            }
+            let cookieRemoveFn: @convention(block) (String) -> Void = { url in
+                config.store.removeCookie(for: url)
+            }
+            let cookieGetKeyFn: @convention(block) (String, String) -> String = { url, key in
+                config.store.getCookieValue(for: url, key: key)
+            }
+            let cookieObj: [String: Any] = [
+                "getCookie": cookieGetFn,
+                "setCookie": cookieSetFn,
+                "replaceCookie": cookieReplaceFn,
+                "removeCookie": cookieRemoveFn,
+                "getKey": cookieGetKeyFn
+            ]
+            context.setObject(cookieObj, forKeyedSubscript: "cookie" as NSString)
 
-        let sourceObj: [String: Any] = [
-            "getVariable": getSourceVarFn,
-            "setVariable": setSourceVarFn,
-            "getLoginInfo": getLoginInfoFn,
-            "getLoginInfoMap": getLoginInfoMapFn,
-            "putLoginInfo": putLoginInfoFn,
-            "getKey": getSourceKeyFn,
-            "bookSourceUrl": sourceKey,
-            "bookSourceName": config.source?.bookSourceName ?? ""
-        ]
-        context.setObject(sourceObj, forKeyedSubscript: "source" as NSString)
+            // 5. Bind `cache` bridge
+            let cachePutMemFn: @convention(block) (String, JSValue?) -> Void = { k, v in
+                config.store.putMemory(key: k, value: LegadoJSSandbox.jsValueToString(v))
+            }
+            let cacheGetMemFn: @convention(block) (String) -> String = { k in
+                config.store.getFromMemory(key: k)
+            }
+            let cacheDelMemFn: @convention(block) (String) -> Void = { k in
+                config.store.deleteMemory(key: k)
+            }
+            let cachePutFn: @convention(block) (String, JSValue?, JSValue?) -> Void = { k, v, _ in
+                config.store.putDiskCache(key: k, value: LegadoJSSandbox.jsValueToString(v))
+            }
+            let cacheGetFn: @convention(block) (String) -> String = { k in
+                config.store.getDiskCache(key: k)
+            }
+            let cacheDelFn: @convention(block) (String) -> Void = { k in
+                config.store.deleteDiskCache(key: k)
+            }
+            let cacheObj: [String: Any] = [
+                "putMemory": cachePutMemFn,
+                "getFromMemory": cacheGetMemFn,
+                "deleteMemory": cacheDelMemFn,
+                "put": cachePutFn,
+                "get": cacheGetFn,
+                "delete": cacheDelFn
+            ]
+            context.setObject(cacheObj, forKeyedSubscript: "cache" as NSString)
 
-        // 4. Bind `cookie` bridge
-        let cookieGetFn: @convention(block) (String) -> String = { url in
-            config.store.getCookie(for: url)
-        }
-        let cookieSetFn: @convention(block) (String, String) -> Void = { url, c in
-            config.store.setCookie(c, for: url)
-        }
-        let cookieReplaceFn: @convention(block) (String, String) -> Void = { url, c in
-            config.store.replaceCookie(c, for: url)
-        }
-        let cookieRemoveFn: @convention(block) (String) -> Void = { url in
-            config.store.removeCookie(for: url)
-        }
-        let cookieGetKeyFn: @convention(block) (String, String) -> String = { url, key in
-            config.store.getCookieValue(for: url, key: key)
-        }
-        let cookieObj: [String: Any] = [
-            "getCookie": cookieGetFn,
-            "setCookie": cookieSetFn,
-            "replaceCookie": cookieReplaceFn,
-            "removeCookie": cookieRemoveFn,
-            "getKey": cookieGetKeyFn
-        ]
-        context.setObject(cookieObj, forKeyedSubscript: "cookie" as NSString)
+            // 6. Bind `book` & `chapter`
+            let getBookVarFn: @convention(block) (JSValue?) -> String = { keyVal in
+                let k = LegadoJSSandbox.jsValueToString(keyVal)
+                return config.store.getBookVariable(bookKey: bookKey, key: k.isEmpty ? nil : k)
+            }
+            let putBookVarFn: @convention(block) (String, JSValue?) -> String = { k, v in
+                let str = LegadoJSSandbox.jsValueToString(v)
+                config.store.setBookVariable(str, bookKey: bookKey, key: k)
+                return str
+            }
+            let setUseReplaceFn: @convention(block) (Bool) -> Void = { _ in }
+            let bookSnapshot = config.book ?? LegadoJSBookSnapshot()
+            let bookObj: [String: Any] = [
+                "name": bookSnapshot.name,
+                "author": bookSnapshot.author,
+                "intro": bookSnapshot.intro,
+                "bookUrl": bookSnapshot.bookUrl,
+                "tocUrl": bookSnapshot.tocUrl,
+                "type": bookSnapshot.type,
+                "durChapterIndex": bookSnapshot.durChapterIndex,
+                "durChapterTitle": bookSnapshot.durChapterTitle,
+                "order": 0,
+                "imageStyle": "TEXT",
+                "variable": config.store.getBookVariable(bookKey: bookKey),
+                "getVariable": getBookVarFn,
+                "putVariable": putBookVarFn,
+                "setUseReplaceRule": setUseReplaceFn,
+                "readConfig": ["useReplaceRule": true]
+            ]
+            context.setObject(bookObj, forKeyedSubscript: "book" as NSString)
+            context.setObject(["index": config.chapterIndex], forKeyedSubscript: "chapter" as NSString)
 
-        // 5. Bind `cache` bridge
-        let cachePutMemFn: @convention(block) (String, JSValue?) -> Void = { k, v in
-            config.store.putMemory(key: k, value: Self.jsValueToString(v))
-        }
-        let cacheGetMemFn: @convention(block) (String) -> String = { k in
-            config.store.getFromMemory(key: k)
-        }
-        let cacheDelMemFn: @convention(block) (String) -> Void = { k in
-            config.store.deleteMemory(key: k)
-        }
-        let cachePutFn: @convention(block) (String, JSValue?, JSValue?) -> Void = { k, v, _ in
-            config.store.putDiskCache(key: k, value: Self.jsValueToString(v))
-        }
-        let cacheGetFn: @convention(block) (String) -> String = { k in
-            config.store.getDiskCache(key: k)
-        }
-        let cacheDelFn: @convention(block) (String) -> Void = { k in
-            config.store.deleteDiskCache(key: k)
-        }
-        let cacheObj: [String: Any] = [
-            "putMemory": cachePutMemFn,
-            "getFromMemory": cacheGetMemFn,
-            "deleteMemory": cacheDelMemFn,
-            "put": cachePutFn,
-            "get": cacheGetFn,
-            "delete": cacheDelFn
-        ]
-        context.setObject(cacheObj, forKeyedSubscript: "cache" as NSString)
+            // 7. Inject Rhino / Android `Packages` compatibility shim
+            let sleepFn: @convention(block) (Double) -> Void = { ms in
+                let bounded = min(max(0, ms), 5000)
+                Thread.sleep(forTimeInterval: bounded / 1000.0)
+            }
+            context.setObject(sleepFn, forKeyedSubscript: "__legadoSleep" as NSString)
+            context.evaluateScript(LegadoJSSandbox.rhinoCompatibilityShim)
 
-        // 6. Bind `book` & `chapter`
-        let getBookVarFn: @convention(block) (JSValue?) -> String = { keyVal in
-            let k = Self.jsValueToString(keyVal)
-            return config.store.getBookVariable(bookKey: bookKey, key: k.isEmpty ? nil : k)
-        }
-        let putBookVarFn: @convention(block) (String, JSValue?) -> String = { k, v in
-            let str = Self.jsValueToString(v)
-            config.store.setBookVariable(str, bookKey: bookKey, key: k)
-            return str
-        }
-        let setUseReplaceFn: @convention(block) (Bool) -> Void = { _ in }
-        let bookSnapshot = config.book ?? LegadoJSBookSnapshot()
-        let bookObj: [String: Any] = [
-            "name": bookSnapshot.name,
-            "author": bookSnapshot.author,
-            "intro": bookSnapshot.intro,
-            "bookUrl": bookSnapshot.bookUrl,
-            "tocUrl": bookSnapshot.tocUrl,
-            "type": bookSnapshot.type,
-            "durChapterIndex": bookSnapshot.durChapterIndex,
-            "durChapterTitle": bookSnapshot.durChapterTitle,
-            "order": 0,
-            "imageStyle": "TEXT",
-            "variable": config.store.getBookVariable(bookKey: bookKey),
-            "getVariable": getBookVarFn,
-            "putVariable": putBookVarFn,
-            "setUseReplaceRule": setUseReplaceFn,
-            "readConfig": ["useReplaceRule": true]
-        ]
-        context.setObject(bookObj, forKeyedSubscript: "book" as NSString)
-        context.setObject(["index": config.chapterIndex], forKeyedSubscript: "chapter" as NSString)
-
-        // 7. Inject Rhino / Android `Packages` compatibility shim
-        let sleepFn: @convention(block) (Double) -> Void = { ms in
-            let bounded = min(max(0, ms), 5000)
-            Thread.sleep(forTimeInterval: bounded / 1000.0)
-        }
-        context.setObject(sleepFn, forKeyedSubscript: "__legadoSleep" as NSString)
-        context.evaluateScript(Self.rhinoCompatibilityShim)
-
-        // 8. Inject `jsLib` if present on source
-        if let jsLib = config.source?.jsLib, !jsLib.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            jsExceptionMessage = nil
-            context.evaluateScript(jsLib)
-            if let libErr = jsExceptionMessage {
-                Task { @MainActor in LegadoUIBridge.shared.appendLog("[jsLib warning] \(libErr)") }
+            // 8. Inject `jsLib` ONCE
+            if let jsLib = config.source?.jsLib, !jsLib.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 jsExceptionMessage = nil
+                context.evaluateScript(jsLib)
+                if let libErr = jsExceptionMessage {
+                    Task { @MainActor in LegadoUIBridge.shared.appendLog("[jsLib warning] \(libErr)") }
+                    jsExceptionMessage = nil
+                }
             }
-        }
 
-        // 9. Inject optional prelude (e.g. `loginUrl` functions for `loginUi` actions)
-        if let extraPrelude, !extraPrelude.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            jsExceptionMessage = nil
-            context.evaluateScript(extraPrelude)
-            if let preludeErr = jsExceptionMessage {
-                Task { @MainActor in LegadoUIBridge.shared.appendLog("[loginUrl warning] \(preludeErr)") }
+            // 9. Inject optional prelude (e.g. `loginUrl` functions) ONCE
+            if let extraPrelude, !extraPrelude.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 jsExceptionMessage = nil
+                context.evaluateScript(extraPrelude)
+                if let preludeErr = jsExceptionMessage {
+                    Task { @MainActor in LegadoUIBridge.shared.appendLog("[loginUrl warning] \(preludeErr)") }
+                    jsExceptionMessage = nil
+                }
             }
         }
 
-        // 10. Execute main script (direct expression evaluation first; fallback to IIFE only on top-level `return` SyntaxError)
-        let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-        jsExceptionMessage = nil
-        var value = context.evaluateScript(trimmed)
+        func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+            if parseResultAsJSON,
+               let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
+               (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),
+               let jsonData = trimmed.data(using: .utf8),
+               let jsonObject = try? JSONSerialization.jsonObject(with: jsonData) {
+                context.setObject(jsonObject, forKeyedSubscript: "result" as NSString)
+            } else {
+                context.setObject(result, forKeyedSubscript: "result" as NSString)
+            }
+            return try runScriptBody(script)
+        }
 
-        if let err = jsExceptionMessage, err.lowercased().contains("return") && err.lowercased().contains("syntaxerror") {
+        func evaluate(script: String, jsonObject: Any) throws -> String {
+            context.setObject(jsonObject, forKeyedSubscript: "result" as NSString)
+            return try runScriptBody(script)
+        }
+
+        private func runScriptBody(_ script: String) throws -> String {
+            let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
             jsExceptionMessage = nil
-            value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
-        }
+            // Wrap inside an isolated IIFE when script declares `let`/`const` so repeated evaluations
+            // in the same `JSContext` NEVER collide with `SyntaxError: Can't create duplicate variable`.
+            var value: JSValue?
+            if trimmed.contains("let ") || trimmed.contains("const ") {
+                value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
+                // If an expression statement wasn't returned inside the IIFE, evaluate cleanly in a block-scoped wrapper
+                if jsExceptionMessage == nil && (value == nil || value!.isUndefined) {
+                    let lines = trimmed.components(separatedBy: .newlines)
+                    if let lastNonEmptyIdx = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                        var patched = lines
+                        let lastLine = patched[lastNonEmptyIdx].trimmingCharacters(in: .whitespaces)
+                        if !lastLine.hasPrefix("return ") && !lastLine.hasPrefix("if") && !lastLine.hasPrefix("for") && !lastLine.hasPrefix("while") && !lastLine.hasPrefix("}") {
+                            patched[lastNonEmptyIdx] = "return (\(lastLine.hasSuffix(";") ? String(lastLine.dropLast()) : lastLine));"
+                            jsExceptionMessage = nil
+                            let retry = context.evaluateScript("(function(){\n\(patched.joined(separator: "\n"))\n})()")
+                            if jsExceptionMessage == nil, let retry, !retry.isUndefined {
+                                value = retry
+                            } else {
+                                jsExceptionMessage = nil
+                                value = context.evaluateScript(trimmed)
+                            }
+                        } else {
+                            value = context.evaluateScript(trimmed)
+                        }
+                    }
+                }
+            } else {
+                value = context.evaluateScript(trimmed)
+                if let err = jsExceptionMessage, err.lowercased().contains("return") && err.lowercased().contains("syntaxerror") {
+                    jsExceptionMessage = nil
+                    value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
+                }
+            }
 
-        if let err = jsExceptionMessage {
-            throw BookProviderError.parseError("JS 规则错误：\(err)")
-        }
+            if let err = jsExceptionMessage {
+                throw BookProviderError.parseError("JS 规则错误：\(err)")
+            }
 
-        return Self.jsValueToString(value)
+            return LegadoJSSandbox.jsValueToString(value)
+        }
     }
 
     /// Evaluates dynamic `<js>...</js>` or `@js:` `source.header` definitions (e.g. injecting `Authorization: Bearer <Token>`).

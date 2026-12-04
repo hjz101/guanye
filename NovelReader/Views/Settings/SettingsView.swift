@@ -189,6 +189,20 @@ struct SettingsView: View {
                         // Sync & Tools Card
                         settingsGroup(title: "数据同步与传书") {
                             NavigationLink {
+                                WiFiTransferView()
+                            } label: {
+                                settingsRow(
+                                    icon: "wifi",
+                                    title: "局域网 Wi-Fi 传书",
+                                    subtitle: "电脑浏览器拖拽导入 TXT / EPUB / 书源 / 字体",
+                                    trailing: "开启"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
                                 WebDAVSettingsView()
                             } label: {
                                 settingsRow(

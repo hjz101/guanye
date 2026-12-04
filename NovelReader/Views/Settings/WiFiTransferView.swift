@@ -1,0 +1,238 @@
+import SwiftData
+import SwiftUI
+import UIKit
+
+struct WiFiTransferView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
+
+    @State private var server: WiFiTransferServer?
+    @State private var serverURL: String?
+    @State private var errorMessage: String?
+    @State private var copiedHint = false
+    @State private var transferLogs: [String] = []
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        ZStack {
+            palette.canvasGradient.ignoresSafeArea()
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    // Server Status & LAN URL Card
+                    VStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .fill(palette.accent.opacity(0.14))
+                                .frame(width: 68, height: 68)
+                            Image(systemName: "wifi")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+
+                        Text("局域网 Wi-Fi 传书已开启")
+                            .font(.bookSerif(size: 20, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
+
+                        Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入 TXT、EPUB、书源 JSON 与字体文件。")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .multilineTextAlignment(.center)
+
+                        if let url = serverURL {
+                            Text(url)
+                                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.accent)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                            Button {
+                                UIPasteboard.general.string = url
+                                copiedHint = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                                    copiedHint = false
+                                }
+                            } label: {
+                                Label(copiedHint ? "已复制地址" : "复制局域网地址", systemImage: copiedHint ? "checkmark" : "doc.on.doc")
+                            }
+                            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                        } else if let errorMessage {
+                            Text("启动失败：\(errorMessage)")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        } else {
+                            ProgressView("正在启动本地服务...")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(22)
+                    .studyCard(palette, cornerRadius: 24)
+
+                    // Received Files Log
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("本次接收记录（\(transferLogs.count)）")
+                            .font(.bookSerif(size: 16, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+
+                        if transferLogs.isEmpty {
+                            Text("等待电脑端上传文件... 传书期间请保持此页面在前台。")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.vertical, 10)
+                        } else {
+                            ForEach(Array(transferLogs.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 4)
+                                Divider().opacity(0.3)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .studyCard(palette, cornerRadius: 20)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+            }
+        }
+        .navigationTitle("Wi-Fi 传书")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            startServer()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            server?.stop()
+            server = nil
+        }
+    }
+
+    private func startServer() {
+        let srv = WiFiTransferServer { uploaded in
+            await handleUploadedFile(uploaded)
+        }
+        server = srv
+        srv.start(preferredPort: 8080) { result in
+            Task { @MainActor in
+                switch result {
+                case .success(let url):
+                    self.serverURL = url
+                case .failure(let err):
+                    self.errorMessage = err.localizedDescription
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func handleUploadedFile(_ uploaded: WiFiUploadedFile) async -> Result<String, Error> {
+        let ext = uploaded.tempFileURL.pathExtension.lowercased()
+        do {
+            switch ext {
+            case "txt", "epub":
+                let tempURL = uploaded.tempFileURL
+                let imported = try await Task.detached(priority: .userInitiated) {
+                    if ext == "epub" {
+                        return try LocalEPUBProvider().importFile(from: tempURL)
+                    } else {
+                        return try LocalTXTProvider().importFile(from: tempURL)
+                    }
+                }.value
+
+                let book = Book(
+                    id: imported.bookID,
+                    title: imported.title,
+                    author: imported.author,
+                    intro: imported.intro,
+                    sourceType: imported.sourceType,
+                    sourceIdentifier: imported.bookID.uuidString,
+                    bookURL: uploaded.fileName,
+                    coverLocalPath: imported.coverLocalPath,
+                    totalChapters: imported.chapters.count
+                )
+                modelContext.insert(book)
+                for meta in imported.chapters {
+                    modelContext.insert(Chapter(
+                        index: meta.index,
+                        title: meta.title,
+                        url: meta.url,
+                        byteOffset: meta.byteOffset,
+                        byteLength: meta.byteLength,
+                        book: book
+                    ))
+                }
+                try modelContext.save()
+                let msg = "已入架《\(book.title)》（\(book.totalChapters) 章）"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
+            case "json":
+                let data = try Data(contentsOf: uploaded.tempFileURL)
+                if let sources = try? LegadoBookSource.decodeSources(from: data) {
+                    let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+                    for src in sources {
+                        let raw = src.toPrettyJSONString()
+                        if let hit = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
+                            hit.name = src.bookSourceName
+                            hit.groupName = src.bookSourceGroup ?? ""
+                            hit.enabled = src.enabled
+                            hit.rawJSON = raw
+                            hit.updatedAt = .now
+                        } else {
+                            modelContext.insert(BookSourceRecord(
+                                sourceURL: src.bookSourceUrl,
+                                name: src.bookSourceName,
+                                groupName: src.bookSourceGroup ?? "",
+                                enabled: src.enabled,
+                                rawJSON: raw
+                            ))
+                        }
+                    }
+                    try modelContext.save()
+                    let msg = "已导入 \(sources.count) 条书源 3.0"
+                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                    return .success(msg)
+                } else {
+                    let rules = try ReplaceRuleEngine.decodeLegadoRules(from: data)
+                    for snap in rules {
+                        modelContext.insert(ReplaceRule(
+                            name: snap.name,
+                            pattern: snap.pattern,
+                            replacement: snap.replacement,
+                            isRegex: snap.isRegex,
+                            isEnabled: snap.isEnabled,
+                            scope: snap.scope
+                        ))
+                    }
+                    try modelContext.save()
+                    let msg = "已导入 \(rules.count) 条净化规则"
+                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                    return .success(msg)
+                }
+
+            case "ttf", "otf", "ttc":
+                let imported = try CustomFontManager.importFont(from: uploaded.tempFileURL)
+                settings.refreshImportedFonts()
+                let msg = "已导入字体「\(imported.displayName)」"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
+            default:
+                throw BookProviderError.parseError("暂不支持 .\(ext) 格式")
+            }
+        } catch {
+            transferLogs.insert("✕ \(uploaded.fileName) → \(error.localizedDescription)", at: 0)
+            return .failure(error)
+        }
+    }
+}

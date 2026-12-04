@@ -1,24 +1,94 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Plan A: Compact half-sheet floating panel ("直视真实正文") that sits over the bottom ~44%
+/// without dimming the real book page above, offering 1-tap access to 90% of typography controls
+/// and clean in-place subpages for fonts, custom colors, fine spacing, and reading ergonomics.
 struct ReaderSettingsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
     let onTypographyChanged: () -> Void
 
+    @State private var subpage: SettingsSubpage = .main
     @State private var isImportingFont = false
     @State private var fontImportMessage: String?
 
+    private enum SettingsSubpage: Equatable {
+        case main
+        case fonts
+        case customColor
+        case fineTypography
+        case ergonomics
+
+        var title: String {
+            switch self {
+            case .main: return "阅读排版"
+            case .fonts: return "选择阅读字体"
+            case .customColor: return "自定义配色"
+            case .fineTypography: return "精细排版"
+            case .ergonomics: return "手感与段评"
+            }
+        }
+    }
+
+    private enum SpacingPreset: String, CaseIterable, Identifiable {
+        case compact = "紧凑"
+        case standard = "标准"
+        case loose = "宽松"
+
+        var id: String { rawValue }
+
+        var lineSpacing: Double {
+            switch self {
+            case .compact: return 6
+            case .standard: return 10
+            case .loose: return 16
+            }
+        }
+
+        var paragraphSpacing: Double {
+            switch self {
+            case .compact: return 8
+            case .standard: return 14
+            case .loose: return 20
+            }
+        }
+
+        var horizontalMargin: Double {
+            switch self {
+            case .compact: return 16
+            case .standard: return 22
+            case .loose: return 28
+            }
+        }
+
+        var iconLineGap: CGFloat {
+            switch self {
+            case .compact: return 2.5
+            case .standard: return 4.5
+            case .loose: return 6.5
+            }
+        }
+    }
+
     private var palette: AppSkinPalette {
         AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
+    private var activeSpacingPreset: SpacingPreset? {
+        SpacingPreset.allCases.first { preset in
+            Int(settings.lineSpacing) == Int(preset.lineSpacing) &&
+            Int(settings.paragraphSpacing) == Int(preset.paragraphSpacing) &&
+            Int(settings.horizontalMargin) == Int(preset.horizontalMargin)
+        }
     }
 
     private var customBgColorBinding: Binding<Color> {
         Binding(
             get: { settings.effectiveBackgroundColor },
             set: { newColor in
-                let hex = UIColor(newColor).hexString
-                settings.customBackgroundHex = hex
+                settings.customBackgroundHex = UIColor(newColor).hexString
                 settings.theme = .custom
                 onTypographyChanged()
             }
@@ -29,8 +99,7 @@ struct ReaderSettingsSheet: View {
         Binding(
             get: { settings.effectiveTextColor },
             set: { newColor in
-                let hex = UIColor(newColor).hexString
-                settings.customTextHex = hex
+                settings.customTextHex = UIColor(newColor).hexString
                 settings.theme = .custom
                 onTypographyChanged()
             }
@@ -45,89 +114,386 @@ struct ReaderSettingsSheet: View {
     }
 
     var body: some View {
-        @Bindable var settings = settings
+        VStack(spacing: 0) {
+            if subpage != .main {
+                subpageHeader
+            }
 
-        NavigationStack {
-            Form {
-                // Live Typography Preview Card
-                Section("实时排版预览") {
-                    livePreviewCard
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+            Group {
+                switch subpage {
+                case .main:
+                    mainPanel
+                case .fonts:
+                    fontsSubpage
+                case .customColor:
+                    customColorSubpage
+                case .fineTypography:
+                    fineTypographySubpage
+                case .ergonomics:
+                    ergonomicsSubpage
                 }
+            }
+            .transition(.opacity)
+        }
+        .animation(.easeInOut(duration: 0.18), value: subpage)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .studyCanvas(palette)
+        .fileImporter(
+            isPresented: $isImportingFont,
+            allowedContentTypes: fontFileTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleFontImport(result)
+        }
+    }
 
-                // Themes & Custom Colors
-                Section("主题与自定义配色") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(ReaderTheme.allCases) { theme in
-                                Button {
-                                    settings.theme = theme
-                                    onTypographyChanged()
-                                } label: {
-                                    VStack(spacing: 6) {
-                                        Circle()
-                                            .fill(theme == .custom ? settings.effectiveBackgroundColor : theme.backgroundColor)
-                                            .frame(width: 38, height: 38)
-                                            .overlay {
-                                                if theme == .custom {
-                                                    Image(systemName: "eyedropper")
-                                                        .font(.caption)
-                                                        .foregroundStyle(settings.effectiveTextColor)
-                                                }
-                                            }
-                                            .overlay(
-                                                Circle().strokeBorder(
-                                                    settings.theme == theme ? Color.accentColor : Color.secondary.opacity(0.35),
-                                                    lineWidth: settings.theme == theme ? 2.5 : 1
-                                                )
-                                            )
-                                        Text(theme.displayName)
-                                            .font(.caption2)
-                                            .foregroundStyle(.primary)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
+    // MARK: - Subpage Top Bar
+
+    private var subpageHeader: some View {
+        HStack {
+            Button {
+                subpage = .main
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.semibold))
+                    Text("返回")
+                        .font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(palette.accent)
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Text(subpage.title)
+                .font(.bookSerif(size: 16, weight: .bold))
+                .foregroundStyle(palette.inkPrimary)
+
+            Spacer()
+
+            Button("完成") {
+                dismiss()
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(palette.inkSecondary)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: - Row 1~4 Main Compact Panel (Zero Scrolling)
+
+    private var mainPanel: some View {
+        VStack(spacing: 12) {
+            // Row 1: Font Size Stepper + Font Selector Entry
+            HStack(spacing: 10) {
+                HStack(spacing: 0) {
+                    Button {
+                        if settings.fontSize > 14 {
+                            settings.fontSize = max(14, settings.fontSize - 1)
+                            onTypographyChanged()
                         }
-                        .padding(.vertical, 4)
+                    } label: {
+                        Text("A-")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.fontSize <= 14 ? palette.inkMuted : palette.inkPrimary)
+                            .frame(width: 56, height: 38)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(settings.fontSize <= 14)
+                    .accessibilityLabel("减小字号")
+
+                    Spacer(minLength: 4)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(Int(settings.fontSize))")
+                            .font(.body.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("pt")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
                     }
 
-                    ColorPicker("自定义背景色", selection: customBgColorBinding, supportsOpacity: false)
-                    ColorPicker("自定义文字色", selection: customTextColorBinding, supportsOpacity: false)
-                }
+                    Spacer(minLength: 4)
 
-                // Page Turn Mode
-                Section("翻页方式") {
-                    Picker("翻页模式", selection: $settings.pageTurnMode) {
-                        ForEach(PageTurnMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+                    Button {
+                        if settings.fontSize < 32 {
+                            settings.fontSize = min(32, settings.fontSize + 1)
+                            onTypographyChanged()
                         }
+                    } label: {
+                        Text("A+")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.fontSize >= 32 ? palette.inkMuted : palette.inkPrimary)
+                            .frame(width: 56, height: 38)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .pickerStyle(.segmented)
+                    .buttonStyle(.plain)
+                    .disabled(settings.fontSize >= 32)
+                    .accessibilityLabel("增大字号")
                 }
+                .padding(4)
+                .studyCard(palette, cornerRadius: 16)
 
-                // Built-in & Custom Imported Fonts
-                Section {
-                    ForEach(ReaderFontFamily.allCases) { font in
+                Button {
+                    subpage = .fonts
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(settings.activeFontDisplayName)
+                            .font(Font(settings.typographyConfig.resolvedUIFont(size: 15, weight: .medium)))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .studyCard(palette, cornerRadius: 16)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Row 2: Paper Theme Cards with Live "Aa" Preview + Custom Color Entry
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 9) {
+                    ForEach(ReaderTheme.presetCases) { theme in
+                        let isSelected = (settings.theme == theme)
                         Button {
-                            settings.fontFamily = font
-                            settings.customFontPostScriptName = ""
+                            settings.theme = theme
                             onTypographyChanged()
                         } label: {
-                            HStack {
-                                Text(font.displayName)
-                                    .font(Font(font.uiFont(size: 16)))
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if settings.customFontPostScriptName.isEmpty && settings.fontFamily == font {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
-                                }
+                            VStack(spacing: 2) {
+                                Text("Aa")
+                                    .font(.bookSerif(size: 15, weight: .bold))
+                                    .foregroundStyle(theme.textColor)
+                                Text(theme.displayName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(theme.textColor.opacity(0.82))
                             }
+                            .frame(width: 58, height: 52)
+                            .background(theme.backgroundColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? palette.accent : palette.cardBorder,
+                                        lineWidth: isSelected ? 2.2 : 0.9
+                                    )
+                            )
                         }
+                        .buttonStyle(.plain)
                     }
 
-                    ForEach(settings.importedFonts) { imported in
+                    // Custom Color Card
+                    let isCustom = (settings.theme == .custom)
+                    Button {
+                        subpage = .customColor
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "eyedropper")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(isCustom ? settings.effectiveTextColor : palette.accent)
+                            Text("自定义")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(isCustom ? settings.effectiveTextColor.opacity(0.85) : palette.inkSecondary)
+                        }
+                        .frame(width: 58, height: 52)
+                        .background(
+                            (isCustom ? settings.effectiveBackgroundColor : palette.cardElevated),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(
+                                    isCustom ? palette.accent : palette.cardBorder,
+                                    lineWidth: isCustom ? 2.2 : 0.9
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.vertical, 2)
+            }
+
+            // Row 3: 3 Spacing Presets + Fine Tune
+            HStack(spacing: 8) {
+                ForEach(SpacingPreset.allCases) { preset in
+                    let selected = (activeSpacingPreset == preset)
+                    Button {
+                        settings.lineSpacing = preset.lineSpacing
+                        settings.paragraphSpacing = preset.paragraphSpacing
+                        settings.horizontalMargin = preset.horizontalMargin
+                        onTypographyChanged()
+                    } label: {
+                        VStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: preset.iconLineGap) {
+                                Capsule().frame(width: 22, height: 1.6)
+                                Capsule().frame(width: 22, height: 1.6)
+                                Capsule().frame(width: 14, height: 1.6)
+                            }
+                            .frame(height: 18, alignment: .center)
+                            .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+
+                            Text(preset.rawValue)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            selected ? palette.accent.opacity(0.12) : palette.cardSurface,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(
+                                    selected ? palette.accent : palette.cardBorder,
+                                    lineWidth: selected ? 1.4 : palette.cardBorderWidth
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                let isCustomSpacing = (activeSpacingPreset == nil)
+                Button {
+                    subpage = .fineTypography
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 14, weight: .medium))
+                            .frame(height: 18)
+                            .foregroundStyle(isCustomSpacing ? palette.accent : palette.inkSecondary)
+
+                        HStack(spacing: 2) {
+                            Text("精调")
+                                .font(.caption.weight(isCustomSpacing ? .semibold : .regular))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(isCustomSpacing ? palette.accent : palette.inkPrimary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        isCustomSpacing ? palette.accent.opacity(0.12) : palette.cardSurface,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                isCustomSpacing ? palette.accent : palette.cardBorder,
+                                lineWidth: isCustomSpacing ? 1.4 : palette.cardBorderWidth
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Row 4: Page Turn Segmented Track + More Ergonomics Bar
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    ForEach(PageTurnMode.allCases) { mode in
+                        let selected = (settings.pageTurnMode == mode)
+                        Button {
+                            settings.pageTurnMode = mode
+                        } label: {
+                            Text("\(mode.displayName)翻页")
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.inkPrimary : palette.inkMuted)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    selected ? palette.cardSurface : .clear,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? palette.cardBorder : .clear, lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(4)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+                Button {
+                    subpage = .ergonomics
+                } label: {
+                    HStack {
+                        Text("段评显示 · 音量键 · 亮度手势 · 常亮")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                        Spacer()
+                        HStack(spacing: 3) {
+                            Text("更多")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(palette.accent)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .studyCard(palette, cornerRadius: 14)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+    }
+
+    // MARK: - Subpage 1: Fonts & Custom Import
+
+    private var fontsSubpage: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                ForEach(ReaderFontFamily.allCases) { font in
+                    let isSelected = settings.customFontPostScriptName.isEmpty && settings.fontFamily == font
+                    Button {
+                        settings.fontFamily = font
+                        settings.customFontPostScriptName = ""
+                        onTypographyChanged()
+                    } label: {
+                        HStack {
+                            Text("\(font.displayName) · 轻阅书房")
+                                .font(Font(font.uiFont(size: 16)))
+                                .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(
+                            isSelected ? palette.accent.opacity(0.10) : palette.cardSurface,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? palette.accent : palette.cardBorder,
+                                    lineWidth: isSelected ? 1.4 : palette.cardBorderWidth
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(settings.importedFonts) { imported in
+                    let isSelected = (settings.customFontPostScriptName == imported.postScriptName)
+                    HStack {
                         Button {
                             settings.customFontPostScriptName = imported.postScriptName
                             onTypographyChanged()
@@ -136,140 +502,306 @@ struct ReaderSettingsSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(imported.displayName)
                                         .font(Font(UIFont(name: imported.postScriptName, size: 16) ?? .systemFont(ofSize: 16)))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
                                     Text("已导入外部字体")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(palette.inkMuted)
                                 }
                                 Spacer()
-                                if settings.customFontPostScriptName == imported.postScriptName {
+                                if isSelected {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(palette.accent)
                                 }
                             }
                         }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                CustomFontManager.deleteFont(imported)
-                                settings.refreshImportedFonts()
-                                onTypographyChanged()
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
+                        .buttonStyle(.plain)
+
+                        Button(role: .destructive) {
+                            CustomFontManager.deleteFont(imported)
+                            settings.refreshImportedFonts()
+                            onTypographyChanged()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.leading, 10)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("删除导入字体")
                     }
-
-                    Button {
-                        isImportingFont = true
-                    } label: {
-                        Label("从「文件」导入字体（.ttf / .otf）", systemImage: "square.and.arrow.down")
-                    }
-
-                    if let fontImportMessage {
-                        Text(fontImportMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("字体（当前：\(settings.activeFontDisplayName)）")
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(
+                        isSelected ? palette.accent.opacity(0.10) : palette.cardSurface,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? palette.accent : palette.cardBorder,
+                                lineWidth: isSelected ? 1.4 : palette.cardBorderWidth
+                            )
+                    )
                 }
 
-                // Fine Typography Controls
-                Section("精细排版") {
-                    VStack(alignment: .leading) {
-                        LabeledContent("字号", value: "\(Int(settings.fontSize)) pt")
-                        Slider(value: $settings.fontSize, in: 14...32, step: 1)
-                            .onChange(of: settings.fontSize) { _, _ in onTypographyChanged() }
-                    }
-
-                    VStack(alignment: .leading) {
-                        LabeledContent("行距", value: "\(Int(settings.lineSpacing)) pt")
-                        Slider(value: $settings.lineSpacing, in: 4...24, step: 1)
-                            .onChange(of: settings.lineSpacing) { _, _ in onTypographyChanged() }
-                    }
-
-                    VStack(alignment: .leading) {
-                        LabeledContent("段距", value: "\(Int(settings.paragraphSpacing)) pt")
-                        Slider(value: $settings.paragraphSpacing, in: 4...28, step: 2)
-                            .onChange(of: settings.paragraphSpacing) { _, _ in onTypographyChanged() }
-                    }
-
-                    VStack(alignment: .leading) {
-                        LabeledContent("左右页边距", value: "\(Int(settings.horizontalMargin)) pt")
-                        Slider(value: $settings.horizontalMargin, in: 12...40, step: 2)
-                            .onChange(of: settings.horizontalMargin) { _, _ in onTypographyChanged() }
-                    }
-
-                    Toggle("段首缩进两字符", isOn: $settings.firstLineIndentEnabled)
-                        .onChange(of: settings.firstLineIndentEnabled) { _, _ in onTypographyChanged() }
-
-                    Picker("对齐方式", selection: $settings.textAlignment) {
-                        ForEach(ReaderTextAlignment.allCases) { align in
-                            Text(align.displayName).tag(align)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: settings.textAlignment) { _, _ in onTypographyChanged() }
-
-                    Picker("繁简转换", selection: $settings.chineseScriptMode) {
-                        ForEach(ChineseScriptMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: settings.chineseScriptMode) { _, _ in onTypographyChanged() }
+                Button {
+                    isImportingFont = true
+                } label: {
+                    Label("从「文件」导入字体（.ttf / .otf）", systemImage: "square.and.arrow.down")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(palette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(palette.accent.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        )
                 }
+                .buttonStyle(.plain)
 
-                // Reading Ergonomics & Gestures
-                Section("阅读手感与交互") {
-                    Toggle("显示正文段评与神评", isOn: $settings.showInlineComments)
-                        .onChange(of: settings.showInlineComments) { _, _ in onTypographyChanged() }
-                    Toggle("音量键单手翻页（听书时自动暂停）", isOn: $settings.volumeKeyPagingEnabled)
-                    Toggle("左边缘上下滑调节亮度", isOn: $settings.brightnessGestureEnabled)
-                    Toggle("阅读时保持屏幕常亮", isOn: $settings.keepScreenAwake)
-                    VStack(alignment: .leading) {
-                        LabeledContent("自动翻页间隔", value: "\(Int(settings.autoPageIntervalSeconds)) 秒/页")
-                        Slider(value: $settings.autoPageIntervalSeconds, in: 3...20, step: 1)
-                    }
+                if let fontImportMessage {
+                    Text(fontImportMessage)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .studyCanvas(palette)
-            .navigationTitle("阅读排版与字体")
-            .navigationBarTitleDisplayMode(.inline)
-            .fileImporter(
-                isPresented: $isImportingFont,
-                allowedContentTypes: fontFileTypes,
-                allowsMultipleSelection: false
-            ) { result in
-                handleFontImport(result)
-            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
         }
     }
 
-    private var livePreviewCard: some View {
-        let cfg = settings.typographyConfig
-        let previewFont = Font(cfg.resolvedUIFont(size: min(cfg.fontSize, 22)))
-        let indent = settings.firstLineIndentEnabled ? "　　" : ""
+    // MARK: - Subpage 2: Custom Colors
 
-        return VStack(alignment: .leading, spacing: min(settings.paragraphSpacing * 0.6, 14)) {
-            Text("\(indent)立秋后的长安城，暮色比往日来得更早些。暮鼓三百声刚落，坊门陆续闭紧。")
-                .font(previewFont)
-                .lineSpacing(min(settings.lineSpacing * 0.8, 16))
-                .foregroundStyle(settings.effectiveTextColor)
-            Text("\(indent)檐下烛光轻晃，翻开书页即是另一个世界。")
-                .font(previewFont)
-                .lineSpacing(min(settings.lineSpacing * 0.8, 16))
-                .foregroundStyle(settings.effectiveTextColor)
+    private var customColorSubpage: some View {
+        let curatedSwatches: [(name: String, bg: String, fg: String)] = [
+            ("古籍宣纸", "#F5EEDB", "#2C2218"),
+            ("青瓷护眼", "#DCE9DD", "#1E3022"),
+            ("松烟夜墨", "#171A21", "#D2D7E0"),
+            ("暖褐深书房", "#1B1612", "#DED4C5")
+        ]
+
+        return ScrollView {
+            VStack(spacing: 12) {
+                VStack(spacing: 0) {
+                    ColorPicker("自定义背景色", selection: customBgColorBinding, supportsOpacity: false)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+
+                    Divider().opacity(0.35).padding(.horizontal, 14)
+
+                    ColorPicker("自定义文字色", selection: customTextColorBinding, supportsOpacity: false)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                }
+                .studyCard(palette, cornerRadius: 16)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("推荐配色组合")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkMuted)
+                        .padding(.horizontal, 2)
+
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        ForEach(curatedSwatches, id: \.name) { swatch in
+                            let bgCol = Color(uiColor: UIColor(hexString: swatch.bg) ?? .white)
+                            let fgCol = Color(uiColor: UIColor(hexString: swatch.fg) ?? .black)
+                            Button {
+                                settings.customBackgroundHex = swatch.bg
+                                settings.customTextHex = swatch.fg
+                                settings.theme = .custom
+                                onTypographyChanged()
+                            } label: {
+                                HStack {
+                                    Text("Aa")
+                                        .font(.bookSerif(size: 14, weight: .bold))
+                                        .foregroundStyle(fgCol)
+                                    Text(swatch.name)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(fgCol.opacity(0.9))
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(bgCol, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(palette.cardBorder, lineWidth: 0.9)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, min(settings.horizontalMargin, 26))
-        .padding(.vertical, 14)
-        .background(settings.effectiveBackgroundColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
-        )
+    }
+
+    // MARK: - Subpage 3: Fine Typography Sliders & Script
+
+    private var fineTypographySubpage: some View {
+        @Bindable var settings = settings
+
+        return ScrollView {
+            VStack(spacing: 12) {
+                VStack(spacing: 12) {
+                    sliderRow(title: "行距", valueText: "\(Int(settings.lineSpacing)) pt") {
+                        Slider(value: $settings.lineSpacing, in: 4...24, step: 1)
+                            .tint(palette.accent)
+                            .onChange(of: settings.lineSpacing) { _, _ in onTypographyChanged() }
+                    }
+
+                    sliderRow(title: "段距", valueText: "\(Int(settings.paragraphSpacing)) pt") {
+                        Slider(value: $settings.paragraphSpacing, in: 4...28, step: 2)
+                            .tint(palette.accent)
+                            .onChange(of: settings.paragraphSpacing) { _, _ in onTypographyChanged() }
+                    }
+
+                    sliderRow(title: "左右页边距", valueText: "\(Int(settings.horizontalMargin)) pt") {
+                        Slider(value: $settings.horizontalMargin, in: 12...40, step: 2)
+                            .tint(palette.accent)
+                            .onChange(of: settings.horizontalMargin) { _, _ in onTypographyChanged() }
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                VStack(spacing: 12) {
+                    Toggle("段首缩进两字符", isOn: $settings.firstLineIndentEnabled)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .tint(palette.accent)
+                        .onChange(of: settings.firstLineIndentEnabled) { _, _ in onTypographyChanged() }
+
+                    Divider().opacity(0.35)
+
+                    HStack {
+                        Text("对齐方式")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            ForEach(ReaderTextAlignment.allCases) { align in
+                                let selected = (settings.textAlignment == align)
+                                Button {
+                                    settings.textAlignment = align
+                                    onTypographyChanged()
+                                } label: {
+                                    Text(align.displayName)
+                                        .font(.caption.weight(selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    Divider().opacity(0.35)
+
+                    HStack {
+                        Text("繁简转换")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            ForEach(ChineseScriptMode.allCases) { mode in
+                                let selected = (settings.chineseScriptMode == mode)
+                                Button {
+                                    settings.chineseScriptMode = mode
+                                    onTypographyChanged()
+                                } label: {
+                                    Text(mode.displayName)
+                                        .font(.caption.weight(selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
+        }
+    }
+
+    // MARK: - Subpage 4: Reading Ergonomics & Comments Toggle
+
+    private var ergonomicsSubpage: some View {
+        @Bindable var settings = settings
+
+        return ScrollView {
+            VStack(spacing: 12) {
+                VStack(spacing: 10) {
+                    Toggle("显示正文段评与神评", isOn: $settings.showInlineComments)
+                        .onChange(of: settings.showInlineComments) { _, _ in onTypographyChanged() }
+                    Divider().opacity(0.35)
+                    Toggle("音量键单手翻页（听书时暂停）", isOn: $settings.volumeKeyPagingEnabled)
+                    Divider().opacity(0.35)
+                    Toggle("左边缘上下滑调节亮度", isOn: $settings.brightnessGestureEnabled)
+                    Divider().opacity(0.35)
+                    Toggle("阅读时保持屏幕常亮", isOn: $settings.keepScreenAwake)
+                }
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+                .tint(palette.accent)
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                VStack(spacing: 6) {
+                    sliderRow(title: "自动翻页间隔", valueText: "\(Int(settings.autoPageIntervalSeconds)) 秒/页") {
+                        Slider(value: $settings.autoPageIntervalSeconds, in: 3...20, step: 1)
+                            .tint(palette.accent)
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
+        }
+    }
+
+    private func sliderRow<Control: View>(
+        title: String,
+        valueText: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text(valueText)
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            control()
+        }
     }
 
     private func handleFontImport(_ result: Result<[URL], Error>) {

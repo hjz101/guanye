@@ -243,8 +243,10 @@ struct ReaderView: View {
             ReaderSettingsSheet {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.height(372), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(372)))
             .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
         }
         .sheet(item: $activeCommentAnchor) { anchor in
             if let vm = viewModel {
@@ -593,6 +595,7 @@ struct ReaderView: View {
                     Button {
                         settings.theme = .custom
                         vm.applyTypographyChange()
+                        showHUD = false
                         showSettings = true
                     } label: {
                         Circle()
@@ -657,6 +660,7 @@ struct ReaderView: View {
                     }
                     Spacer()
                     hudActionButton(title: "排版", icon: "textformat.size") {
+                        showHUD = false
                         showSettings = true
                     }
                 }

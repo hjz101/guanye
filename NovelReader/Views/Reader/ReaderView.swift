@@ -68,7 +68,7 @@ struct ReaderView: View {
                         }
                     }
 
-                if showHUD || showSettings {
+                if showSettings && !showHUD {
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
@@ -618,7 +618,9 @@ struct ReaderView: View {
                 } label: {
                     ThemeSlotIconView(slot: .readerBack, size: 15, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 36, height: 36)
+                        .background(palette.cardElevated.opacity(0.75), in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("返回")
@@ -677,24 +679,37 @@ struct ReaderView: View {
                 Capsule()
                     .fill(.ultraThinMaterial)
                     .overlay(Capsule().fill(palette.cardSurface.opacity(0.72)))
-                    .onTapGesture {}
             }
-            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
+            .overlay(
+                Capsule()
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                    .allowsHitTesting(false)
+            )
             .shadow(color: palette.shelfShadow.opacity(0.85), radius: 14, y: 6)
             .padding(.horizontal, 14)
             .padding(.top, 4)
 
-            Spacer()
+            Color.black.opacity(0.001)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismissAllReaderOverlays()
+                }
 
             // Slim 2-Tier Floating Bottom Dock (Chapter Progress + 5 Core Actions)
             VStack(spacing: 12) {
                 if vm.chapters.count > 1 {
                     HStack(spacing: 10) {
-                        Button("上一章") {
+                        Button {
                             Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
+                        } label: {
+                            Text("上一章")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 4)
+                                .contentShape(Rectangle())
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
                         .buttonStyle(.plain)
                         .disabled(vm.currentChapterIndex == 0)
 
@@ -713,11 +728,16 @@ struct ReaderView: View {
                         )
                         .tint(palette.accent)
 
-                        Button("下一章") {
+                        Button {
                             Task { await vm.goToNextChapter() }
+                        } label: {
+                            Text("下一章")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 4)
+                                .contentShape(Rectangle())
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
                         .buttonStyle(.plain)
                         .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
                     }
@@ -784,11 +804,11 @@ struct ReaderView: View {
                         RoundedRectangle(cornerRadius: 26, style: .continuous)
                             .fill(palette.cardSurface.opacity(0.76))
                     )
-                    .onTapGesture {}
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                    .allowsHitTesting(false)
             )
             .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
             .padding(.horizontal, 12)
@@ -842,7 +862,8 @@ struct ReaderView: View {
                     .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
                     .lineLimit(1)
             }
-            .frame(minWidth: 48)
+            .frame(minWidth: 52, minHeight: 42)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

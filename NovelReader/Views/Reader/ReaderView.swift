@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct ReaderView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(ReaderSettingsStore.self) private var settings
@@ -15,7 +16,6 @@ struct ReaderView: View {
     @State private var volumeMonitor = VolumeKeyMonitor()
     @State private var showHUD = false
     @State private var showTOC = false
-    @State private var showBookmarks = false
     @State private var showSettings = false
     @State private var showSourceSwitch = false
     @State private var showInBookSearch = false
@@ -28,6 +28,10 @@ struct ReaderView: View {
     @State private var dragStartBrightness: CGFloat? = nil
     @State private var brightnessHideTask: Task<Void, Never>?
     @State private var sessionStartDate: Date = .now
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
 
     var body: some View {
         ZStack {
@@ -98,19 +102,22 @@ struct ReaderView: View {
                         Spacer()
                         HStack(spacing: 12) {
                             Image(systemName: "play.circle.fill")
-                                .foregroundStyle(Color(red: 0.72, green: 0.24, blue: 0.17))
+                                .foregroundStyle(palette.accent)
                             Text("自动翻页 · 每 \(Int(settings.autoPageIntervalSeconds)) 秒")
                                 .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.inkPrimary)
                             Button("暂停") {
                                 stopAutoPaging()
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color(red: 0.72, green: 0.24, blue: 0.17))
+                            .foregroundStyle(palette.accent)
+                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                        .shadow(color: palette.shelfShadow, radius: 10, y: 4)
                         .padding(.bottom, 22)
                     }
                     .transition(.opacity)
@@ -144,12 +151,13 @@ struct ReaderView: View {
                         HStack(spacing: 10) {
                             Image(systemName: brightness > 0.5 ? "sun.max.fill" : "sun.min.fill")
                                 .font(.caption)
-                                .foregroundStyle(Color(red: 0.72, green: 0.24, blue: 0.17))
+                                .foregroundStyle(palette.accent)
                             ProgressView(value: Double(brightness))
-                                .tint(Color(red: 0.72, green: 0.24, blue: 0.17))
+                                .tint(palette.accent)
                                 .frame(width: 110)
                             Text("\(Int(brightness * 100))%")
                                 .font(.caption2.monospacedDigit())
+                                .foregroundStyle(palette.inkPrimary)
                                 .frame(width: 34, alignment: .trailing)
                         }
                         .padding(.horizontal, 14)
@@ -241,21 +249,6 @@ struct ReaderView: View {
                         await vm.loadChapter(at: match.chapterIndex, targetCharOffset: match.charOffset, jumpToLastPage: false)
                     }
                 }
-            }
-        }
-        .sheet(isPresented: $showBookmarks) {
-            if let vm = viewModel {
-                ReaderBookmarksView(
-                    bookmarks: book.sortedBookmarks,
-                    onSelect: { bookmark in
-                        showBookmarks = false
-                        showHUD = false
-                        Task { await vm.jumpToBookmark(bookmark) }
-                    },
-                    onDelete: { bookmark in
-                        vm.deleteBookmark(bookmark)
-                    }
-                )
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -588,102 +581,118 @@ struct ReaderView: View {
         }
     }
 
-    // MARK: - Tactile Floating Glass Capsule HUD
+    // MARK: - Minimalist Floating Bookcraft HUD
 
     private func hudOverlay(vm: ReaderViewModel) -> some View {
-        VStack(spacing: 0) {
-            // Floating Top Capsule
+        let isListeningThisBook = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
+
+        return VStack(spacing: 0) {
+            // Clean Floating Top Capsule: Back + Wide Title/Chapter + Overflow Menu
             HStack(spacing: 10) {
                 Button {
                     dismiss()
                 } label: {
-                    ThemeSlotIconView(slot: .readerBack, size: 16, weight: .semibold)
+                    ThemeSlotIconView(slot: .readerBack, size: 15, weight: .semibold)
+                        .foregroundStyle(palette.inkPrimary)
                         .frame(width: 34, height: 34)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(book.title)
-                        .font(.bookSerif(size: 15.5, weight: .semibold))
+                        .font(.bookSerif(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                     Text(vm.currentChapterTitle)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Button {
-                    if isAutoPaging {
+                if isAutoPaging {
+                    Button {
                         stopAutoPaging()
-                    } else {
-                        showHUD = false
-                        startAutoPaging(vm: vm)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("自动中")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Menu {
+                    Button {
+                        showInBookSearch = true
+                    } label: {
+                        Label("书内搜索", systemImage: "magnifyingglass")
+                    }
+
+                    Button {
+                        showSourceSwitch = true
+                    } label: {
+                        Label("切换书源", systemImage: "arrow.triangle.2.circlepath")
+                    }
+
+                    Divider()
+
+                    Button {
+                        if isAutoPaging {
+                            stopAutoPaging()
+                        } else {
+                            showHUD = false
+                            startAutoPaging(vm: vm)
+                        }
+                    } label: {
+                        Label(
+                            isAutoPaging ? "停止自动翻页" : "开启自动翻页",
+                            systemImage: isAutoPaging ? "pause.circle" : "play.circle"
+                        )
                     }
                 } label: {
-                    ThemeSlotIconView(
-                        slot: .readerAutoPage,
-                        size: 16,
-                        weight: .medium,
-                        fallbackSymbol: isAutoPaging ? "pause.circle.fill" : "play.circle"
-                    )
-                    .foregroundStyle(isAutoPaging ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
-                    .frame(width: 30, height: 30)
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(palette.cardElevated.opacity(0.75), in: Circle())
                 }
-                .accessibilityLabel("自动翻页")
-
-                Button {
-                    showInBookSearch = true
-                } label: {
-                    ThemeSlotIconView(slot: .readerSearch, size: 15, weight: .medium)
-                        .frame(width: 30, height: 30)
-                }
-                .accessibilityLabel("书内搜索")
-
-                Button {
-                    showSourceSwitch = true
-                } label: {
-                    ThemeSlotIconView(slot: .readerSourceSwitch, size: 15, weight: .medium)
-                        .frame(width: 32, height: 32)
-                }
-                .accessibilityLabel("切换书源")
-
-                Button {
-                    vm.toggleBookmark()
-                } label: {
-                    ThemeSlotIconView(
-                        slot: .readerBookmark,
-                        size: 16,
-                        weight: .medium,
-                        fallbackSymbol: vm.isCurrentPositionBookmarked ? "bookmark.fill" : "bookmark"
-                    )
-                    .foregroundStyle(vm.isCurrentPositionBookmarked ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
-                    .frame(width: 34, height: 34)
-                }
-                .accessibilityLabel("添加或移除书签")
+                .accessibilityLabel("更多阅读工具")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
+            .padding(.vertical, 7)
             .background {
                 Capsule()
                     .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(palette.cardSurface.opacity(0.72)))
                     .onTapGesture {}
             }
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
-            .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
+            .shadow(color: palette.shelfShadow.opacity(0.85), radius: 14, y: 6)
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
 
             Spacer()
 
-            // Floating Bottom Bookcraft Control Dock
-            VStack(spacing: 14) {
+            // Slim 2-Tier Floating Bottom Dock (Chapter Progress + 5 Core Actions)
+            VStack(spacing: 12) {
                 if vm.chapters.count > 1 {
                     HStack(spacing: 10) {
                         Button("上一章") {
                             Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
                         }
                         .font(.caption.weight(.medium))
+                        .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
+                        .buttonStyle(.plain)
                         .disabled(vm.currentChapterIndex == 0)
 
                         Slider(
@@ -699,67 +708,21 @@ struct ReaderView: View {
                             in: 0...Double(max(1, vm.chapters.count - 1)),
                             step: 1
                         )
-                        .tint(Color(red: 0.72, green: 0.24, blue: 0.17))
+                        .tint(palette.accent)
 
                         Button("下一章") {
                             Task { await vm.goToNextChapter() }
                         }
                         .font(.caption.weight(.medium))
+                        .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
+                        .buttonStyle(.plain)
                         .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
                     }
+
+                    Divider().opacity(0.32)
                 }
 
-                // Quick theme palette dots right in the HUD
-                HStack(spacing: 14) {
-                    ForEach(ReaderTheme.presetCases) { theme in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                settings.theme = theme
-                            }
-                            vm.applyTypographyChange()
-                        } label: {
-                            Circle()
-                                .fill(theme.backgroundColor)
-                                .frame(width: 26, height: 26)
-                                .overlay(
-                                    Circle().strokeBorder(
-                                        settings.theme == theme ? Color(red: 0.72, green: 0.24, blue: 0.17) : Color.primary.opacity(0.22),
-                                        lineWidth: settings.theme == theme ? 2.2 : 0.8
-                                    )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(theme.displayName)
-                    }
-
-                    Button {
-                        settings.theme = .custom
-                        vm.applyTypographyChange()
-                        showHUD = false
-                        showSettings = true
-                    } label: {
-                        Circle()
-                            .fill(
-                                AngularGradient(
-                                    colors: [.orange, .pink, .purple, .blue, .teal, .orange],
-                                    center: .center
-                                )
-                            )
-                            .frame(width: 26, height: 26)
-                            .overlay(
-                                Circle().strokeBorder(
-                                    settings.theme == .custom ? Color.primary : Color.clear,
-                                    lineWidth: 2
-                                )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("自定义配色")
-                }
-
-                Divider().opacity(0.4)
-
-                HStack {
+                HStack(spacing: 0) {
                     hudActionButton(title: "目录", slot: .readerTOC) {
                         showTOC = true
                     }
@@ -774,21 +737,18 @@ struct ReaderView: View {
                     }
                     Spacer()
                     hudActionButton(
-                        title: (ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id) ? "听书页" : "听书",
+                        title: isListeningThisBook ? "听书页" : "听书",
                         slot: .readerTTS,
-                        fallbackSymbol: (ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id) ? "waveform" : "headphones"
+                        fallbackSymbol: isListeningThisBook ? "waveform" : "headphones",
+                        isHighlighted: isListeningThisBook
                     ) {
                         showHUD = false
-                        if ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id {
+                        if isListeningThisBook {
                             showAudioPlayer = true
                         } else {
                             startTTSForCurrentChapter(vm: vm)
                             showAudioPlayer = true
                         }
-                    }
-                    Spacer()
-                    hudActionButton(title: "书签", slot: .readerBookmark) {
-                        showBookmarks = true
                     }
                     Spacer()
                     hudActionButton(
@@ -809,19 +769,23 @@ struct ReaderView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.vertical, 14)
             .background {
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(palette.cardSurface.opacity(0.76))
+                    )
                     .onTapGesture {}
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
             )
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 12)
+            .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 2)
         }
     }
 
@@ -848,27 +812,30 @@ struct ReaderView: View {
         slot: ThemeIconSlot,
         fallbackSymbol: String? = nil,
         badgeCount: Int = 0,
+        isHighlighted: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                ThemeSlotIconView(slot: slot, size: 18, weight: .regular, fallbackSymbol: fallbackSymbol)
+            VStack(spacing: 4.5) {
+                ThemeSlotIconView(slot: slot, size: 18, weight: .medium, fallbackSymbol: fallbackSymbol)
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
                     .overlay(alignment: .topTrailing) {
                         if badgeCount > 0 {
                             Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
                                 .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1)
-                                .background(Color(red: 0.72, green: 0.24, blue: 0.17), in: Capsule())
+                                .background(palette.accent, in: Capsule())
                                 .offset(x: 11, y: -6)
                         }
                     }
                 Text(title)
-                    .font(.caption2)
+                    .font(.caption2.weight(isHighlighted ? .semibold : .regular))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
                     .lineLimit(1)
             }
-            .frame(minWidth: 42)
+            .frame(minWidth: 48)
         }
         .buttonStyle(.plain)
     }

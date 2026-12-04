@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Query private var readingSessions: [ReadingSession]
 
     @State private var showTypographySheet = false
+    @State private var coverCacheBytes: Int64 = 0
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -340,8 +341,47 @@ struct SettingsView: View {
                             .buttonStyle(.plain)
                         }
 
-                        // 5. Privacy & Security
-                        settingsGroup(title: "隐私与安全") {
+                        // 5. Storage & Privacy
+                        settingsGroup(title: "空间与隐私") {
+                            NavigationLink {
+                                CacheStorageView()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "internaldrive")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("缓存与存储空间")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text("查看并清理封面图片与离线章节缓存")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    Text(ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file))
+                                        .font(.caption2.monospacedDigit().weight(.medium))
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(palette.cardElevated, in: Capsule())
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
                             HStack(spacing: 12) {
                                 ThemeSlotIconView(slot: .settingsPrivacy, size: 15, weight: .semibold)
                                     .foregroundStyle(palette.accent)
@@ -392,6 +432,9 @@ struct SettingsView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes()
+            }
             .sheet(isPresented: $showTypographySheet) {
                 ReaderSettingsSheet(showHeaderPreview: true) {}
                     .presentationDetents([.height(486), .large])
@@ -464,12 +507,13 @@ struct CustomAPISettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Environment(ThemeManager.self) private var themeManager
 
     @State private var testStatus: String?
     @State private var isTesting = false
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {
@@ -542,5 +586,158 @@ struct CustomAPISettingsView: View {
         } catch {
             testStatus = "失败：\(error.localizedDescription)"
         }
+    }
+}
+
+struct CacheStorageView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+    @Query private var chapters: [Chapter]
+
+    @State private var coverBytes: Int64 = 0
+    @State private var localBooksBytes: Int64 = 0
+    @State private var statusBanner: String?
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var cachedOnlineChapters: [Chapter] {
+        chapters.filter { ch in
+            let hasContent = !(ch.cachedContent?.isEmpty ?? true)
+            let hasComments = !(ch.cachedCommentsJSON?.isEmpty ?? true)
+            return hasContent || hasComments
+        }
+    }
+
+    private var textCacheBytes: Int64 {
+        var total: Int64 = 0
+        for ch in cachedOnlineChapters {
+            if let text = ch.cachedContent { total += Int64(text.utf8.count) }
+            if let comments = ch.cachedCommentsJSON { total += Int64(comments.utf8.count) }
+        }
+        return total
+    }
+
+    var body: some View {
+        Form {
+            if let statusBanner {
+                Section {
+                    Text(statusBanner)
+                        .font(.footnote)
+                        .foregroundStyle(palette.accent)
+                }
+                .listRowBackground(palette.cardSurface)
+            }
+
+            Section("可清理缓存") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("封面图片缓存")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("书架、发现与搜索页的离线书封")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Text(formatBytes(coverBytes))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
+                Button {
+                    CoverImageCache.shared.clearCache()
+                    refreshSizes()
+                    statusBanner = "已清理封面图片缓存。"
+                } label: {
+                    Label("清理封面缓存", systemImage: "photo.on.rectangle.angled")
+                        .foregroundStyle(palette.accent)
+                }
+                .disabled(coverBytes == 0)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("在线章节与段评缓存")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("已缓存 \(cachedOnlineChapters.count) 章（清理不影响书架与阅读进度）")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Text(formatBytes(textCacheBytes))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
+                Button {
+                    clearOnlineChapterCache()
+                } label: {
+                    Label("清理正文与段评缓存", systemImage: "doc.text")
+                        .foregroundStyle(palette.accent)
+                }
+                .disabled(cachedOnlineChapters.isEmpty)
+            }
+            .listRowBackground(palette.cardSurface)
+
+            Section {
+                Button(role: .destructive) {
+                    CoverImageCache.shared.clearCache()
+                    clearOnlineChapterCache()
+                    statusBanner = "已清理全部封面、正文与段评缓存。"
+                } label: {
+                    HStack {
+                        Spacer()
+                        Label("一键清理全部缓存", systemImage: "trash")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                }
+                .disabled(coverBytes == 0 && cachedOnlineChapters.isEmpty)
+            }
+            .listRowBackground(palette.cardSurface)
+
+            Section("本地藏书占用（仅统计，不会清理）") {
+                HStack {
+                    Text("已导入 TXT / EPUB 与自定义书封")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    Text(formatBytes(localBooksBytes))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .listRowBackground(palette.cardSurface)
+        }
+        .scrollContentBackground(.hidden)
+        .studyCanvas(palette)
+        .navigationTitle("缓存与存储空间")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            refreshSizes()
+        }
+    }
+
+    private func refreshSizes() {
+        coverBytes = CoverImageCache.shared.diskCacheSizeBytes()
+        localBooksBytes = LocalFileStorage.booksStorageSizeBytes()
+    }
+
+    private func clearOnlineChapterCache() {
+        let targets = cachedOnlineChapters
+        for ch in targets {
+            ch.cachedContent = nil
+            ch.cachedCommentsJSON = nil
+        }
+        try? modelContext.save()
+        refreshSizes()
+        statusBanner = "已释放 \(targets.count) 章在线正文与段评缓存。"
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }

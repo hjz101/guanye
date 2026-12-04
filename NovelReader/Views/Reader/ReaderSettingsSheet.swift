@@ -8,6 +8,7 @@ struct ReaderSettingsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
     var showHeaderPreview: Bool = false
     var isAutoPaging: Bool = false
     var onToggleAutoPaging: (() -> Void)? = nil
@@ -23,6 +24,7 @@ struct ReaderSettingsSheet: View {
     @State private var subpage: SettingsSubpage = .main
     @State private var isImportingFont = false
     @State private var fontImportMessage: String?
+    @State private var screenBrightness: Double = 0.5
 
     private enum SettingsSubpage: Equatable {
         case main
@@ -83,7 +85,11 @@ struct ReaderSettingsSheet: View {
     }
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var activeScreen: UIScreen? {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
     }
 
     private var activeSpacingPreset: SpacingPreset? {
@@ -155,6 +161,11 @@ struct ReaderSettingsSheet: View {
         .animation(.easeInOut(duration: 0.18), value: subpage)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .studyCanvas(palette)
+        .onAppear {
+            if let screen = activeScreen {
+                screenBrightness = Double(screen.brightness)
+            }
+        }
         .fileImporter(
             isPresented: $isImportingFont,
             allowedContentTypes: fontFileTypes,
@@ -204,7 +215,37 @@ struct ReaderSettingsSheet: View {
     // MARK: - Row 1~4 Main Compact Panel (Zero Scrolling)
 
     private var mainPanel: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 11) {
+            if !showHeaderPreview {
+                // Row 0: Compact Screen Brightness Strip
+                HStack(spacing: 10) {
+                    Image(systemName: "sun.min")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.inkMuted)
+                    Slider(
+                        value: Binding(
+                            get: { screenBrightness },
+                            set: { val in
+                                screenBrightness = val
+                                activeScreen?.brightness = CGFloat(val)
+                            }
+                        ),
+                        in: 0.02...1.0
+                    )
+                    .tint(palette.accent)
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("\(Int(screenBrightness * 100))%")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .studyCard(palette, cornerRadius: 14)
+            }
+
             // Row 1: Font Size Stepper + Font Selector Entry
             HStack(spacing: 10) {
                 HStack(spacing: 0) {
@@ -917,6 +958,8 @@ struct ReaderSettingsSheet: View {
                 VStack(spacing: 10) {
                     Toggle("页脚显示实时时间与电量", isOn: $settings.showFooterTimeAndBattery)
                         .onChange(of: settings.showFooterTimeAndBattery) { _, _ in onTypographyChanged() }
+                    Divider().opacity(0.35)
+                    Toggle("阅读时隐藏顶部状态栏", isOn: $settings.hideStatusBarWhileReading)
                     Divider().opacity(0.35)
                     Toggle("显示正文段评与神评", isOn: $settings.showInlineComments)
                         .onChange(of: settings.showInlineComments) { _, _ in onTypographyChanged() }

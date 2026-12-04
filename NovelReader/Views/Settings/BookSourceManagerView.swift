@@ -3,13 +3,29 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BookSourceManagerView: View {
+    private enum HealthState: Equatable {
+        case checking
+        case healthy(ms: Int, count: Int)
+        case empty(ms: Int)
+        case failed(reason: String)
+    }
+
+    private enum HealthFilter: String, CaseIterable {
+        case all = "全部"
+        case healthy = "可用"
+        case failed = "失效"
+    }
+
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \BookSourceRecord.updatedAt, order: .reverse)
     private var sources: [BookSourceRecord]
 
     @State private var searchText = ""
+    @State private var selectedGroup = "全部"
+    @State private var healthFilter: HealthFilter = .all
     @State private var showPasteSheet = false
     @State private var showURLAlert = false
     @State private var showFileImporter = false
@@ -17,14 +33,58 @@ struct BookSourceManagerView: View {
     @State private var statusBanner: String?
     @State private var isImporting = false
 
+    // Batch health check state
+    @State private var healthResults: [String: HealthState] = [:]
+    @State private var isHealthChecking = false
+    @State private var checkedCount = 0
+    @State private var checkTotal = 0
+    @State private var healthTask: Task<Void, Never>?
+
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var availableGroups: [String] {
+        let names = Set(sources.map { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        return ["全部"] + names.sorted()
+    }
+
+    private var failedSourceURLs: Set<String> {
+        Set(healthResults.compactMap { key, val in
+            if case .failed = val { return key }
+            return nil
+        })
+    }
+
+    private var healthyCount: Int {
+        healthResults.values.filter {
+            if case .healthy = $0 { return true }
+            return false
+        }.count
     }
 
     private var filteredSources: [BookSourceRecord] {
+        var list = sources
+        if selectedGroup != "全部" {
+            list = list.filter { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
+        }
+        switch healthFilter {
+        case .all:
+            break
+        case .healthy:
+            list = list.filter {
+                if case .healthy = healthResults[$0.sourceURL] { return true }
+                return false
+            }
+        case .failed:
+            list = list.filter {
+                if case .failed = healthResults[$0.sourceURL] { return true }
+                return false
+            }
+        }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return sources }
-        return sources.filter {
+        guard !q.isEmpty else { return list }
+        return list.filter {
             $0.name.localizedCaseInsensitiveContains(q) ||
             $0.groupName.localizedCaseInsensitiveContains(q) ||
             $0.sourceURL.localizedCaseInsensitiveContains(q)
@@ -35,40 +95,175 @@ struct BookSourceManagerView: View {
         List {
             if let statusBanner {
                 Section {
-                    Text(statusBanner)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Text(statusBanner)
+                            .font(.footnote)
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Button {
+                            self.statusBanner = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .listRowBackground(palette.cardSurface)
+            }
+
+            if !sources.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            if isHealthChecking {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(palette.accent)
+                                Text("书源体检中（\(checkedCount)/\(max(1, checkTotal))）...")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .monospacedDigit()
+                                Spacer()
+                                Button("停止") {
+                                    healthTask?.cancel()
+                                    isHealthChecking = false
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            } else {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("批量测速与失效校验")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if !healthResults.isEmpty {
+                                        Text("可用 \(healthyCount) · 失效 \(failedSourceURLs.count)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(palette.inkMuted)
+                                    } else {
+                                        Text("并发探测搜索可用性与响应耗时")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    startBatchHealthCheck()
+                                } label: {
+                                    Label("一键体检", systemImage: "stethoscope")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.primaryButtonFg)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(palette.primaryButtonBg, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if !isHealthChecking && !failedSourceURLs.isEmpty {
+                            HStack(spacing: 8) {
+                                ForEach(HealthFilter.allCases, id: \.self) { mode in
+                                    Button {
+                                        healthFilter = mode
+                                    } label: {
+                                        Text(mode.rawValue)
+                                            .font(.caption2.weight(healthFilter == mode ? .semibold : .medium))
+                                            .foregroundStyle(healthFilter == mode ? palette.primaryButtonFg : palette.inkSecondary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(
+                                                healthFilter == mode ? palette.primaryButtonBg : palette.cardElevated,
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                Spacer()
+
+                                Button {
+                                    disableFailedSources()
+                                } label: {
+                                    Text("停用 \(failedSourceURLs.count) 个失效源")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if availableGroups.count > 1 {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(availableGroups, id: \.self) { group in
+                                        let active = selectedGroup == group
+                                        Button {
+                                            selectedGroup = group
+                                        } label: {
+                                            Text(group)
+                                                .font(.caption2.weight(active ? .semibold : .medium))
+                                                .foregroundStyle(active ? palette.primaryButtonFg : palette.inkPrimary)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 5)
+                                                .background(
+                                                    active ? palette.primaryButtonBg : palette.cardElevated,
+                                                    in: Capsule()
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .listRowBackground(palette.cardSurface)
             }
 
             if filteredSources.isEmpty {
                 ContentUnavailableView(
-                    "暂无自定义书源",
+                    sources.isEmpty ? "暂无自定义书源" : "当前筛选下无书源",
                     systemImage: "doc.text.magnifyingglass",
-                    description: Text("支持导入兼容阅读 3.0（Legado）格式的 JSON 书源，可从剪贴板粘贴、本地文件或 URL 导入。")
+                    description: Text(sources.isEmpty
+                        ? "支持导入兼容阅读 3.0（Legado）格式的 JSON 书源，可从剪贴板粘贴、本地文件或 URL 导入。"
+                        : "可切换分组、体检状态或清空搜索关键词。")
                 )
+                .listRowBackground(Color.clear)
             } else {
                 Section("已导入（\(sources.filter(\.enabled).count)/\(sources.count) 已启用）") {
                     ForEach(filteredSources) { record in
                         NavigationLink {
                             BookSourceDetailDebugView(record: record)
                         } label: {
-                            HStack {
+                            HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(record.name)
-                                        .font(.body.weight(.medium))
-                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(record.name)
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        if let health = healthResults[record.sourceURL] {
+                                            healthBadge(for: health)
+                                        }
+                                    }
                                     HStack(spacing: 6) {
                                         if !record.groupName.isEmpty {
                                             Text(record.groupName)
                                                 .font(.caption2)
+                                                .foregroundStyle(palette.inkSecondary)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(.quaternary, in: Capsule())
+                                                .background(palette.cardElevated, in: Capsule())
                                         }
                                         Text(record.sourceURL)
                                             .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(palette.inkMuted)
                                             .lineLimit(1)
                                     }
                                 }
@@ -81,8 +276,10 @@ struct BookSourceManagerView: View {
                                     }
                                 ))
                                 .labelsHidden()
+                                .tint(palette.accent)
                             }
                         }
+                        .listRowBackground(palette.cardSurface)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 modelContext.delete(record)
@@ -119,11 +316,27 @@ struct BookSourceManagerView: View {
                     } label: {
                         Label("从网络 URL 导入", systemImage: "link")
                     }
+                    if !sources.isEmpty {
+                        Divider()
+                        Button {
+                            setAllEnabled(true)
+                        } label: {
+                            Label("全部启用", systemImage: "checkmark.circle")
+                        }
+                        Button {
+                            setAllEnabled(false)
+                        } label: {
+                            Label("全部停用", systemImage: "slash.circle")
+                        }
+                    }
                 } label: {
-                    Label("导入书源", systemImage: "plus")
+                    Label("更多操作", systemImage: "plus")
                 }
                 .disabled(isImporting)
             }
+        }
+        .onDisappear {
+            healthTask?.cancel()
         }
         .sheet(isPresented: $showPasteSheet) {
             PasteBookSourceSheet { rawText in
@@ -158,6 +371,126 @@ struct BookSourceManagerView: View {
                 Task { await importFromURL(importURLString) }
             }
         }
+    }
+
+    @ViewBuilder
+    private func healthBadge(for state: HealthState) -> some View {
+        switch state {
+        case .checking:
+            ProgressView()
+                .controlSize(.mini)
+        case .healthy(let ms, _):
+            Text("\(ms)ms")
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(palette.accent, in: Capsule())
+        case .empty(let ms):
+            Text("空结果 · \(ms)ms")
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(palette.cardElevated, in: Capsule())
+        case .failed:
+            Text("失效")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(palette.inkPrimary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(palette.inkMuted.opacity(0.22), in: Capsule())
+        }
+    }
+
+    // MARK: - Batch Health Check
+
+    private func startBatchHealthCheck() {
+        healthTask?.cancel()
+        let targets = filteredSources
+        guard !targets.isEmpty else { return }
+
+        healthFilter = .all
+        isHealthChecking = true
+        checkedCount = 0
+        checkTotal = targets.count
+        var initial: [String: HealthState] = [:]
+        for r in targets {
+            initial[r.sourceURL] = .checking
+        }
+        healthResults = initial
+
+        let workItems: [(url: String, parsed: LegadoBookSource?)] = targets.map { ($0.sourceURL, $0.parsedSource) }
+
+        healthTask = Task {
+            let maxConcurrency = 6
+            var nextIndex = 0
+
+            await withTaskGroup(of: (String, HealthState).self) { group in
+                func enqueueNext() {
+                    guard nextIndex < workItems.count else { return }
+                    let item = workItems[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        await Self.probeSource(url: item.url, source: item.parsed)
+                    }
+                }
+
+                for _ in 0..<min(maxConcurrency, workItems.count) {
+                    enqueueNext()
+                }
+
+                for await (url, state) in group {
+                    if Task.isCancelled { break }
+                    healthResults[url] = state
+                    checkedCount += 1
+                    enqueueNext()
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            isHealthChecking = false
+            statusBanner = "体检完成：可用 \(healthyCount) 条，失效 \(failedSourceURLs.count) 条。"
+        }
+    }
+
+    private nonisolated static func probeSource(url: String, source: LegadoBookSource?) async -> (String, HealthState) {
+        guard let source else {
+            return (url, .failed(reason: "JSON 解析失败"))
+        }
+        let keyword = (source.ruleSearch?.checkKeyWord?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "斗破"
+        let start = ContinuousClock.now
+        do {
+            let items = try await LegadoProvider(source: source).search(keyword: keyword)
+            let dur = start.duration(to: .now)
+            let ms = max(1, Int((Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18) * 1000))
+            if items.isEmpty {
+                return (url, .empty(ms: ms))
+            }
+            return (url, .healthy(ms: ms, count: items.count))
+        } catch {
+            return (url, .failed(reason: error.localizedDescription))
+        }
+    }
+
+    private func disableFailedSources() {
+        let failed = failedSourceURLs
+        guard !failed.isEmpty else { return }
+        var disabled = 0
+        for rec in sources where failed.contains(rec.sourceURL) && rec.enabled {
+            rec.enabled = false
+            disabled += 1
+        }
+        try? modelContext.save()
+        statusBanner = "已一键停用 \(disabled) 个失效书源。"
+    }
+
+    private func setAllEnabled(_ enabled: Bool) {
+        for rec in filteredSources {
+            rec.enabled = enabled
+        }
+        try? modelContext.save()
+        statusBanner = enabled ? "已启用当前列表中的 \(filteredSources.count) 个书源。" : "已停用当前列表中的 \(filteredSources.count) 个书源。"
     }
 
     private func importFromURL(_ urlStr: String) async {
@@ -214,27 +547,36 @@ struct BookSourceManagerView: View {
 
 private struct PasteBookSourceSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
     let onImport: (String) -> Void
     @State private var jsonText = ""
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 8) {
                 Text("粘贴单个或多个阅读 3.0 书源 JSON（支持数组 `[...]` 或单对象 `{...}`）")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.inkSecondary)
                     .padding(.horizontal)
 
                 TextEditor(text: $jsonText)
                     .font(.caption.monospaced())
+                    .scrollContentBackground(.hidden)
                     .padding(8)
+                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(.quaternary, lineWidth: 1)
+                            .stroke(palette.cardBorder, lineWidth: 1)
                     )
                     .padding(.horizontal)
             }
             .padding(.top, 12)
+            .studyCanvas(palette)
             .navigationTitle("粘贴书源 JSON")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -257,6 +599,7 @@ struct BookSourceDetailDebugView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
     @Bindable var record: BookSourceRecord
 
     @State private var debugKeyword = "测试"
@@ -265,7 +608,7 @@ struct BookSourceDetailDebugView: View {
     @State private var jsonError: String?
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {
@@ -274,6 +617,7 @@ struct BookSourceDetailDebugView: View {
                 LabeledContent("名称", value: record.name)
                 LabeledContent("地址", value: record.sourceURL)
                 Toggle("启用该书源", isOn: $record.enabled)
+                    .tint(palette.accent)
                     .onChange(of: record.enabled) { _, _ in try? modelContext.save() }
 
                 if let parsed = record.parsedSource,
@@ -282,10 +626,11 @@ struct BookSourceDetailDebugView: View {
                         BookSourceLoginView(source: parsed)
                     } label: {
                         Label("登录与书源设置（loginUi）", systemImage: "person.badge.key")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(palette.accent)
                     }
                 }
             }
+            .listRowBackground(palette.cardSurface)
 
             Section("单源调试器（搜索 → 目录 → 正文）") {
                 HStack {
@@ -294,7 +639,7 @@ struct BookSourceDetailDebugView: View {
                     Button("运行调试") {
                         Task { await runDebug() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     .disabled(isDebugging || debugKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 .onAppear {
@@ -306,9 +651,10 @@ struct BookSourceDetailDebugView: View {
                 if isDebugging {
                     HStack {
                         ProgressView()
+                            .tint(palette.accent)
                         Text("正在执行规则流水线...")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.inkSecondary)
                     }
                 }
 
@@ -316,26 +662,29 @@ struct BookSourceDetailDebugView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Image(systemName: step.success ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(step.success ? .green : .red)
+                                .foregroundStyle(step.success ? palette.accent : palette.inkMuted)
                             Text(step.stage)
                                 .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
                             Spacer()
                             Text("\(step.durationMs) ms")
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.inkMuted)
                         }
                         Text(step.summary)
                             .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
                         if !step.detail.isEmpty {
                             Text(step.detail)
                                 .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.inkMuted)
                                 .textSelection(.enabled)
                         }
                     }
                     .padding(.vertical, 4)
                 }
             }
+            .listRowBackground(palette.cardSurface)
 
             Section("原始书源配置") {
                 DisclosureGroup("展开查看 / 编辑 JSON（\(record.rawJSON.count) 字符）") {
@@ -346,14 +695,16 @@ struct BookSourceDetailDebugView: View {
                     if let jsonError {
                         Text(jsonError)
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.accent)
                     }
 
                     Button("校验并保存修改") {
                         saveEditedJSON()
                     }
+                    .foregroundStyle(palette.accent)
                 }
             }
+            .listRowBackground(palette.cardSurface)
         }
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)

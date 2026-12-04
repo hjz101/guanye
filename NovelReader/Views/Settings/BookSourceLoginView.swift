@@ -5,6 +5,7 @@ import SwiftUI
 struct BookSourceLoginView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
     let source: LegadoBookSource
 
     @State private var formValues: [String: String] = [:]
@@ -13,7 +14,7 @@ struct BookSourceLoginView: View {
     @State private var uiBridge = LegadoUIBridge.shared
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var uiItems: [LegadoLoginUIItem] {

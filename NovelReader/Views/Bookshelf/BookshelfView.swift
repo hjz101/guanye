@@ -30,6 +30,11 @@ struct BookshelfView: View {
     @State private var coverPickingBook: Book?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showCoverPicker = false
+    @State private var isBatchEditing = false
+    @State private var selectedBookIDs: Set<UUID> = []
+    @State private var showBatchGroupAlert = false
+    @State private var batchGroupInput = ""
+    @State private var showBatchDeleteConfirm = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -48,7 +53,19 @@ struct BookshelfView: View {
     private var orderedBooks: [Book] {
         books.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-            return lhs.lastReadAt > rhs.lastReadAt
+            switch settings.shelfSortOrder {
+            case .recentRead:
+                return lhs.lastReadAt > rhs.lastReadAt
+            case .recentUpdate:
+                if lhs.unreadUpdateCount != rhs.unreadUpdateCount {
+                    return lhs.unreadUpdateCount > rhs.unreadUpdateCount
+                }
+                return lhs.lastReadAt > rhs.lastReadAt
+            case .addedAt:
+                return lhs.addedAt > rhs.addedAt
+            case .title:
+                return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+            }
         }
     }
 
@@ -120,7 +137,11 @@ struct BookshelfView: View {
                                 groupFilterStrip
                             }
 
-                            if searchText.isEmpty, selectedGroup == "全部", let heroBook = orderedBooks.first {
+                            if isBatchEditing {
+                                batchEditToolbar
+                            }
+
+                            if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", let heroBook = orderedBooks.first {
                                 heroReadingCard(book: heroBook)
                             }
 
@@ -202,6 +223,25 @@ struct BookshelfView: View {
                 }
             } message: {
                 Text("为《\(groupingBook?.title ?? "")》指定书架分组")
+            }
+            .alert("批量移入分组", isPresented: $showBatchGroupAlert) {
+                TextField("输入分组名（留空清除分组）", text: $batchGroupInput)
+                Button("取消", role: .cancel) {}
+                Button("应用") {
+                    applyBatchGroup(batchGroupInput.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            } message: {
+                Text("为已选中的 \(selectedBookIDs.count) 本藏书设置书架分组")
+            }
+            .confirmationDialog(
+                "确定将选中的 \(selectedBookIDs.count) 本书移出书架？",
+                isPresented: $showBatchDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("移出 \(selectedBookIDs.count) 本书", role: .destructive) {
+                    deleteSelectedBooks()
+                }
+                Button("取消", role: .cancel) {}
             }
         }
     }
@@ -463,6 +503,160 @@ struct BookshelfView: View {
         }
     }
 
+    private var batchEditToolbar: some View {
+        HStack(spacing: 10) {
+            Button {
+                if selectedBookIDs.count == filteredBooks.count {
+                    selectedBookIDs.removeAll()
+                } else {
+                    selectedBookIDs = Set(filteredBooks.map(\.id))
+                }
+            } label: {
+                Text(selectedBookIDs.count == filteredBooks.count && !filteredBooks.isEmpty ? "全不选" : "全选")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+            }
+            .buttonStyle(.plain)
+
+            Text("已选 \(selectedBookIDs.count) 本")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(palette.inkSecondary)
+
+            Spacer()
+
+            Button {
+                batchGroupInput = ""
+                showBatchGroupAlert = true
+            } label: {
+                Label("分组", systemImage: "folder")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(selectedBookIDs.isEmpty ? palette.inkMuted : palette.inkPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.cardElevated, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedBookIDs.isEmpty)
+
+            Button {
+                showBatchDeleteConfirm = true
+            } label: {
+                Label("移出", systemImage: "trash")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(selectedBookIDs.isEmpty ? palette.inkMuted : palette.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.accent.opacity(selectedBookIDs.isEmpty ? 0.05 : 0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedBookIDs.isEmpty)
+
+            Button("完成") {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isBatchEditing = false
+                    selectedBookIDs.removeAll()
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.primaryButtonFg)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(palette.primaryButtonBg, in: Capsule())
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .studyCard(palette, cornerRadius: 16)
+    }
+
+    private var shelfSectionHeader: some View {
+        HStack(spacing: 8) {
+            Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
+                .font(.bookSerif(size: 17, weight: .semibold))
+                .foregroundStyle(palette.inkSecondary)
+
+            Spacer()
+
+            Menu {
+                ForEach(ShelfSortOrder.allCases) { order in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            settings.shelfSortOrder = order
+                        }
+                    } label: {
+                        HStack {
+                            Text(order.displayName)
+                            if settings.shelfSortOrder == order {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(settings.shelfSortOrder.displayName)
+                        .font(.caption2.weight(.medium))
+                }
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(palette.cardSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isBatchEditing.toggle()
+                    selectedBookIDs.removeAll()
+                }
+            } label: {
+                Text(isBatchEditing ? "完成" : "整理")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isBatchEditing ? palette.primaryButtonFg : palette.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        isBatchEditing ? palette.primaryButtonBg : palette.accent.opacity(0.12),
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func toggleBatchSelection(for book: Book) {
+        if selectedBookIDs.contains(book.id) {
+            selectedBookIDs.remove(book.id)
+        } else {
+            selectedBookIDs.insert(book.id)
+        }
+    }
+
+    private func applyBatchGroup(_ groupName: String) {
+        let targets = books.filter { selectedBookIDs.contains($0.id) }
+        for book in targets {
+            book.shelfGroup = groupName
+        }
+        try? modelContext.save()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isBatchEditing = false
+            selectedBookIDs.removeAll()
+        }
+    }
+
+    private func deleteSelectedBooks() {
+        let targets = books.filter { selectedBookIDs.contains($0.id) }
+        for book in targets {
+            deleteBook(book)
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isBatchEditing = false
+            selectedBookIDs.removeAll()
+        }
+    }
+
     // MARK: - Wooden Bookshelf Ledges (3 books per plank)
 
     private var woodenShelfGrid: some View {
@@ -471,15 +665,7 @@ struct BookshelfView: View {
         }
 
         return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
-                    .font(.bookSerif(size: 17, weight: .semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
-                Text("长按书籍可移出")
-                    .font(.caption2)
-                    .foregroundStyle(palette.inkMuted)
-            }
+            shelfSectionHeader
 
             if chunked.isEmpty {
                 Text("没有找到匹配的藏书")
@@ -492,12 +678,27 @@ struct BookshelfView: View {
                     VStack(spacing: 0) {
                         HStack(alignment: .bottom, spacing: 16) {
                             ForEach(rowBooks) { book in
+                                let isSelected = selectedBookIDs.contains(book.id)
                                 BookCardView(book: book, palette: palette)
                                     .frame(maxWidth: .infinity)
+                                    .overlay(alignment: .topTrailing) {
+                                        if isBatchEditing {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 20, weight: .semibold))
+                                                .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                                .background(palette.cardSurface.opacity(0.92), in: Circle())
+                                                .padding(4)
+                                        }
+                                    }
+                                    .opacity(isBatchEditing && !isSelected ? 0.72 : 1)
                                     .matchedTransitionSource(id: "shelf-\(book.id)", in: shelfNamespace)
                                     .onTapGesture {
-                                        activeZoomSourceID = "shelf-\(book.id)"
-                                        activeBook = book
+                                        if isBatchEditing {
+                                            toggleBatchSelection(for: book)
+                                        } else {
+                                            activeZoomSourceID = "shelf-\(book.id)"
+                                            activeBook = book
+                                        }
                                     }
                                     .contextMenu {
                                         bookContextMenu(for: book)
@@ -533,16 +734,26 @@ struct BookshelfView: View {
 
     private var linenListSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
-                .font(.bookSerif(size: 17, weight: .semibold))
-                .foregroundStyle(palette.inkSecondary)
+            shelfSectionHeader
 
             ForEach(filteredBooks) { book in
+                let isSelected = selectedBookIDs.contains(book.id)
                 Button {
-                    activeZoomSourceID = "hero-\(book.id)"
-                    activeBook = book
+                    if isBatchEditing {
+                        toggleBatchSelection(for: book)
+                    } else {
+                        activeZoomSourceID = "hero-\(book.id)"
+                        activeBook = book
+                    }
                 } label: {
-                    BookListRowView(book: book, palette: palette)
+                    HStack(spacing: 10) {
+                        if isBatchEditing {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                        }
+                        BookListRowView(book: book, palette: palette)
+                    }
                 }
                 .buttonStyle(.plain)
                 .contextMenu {

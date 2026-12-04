@@ -7,6 +7,7 @@ struct ChapterCommentsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
 
     let chapterTitle: String
     let anchor: CommentAnchor
@@ -27,7 +28,7 @@ struct ChapterCommentsSheet: View {
     }
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var hasRemoteURL: Bool {

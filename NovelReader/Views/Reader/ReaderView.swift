@@ -221,7 +221,7 @@ struct ReaderView: View {
             volumeMonitor.stop()
             stopAutoPaging()
         }
-        .statusBarHidden(!showHUD)
+        .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
         .task {
             if viewModel == nil {
@@ -308,8 +308,8 @@ struct ReaderView: View {
             ) {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.height(384), .large])
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(384)))
+            .presentationDetents([.height(424), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(424)))
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }

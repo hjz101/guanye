@@ -1565,13 +1565,9 @@ struct DiscoverHardcoverThumb: View {
 
     @ViewBuilder
     private var coverSurface: some View {
-        if let coverURL, let url = URL(string: coverURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    clothFallback
-                }
+        if let coverURL, !coverURL.isEmpty {
+            CachedCoverImage(urlString: coverURL) {
+                clothFallback
             }
         } else {
             clothFallback

@@ -13,6 +13,7 @@ struct InBookSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
 
     let book: Book
     let chapters: [Chapter]
@@ -24,7 +25,7 @@ struct InBookSearchSheet: View {
     @State private var searchedOnce = false
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {

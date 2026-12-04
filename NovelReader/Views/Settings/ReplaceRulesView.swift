@@ -6,6 +6,7 @@ struct ReplaceRulesView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \ReplaceRule.createdAt, order: .reverse)
     private var rules: [ReplaceRule]
 
@@ -15,7 +16,7 @@ struct ReplaceRulesView: View {
     @State private var statusBanner: String?
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var body: some View {

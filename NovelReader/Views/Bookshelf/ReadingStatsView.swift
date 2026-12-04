@@ -4,12 +4,13 @@ import SwiftUI
 struct ReadingStatsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \ReadingSession.recordedAt, order: .reverse)
     private var sessions: [ReadingSession]
     @Query private var books: [Book]
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var snapshots: [ReadingSessionSnapshot] {

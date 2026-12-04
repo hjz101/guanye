@@ -85,13 +85,9 @@ struct HardcoverBookView: View {
             Image(uiImage: uiImage)
                 .resizable()
                 .scaledToFill()
-        } else if let remoteStr = book.coverRemoteURL, let url = URL(string: remoteStr) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    clothEditionCover
-                }
+        } else if let remoteStr = book.coverRemoteURL, !remoteStr.isEmpty {
+            CachedCoverImage(urlString: remoteStr, referer: book.sourceIdentifier) {
+                clothEditionCover
             }
         } else {
             clothEditionCover

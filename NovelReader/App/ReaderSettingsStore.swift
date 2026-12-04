@@ -3,6 +3,24 @@ import Observation
 import SwiftUI
 import UIKit
 
+enum ShelfSortOrder: String, CaseIterable, Identifiable, Sendable {
+    case recentRead = "recentRead"
+    case recentUpdate = "recentUpdate"
+    case addedAt = "addedAt"
+    case title = "title"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .recentRead: return "最近阅读"
+        case .recentUpdate: return "追更优先"
+        case .addedAt: return "入架时间"
+        case .title: return "书名排序"
+        }
+    }
+}
+
 enum TapPagingLayout: String, CaseIterable, Identifiable, Sendable {
     case standard = "standard"
     case oneHandForward = "oneHandForward"
@@ -46,6 +64,7 @@ final class ReaderSettingsStore {
         static let textAlignment = "reader.textAlignment"
         static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
+        static let shelfSortOrder = "shelf.sortOrder"
         static let volumeKeyPaging = "reader.volumeKeyPaging"
         static let keepScreenAwake = "reader.keepScreenAwake"
         static let brightnessGesture = "reader.brightnessGesture"
@@ -54,6 +73,7 @@ final class ReaderSettingsStore {
         static let showInlineComments = "reader.showInlineComments"
         static let tapPagingLayout = "reader.tapPagingLayout"
         static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
+        static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
     }
 
     private let defaults: UserDefaults
@@ -104,6 +124,9 @@ final class ReaderSettingsStore {
     var shelfIsGrid: Bool {
         didSet { defaults.set(shelfIsGrid, forKey: Keys.shelfIsGrid) }
     }
+    var shelfSortOrder: ShelfSortOrder {
+        didSet { defaults.set(shelfSortOrder.rawValue, forKey: Keys.shelfSortOrder) }
+    }
     var volumeKeyPagingEnabled: Bool {
         didSet { defaults.set(volumeKeyPagingEnabled, forKey: Keys.volumeKeyPaging) }
     }
@@ -127,6 +150,9 @@ final class ReaderSettingsStore {
     }
     var showFooterTimeAndBattery: Bool {
         didSet { defaults.set(showFooterTimeAndBattery, forKey: Keys.showFooterTimeAndBattery) }
+    }
+    var hideStatusBarWhileReading: Bool {
+        didSet { defaults.set(hideStatusBarWhileReading, forKey: Keys.hideStatusBarWhileReading) }
     }
 
     var importedFonts: [ImportedFont] = []
@@ -152,6 +178,7 @@ final class ReaderSettingsStore {
         self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
         self.chineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
         self.shelfIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool ?? true
+        self.shelfSortOrder = ShelfSortOrder(rawValue: defaults.string(forKey: Keys.shelfSortOrder) ?? "") ?? .recentRead
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? true
         self.brightnessGestureEnabled = defaults.object(forKey: Keys.brightnessGesture) as? Bool ?? true
@@ -161,6 +188,7 @@ final class ReaderSettingsStore {
         self.showInlineComments = defaults.object(forKey: Keys.showInlineComments) as? Bool ?? true
         self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
         self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
+        self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 

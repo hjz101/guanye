@@ -40,4 +40,20 @@ enum LocalFileStorage {
         try rawImageData.write(to: dest, options: .atomic)
         return fileName
     }
+
+    static func booksStorageSizeBytes(root: URL? = nil) -> Int64 {
+        let dir = root ?? booksRootDirectory
+        guard let enumerator = FileManager.default.enumerator(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
 }

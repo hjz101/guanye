@@ -1,14 +1,13 @@
 import SwiftData
 import SwiftUI
 
-/// Lightweight in-memory session cache so returning to the Discover tab or switching back
-/// between sources/rankings renders instantaneously (0ms) without re-executing heavy `exploreUrl` JS.
+/// Lightweight in-memory session cache so returning to Discover or toggling between
+/// "全部聚合" and individual sources renders instantaneously (0ms) without re-running heavy JS.
 @MainActor
 private final class DiscoverExploreCache {
     static let shared = DiscoverExploreCache()
 
     var kindsBySource: [String: [LegadoExploreKind]] = [:]
-    var lastSelectedKindBySource: [String: LegadoExploreKind] = [:]
     var booksByKey: [String: [SearchBookResult]] = [:]
 
     func cacheKey(sourceURL: String, kindID: String) -> String {
@@ -16,8 +15,29 @@ private final class DiscoverExploreCache {
     }
 }
 
-/// Dedicated "发现" tab focused on book-source ranking lists & curated explore categories (`exploreUrl`).
+private struct DiscoverShelfState: Identifiable {
+    let id: String
+    let sourceURL: String
+    let sourceName: String
+    let kind: LegadoExploreKind?
+    var title: String
+    var books: [SearchBookResult]
+    var isLoading: Bool
+    var errorMessage: String?
+}
+
+/// Redesigned "发现书馆":
+/// - **✦ 全部聚合 (Plan A)**: Concurrent multi-source storefront with Cross-Source Spotlight + one dedicated
+///   horizontal shelf per enabled book source (alternating Hardcover Gallery & 3-row App Store rank columns).
+/// - **单个书源 (Plan 5)**: Single-source Multi-Shelf Bookstore (Editorial Spotlight + top 3 ranking shelves +
+///   half-screen `☰ 分类` drawer to drill into any category's full paginated rank list).
 struct DiscoverView: View {
+    private enum SelectionMode: Hashable {
+        case allAggregated
+        case singleSource(String) // bookSourceUrl
+        case customAPI
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
@@ -25,18 +45,26 @@ struct DiscoverView: View {
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
     private var enabledBookSources: [BookSourceRecord]
 
-    @State private var selectedSourceURL: String?
-    @State private var kinds: [LegadoExploreKind] = []
-    @State private var selectedKind: LegadoExploreKind?
-    @State private var books: [SearchBookResult] = []
-    @State private var currentPage = 1
-    @State private var isLoadingKinds = false
-    @State private var isLoadingBooks = false
-    @State private var errorMessage: String?
-    @State private var activeLoadTask: Task<Void, Never>?
+    @State private var selection: SelectionMode = .allAggregated
+    @State private var aggregatedShelves: [DiscoverShelfState] = []
+    @State private var singleSourceKinds: [LegadoExploreKind] = []
+    @State private var singleSourceShelves: [DiscoverShelfState] = []
+    @State private var isLoadingSingleKinds = false
+    @State private var singleKindsError: String?
 
-    @State private var fallbackBooks: [SearchBookResult] = []
-    @State private var isLoadingFallback = false
+    /// When non-nil inside single-source mode, displays the full paginated list for that specific category.
+    @State private var focusedKind: LegadoExploreKind?
+    @State private var focusedBooks: [SearchBookResult] = []
+    @State private var focusedPage = 1
+    @State private var isLoadingFocused = false
+    @State private var focusedError: String?
+
+    @State private var customAPIBooks: [SearchBookResult] = []
+    @State private var isLoadingCustomAPI = false
+
+    @State private var spotlightIndex = 0
+    @State private var showCategorySheet = false
+    @State private var loadGeneration = UUID()
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -48,12 +76,18 @@ struct DiscoverView: View {
             .filter { !($0.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
     }
 
-    private var activeSource: LegadoBookSource? {
-        if let selectedSourceURL,
-           let matched = exploreSources.first(where: { $0.bookSourceUrl == selectedSourceURL }) {
-            return matched
-        }
-        return exploreSources.first
+    private var totalActiveDiscoverSources: Int {
+        exploreSources.count + (apiConfig.isEnabled ? 1 : 0)
+    }
+
+    private var activeSingleSource: LegadoBookSource? {
+        guard case .singleSource(let url) = selection else { return nil }
+        return exploreSources.first(where: { $0.bookSourceUrl == url })
+    }
+
+    private var loadTaskSignature: String {
+        let srcSig = exploreSources.map(\.bookSourceUrl).joined(separator: "|")
+        return "\(selection.hashValue)::\(srcSig)::\(apiConfig.isEnabled)::\(apiConfig.useMockMode)"
     }
 
     var body: some View {
@@ -62,390 +96,1320 @@ struct DiscoverView: View {
                 StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 20) {
                         headerSection
 
-                        if let source = activeSource {
-                            // 1. Source Switcher Strip
-                            sourceSwitcherStrip(active: source)
-
-                            // 2. Active Source Explore Categories & Rankings
-                            activeSourceExploreContent(for: source)
+                        if totalActiveDiscoverSources == 0 {
+                            emptySourcesCard
+                                .padding(.horizontal, 18)
                         } else {
-                            // Graceful fallback when no exploreUrl-capable source is imported yet
-                            noExploreSourcesFallback
+                            sourceSelectorStrip
+
+                            switch selection {
+                            case .allAggregated:
+                                aggregatedStorefrontBody
+                            case .singleSource:
+                                if let source = activeSingleSource {
+                                    singleSourceStorefrontBody(for: source)
+                                } else {
+                                    aggregatedStorefrontBody
+                                }
+                            case .customAPI:
+                                customAPIStorefrontBody
+                            }
                         }
                     }
-                    .padding(.horizontal, 18)
                     .padding(.top, 8)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, 34)
                 }
                 .refreshable {
-                    if let source = activeSource {
-                        if let kind = selectedKind {
-                            currentPage = 1
-                            await loadBooks(for: kind, from: source, page: 1, append: false, forceRefresh: true)
-                        } else {
-                            await loadKinds(for: source, forceRefresh: true)
-                        }
-                    } else {
-                        await loadFallbackCatalog()
-                    }
+                    await triggerReload(forceRefresh: true)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .task(id: activeSource?.bookSourceUrl) {
-                if let source = activeSource {
-                    selectedSourceURL = source.bookSourceUrl
-                    await loadKinds(for: source, forceRefresh: false)
-                } else {
-                    await loadFallbackCatalog()
+            .task(id: loadTaskSignature) {
+                // If only 1 source exists and user hasn't picked anything else, All Aggregated still works gracefully;
+                // if a previously selected single source was disabled/deleted, fall back cleanly to `.allAggregated`.
+                if case .singleSource(let url) = selection,
+                   !exploreSources.contains(where: { $0.bookSourceUrl == url }) {
+                    selection = .allAggregated
+                    focusedKind = nil
                 }
+                await triggerReload(forceRefresh: false)
             }
-            .onDisappear {
-                activeLoadTask?.cancel()
+            .sheet(isPresented: $showCategorySheet) {
+                if let source = activeSingleSource {
+                    categoryPickerSheet(for: source)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                        .presentationCornerRadius(28)
+                }
             }
         }
     }
 
-    // MARK: - Header
+    // MARK: - Top Header
 
     private var headerSection: some View {
-        HStack(alignment: .bottom) {
-            StudyPageHeader(
-                subtitle: exploreSources.isEmpty ? "案头精选与书源榜单" : "书源发现榜单 · \(exploreSources.count) 个榜单源",
-                title: "发现",
-                palette: palette
-            )
-
-            Spacer()
-
-            NavigationLink {
-                BookSourceManagerView()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.caption.weight(.semibold))
-                    Text("管理书源")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(palette.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .studyCard(palette, cornerRadius: 999)
+        HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(headerSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                Text(headerTitle)
+                    .font(.bookSerif(size: 30, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .padding(.bottom, 4)
-        }
-    }
 
-    // MARK: - Source Switcher & Inline Explore Rankings
+            Spacer(minLength: 8)
 
-    private func sourceSwitcherStrip(active: LegadoBookSource) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(exploreSources, id: \.bookSourceUrl) { src in
-                    let isSelected = (src.bookSourceUrl == active.bookSourceUrl)
+                if activeSingleSource != nil && !singleSourceKinds.isEmpty {
                     Button {
-                        guard selectedSourceURL != src.bookSourceUrl else { return }
-                        selectedSourceURL = src.bookSourceUrl
+                        showCategorySheet = true
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isSelected ? "flame.fill" : "flame")
-                                .font(.caption2)
-                            Text(src.bookSourceName)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .lineLimit(1)
+                        HStack(spacing: 4) {
+                            Image(systemName: "line.3.horizontal.decrease")
+                                .font(.caption.weight(.semibold))
+                            Text("分类")
+                                .font(.caption.weight(.semibold))
                         }
-                        .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
-                        .padding(.horizontal, 14)
+                        .foregroundStyle(focusedKind != nil ? palette.primaryButtonFg : palette.inkPrimary)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(
-                            isSelected ? palette.primaryButtonBg : palette.cardSurface,
+                            focusedKind != nil ? palette.accent : palette.cardSurface,
                             in: Capsule()
                         )
                         .overlay(
-                            Capsule().strokeBorder(isSelected ? .clear : palette.cardBorder, lineWidth: 0.8)
+                            Capsule().strokeBorder(
+                                focusedKind != nil ? Color.clear : palette.cardBorder,
+                                lineWidth: palette.cardBorderWidth
+                            )
                         )
                     }
                     .buttonStyle(.plain)
                 }
+
+                NavigationLink {
+                    BookSourceManagerView()
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(palette.cardSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("管理书源")
+            }
+            .padding(.bottom, 2)
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private var headerSubtitle: String {
+        switch selection {
+        case .allAggregated:
+            return "\(totalActiveDiscoverSources) 个活跃书源 · 并发聚合"
+        case .singleSource:
+            if let source = activeSingleSource {
+                return focusedKind != nil ? "\(source.bookSourceName) · 分类排行" : "\(source.bookSourceName) · 多榜展柜"
+            }
+            return "书源多榜展柜"
+        case .customAPI:
+            return apiConfig.useMockMode ? "内置示例书库" : "自有后端书库"
+        }
+    }
+
+    private var headerTitle: String {
+        switch selection {
+        case .allAggregated: return "发现书馆"
+        case .singleSource: return focusedKind?.title ?? "书馆"
+        case .customAPI: return "自有书库"
+        }
+    }
+
+    // MARK: - Source Selector Pill Strip
+
+    private var sourceSelectorStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                sourcePill(
+                    title: "全部聚合",
+                    icon: "sparkles",
+                    isSelected: selection == .allAggregated
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        selection = .allAggregated
+                        focusedKind = nil
+                        spotlightIndex = 0
+                    }
+                }
+
+                ForEach(exploreSources, id: \.bookSourceUrl) { src in
+                    let isSelected = (selection == .singleSource(src.bookSourceUrl))
+                    sourcePill(
+                        title: Self.shortSourceTitle(src.bookSourceName),
+                        icon: nil,
+                        isSelected: isSelected
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            selection = .singleSource(src.bookSourceUrl)
+                            focusedKind = nil
+                            spotlightIndex = 0
+                        }
+                    }
+                }
+
+                if apiConfig.isEnabled {
+                    sourcePill(
+                        title: apiConfig.useMockMode ? "示例书库" : "自有书库",
+                        icon: nil,
+                        isSelected: selection == .customAPI
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            selection = .customAPI
+                            focusedKind = nil
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private func sourcePill(
+        title: String,
+        icon: String?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.caption2.weight(.semibold))
+                }
+                Text(title)
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkSecondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                isSelected ? palette.primaryButtonBg : palette.cardSurface,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isSelected ? Color.clear : palette.cardBorder,
+                    lineWidth: palette.cardBorderWidth
+                )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - MODE 1: All Sources Aggregated Storefront (Plan A)
+
+    @ViewBuilder
+    private var aggregatedStorefrontBody: some View {
+        let spotlightItems: [(book: SearchBookResult, tag: String)] = aggregatedShelves.compactMap { shelf in
+            guard let top = shelf.books.first else { return nil }
+            return (top, Self.shortSourceTitle(shelf.sourceName))
+        }
+
+        if !spotlightItems.isEmpty {
+            editorialSpotlightCarousel(items: spotlightItems, subtitlePrefix: "各源主推")
+                .padding(.horizontal, 18)
+        }
+
+        if aggregatedShelves.isEmpty {
+            loadingPlaceholderCard(text: "正在并发载入多书源热榜...")
+                .padding(.horizontal, 18)
+        } else {
+            ForEach(Array(aggregatedShelves.enumerated()), id: \.element.id) { idx, shelf in
+                VStack(alignment: .leading, spacing: 12) {
+                    shelfSectionHeader(
+                        title: shelf.title,
+                        actionTitle: "全部榜单"
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            if shelf.sourceURL == "__custom_api__" {
+                                selection = .customAPI
+                            } else {
+                                selection = .singleSource(shelf.sourceURL)
+                            }
+                            focusedKind = nil
+                            spotlightIndex = 0
+                        }
+                    }
+
+                    shelfBooksDisplay(
+                        shelf: shelf,
+                        useCompactColumns: idx % 2 == 1,
+                        onRetry: {
+                            Task { await reloadSingleAggregatedShelf(shelfID: shelf.id, forceRefresh: true) }
+                        }
+                    )
+                }
             }
         }
     }
 
+    // MARK: - MODE 2: Single-Source Multi-Shelf Bookstore (Plan 5)
+
     @ViewBuilder
-    private func activeSourceExploreContent(for source: LegadoBookSource) -> some View {
-        if isLoadingKinds {
-            HStack(spacing: 10) {
-                ProgressView()
-                Text("正在加载「\(source.bookSourceName)」榜单分类...")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.inkSecondary)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .studyCard(palette)
-        } else if kinds.isEmpty {
-            VStack(spacing: 10) {
-                Text("「\(source.bookSourceName)」暂无可用发现分类")
-                    .font(.bookSerif(size: 16.5, weight: .semibold))
+    private func singleSourceStorefrontBody(for source: LegadoBookSource) -> some View {
+        if let kind = focusedKind {
+            focusedCategoryBody(for: source, kind: kind)
+        } else if isLoadingSingleKinds && singleSourceShelves.isEmpty {
+            loadingPlaceholderCard(text: "正在加载「\(Self.shortSourceTitle(source.bookSourceName))」多榜展柜...")
+                .padding(.horizontal, 18)
+        } else if singleSourceKinds.isEmpty {
+            VStack(spacing: 12) {
+                Text("「\(Self.shortSourceTitle(source.bookSourceName))」暂未返回发现分类")
+                    .font(.bookSerif(size: 16, weight: .semibold))
                     .foregroundStyle(palette.inkPrimary)
-                if let errorMessage {
-                    Text(errorMessage)
+                if let err = singleKindsError {
+                    Text(err)
                         .font(.caption)
                         .foregroundStyle(palette.accent)
                         .multilineTextAlignment(.center)
                 }
                 Button("重新拉取") {
-                    activeLoadTask?.cancel()
-                    activeLoadTask = Task { await loadKinds(for: source, forceRefresh: true) }
+                    Task { await loadSingleSourceStorefront(for: source, forceRefresh: true) }
                 }
                 .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
             }
             .frame(maxWidth: .infinity)
             .padding(24)
             .studyCard(palette)
+            .padding(.horizontal, 18)
         } else {
-            // Ranking / Category Chips Strip
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(kinds.filter { !$0.isHeader }) { kind in
-                        let isSelected = (selectedKind?.id == kind.id)
-                        Button {
-                            selectedKind = kind
-                            DiscoverExploreCache.shared.lastSelectedKindBySource[source.bookSourceUrl] = kind
-                            currentPage = 1
-                            activeLoadTask?.cancel()
-                            activeLoadTask = Task {
-                                if Self.isSettingsActionKind(kind) {
-                                    // Action chip (e.g. switch male/female channel): run it then refresh kinds!
-                                    _ = try? await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
-                                    await loadKinds(for: source, forceRefresh: true)
-                                } else {
-                                    await loadBooks(for: kind, from: source, page: 1, append: false, forceRefresh: false)
-                                }
-                            }
-                        } label: {
-                            Text(kind.title)
-                                .font(.caption.weight(isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? palette.accent : palette.inkSecondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(
-                                    isSelected ? palette.accent.opacity(0.13) : palette.cardSurface,
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        isSelected ? palette.accent : palette.cardBorder,
-                                        lineWidth: isSelected ? 1.2 : 0.7
-                                    )
-                                )
+            // 1. Editorial Spotlight cycling top 3 books of the primary shelf
+            let primaryBooks = singleSourceShelves.first?.books.prefix(3) ?? []
+            let spotlightItems = primaryBooks.enumerated().map { idx, book in
+                (book: book, tag: "\(singleSourceShelves.first?.kind?.title ?? "热榜") · NO.0\(idx + 1)")
+            }
+            if !spotlightItems.isEmpty {
+                editorialSpotlightCarousel(items: spotlightItems, subtitlePrefix: "今日主推")
+                    .padding(.horizontal, 18)
+            }
+
+            // 2. Multi-Shelf Bookstore Exhibition (top 3 ranking categories concurrently)
+            ForEach(Array(singleSourceShelves.enumerated()), id: \.element.id) { idx, shelf in
+                VStack(alignment: .leading, spacing: 12) {
+                    shelfSectionHeader(
+                        title: shelf.title,
+                        actionTitle: "查看全部"
+                    ) {
+                        if let k = shelf.kind {
+                            openFocusedCategory(k, from: source)
                         }
-                        .buttonStyle(.plain)
                     }
+
+                    shelfBooksDisplay(
+                        shelf: shelf,
+                        useCompactColumns: idx == 1,
+                        onRetry: {
+                            Task { await reloadSingleStoreShelf(shelfID: shelf.id, source: source, forceRefresh: true) }
+                        }
+                    )
                 }
             }
 
-            if isLoadingBooks && books.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在拉取榜单书籍...")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkSecondary)
+            // 3. Remaining Categories Quick Grid Footer
+            let extraKinds = Self.rankingKinds(in: singleSourceKinds).dropFirst(singleSourceShelves.count)
+            if !extraKinds.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("更多分类榜单")
+                            .font(.bookSerif(size: 16.5, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Button("展开全部 ›") {
+                            showCategorySheet = true
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .buttonStyle(.plain)
+                    }
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(Array(extraKinds.prefix(9))) { kind in
+                            Button {
+                                openFocusedCategory(kind, from: source)
+                            } label: {
+                                Text(kind.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .padding(.horizontal, 8)
+                                    .studyCard(palette, cornerRadius: 12)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    // MARK: - Single-Source Focused Category Full Paginated List
+
+    @ViewBuilder
+    private func focusedCategoryBody(for source: LegadoBookSource, kind: LegadoExploreKind) -> some View {
+        // Back to Multi-Shelf Bookstore + quick sibling category pills
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        focusedKind = nil
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption2.weight(.bold))
+                        Text("返回书馆")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(palette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                ForEach(Self.rankingKinds(in: singleSourceKinds).prefix(12)) { sibling in
+                    let isSelected = (sibling.id == kind.id)
+                    Button {
+                        openFocusedCategory(sibling, from: source)
+                    } label: {
+                        Text(sibling.title)
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(
+                                isSelected ? palette.cardElevated : palette.cardSurface,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isSelected ? palette.accent : palette.cardBorder,
+                                    lineWidth: isSelected ? 1.2 : palette.cardBorderWidth
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+
+        if isLoadingFocused && focusedBooks.isEmpty {
+            loadingPlaceholderCard(text: "正在加载「\(kind.title)」榜单...")
+                .padding(.horizontal, 18)
+        } else if let err = focusedError, focusedBooks.isEmpty {
+            VStack(spacing: 10) {
+                Text(err)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.accent)
+                    .multilineTextAlignment(.center)
+                Button("重试") {
+                    Task { await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: true) }
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(24)
+            .studyCard(palette)
+            .padding(.horizontal, 18)
+        } else if focusedBooks.isEmpty {
+            Text("该分类暂时没有返回书籍")
+                .font(.subheadline)
+                .foregroundStyle(palette.inkSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(28)
                 .studyCard(palette)
-            } else if let errorMessage, books.isEmpty {
-                VStack(spacing: 10) {
-                    Text(errorMessage)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.accent)
-                        .multilineTextAlignment(.center)
-                    if let selectedKind {
-                        Button("重试") {
-                            activeLoadTask?.cancel()
-                            activeLoadTask = Task { await loadBooks(for: selectedKind, from: source, page: 1, append: false, forceRefresh: true) }
-                        }
-                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                .padding(.horizontal, 18)
+        } else {
+            // Clean Borderless Paper Rank Feed (zero duplicate source pills!)
+            LazyVStack(spacing: 0) {
+                ForEach(Array(focusedBooks.enumerated()), id: \.element.id) { idx, item in
+                    NavigationLink {
+                        BookDetailView(result: item)
+                    } label: {
+                        cleanPaperRankRow(item: item, rank: idx + 1)
+                    }
+                    .buttonStyle(.plain)
+
+                    if idx + 1 < focusedBooks.count {
+                        Divider()
+                            .opacity(0.32)
+                            .padding(.leading, 44)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(24)
-                .studyCard(palette)
-            } else if books.isEmpty {
-                VStack(spacing: 8) {
-                    Text("该分类暂时没有返回书籍")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkSecondary)
-                    Text("可切换上方其他榜单标签或右上角切换书源。")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .studyCard(palette, cornerRadius: 20)
+            .padding(.horizontal, 18)
+
+            Button {
+                focusedPage += 1
+                Task { await loadFocusedBooks(kind: kind, source: source, page: focusedPage, append: true, forceRefresh: true) }
+            } label: {
+                HStack(spacing: 8) {
+                    if isLoadingFocused { ProgressView() }
+                    Text(isLoadingFocused ? "加载中..." : "加载下一页（第 \(focusedPage + 1) 页）")
                 }
                 .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+            .disabled(isLoadingFocused)
+            .padding(.horizontal, 18)
+        }
+    }
+
+    // MARK: - MODE 3: Custom API Storefront
+
+    @ViewBuilder
+    private var customAPIStorefrontBody: some View {
+        if isLoadingCustomAPI && customAPIBooks.isEmpty {
+            loadingPlaceholderCard(text: "正在载入自有书库...")
+                .padding(.horizontal, 18)
+        } else if customAPIBooks.isEmpty {
+            Text("自有书库暂无返回书籍")
+                .font(.subheadline)
+                .foregroundStyle(palette.inkSecondary)
+                .frame(maxWidth: .infinity)
                 .padding(24)
                 .studyCard(palette)
-            } else {
-                LazyVStack(spacing: 12) {
-                    ForEach(Array(books.enumerated()), id: \.element.id) { idx, item in
-                        NavigationLink {
-                            BookDetailView(result: item)
-                        } label: {
-                            DiscoverBookRow(item: item, rankNumber: idx + 1, palette: palette)
+                .padding(.horizontal, 18)
+        } else {
+            let spotItems = customAPIBooks.prefix(3).enumerated().map { idx, b in
+                (book: b, tag: "精选 · NO.0\(idx + 1)")
+            }
+            editorialSpotlightCarousel(items: spotItems, subtitlePrefix: "案头推荐")
+                .padding(.horizontal, 18)
+
+            LazyVStack(spacing: 0) {
+                ForEach(Array(customAPIBooks.enumerated()), id: \.element.id) { idx, item in
+                    NavigationLink {
+                        BookDetailView(result: item)
+                    } label: {
+                        cleanPaperRankRow(item: item, rank: idx + 1)
+                    }
+                    .buttonStyle(.plain)
+                    if idx + 1 < customAPIBooks.count {
+                        Divider().opacity(0.32).padding(.leading, 44)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .studyCard(palette, cornerRadius: 20)
+            .padding(.horizontal, 18)
+        }
+    }
+
+    // MARK: - Shared Storefront Visual Components
+
+    private func editorialSpotlightCarousel(
+        items: [(book: SearchBookResult, tag: String)],
+        subtitlePrefix: String
+    ) -> some View {
+        let safeIdx = min(spotlightIndex, max(0, items.count - 1))
+        let current = items[safeIdx]
+
+        return VStack(spacing: 10) {
+            NavigationLink {
+                BookDetailView(result: current.book)
+            } label: {
+                HStack(spacing: 15) {
+                    DiscoverHardcoverThumb(
+                        title: current.book.title,
+                        author: current.book.author,
+                        coverURL: current.book.coverURL,
+                        badge: subtitlePrefix,
+                        palette: palette
+                    )
+                    .frame(width: 86, height: 120)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(current.tag)
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(palette.accent, in: Capsule())
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.plain)
+
+                        Text(current.book.title)
+                            .font(.bookSerif(size: 19, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+
+                        Text(current.book.author)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+
+                        if !current.book.intro.isEmpty {
+                            Text("“\(current.book.intro)”")
+                                .font(.bookSerif(size: 12, weight: .regular))
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(2)
+                                .lineSpacing(2)
+                        } else if let latest = current.book.latestChapter, !latest.isEmpty {
+                            Text("最新：\(latest)")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [palette.accent.opacity(colorScheme == .dark ? 0.16 : 0.08), palette.cardSurface],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(
+                            color: palette.shelfShadow,
+                            radius: palette.usesHardShadow ? 0 : 12,
+                            x: palette.usesHardShadow ? 2.5 : 0,
+                            y: palette.usesHardShadow ? 2.5 : 6
+                        )
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if items.count > 1 {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        ForEach(0..<items.count, id: \.self) { idx in
+                            Button {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    spotlightIndex = idx
+                                }
+                            } label: {
+                                Capsule()
+                                    .fill(idx == safeIdx ? palette.accent : palette.inkMuted.opacity(0.35))
+                                    .frame(width: idx == safeIdx ? 18 : 6, height: 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
 
-                    if let selectedKind {
-                        Button {
-                            currentPage += 1
-                            activeLoadTask?.cancel()
-                            activeLoadTask = Task { await loadBooks(for: selectedKind, from: source, page: currentPage, append: true, forceRefresh: true) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                if isLoadingBooks { ProgressView() }
-                                Text(isLoadingBooks ? "加载中..." : "加载下一页（第 \(currentPage + 1) 页）")
-                            }
-                            .frame(maxWidth: .infinity)
+                    Spacer()
+
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            spotlightIndex = (safeIdx + 1) % items.count
                         }
-                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                        .disabled(isLoadingBooks)
-                        .padding(.top, 4)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("换一本主推")
+                                .font(.caption2.weight(.medium))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(palette.inkSecondary)
                     }
+                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 6)
             }
         }
     }
 
-    // MARK: - Fallback When No Explore Sources Are Enabled
+    private func shelfSectionHeader(
+        title: String,
+        actionTitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(palette.accent)
+                .frame(width: 3.5, height: 15)
 
-    private var noExploreSourcesFallback: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "flame.fill")
-                        .foregroundStyle(palette.accent)
-                    Text("尚未启用带发现榜单的书源")
-                        .font(.bookSerif(size: 17, weight: .bold))
-                        .foregroundStyle(palette.inkPrimary)
+            Text(title)
+                .font(.bookSerif(size: 17, weight: .bold))
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            Button(action: action) {
+                HStack(spacing: 2) {
+                    Text(actionTitle)
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
                 }
+                .foregroundStyle(palette.accent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18)
+    }
 
-                Text("导入包含发现页规则（exploreUrl）的阅读 3.0 书源后，这里会自动展示各大站点的分类榜单与热推；若书源仅支持搜书，可点击底部最右侧的「搜索」按钮直接检索。")
+    @ViewBuilder
+    private func shelfBooksDisplay(
+        shelf: DiscoverShelfState,
+        useCompactColumns: Bool,
+        onRetry: @escaping () -> Void
+    ) -> some View {
+        if shelf.isLoading && shelf.books.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(palette.accent)
+                    .scaleEffect(0.85)
+                Text("正在拉取「\(shelf.title)」...")
                     .font(.caption)
                     .foregroundStyle(palette.inkSecondary)
-                    .lineSpacing(3.5)
-
-                NavigationLink {
-                    BookSourceManagerView()
-                } label: {
-                    Label("前往书源管理导入书源", systemImage: "plus.circle.fill")
-                }
-                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                .padding(.top, 2)
+                Spacer()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
-            .studyCard(palette)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
+            .studyCard(palette, cornerRadius: 16)
+            .padding(.horizontal, 18)
+        } else if let err = shelf.errorMessage, shelf.books.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(2)
+                Spacer()
+                Button("重试", action: onRetry)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .studyCard(palette, cornerRadius: 16)
+            .padding(.horizontal, 18)
+        } else if shelf.books.isEmpty {
+            Text("该展柜暂时没有返回书籍")
+                .font(.caption)
+                .foregroundStyle(palette.inkMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .studyCard(palette, cornerRadius: 16)
+                .padding(.horizontal, 18)
+        } else if useCompactColumns {
+            // App Store-style 3-Row Horizontal Paged Rank Columns
+            let capped = Array(shelf.books.prefix(12))
+            let columnCount = Int(ceil(Double(capped.count) / 3.0))
 
-            if !fallbackBooks.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(apiConfig.useMockMode ? "案头示例推荐" : "自有书库推荐")
-                        .font(.bookSerif(size: 17, weight: .semibold))
-                        .foregroundStyle(palette.inkSecondary)
-                        .padding(.leading, 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<columnCount, id: \.self) { col in
+                        let start = col * 3
+                        let end = min(start + 3, capped.count)
+                        let slice = Array(capped[start..<end])
 
-                    ForEach(Array(fallbackBooks.enumerated()), id: \.element.id) { idx, item in
+                        VStack(spacing: 0) {
+                            ForEach(Array(slice.enumerated()), id: \.element.id) { localIdx, item in
+                                let rank = start + localIdx + 1
+                                NavigationLink {
+                                    BookDetailView(result: item)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text("\(rank)")
+                                            .font(.caption.monospacedDigit().weight(.bold))
+                                            .foregroundStyle(rank <= 3 ? palette.accent : palette.inkMuted)
+                                            .frame(width: 18)
+
+                                        DiscoverHardcoverThumb(
+                                            title: item.title,
+                                            author: item.author,
+                                            coverURL: item.coverURL,
+                                            badge: nil,
+                                            palette: palette,
+                                            compact: true
+                                        )
+                                        .frame(width: 42, height: 58)
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(item.title)
+                                                .font(.bookSerif(size: 14, weight: .bold))
+                                                .foregroundStyle(palette.inkPrimary)
+                                                .lineLimit(1)
+                                            Text(item.author)
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .lineLimit(1)
+                                            if !item.intro.isEmpty {
+                                                Text(item.intro)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(palette.inkMuted)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                if localIdx + 1 < slice.count {
+                                    Divider().opacity(0.28).padding(.leading, 28)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .frame(width: 286)
+                        .studyCard(palette, cornerRadius: 18)
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+        } else {
+            // Horizontal 3D Hardcover Gallery Shelf
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 13) {
+                    ForEach(Array(shelf.books.prefix(12).enumerated()), id: \.element.id) { idx, item in
                         NavigationLink {
                             BookDetailView(result: item)
                         } label: {
-                            DiscoverBookRow(item: item, rankNumber: idx + 1, palette: palette)
+                            VStack(alignment: .leading, spacing: 6) {
+                                DiscoverHardcoverThumb(
+                                    title: item.title,
+                                    author: item.author,
+                                    coverURL: item.coverURL,
+                                    badge: idx < 3 ? "TOP \(idx + 1)" : nil,
+                                    palette: palette
+                                )
+                                .frame(width: 96, height: 132)
+
+                                Text(item.title)
+                                    .font(.bookSerif(size: 13, weight: .semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+
+                                Text(item.author)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 96, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-            } else if isLoadingFallback {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在载入推荐书单...")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(20)
-                .studyCard(palette)
+                .padding(.horizontal, 18)
             }
         }
     }
 
-    // MARK: - Data Loading & Instant Cache
+    private func cleanPaperRankRow(item: SearchBookResult, rank: Int) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(String(format: "%02d", rank))
+                .font(.bookSerif(size: 16, weight: .bold).monospacedDigit())
+                .foregroundStyle(rank <= 3 ? palette.accent : palette.inkMuted)
+                .frame(width: 26, alignment: .center)
 
-    private static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
-        let u = kind.url
-        return u.contains("setVariable") || u.contains("refreshExplore") || u.contains("startBrowser") || u.contains("longToast")
-    }
+            DiscoverHardcoverThumb(
+                title: item.title,
+                author: item.author,
+                coverURL: item.coverURL,
+                badge: nil,
+                palette: palette,
+                compact: true
+            )
+            .frame(width: 48, height: 66)
 
-    private static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
-        // 1. Prefer real HTTP/relative book-list ranking URLs over JS settings/login buttons
-        if let realList = loaded.first(where: { !$0.isHeader && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }) {
-            return realList
-        }
-        // 2. Fallback to any non-actionable-button kind
-        return loaded.first(where: { !$0.isHeader && !isSettingsActionKind($0) })
-    }
+            VStack(alignment: .leading, spacing: 3.5) {
+                Text(item.title)
+                    .font(.bookSerif(size: 15.5, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
 
-    private func loadKinds(for source: LegadoBookSource, forceRefresh: Bool) async {
-        let cache = DiscoverExploreCache.shared
-        errorMessage = nil
+                Text(item.author)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
 
-        // Instant hit from in-memory session cache (0ms render on tab switches!)
-        if !forceRefresh, let cachedKinds = cache.kindsBySource[source.bookSourceUrl], !cachedKinds.isEmpty {
-            kinds = cachedKinds
-            let targetKind = cache.lastSelectedKindBySource[source.bookSourceUrl] ?? Self.preferredInitialKind(in: cachedKinds)
-            selectedKind = targetKind
-            if let targetKind {
-                let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: targetKind.id)
-                if let cachedBooks = cache.booksByKey[key], !cachedBooks.isEmpty {
-                    books = cachedBooks
-                    isLoadingKinds = false
-                    isLoadingBooks = false
-                    return
+                if !item.intro.isEmpty {
+                    Text(item.intro)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(2)
+                } else if let latest = item.latestChapter, !latest.isEmpty {
+                    Text("最新：\(latest)")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
                 }
-                await loadBooks(for: targetKind, from: source, page: 1, append: false, forceRefresh: false)
+            }
+
+            Spacer(minLength: 4)
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.inkMuted)
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private func loadingPlaceholderCard(text: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().tint(palette.accent)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkSecondary)
+            Spacer()
+        }
+        .padding(20)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private var emptySourcesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(palette.accent)
+                Text("尚未启用发现书源")
+                    .font(.bookSerif(size: 17.5, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+            }
+            Text("导入带有发现榜单（exploreUrl）的书源 3.0 后，这里会自动并发聚合各源热门展柜；也可点底部右侧放大镜直接搜书。")
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .lineSpacing(3.5)
+            NavigationLink {
+                BookSourceManagerView()
+            } label: {
+                Label("前往书源管理导入书源", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .studyCard(palette, cornerRadius: 20)
+    }
+
+    // MARK: - Half-Screen Category Sheet (for Single-Source Multi-Shelf Bookstore)
+
+    private func categoryPickerSheet(for source: LegadoBookSource) -> some View {
+        let rankingList = Self.rankingKinds(in: singleSourceKinds)
+        let actionList = singleSourceKinds.filter { !$0.isHeader && Self.isSettingsActionKind($0) }
+
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !rankingList.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("榜单与分类（共 \(rankingList.count) 项）")
+                                .font(.bookSerif(size: 15, weight: .semibold))
+                                .foregroundStyle(palette.inkSecondary)
+
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                                ForEach(rankingList) { kind in
+                                    let isSelected = (focusedKind?.id == kind.id)
+                                    Button {
+                                        showCategorySheet = false
+                                        openFocusedCategory(kind, from: source)
+                                    } label: {
+                                        Text(kind.title)
+                                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                                            .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 10)
+                                            .padding(.horizontal, 8)
+                                            .background(
+                                                isSelected ? palette.accent : palette.cardSurface,
+                                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .strokeBorder(isSelected ? Color.clear : palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    if !actionList.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("书源工具与登录")
+                                .font(.bookSerif(size: 15, weight: .semibold))
+                                .foregroundStyle(palette.inkSecondary)
+
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                                ForEach(actionList) { kind in
+                                    Button {
+                                        showCategorySheet = false
+                                        Task {
+                                            _ = try? await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
+                                            await loadSingleSourceStorefront(for: source, forceRefresh: true)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "wrench.and.screwdriver")
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.accent)
+                                            Text(kind.title)
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(palette.inkPrimary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .padding(.horizontal, 10)
+                                        .studyCard(palette, cornerRadius: 12)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+            }
+            .studyCanvas(palette)
+            .navigationTitle("\(Self.shortSourceTitle(source.bookSourceName)) · 全部分类")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    // MARK: - Concurrent Loading Engine
+
+    private func triggerReload(forceRefresh: Bool) async {
+        switch selection {
+        case .allAggregated:
+            await loadAllAggregatedShelves(forceRefresh: forceRefresh)
+        case .singleSource:
+            if let source = activeSingleSource {
+                if let kind = focusedKind {
+                    focusedPage = 1
+                    await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: forceRefresh)
+                } else {
+                    await loadSingleSourceStorefront(for: source, forceRefresh: forceRefresh)
+                }
+            }
+        case .customAPI:
+            await loadCustomAPIBooks(forceRefresh: forceRefresh)
+        }
+    }
+
+    private func loadAllAggregatedShelves(forceRefresh: Bool) async {
+        let gen = UUID()
+        loadGeneration = gen
+        let cache = DiscoverExploreCache.shared
+        let sources = exploreSources
+
+        // Build initial skeleton shelves immediately so UI renders instantaneously
+        var initialShelves: [DiscoverShelfState] = sources.map { src in
+            let cachedKinds = cache.kindsBySource[src.bookSourceUrl] ?? []
+            let firstKind = Self.preferredInitialKind(in: cachedKinds)
+            let cachedBooks: [SearchBookResult]
+            if !forceRefresh, let k = firstKind {
+                cachedBooks = cache.booksByKey[cache.cacheKey(sourceURL: src.bookSourceUrl, kindID: k.id)] ?? []
+            } else {
+                cachedBooks = []
+            }
+            let title = firstKind != nil
+                ? "\(Self.shortSourceTitle(src.bookSourceName)) · \(firstKind!.title)"
+                : Self.shortSourceTitle(src.bookSourceName)
+            return DiscoverShelfState(
+                id: src.bookSourceUrl,
+                sourceURL: src.bookSourceUrl,
+                sourceName: src.bookSourceName,
+                kind: firstKind,
+                title: title,
+                books: cachedBooks,
+                isLoading: cachedBooks.isEmpty,
+                errorMessage: nil
+            )
+        }
+
+        if apiConfig.isEnabled {
+            let cachedAPI = !forceRefresh ? customAPIBooks : []
+            initialShelves.append(
+                DiscoverShelfState(
+                    id: "__custom_api__",
+                    sourceURL: "__custom_api__",
+                    sourceName: apiConfig.useMockMode ? "示例书库" : "自有书库",
+                    kind: nil,
+                    title: apiConfig.useMockMode ? "示例书库 · 案头精选" : "自有书库 · 站长精选",
+                    books: cachedAPI,
+                    isLoading: cachedAPI.isEmpty,
+                    errorMessage: nil
+                )
+            )
+        }
+
+        aggregatedShelves = initialShelves
+
+        // Stream each source concurrently so fast sources render immediately without waiting on slow ones!
+        await withTaskGroup(of: Void.self) { group in
+            for src in sources {
+                group.addTask {
+                    await self.fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
+                }
+            }
+            if apiConfig.isEnabled {
+                group.addTask {
+                    await self.fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
+                }
+            }
+        }
+    }
+
+    private func fetchAndUpdateAggregatedShelf(
+        for source: LegadoBookSource,
+        generation: UUID,
+        forceRefresh: Bool
+    ) async {
+        let cache = DiscoverExploreCache.shared
+        do {
+            let kinds: [LegadoExploreKind]
+            if !forceRefresh, let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
+                kinds = cached
+            } else {
+                kinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                cache.kindsBySource[source.bookSourceUrl] = kinds
+            }
+
+            guard loadGeneration == generation else { return }
+            guard let targetKind = Self.preferredInitialKind(in: kinds) else {
+                updateAggregatedShelf(id: source.bookSourceUrl) {
+                    $0.isLoading = false
+                    $0.errorMessage = "该书源暂无可解析榜单"
+                }
+                return
+            }
+
+            let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: targetKind.id)
+            let fetchedBooks: [SearchBookResult]
+            if !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+                fetchedBooks = cached
+            } else {
+                fetchedBooks = try await LegadoProvider(source: source).explore(urlSpec: targetKind.url, page: 1)
+                if !fetchedBooks.isEmpty {
+                    cache.booksByKey[key] = fetchedBooks
+                }
+            }
+
+            guard loadGeneration == generation else { return }
+            updateAggregatedShelf(id: source.bookSourceUrl) {
+                $0.title = "\(Self.shortSourceTitle(source.bookSourceName)) · \(targetKind.title)"
+                $0.books = fetchedBooks
+                $0.isLoading = false
+                $0.errorMessage = nil
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard loadGeneration == generation else { return }
+            updateAggregatedShelf(id: source.bookSourceUrl) {
+                $0.isLoading = false
+                $0.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func fetchAndUpdateCustomAPIAggregatedShelf(generation: UUID, forceRefresh: Bool) async {
+        if !forceRefresh && !customAPIBooks.isEmpty {
+            updateAggregatedShelf(id: "__custom_api__") {
+                $0.books = customAPIBooks
+                $0.isLoading = false
+            }
+            return
+        }
+        let provider = CustomAPIProvider(config: apiConfig.snapshot)
+        let fetched = (try? await provider.search(keyword: "")) ?? []
+        guard loadGeneration == generation else { return }
+        customAPIBooks = fetched
+        updateAggregatedShelf(id: "__custom_api__") {
+            $0.books = fetched
+            $0.isLoading = false
+        }
+    }
+
+    private func reloadSingleAggregatedShelf(shelfID: String, forceRefresh: Bool) async {
+        let gen = loadGeneration
+        if shelfID == "__custom_api__" {
+            updateAggregatedShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+            await fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
+        } else if let src = exploreSources.first(where: { $0.bookSourceUrl == shelfID }) {
+            updateAggregatedShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+            await fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
+        }
+    }
+
+    private func updateAggregatedShelf(id: String, mutate: (inout DiscoverShelfState) -> Void) {
+        if let idx = aggregatedShelves.firstIndex(where: { $0.id == id }) {
+            mutate(&aggregatedShelves[idx])
+        }
+    }
+
+    // MARK: - Single-Source Multi-Shelf Loading (Plan 5)
+
+    private func loadSingleSourceStorefront(for source: LegadoBookSource, forceRefresh: Bool) async {
+        let gen = UUID()
+        loadGeneration = gen
+        let cache = DiscoverExploreCache.shared
+        singleKindsError = nil
+
+        let loadedKinds: [LegadoExploreKind]
+        if !forceRefresh, let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
+            loadedKinds = cached
+            singleSourceKinds = cached
+        } else {
+            isLoadingSingleKinds = true
+            do {
+                loadedKinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                guard loadGeneration == gen else { return }
+                cache.kindsBySource[source.bookSourceUrl] = loadedKinds
+                singleSourceKinds = loadedKinds
+                isLoadingSingleKinds = false
+            } catch is CancellationError {
+                isLoadingSingleKinds = false
+                return
+            } catch {
+                isLoadingSingleKinds = false
+                singleKindsError = error.localizedDescription
+                singleSourceKinds = []
+                singleSourceShelves = []
+                return
+            }
+        }
+
+        let topKinds = Array(Self.rankingKinds(in: loadedKinds).prefix(3))
+        guard !topKinds.isEmpty else {
+            singleSourceShelves = []
+            return
+        }
+
+        // Seed 3 bookstore shelves immediately (0ms from cache if warm!)
+        singleSourceShelves = topKinds.map { kind in
+            let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+            let cached = !forceRefresh ? (cache.booksByKey[key] ?? []) : []
+            return DiscoverShelfState(
+                id: kind.id,
+                sourceURL: source.bookSourceUrl,
+                sourceName: source.bookSourceName,
+                kind: kind,
+                title: kind.title,
+                books: cached,
+                isLoading: cached.isEmpty,
+                errorMessage: nil
+            )
+        }
+
+        // Concurrently populate all 3 ranking shelves!
+        await withTaskGroup(of: Void.self) { group in
+            for kind in topKinds {
+                group.addTask {
+                    await self.fetchSingleStoreShelf(kind: kind, source: source, generation: gen, forceRefresh: forceRefresh)
+                }
+            }
+        }
+    }
+
+    private func fetchSingleStoreShelf(
+        kind: LegadoExploreKind,
+        source: LegadoBookSource,
+        generation: UUID,
+        forceRefresh: Bool
+    ) async {
+        let cache = DiscoverExploreCache.shared
+        let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+
+        if !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+            updateSingleStoreShelf(id: kind.id) {
+                $0.books = cached
+                $0.isLoading = false
+                $0.errorMessage = nil
             }
             return
         }
 
-        isLoadingKinds = true
-        if forceRefresh {
-            books = []
-        }
-        selectedKind = nil
-        currentPage = 1
-        defer { isLoadingKinds = false }
-
         do {
-            let loaded = try await LegadoProvider(source: source).fetchExploreKinds()
-            try Task.checkCancellation()
-            kinds = loaded
-            cache.kindsBySource[source.bookSourceUrl] = loaded
-
-            if let firstActionable = Self.preferredInitialKind(in: loaded) {
-                selectedKind = firstActionable
-                cache.lastSelectedKindBySource[source.bookSourceUrl] = firstActionable
-                await loadBooks(for: firstActionable, from: source, page: 1, append: false, forceRefresh: forceRefresh)
+            let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
+            guard loadGeneration == generation else { return }
+            if !fetched.isEmpty {
+                cache.booksByKey[key] = fetched
+            }
+            updateSingleStoreShelf(id: kind.id) {
+                $0.books = fetched
+                $0.isLoading = false
+                $0.errorMessage = nil
             }
         } catch is CancellationError {
-            // Switched source before completion
+            return
         } catch {
-            errorMessage = error.localizedDescription
+            guard loadGeneration == generation else { return }
+            updateSingleStoreShelf(id: kind.id) {
+                $0.isLoading = false
+                $0.errorMessage = error.localizedDescription
+            }
         }
     }
 
-    private func loadBooks(
-        for kind: LegadoExploreKind,
-        from source: LegadoBookSource,
+    private func reloadSingleStoreShelf(shelfID: String, source: LegadoBookSource, forceRefresh: Bool) async {
+        guard let shelf = singleSourceShelves.first(where: { $0.id == shelfID }),
+              let kind = shelf.kind else { return }
+        updateSingleStoreShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+        await fetchSingleStoreShelf(kind: kind, source: source, generation: loadGeneration, forceRefresh: forceRefresh)
+    }
+
+    private func updateSingleStoreShelf(id: String, mutate: (inout DiscoverShelfState) -> Void) {
+        if let idx = singleSourceShelves.firstIndex(where: { $0.id == id }) {
+            mutate(&singleSourceShelves[idx])
+        }
+    }
+
+    private func openFocusedCategory(_ kind: LegadoExploreKind, from source: LegadoBookSource) {
+        focusedKind = kind
+        focusedPage = 1
+        Task {
+            await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: false)
+        }
+    }
+
+    private func loadFocusedBooks(
+        kind: LegadoExploreKind,
+        source: LegadoBookSource,
         page: Int,
         append: Bool,
         forceRefresh: Bool
@@ -453,103 +1417,229 @@ struct DiscoverView: View {
         let cache = DiscoverExploreCache.shared
         let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
 
-        if !append && !forceRefresh, let cachedBooks = cache.booksByKey[key], !cachedBooks.isEmpty {
-            books = cachedBooks
-            errorMessage = nil
-            isLoadingBooks = false
+        if !append && !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+            focusedBooks = cached
+            focusedError = nil
+            isLoadingFocused = false
             return
         }
 
-        isLoadingBooks = true
-        errorMessage = nil
-        if !append {
-            books = []
-        }
-        defer { isLoadingBooks = false }
+        isLoadingFocused = true
+        focusedError = nil
+        if !append { focusedBooks = [] }
+        defer { isLoadingFocused = false }
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
-            try Task.checkCancellation()
             if append {
-                let existingIDs = Set(books.map(\.id))
-                books.append(contentsOf: fetched.filter { !existingIDs.contains($0.id) })
+                let existing = Set(focusedBooks.map(\.id))
+                focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
             } else {
-                books = fetched
+                focusedBooks = fetched
+                if !fetched.isEmpty { cache.booksByKey[key] = fetched }
             }
-            cache.booksByKey[key] = books
         } catch is CancellationError {
-            // User switched category/source before completion
+            return
         } catch {
-            errorMessage = error.localizedDescription
+            focusedError = error.localizedDescription
         }
     }
 
-    private func loadFallbackCatalog() async {
+    private func loadCustomAPIBooks(forceRefresh: Bool) async {
         guard apiConfig.isEnabled else {
-            fallbackBooks = []
+            customAPIBooks = []
             return
         }
-        isLoadingFallback = true
-        defer { isLoadingFallback = false }
+        if !forceRefresh && !customAPIBooks.isEmpty { return }
+        isLoadingCustomAPI = true
+        defer { isLoadingCustomAPI = false }
         let provider = CustomAPIProvider(config: apiConfig.snapshot)
-        fallbackBooks = (try? await provider.search(keyword: "")) ?? []
+        customAPIBooks = (try? await provider.search(keyword: "")) ?? []
+    }
+
+    // MARK: - Helpers
+
+    private static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
+        let u = kind.url
+        let t = kind.title
+        return u.contains("setVariable")
+            || u.contains("refreshExplore")
+            || u.contains("startBrowser")
+            || u.contains("longToast")
+            || t.contains("个人中心")
+            || t.hasPrefix("登录")
+            || t.hasPrefix("登陆")
+    }
+
+    private static func rankingKinds(in loaded: [LegadoExploreKind]) -> [LegadoExploreKind] {
+        let primary = loaded.filter { !$0.isHeader && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
+        if !primary.isEmpty { return primary }
+        return loaded.filter { !$0.isHeader && !isSettingsActionKind($0) }
+    }
+
+    private static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
+        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader })
+    }
+
+    /// Trims noisy emoji/version suffixes from long Legado source names for crisp pills and shelf titles.
+    private static func shortSourceTitle(_ raw: String) -> String {
+        let stripped = raw
+            .replacingOccurrences(of: #"[\(\（][^)\）]*[\)\）]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*\d+\.\d+(\.\d+)*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = stripped.isEmpty ? raw : stripped
+        return candidate.count > 12 ? String(candidate.prefix(12)) : candidate
     }
 }
 
-/// Shared book card row used by both `DiscoverView` rankings and `SourceSearchView` search results.
+// MARK: - Tactile 3D Hardcover Thumbnail for Discover Books (Layout-Isolated, Zero Overflow)
+
+struct DiscoverHardcoverThumb: View {
+    let title: String
+    let author: String
+    let coverURL: String?
+    var badge: String? = nil
+    let palette: AppSkinPalette
+    var compact: Bool = false
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            // Subtle stacked paper page-edge depth
+            RoundedRectangle(cornerRadius: compact ? 5 : 8, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.93, green: 0.90, blue: 0.84),
+                            Color(red: 0.83, green: 0.79, blue: 0.72)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .padding(.vertical, 2)
+                .offset(x: compact ? 2 : 3)
+
+            // Layout-neutral cover box: Color.clear.overlay guarantees `.scaledToFill()` NEVER expands parent bounds
+            Color.clear
+                .overlay {
+                    coverSurface
+                }
+                .clipped()
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 2.5,
+                        bottomLeadingRadius: 2.5,
+                        bottomTrailingRadius: compact ? 5 : 8,
+                        topTrailingRadius: compact ? 5 : 8
+                    )
+                )
+                .overlay(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.28), Color.clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: compact ? 4 : 6)
+                        Rectangle()
+                            .fill(Color.white.opacity(0.20))
+                            .frame(width: 0.8)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .topLeading) {
+                    if let badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2.5)
+                            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .padding(5)
+                    }
+                }
+        }
+        .padding(.trailing, compact ? 2 : 3)
+        .shadow(color: Color.black.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
+    }
+
+    @ViewBuilder
+    private var coverSurface: some View {
+        if let coverURL, let url = URL(string: coverURL) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    clothFallback
+                }
+            }
+        } else {
+            clothFallback
+        }
+    }
+
+    private var clothFallback: some View {
+        let style = clothColors(for: title)
+        return ZStack {
+            LinearGradient(
+                colors: [style.top, style.bottom],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: compact ? 2 : 4) {
+                Spacer(minLength: 4)
+                Text(title)
+                    .font(.bookSerif(size: compact ? 10 : 12.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.97, green: 0.94, blue: 0.89))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(compact ? 2 : 3)
+                    .padding(.horizontal, compact ? 4 : 7)
+                if !compact && !author.isEmpty {
+                    Text(author)
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                }
+                Spacer(minLength: 4)
+            }
+        }
+    }
+
+    private func clothColors(for seed: String) -> (top: Color, bottom: Color) {
+        let pairs: [(Color, Color)] = [
+            (Color(red: 0.20, green: 0.29, blue: 0.40), Color(red: 0.10, green: 0.16, blue: 0.25)),
+            (Color(red: 0.17, green: 0.32, blue: 0.29), Color(red: 0.09, green: 0.19, blue: 0.17)),
+            (Color(red: 0.48, green: 0.24, blue: 0.19), Color(red: 0.27, green: 0.12, blue: 0.09)),
+            (Color(red: 0.30, green: 0.24, blue: 0.40), Color(red: 0.17, green: 0.13, blue: 0.25)),
+            (Color(red: 0.36, green: 0.30, blue: 0.21), Color(red: 0.20, green: 0.16, blue: 0.11))
+        ]
+        var hash = 5381
+        for byte in seed.utf8 {
+            hash = ((hash << 5) &+ hash) &+ Int(byte)
+        }
+        return pairs[abs(hash) % pairs.count]
+    }
+}
+
+/// Shared book card row used by `SourceSearchView` cross-source search results.
 struct DiscoverBookRow: View {
     let item: SearchBookResult
     var rankNumber: Int? = nil
+    var showSourceBadge: Bool = true
     let palette: AppSkinPalette
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            ZStack(alignment: .topLeading) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.25, green: 0.34, blue: 0.45), Color(red: 0.14, green: 0.20, blue: 0.29)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    if let cover = item.coverURL, let url = URL(string: cover) {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Text(String(item.title.prefix(1)))
-                                    .font(.bookSerif(size: 20, weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.9))
-                            }
-                        }
-                    } else {
-                        Text(String(item.title.prefix(1)))
-                            .font(.bookSerif(size: 20, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.9))
-                    }
-                }
-                .frame(width: 56, height: 78)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                if let rankNumber, rankNumber <= 20 {
-                    Text("\(rankNumber)")
-                        .font(.system(size: 10, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            rankNumber <= 3 ? palette.accent : Color.black.opacity(0.65),
-                            in: UnevenRoundedRectangle(
-                                topLeadingRadius: 8,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 7,
-                                topTrailingRadius: 0
-                            )
-                        )
-                }
-            }
+            DiscoverHardcoverThumb(
+                title: item.title,
+                author: item.author,
+                coverURL: item.coverURL,
+                badge: rankNumber.map { $0 <= 20 ? "\($0)" : "" },
+                palette: palette,
+                compact: true
+            )
+            .frame(width: 56, height: 78)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .top) {
@@ -557,13 +1647,16 @@ struct DiscoverBookRow: View {
                         .font(.bookSerif(size: 16.5, weight: .semibold))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(item.sourceName)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
+                    if showSourceBadge {
+                        Spacer(minLength: 6)
+                        Text(item.sourceName)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                            .lineLimit(1)
+                    }
                 }
 
                 Text(item.author)

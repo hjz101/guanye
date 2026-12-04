@@ -10,6 +10,7 @@ struct ReaderView: View {
     let book: Book
 
     @State private var viewModel: ReaderViewModel?
+    @State private var ttsPlayer = TTSPlayer()
     @State private var showHUD = false
     @State private var showTOC = false
     @State private var showBookmarks = false
@@ -48,8 +49,34 @@ struct ReaderView: View {
                 if showHUD {
                     hudOverlay(vm: vm)
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else if ttsPlayer.isActive {
+                    VStack {
+                        Spacer()
+                        TTSControlBar(
+                            player: ttsPlayer,
+                            onPreviousChapter: {
+                                Task {
+                                    await vm.goToPreviousChapter(jumpToLastPage: false)
+                                    startTTSForCurrentChapter(vm: vm)
+                                }
+                            },
+                            onNextChapter: {
+                                Task {
+                                    await vm.goToNextChapter()
+                                    startTTSForCurrentChapter(vm: vm)
+                                }
+                            },
+                            onClose: {
+                                ttsPlayer.stop()
+                            }
+                        )
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+        }
+        .onDisappear {
+            ttsPlayer.stop()
         }
         .statusBarHidden(!showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
@@ -362,6 +389,18 @@ struct ReaderView: View {
                         showTOC = true
                     }
                     Spacer()
+                    hudActionButton(
+                        title: ttsPlayer.isActive ? "停止听书" : "听书",
+                        icon: ttsPlayer.isActive ? "stop.circle" : "headphones"
+                    ) {
+                        if ttsPlayer.isActive {
+                            ttsPlayer.stop()
+                        } else {
+                            showHUD = false
+                            startTTSForCurrentChapter(vm: vm)
+                        }
+                    }
+                    Spacer()
                     hudActionButton(title: "书签", icon: "bookmark") {
                         showBookmarks = true
                     }
@@ -376,7 +415,7 @@ struct ReaderView: View {
                         vm.applyTypographyChange()
                     }
                     Spacer()
-                    hudActionButton(title: "排版字体", icon: "textformat.size") {
+                    hudActionButton(title: "排版", icon: "textformat.size") {
                         showSettings = true
                     }
                 }
@@ -402,8 +441,38 @@ struct ReaderView: View {
                 Text(title)
                     .font(.caption2)
             }
-            .frame(minWidth: 56)
+            .frame(minWidth: 48)
         }
         .buttonStyle(.plain)
+    }
+
+    private func startTTSForCurrentChapter(vm: ReaderViewModel) {
+        ttsPlayer.onChapterCompleted = {
+            Task {
+                guard vm.currentChapterIndex + 1 < vm.chapters.count else {
+                    ttsPlayer.stop()
+                    return
+                }
+                await vm.goToNextChapter()
+                startTTSForCurrentChapter(vm: vm)
+            }
+        }
+        ttsPlayer.onRequestNextChapter = {
+            Task {
+                await vm.goToNextChapter()
+                startTTSForCurrentChapter(vm: vm)
+            }
+        }
+        ttsPlayer.onRequestPreviousChapter = {
+            Task {
+                await vm.goToPreviousChapter(jumpToLastPage: false)
+                startTTSForCurrentChapter(vm: vm)
+            }
+        }
+        ttsPlayer.start(
+            bookTitle: book.title,
+            chapterTitle: vm.currentChapterTitle,
+            text: vm.currentChapterText
+        )
     }
 }

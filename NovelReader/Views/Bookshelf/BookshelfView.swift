@@ -6,9 +6,11 @@ struct BookshelfView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
     private var books: [Book]
+    @Query private var bookSources: [BookSourceRecord]
 
     @Namespace private var shelfNamespace
 
@@ -22,6 +24,7 @@ struct BookshelfView: View {
     @State private var selectedGroup: String = "全部"
     @State private var groupingBook: Book?
     @State private var groupInputText = ""
+    @State private var updateBanner: String?
 
     private var palette: AppSkinPalette {
         AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
@@ -82,6 +85,28 @@ struct BookshelfView: View {
                         VStack(alignment: .leading, spacing: 22) {
                             studyHeader
 
+                            if let updateBanner {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "sparkles")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.accent)
+                                    Text(updateBanner)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.inkSecondary)
+                                    Spacer()
+                                    Button {
+                                        self.updateBanner = nil
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .studyCard(palette, cornerRadius: 14)
+                            }
+
                             if showSearchBar {
                                 searchField
                             }
@@ -104,6 +129,9 @@ struct BookshelfView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 32)
                     }
+                    .refreshable {
+                        await checkOnlineBooksForUpdates()
+                    }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -117,6 +145,12 @@ struct BookshelfView: View {
             .fullScreenCover(item: $activeBook) { book in
                 ReaderView(book: book)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
+                    .onAppear {
+                        if book.unreadUpdateCount > 0 {
+                            book.unreadUpdateCount = 0
+                            try? modelContext.save()
+                        }
+                    }
             }
             .overlay {
                 if isProcessingImport {
@@ -583,5 +617,67 @@ struct BookshelfView: View {
         }
         modelContext.delete(book)
         try? modelContext.save()
+    }
+
+    private func checkOnlineBooksForUpdates() async {
+        let onlineBooks = books.filter { $0.sourceType == .customAPI || $0.sourceType == .legadoSource }
+        guard !onlineBooks.isEmpty else {
+            updateBanner = "书架暂无在线追更书籍"
+            return
+        }
+
+        let apiSnapshot = apiConfig.snapshot
+        let sourceMap: [String: LegadoBookSource] = Dictionary(
+            uniqueKeysWithValues: bookSources.compactMap { rec in
+                rec.parsedSource.map { (rec.sourceURL, $0) }
+            }
+        )
+
+        var totalNewChapters = 0
+        var updatedBookCount = 0
+
+        for book in onlineBooks {
+            let descriptor = BookDescriptor(book: book)
+            let fetched: [ChapterMeta]?
+            switch book.sourceType {
+            case .customAPI:
+                fetched = try? await CustomAPIProvider(config: apiSnapshot).fetchChapters(for: descriptor)
+            case .legadoSource:
+                if let src = sourceMap[book.sourceIdentifier] {
+                    fetched = try? await LegadoProvider(source: src).fetchChapters(for: descriptor)
+                } else {
+                    fetched = nil
+                }
+            case .localTXT, .localEPUB:
+                fetched = nil
+            }
+
+            guard let fetched, fetched.count > book.chapters.count else { continue }
+            let oldCount = book.chapters.count
+            let added = fetched.dropFirst(oldCount)
+            for meta in added {
+                let ch = Chapter(
+                    index: meta.index,
+                    title: meta.title,
+                    url: meta.url,
+                    byteOffset: meta.byteOffset,
+                    byteLength: meta.byteLength,
+                    book: book
+                )
+                modelContext.insert(ch)
+            }
+            let diff = fetched.count - oldCount
+            book.totalChapters = fetched.count
+            book.unreadUpdateCount += diff
+            totalNewChapters += diff
+            updatedBookCount += 1
+        }
+
+        try? modelContext.save()
+        if totalNewChapters > 0 {
+            updateBanner = "已检查 \(onlineBooks.count) 本，\(updatedBookCount) 本共更新 \(totalNewChapters) 章"
+        } else {
+            updateBanner = "已检查 \(onlineBooks.count) 本在线书籍，均已是最新章节"
+        }
     }
 }

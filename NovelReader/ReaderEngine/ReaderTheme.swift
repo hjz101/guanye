@@ -95,6 +95,33 @@ enum ReaderTextAlignment: String, CaseIterable, Identifiable, Codable, Sendable 
     }
 }
 
+enum ChineseScriptMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case original
+    case simplified
+    case traditional
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .original: return "原文"
+        case .simplified: return "转简体"
+        case .traditional: return "转繁体"
+        }
+    }
+
+    func convert(_ text: String) -> String {
+        switch self {
+        case .original:
+            return text
+        case .simplified:
+            return text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
+        case .traditional:
+            return text.applyingTransform(StringTransform("Simplified-Traditional"), reverse: false) ?? text
+        }
+    }
+}
+
 enum ReaderFontFamily: String, CaseIterable, Identifiable, Codable, Sendable {
     case system
     case songti

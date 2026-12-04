@@ -210,6 +210,14 @@ struct ReaderSettingsSheet: View {
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: settings.textAlignment) { _, _ in onTypographyChanged() }
+
+                    Picker("繁简转换", selection: $settings.chineseScriptMode) {
+                        ForEach(ChineseScriptMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: settings.chineseScriptMode) { _, _ in onTypographyChanged() }
                 }
 
                 // Reading Ergonomics & Gestures

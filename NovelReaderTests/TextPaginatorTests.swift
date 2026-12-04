@@ -93,4 +93,14 @@ final class TextPaginatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fakeURL) }
         XCTAssertThrowsError(try CustomFontManager.importFont(from: fakeURL))
     }
+
+    func testChineseScriptConversion() {
+        let traditional = "繁體中文小說閱讀器"
+        let simplified = ChineseScriptMode.simplified.convert(traditional)
+        XCTAssertEqual(simplified, "繁体中文小说阅读器")
+
+        let backToTrad = ChineseScriptMode.traditional.convert("简体中文小说")
+        XCTAssertEqual(backToTrad, "簡體中文小說")
+        XCTAssertEqual(ChineseScriptMode.original.convert(traditional), traditional)
+    }
 }

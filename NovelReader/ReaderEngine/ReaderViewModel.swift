@@ -18,6 +18,8 @@ final class ReaderViewModel {
 
     var currentChapterTitle: String = ""
     var currentChapterText: String = ""
+    private var rawChapterTitle: String = ""
+    private var rawChapterText: String = ""
     var fullAttributedText: NSAttributedString = NSAttributedString()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
@@ -82,12 +84,14 @@ final class ReaderViewModel {
 
         let chapter = chapters[index]
         currentChapterIndex = index
-        currentChapterTitle = chapter.title
+        rawChapterTitle = chapter.title
+        currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
 
         do {
             let rawContent = try await resolveContent(for: chapter)
-            let content = applyActiveReplaceRules(to: rawContent)
-            currentChapterText = content
+            let cleaned = applyActiveReplaceRules(to: rawContent)
+            rawChapterText = cleaned
+            currentChapterText = settings.chineseScriptMode.convert(cleaned)
             currentCharOffset = max(0, targetCharOffset)
             repaginate(preservingOffset: !jumpToLastPage)
             if jumpToLastPage, !pageSlices.isEmpty {
@@ -172,6 +176,12 @@ final class ReaderViewModel {
     }
 
     func applyTypographyChange() {
+        if !rawChapterTitle.isEmpty {
+            currentChapterTitle = settings.chineseScriptMode.convert(rawChapterTitle)
+        }
+        if !rawChapterText.isEmpty {
+            currentChapterText = settings.chineseScriptMode.convert(rawChapterText)
+        }
         repaginate(preservingOffset: true)
     }
 

@@ -244,8 +244,20 @@ struct BookCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HardcoverBookView(book: book)
-                .aspectRatio(0.70, contentMode: .fit)
+            ZStack(alignment: .topTrailing) {
+                HardcoverBookView(book: book)
+                    .aspectRatio(0.70, contentMode: .fit)
+
+                if book.unreadUpdateCount > 0 {
+                    Text(book.unreadUpdateCount > 99 ? "99+" : "+\(book.unreadUpdateCount)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 0.78, green: 0.22, blue: 0.16), in: Capsule())
+                        .offset(x: -2, y: -4)
+                }
+            }
 
             HStack(spacing: 3) {
                 if book.isPinned {

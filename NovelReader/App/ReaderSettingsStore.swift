@@ -20,6 +20,7 @@ final class ReaderSettingsStore {
         static let horizontalMargin = "reader.horizontalMargin"
         static let firstLineIndent = "reader.firstLineIndent"
         static let textAlignment = "reader.textAlignment"
+        static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
         static let volumeKeyPaging = "reader.volumeKeyPaging"
         static let keepScreenAwake = "reader.keepScreenAwake"
@@ -69,6 +70,9 @@ final class ReaderSettingsStore {
     var textAlignment: ReaderTextAlignment {
         didSet { defaults.set(textAlignment.rawValue, forKey: Keys.textAlignment) }
     }
+    var chineseScriptMode: ChineseScriptMode {
+        didSet { defaults.set(chineseScriptMode.rawValue, forKey: Keys.chineseScriptMode) }
+    }
     var shelfIsGrid: Bool {
         didSet { defaults.set(shelfIsGrid, forKey: Keys.shelfIsGrid) }
     }
@@ -106,6 +110,7 @@ final class ReaderSettingsStore {
         self.horizontalMargin = storedMargin ?? 22
         self.firstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
         self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
+        self.chineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
         self.shelfIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool ?? true
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? true

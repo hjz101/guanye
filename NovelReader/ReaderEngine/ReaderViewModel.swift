@@ -72,11 +72,69 @@ final class ReaderViewModel {
         if chapters.isEmpty {
             chapters = book.sortedChapters
         }
+        if chapters.isEmpty && (book.sourceType == .legadoSource || book.sourceType == .customAPI) {
+            await fetchMissingOnlineChapters()
+        }
         guard !chapters.isEmpty else {
-            errorMessage = "当前书籍没有可阅读的章节"
+            if errorMessage == nil {
+                errorMessage = "当前书籍没有可阅读的章节"
+            }
             return
         }
+        currentChapterIndex = min(max(0, currentChapterIndex), chapters.count - 1)
         await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset, jumpToLastPage: false)
+    }
+
+    private func fetchMissingOnlineChapters() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        let descriptor = BookDescriptor(book: book)
+        do {
+            let fetched: [ChapterMeta]
+            switch book.sourceType {
+            case .customAPI:
+                fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
+            case .legadoSource:
+                let sourceURL = book.sourceIdentifier
+                let query = FetchDescriptor<BookSourceRecord>(
+                    predicate: #Predicate { $0.sourceURL == sourceURL }
+                )
+                guard let record = try? modelContext.fetch(query).first,
+                      let source = record.parsedSource else {
+                    throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
+                }
+                fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+            case .localTXT, .localEPUB:
+                fetched = []
+            }
+
+            guard !fetched.isEmpty else {
+                errorMessage = "暂未拉取到章节目录，请重试或检查书源配置"
+                return
+            }
+
+            var created: [Chapter] = []
+            created.reserveCapacity(fetched.count)
+            for meta in fetched {
+                let ch = Chapter(
+                    index: meta.index,
+                    title: meta.title,
+                    url: meta.url,
+                    byteOffset: meta.byteOffset,
+                    byteLength: meta.byteLength,
+                    book: book
+                )
+                modelContext.insert(ch)
+                created.append(ch)
+            }
+            book.totalChapters = created.count
+            try? modelContext.save()
+            chapters = created
+        } catch {
+            errorMessage = "目录拉取失败：\(error.localizedDescription)"
+        }
     }
 
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {

@@ -49,7 +49,13 @@ struct ReaderView: View {
                                     .foregroundStyle(settings.effectiveTextColor)
                                     .multilineTextAlignment(.center)
                                 Button("重试") {
-                                    Task { await vm.loadChapter(at: vm.currentChapterIndex) }
+                                    Task {
+                                        if vm.chapters.isEmpty {
+                                            await vm.loadInitialChapter()
+                                        } else {
+                                            await vm.loadChapter(at: vm.currentChapterIndex)
+                                        }
+                                    }
                                 }
                                 .buttonStyle(.borderedProminent)
                             }

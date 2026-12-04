@@ -93,7 +93,7 @@ enum LegadoNetwork {
         }
         task.resume()
 
-        let waitResult = semaphore.wait(timeout: .now() + 25)
+        let waitResult = semaphore.wait(timeout: .now() + 45)
         if waitResult == .timedOut {
             task.cancel()
             throw BookProviderError.networkError("请求超时：\(request.url?.absoluteString ?? rawURL)")
@@ -150,7 +150,7 @@ enum LegadoNetwork {
 
         var request = URLRequest(url: targetURL)
         request.httpMethod = (option?.method ?? "GET").uppercased()
-        request.timeoutInterval = 20
+        request.timeoutInterval = 45
         request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
 
         if let sourceHeaderJSON,

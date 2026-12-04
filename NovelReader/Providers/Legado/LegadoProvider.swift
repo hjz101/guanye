@@ -365,21 +365,16 @@ struct LegadoProvider: BookContentProvider, Sendable {
             session: session
         ))
 
-        let chapterItems = try await tocEngine.evaluateListAsync(rule: ruleToc.chapterList, in: htmlBody)
+        let chapters = try await tocEngine.extractChapterMetasAsync(
+            listRule: ruleToc.chapterList,
+            nameRule: ruleToc.chapterName,
+            urlRule: ruleToc.chapterUrl,
+            in: htmlBody,
+            fallbackURL: finalURL
+        )
 
-        var chapters: [ChapterMeta] = []
-        chapters.reserveCapacity(chapterItems.count)
-
-        for item in chapterItems {
-            let isJSONItem = item.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
-            let name = try await tocEngine.evaluateStringAsync(rule: ruleToc.chapterName, in: item, parseJSResultAsJSON: isJSONItem)
-            let url = try await tocEngine.evaluateStringAsync(rule: ruleToc.chapterUrl, in: item, isURL: true, parseJSResultAsJSON: isJSONItem)
-            guard !name.isEmpty else { continue }
-            chapters.append(ChapterMeta(
-                index: chapters.count,
-                title: name,
-                url: url.isEmpty ? finalURL : url
-            ))
+        if chapters.isEmpty {
+            throw BookProviderError.parseError("目录解析返回 0 章（请检查书源 Token / 登录状态或源站响应）")
         }
 
         return chapters

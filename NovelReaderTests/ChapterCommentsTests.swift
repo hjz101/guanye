@@ -208,4 +208,44 @@ struct ChapterCommentsTests {
         )
         #expect(devInNextStage == "ios")
     }
+
+    @Test func batchTOCParses3000QidianStyleChaptersFast() async throws {
+        // Simulates a 3,000-chapter Qidian TOC script calling `java.timeFormat` + `java.base64Encode`
+        let chapterDicts: [[String: Any]] = (1...3000).map { i in
+            ["C": 100_000 + i, "N": "第\(i)章 风起长安", "DisplayTime": 1_700_000_000 + i * 3600, "W": 3200]
+        }
+        let payloadData = try JSONSerialization.data(withJSONObject: ["Data": ["BookId": 8888, "Chapters": chapterDicts]])
+        let payloadJSON = String(data: payloadData, encoding: .utf8)!
+
+        let listRule = """
+        <js>
+        const data = JSON.parse(result).Data;
+        const out = [];
+        for (let i = 0; i < data.Chapters.length; i++) {
+            const c = data.Chapters[i];
+            const date = java.timeFormat(c.DisplayTime);
+            const url = `data:chapter_info;base64,${java.base64Encode(data.BookId + "," + c.C)},{"type":"qdreader"}`;
+            out.push({ ChapterName: c.N, ChapterUrl: url, Info: date });
+        }
+        out;
+        </js>
+        """
+
+        let start = Date()
+        let engine = LegadoRuleEngine(baseUrl: "https://qd.test.local")
+        let chapters = try await engine.extractChapterMetasAsync(
+            listRule: listRule,
+            nameRule: "ChapterName",
+            urlRule: "ChapterUrl",
+            in: payloadJSON,
+            fallbackURL: "https://qd.test.local"
+        )
+        let elapsed = Date().timeIntervalSince(start)
+
+        #expect(chapters.count == 3000)
+        #expect(chapters.first?.title == "第1章 风起长安")
+        #expect(chapters.last?.title == "第3000章 风起长安")
+        #expect(chapters.first?.url.hasPrefix("data:chapter_info;base64,") == true)
+        #expect(elapsed < 3.0)
+    }
 }

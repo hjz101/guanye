@@ -153,6 +153,207 @@ struct LegadoRuleEngine: Sendable {
         return try evaluateStaticList(rule: rawRule, in: content)
     }
 
+    /// High-throughput background chapter extraction avoiding per-chapter JSON re-serialization/re-parsing
+    /// and MainActor hops (parses 3,000+ chapters in milliseconds instead of seconds).
+    func extractChapterMetasAsync(
+        listRule rawListRule: String?,
+        nameRule rawNameRule: String?,
+        urlRule rawURLRule: String?,
+        in content: String,
+        fallbackURL: String
+    ) async throws -> [ChapterMeta] {
+        guard let listRule = rawListRule?.trimmingCharacters(in: .whitespacesAndNewlines), !listRule.isEmpty else {
+            return []
+        }
+
+        let cleanNameRule = rawNameRule?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanURLRule = rawURLRule?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let canUseFastJSONField = isSimpleStaticJSONFieldRule(cleanNameRule)
+            && (cleanURLRule.isEmpty || isSimpleStaticJSONFieldRule(cleanURLRule))
+
+        // Step 1: Evaluate chapter list (JS or static) off MainActor
+        if let split = extractJSSection(from: listRule) {
+            var intermediate = content
+            if !split.prefix.isEmpty {
+                let engineCopy = self
+                intermediate = try await Task.detached(priority: .userInitiated) {
+                    try engineCopy.evaluateRuleChainString(split.prefix, in: content)
+                }.value
+            }
+            let jsOutput = try await LegadoJSSandbox.evaluateAsync(
+                script: split.script,
+                result: intermediate,
+                config: config,
+                parseResultAsJSON: false
+            )
+
+            // Fast path: JS returned a JSON array directly and name/url are simple JSON fields
+            if split.suffix.isEmpty && canUseFastJSONField {
+                let trimmed = jsOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("[") {
+                    let engineCopy = self
+                    return try await Task.detached(priority: .userInitiated) {
+                        engineCopy.extractChaptersFromJSONArrayString(
+                            trimmed,
+                            nameRule: cleanNameRule,
+                            urlRule: cleanURLRule,
+                            fallbackURL: fallbackURL
+                        )
+                    }.value
+                }
+            }
+
+            let items: [String]
+            if !split.suffix.isEmpty {
+                items = try await evaluateListAsync(rule: split.suffix, in: jsOutput)
+            } else {
+                items = try decodeJSListOutput(jsOutput)
+            }
+            return try await extractChaptersFromItemStrings(
+                items,
+                nameRule: cleanNameRule,
+                urlRule: cleanURLRule,
+                fallbackURL: fallbackURL
+            )
+        }
+
+        // Fast path: static JSONPath list rule + simple JSON fields
+        let engineCopy = self
+        if canUseFastJSONField && isJSONRule(listRule) && !listRule.contains("||") && !listRule.contains("&&") {
+            let shouldReverse = listRule.hasPrefix("-")
+            let effectiveRule = shouldReverse ? String(listRule.dropFirst()).trimmingCharacters(in: .whitespaces) : listRule
+            let cleanPath = stripPrefix(effectiveRule, prefixes: ["@json:", "json:"])
+            return await Task.detached(priority: .userInitiated) {
+                guard let data = content.data(using: .utf8),
+                      let root = try? JSONSerialization.jsonObject(with: data) else {
+                    return []
+                }
+                let rawValues = engineCopy.resolveJSONPath(cleanPath, in: root)
+                var objects: [Any] = []
+                for v in rawValues {
+                    if let arr = v as? [Any] { objects.append(contentsOf: arr) }
+                    else { objects.append(v) }
+                }
+                if shouldReverse { objects.reverse() }
+                return engineCopy.extractChaptersFromJSONObjects(
+                    objects,
+                    nameRule: cleanNameRule,
+                    urlRule: cleanURLRule,
+                    fallbackURL: fallbackURL
+                )
+            }.value
+        }
+
+        let items = try await Task.detached(priority: .userInitiated) {
+            try engineCopy.evaluateStaticList(rule: listRule, in: content)
+        }.value
+
+        return try await extractChaptersFromItemStrings(
+            items,
+            nameRule: cleanNameRule,
+            urlRule: cleanURLRule,
+            fallbackURL: fallbackURL
+        )
+    }
+
+    private func isSimpleStaticJSONFieldRule(_ rule: String) -> Bool {
+        guard !rule.isEmpty else { return false }
+        let complexTokens = ["<js>", "</js>", "@js:", "{{", "||", "&&", "##", "@css:", "css:", "@XPath:", "@xpath:", "xpath:", "/"]
+        if complexTokens.contains(where: { rule.contains($0) }) { return false }
+        return isJSONRule(rule) || isBareJSONKeyPath(rule)
+    }
+
+    private func extractChaptersFromJSONArrayString(
+        _ jsonArrayString: String,
+        nameRule: String,
+        urlRule: String,
+        fallbackURL: String
+    ) -> [ChapterMeta] {
+        guard let data = jsonArrayString.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+            return []
+        }
+        return extractChaptersFromJSONObjects(arr, nameRule: nameRule, urlRule: urlRule, fallbackURL: fallbackURL)
+    }
+
+    private func extractChaptersFromJSONObjects(
+        _ objects: [Any],
+        nameRule: String,
+        urlRule: String,
+        fallbackURL: String
+    ) -> [ChapterMeta] {
+        let namePath = stripPrefix(nameRule, prefixes: ["@json:", "json:"])
+        let urlPath = stripPrefix(urlRule, prefixes: ["@json:", "json:"])
+        let isSimpleNameKey = !namePath.contains(".") && !namePath.contains("[") && !namePath.hasPrefix("$")
+        let isSimpleURLKey = !urlPath.isEmpty && !urlPath.contains(".") && !urlPath.contains("[") && !urlPath.hasPrefix("$")
+
+        var chapters: [ChapterMeta] = []
+        chapters.reserveCapacity(objects.count)
+
+        for obj in objects {
+            let name: String
+            if isSimpleNameKey, let dict = obj as? [String: Any], let val = dict[namePath] {
+                name = stringifyJSONValue(val).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                name = resolveJSONPath(namePath, in: obj)
+                    .map { stringifyJSONValue($0) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !name.isEmpty else { continue }
+
+            let rawURL: String
+            if urlPath.isEmpty {
+                rawURL = ""
+            } else if isSimpleURLKey, let dict = obj as? [String: Any], let val = dict[urlPath] {
+                rawURL = stringifyJSONValue(val).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                rawURL = resolveJSONPath(urlPath, in: obj)
+                    .map { stringifyJSONValue($0) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            let resolvedURL = rawURL.isEmpty ? fallbackURL : resolveURL(rawURL)
+            chapters.append(ChapterMeta(
+                index: chapters.count,
+                title: name,
+                url: resolvedURL.isEmpty ? fallbackURL : resolvedURL
+            ))
+        }
+        return chapters
+    }
+
+    private func extractChaptersFromItemStrings(
+        _ items: [String],
+        nameRule: String,
+        urlRule: String,
+        fallbackURL: String
+    ) async throws -> [ChapterMeta] {
+        let engineCopy = self
+        return try await Task.detached(priority: .userInitiated) {
+            var chapters: [ChapterMeta] = []
+            chapters.reserveCapacity(items.count)
+            for item in items {
+                try Task.checkCancellation()
+                let isJSONItem = item.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+                let name = try engineCopy.evaluateString(rule: nameRule, in: item, isURL: false, parseJSResultAsJSON: isJSONItem)
+                guard !name.isEmpty else { continue }
+                let url = urlRule.isEmpty
+                    ? ""
+                    : (try engineCopy.evaluateString(rule: urlRule, in: item, isURL: true, parseJSResultAsJSON: isJSONItem))
+                chapters.append(ChapterMeta(
+                    index: chapters.count,
+                    title: name,
+                    url: url.isEmpty ? fallbackURL : url
+                ))
+            }
+            return chapters
+        }.value
+    }
+
     func resolveURL(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }

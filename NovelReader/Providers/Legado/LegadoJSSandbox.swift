@@ -281,11 +281,20 @@ enum LegadoJSSandbox {
             text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
         }
         let timeFormatFn: @convention(block) (Double) -> String = { ts in
+            guard ts.isFinite else { return "" }
             let seconds = ts > 10_000_000_000 ? ts / 1000.0 : ts
-            let date = Date(timeIntervalSince1970: seconds)
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-            return formatter.string(from: date)
+            var t = time_t(seconds)
+            var tmVal = tm()
+            localtime_r(&t, &tmVal)
+            return String(
+                format: "%04d-%02d-%02d %02d:%02d:%02d",
+                Int(tmVal.tm_year) + 1900,
+                Int(tmVal.tm_mon) + 1,
+                Int(tmVal.tm_mday),
+                Int(tmVal.tm_hour),
+                Int(tmVal.tm_min),
+                Int(tmVal.tm_sec)
+            )
         }
         let deviceIDFn: @convention(block) () -> String = {
             config.store.deviceID

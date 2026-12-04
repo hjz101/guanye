@@ -6,6 +6,7 @@ struct BookDetailView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Environment(ThemeManager.self) private var themeManager
     @Query private var shelfBooks: [Book]
     @Query private var bookSources: [BookSourceRecord]
 
@@ -14,10 +15,17 @@ struct BookDetailView: View {
     @State private var chapters: [ChapterMeta] = []
     @State private var isLoadingChapters = false
     @State private var errorMessage: String?
+    @State private var shelfFeedback: String?
     @State private var readerBook: Book?
+    @State private var showSourceLogin = false
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var matchingLegadoSource: LegadoBookSource? {
+        guard result.sourceType == .legadoSource else { return nil }
+        return bookSources.first(where: { $0.sourceURL == result.sourceIdentifier })?.parsedSource
     }
 
     private var existingBook: Book? {
@@ -30,7 +38,7 @@ struct BookDetailView: View {
 
     var body: some View {
         ZStack {
-            palette.canvasGradient.ignoresSafeArea()
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -60,6 +68,11 @@ struct BookDetailView: View {
                                     Text("共 \(chapters.count) 章")
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(palette.inkMuted)
+                                } else if let latest = result.latestChapter, !latest.isEmpty {
+                                    Text("最新：\(latest)")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                        .lineLimit(1)
                                 }
                             }
                         }
@@ -73,8 +86,9 @@ struct BookDetailView: View {
 
                         HStack(spacing: 12) {
                             Button {
-                                let book = ensureBookInShelf()
-                                readerBook = book
+                                if let book = ensureBookInShelf() {
+                                    readerBook = book
+                                }
                             } label: {
                                 Label("立即阅读", systemImage: "book.pages.fill")
                                     .font(.subheadline.weight(.semibold))
@@ -83,50 +97,108 @@ struct BookDetailView: View {
                                     .padding(.vertical, 12)
                                     .background(palette.primaryButtonBg, in: Capsule())
                             }
-                            .disabled(chapters.isEmpty)
 
                             Button {
-                                _ = ensureBookInShelf()
+                                if ensureBookInShelf() != nil {
+                                    shelfFeedback = "已加入书架"
+                                }
                             } label: {
                                 Label(existingBook == nil ? "加入书架" : "已在书架", systemImage: existingBook == nil ? "plus" : "checkmark")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.inkPrimary)
+                                    .foregroundStyle(existingBook == nil ? palette.inkPrimary : palette.accent)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
-                                    .background(palette.cardElevated, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.9))
+                                    .background(
+                                        existingBook == nil ? palette.cardElevated : palette.accent.opacity(0.12),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            existingBook == nil ? palette.cardBorder : palette.accent.opacity(0.45),
+                                            lineWidth: 0.9
+                                        )
+                                    )
                             }
-                            .disabled(existingBook != nil || chapters.isEmpty)
+                            .disabled(existingBook != nil)
+                        }
+
+                        if let shelfFeedback {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.accent)
+                                Text(shelfFeedback)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
                         }
                     }
                     .padding(18)
-                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+                    .studyCard(palette, cornerRadius: 24)
 
                     // TOC Preview Card
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("目录预览（共 \(chapters.count) 章）")
-                            .font(.bookSerif(size: 17, weight: .semibold))
-                            .foregroundStyle(palette.inkPrimary)
+                        HStack {
+                            Text("目录预览（共 \(chapters.count) 章）")
+                                .font(.bookSerif(size: 17, weight: .semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            if !isLoadingChapters && (!chapters.isEmpty || errorMessage != nil) {
+                                Button {
+                                    Task { await loadChapters() }
+                                } label: {
+                                    Label("刷新", systemImage: "arrow.clockwise")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(palette.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
 
                         if isLoadingChapters {
                             HStack(spacing: 10) {
                                 ProgressView()
-                                Text("正在解析目录...")
-                                    .font(.subheadline)
-                                    .foregroundStyle(palette.inkSecondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("正在后台解析目录...")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkSecondary)
+                                    Text("可随时直接点上方「加入书架」，无需等待")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                }
                             }
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 10)
                         } else if let errorMessage {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 Text(errorMessage)
                                     .font(.subheadline)
-                                    .foregroundStyle(.red)
-                                Button("重试") {
-                                    Task { await loadChapters() }
+                                    .foregroundStyle(palette.accent)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                HStack(spacing: 10) {
+                                    Button("重试解析") {
+                                        Task { await loadChapters() }
+                                    }
+                                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+
+                                    if let src = matchingLegadoSource,
+                                       !(src.loginUi?.isEmpty ?? true) || !(src.loginUrl?.isEmpty ?? true) {
+                                        Button("书源登录 / 配置") {
+                                            showSourceLogin = true
+                                        }
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                    }
                                 }
-                                .buttonStyle(.borderedProminent)
                             }
+                        } else if chapters.isEmpty {
+                            Text("暂未解析到目录，可直接加入书架并在阅读时自动重新拉取。")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.vertical, 6)
                         } else {
                             LazyVStack(alignment: .leading, spacing: 0) {
                                 ForEach(chapters.prefix(50), id: \.index) { chapter in
@@ -149,8 +221,7 @@ struct BookDetailView: View {
                         }
                     }
                     .padding(18)
-                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+                    .studyCard(palette, cornerRadius: 22)
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
@@ -159,10 +230,32 @@ struct BookDetailView: View {
         .navigationTitle("书籍详情")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            await loadChapters()
+            if let existing = existingBook, !existing.chapters.isEmpty {
+                chapters = existing.sortedChapters.map {
+                    ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength)
+                }
+            } else {
+                await loadChapters()
+            }
         }
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
+        }
+        .sheet(isPresented: $showSourceLogin) {
+            if let src = matchingLegadoSource {
+                NavigationStack {
+                    BookSourceLoginView(source: src)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("完成") {
+                                    showSourceLogin = false
+                                    Task { await loadChapters() }
+                                }
+                                .foregroundStyle(palette.accent)
+                            }
+                        }
+                }
+            }
         }
     }
 
@@ -211,27 +304,39 @@ struct BookDetailView: View {
         )
 
         do {
+            let fetched: [ChapterMeta]
             switch result.sourceType {
             case .customAPI:
-                chapters = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
+                fetched = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
             case .legadoSource:
-                guard let record = bookSources.first(where: { $0.sourceURL == result.sourceIdentifier }),
-                      let source = record.parsedSource else {
+                guard let source = matchingLegadoSource else {
                     throw BookProviderError.notConfigured("未找到对应的书源 3.0 配置")
                 }
-                chapters = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+                fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
             case .localTXT, .localEPUB:
-                chapters = []
+                fetched = []
             }
+            chapters = fetched
+
+            // If user already added the book to shelf while TOC was loading, sync chapters automatically
+            if let existing = existingBook, existing.chapters.isEmpty, !fetched.isEmpty {
+                attachChapters(fetched, to: existing)
+            }
+        } catch is CancellationError {
+            // View dismissed before completion
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func ensureBookInShelf() -> Book {
+    private func ensureBookInShelf() -> Book? {
         if let existing = existingBook {
+            if existing.chapters.isEmpty && !chapters.isEmpty {
+                attachChapters(chapters, to: existing)
+            }
             return existing
         }
+
         let book = Book(
             title: result.title,
             author: result.author,
@@ -255,7 +360,28 @@ struct BookDetailView: View {
             )
             modelContext.insert(chapter)
         }
+        do {
+            try modelContext.save()
+            return book
+        } catch {
+            shelfFeedback = "加入书架失败：\(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private func attachChapters(_ metas: [ChapterMeta], to book: Book) {
+        for meta in metas {
+            let chapter = Chapter(
+                index: meta.index,
+                title: meta.title,
+                url: meta.url,
+                byteOffset: meta.byteOffset,
+                byteLength: meta.byteLength,
+                book: book
+            )
+            modelContext.insert(chapter)
+        }
+        book.totalChapters = metas.count
         try? modelContext.save()
-        return book
     }
 }

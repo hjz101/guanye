@@ -113,6 +113,34 @@ struct SettingsView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            HStack(spacing: 12) {
+                                Image(systemName: "faceid")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 32, height: 32)
+                                    .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("书房隐私锁（Face ID / 密码）")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text("启动或返回前台时验证身份解锁")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+
+                                Spacer()
+
+                                Toggle("", isOn: Binding(
+                                    get: { settings.appLockEnabled },
+                                    set: { settings.appLockEnabled = $0 }
+                                ))
+                                .labelsHidden()
+                            }
+                            .padding(.vertical, 10)
                         }
 
                         // Online Sources Card

@@ -32,4 +32,12 @@ enum LocalFileStorage {
         let dir = (root ?? booksRootDirectory).appendingPathComponent(bookID.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
     }
+
+    static func saveCustomCover(_ rawImageData: Data, for bookID: UUID, root: URL? = nil) throws -> String {
+        let dir = try bookDirectory(for: bookID, root: root)
+        let fileName = "custom_cover_\(Int(Date().timeIntervalSince1970)).jpg"
+        let dest = dir.appendingPathComponent(fileName)
+        try rawImageData.write(to: dest, options: .atomic)
+        return fileName
+    }
 }

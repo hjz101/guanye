@@ -2,28 +2,51 @@ import SwiftUI
 
 struct MainTabView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @State private var uiBridge = LegadoUIBridge.shared
+    @State private var lockManager = AppLockManager()
 
     private var palette: AppSkinPalette {
         AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
     }
 
     var body: some View {
-        TabView {
-            Tab("书架", systemImage: "books.vertical.fill") {
-                BookshelfView()
-            }
+        ZStack {
+            TabView {
+                Tab("书架", systemImage: "books.vertical.fill") {
+                    BookshelfView()
+                }
 
-            Tab("发现", systemImage: "magnifyingglass") {
-                DiscoverView()
-            }
+                Tab("发现", systemImage: "magnifyingglass") {
+                    DiscoverView()
+                }
 
-            Tab("设置", systemImage: "gearshape") {
-                SettingsView()
+                Tab("设置", systemImage: "gearshape") {
+                    SettingsView()
+                }
+            }
+            .tint(palette.accent)
+
+            if lockManager.isLocked {
+                studyLockOverlay
+                    .transition(.opacity)
+                    .zIndex(100)
             }
         }
-        .tint(palette.accent)
+        .onAppear {
+            if settings.appLockEnabled {
+                lockManager.lockIfNeeded(enabled: true)
+                Task { await lockManager.authenticate() }
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background && settings.appLockEnabled {
+                lockManager.lockIfNeeded(enabled: true)
+            } else if newPhase == .active && lockManager.isLocked {
+                Task { await lockManager.authenticate() }
+            }
+        }
         .overlay(alignment: .bottom) {
             if let toast = uiBridge.toastMessage {
                 Text(toast)
@@ -43,6 +66,35 @@ struct MainTabView: View {
             LegadoWebViewSheet(request: req) { result in
                 uiBridge.finishBrowser(result: result)
             }
+        }
+    }
+
+    private var studyLockOverlay: some View {
+        ZStack {
+            palette.canvasGradient.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 46))
+                    .foregroundStyle(palette.accent)
+                Text("私人书房已锁定")
+                    .font(.bookSerif(size: 24, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                if let err = lockManager.authError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+                Button {
+                    Task { await lockManager.authenticate() }
+                } label: {
+                    Label("使用 \(lockManager.biometryDisplayName) 解锁", systemImage: "faceid")
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                .padding(.top, 6)
+            }
+            .padding(32)
         }
     }
 }

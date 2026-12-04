@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
@@ -25,6 +26,9 @@ struct BookshelfView: View {
     @State private var groupingBook: Book?
     @State private var groupInputText = ""
     @State private var updateBanner: String?
+    @State private var coverPickingBook: Book?
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var showCoverPicker = false
 
     private var palette: AppSkinPalette {
         AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
@@ -141,6 +145,21 @@ struct BookshelfView: View {
                 allowsMultipleSelection: true
             ) { result in
                 handleFileImport(result)
+            }
+            .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem, let targetBook = coverPickingBook else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let uiImage = UIImage(data: data),
+                       let jpeg = uiImage.jpegData(compressionQuality: 0.82),
+                       let relPath = try? LocalFileStorage.saveCustomCover(jpeg, for: targetBook.id) {
+                        targetBook.coverLocalPath = relPath
+                        try? modelContext.save()
+                    }
+                    selectedPhotoItem = nil
+                    coverPickingBook = nil
+                }
             }
             .fullScreenCover(item: $activeBook) { book in
                 ReaderView(book: book)
@@ -418,6 +437,22 @@ struct BookshelfView: View {
             groupingBook = book
         } label: {
             Label(book.shelfGroup.isEmpty ? "加入分组" : "修改分组（\(book.shelfGroup)）", systemImage: "folder")
+        }
+
+        Button {
+            coverPickingBook = book
+            showCoverPicker = true
+        } label: {
+            Label("从相册更换书封", systemImage: "photo")
+        }
+
+        if book.coverLocalPath != nil {
+            Button {
+                book.coverLocalPath = nil
+                try? modelContext.save()
+            } label: {
+                Label("恢复默认精装书封", systemImage: "arrow.uturn.backward")
+            }
         }
 
         Button(role: .destructive) {

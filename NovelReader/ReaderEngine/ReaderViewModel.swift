@@ -26,9 +26,15 @@ final class ReaderViewModel {
     var errorMessage: String?
     var viewportSize: CGSize = .zero
 
+    /// Batch offline caching progress for online books.
+    var isBatchCaching: Bool = false
+    var batchCacheCompleted: Int = 0
+    var batchCacheTotal: Int = 0
+
     /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
     private var pendingJumpToLastPage: Bool = false
     private var preloadTask: Task<Void, Never>?
+    private var batchCacheTask: Task<Void, Never>?
 
     init(
         book: Book,
@@ -113,6 +119,47 @@ final class ReaderViewModel {
                 _ = try? await self.resolveContent(for: chapter)
             }
         }
+    }
+
+    /// Batch caches upcoming chapters (`limit == nil` caches all remaining chapters).
+    func startBatchCache(limit: Int?) {
+        batchCacheTask?.cancel()
+        guard book.sourceType == .customAPI || book.sourceType == .legadoSource else { return }
+
+        let startIndex = max(0, currentChapterIndex)
+        let endIndex = limit.map { min(chapters.count, startIndex + $0) } ?? chapters.count
+        let pendingIndices = (startIndex..<endIndex).filter { idx in
+            let ch = chapters[idx]
+            return ch.cachedContent?.isEmpty != false
+        }
+        guard !pendingIndices.isEmpty else { return }
+
+        isBatchCaching = true
+        batchCacheCompleted = 0
+        batchCacheTotal = pendingIndices.count
+
+        batchCacheTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.isBatchCaching = false }
+            for idx in pendingIndices {
+                if Task.isCancelled { break }
+                let ch = self.chapters[idx]
+                _ = try? await self.resolveContent(for: ch)
+                self.batchCacheCompleted += 1
+            }
+        }
+    }
+
+    func cancelBatchCache() {
+        batchCacheTask?.cancel()
+        isBatchCaching = false
+    }
+
+    func reloadAfterSourceSwitch() async {
+        chapters = book.sortedChapters
+        currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
+        currentCharOffset = 0
+        await loadChapter(at: currentChapterIndex, targetCharOffset: 0, jumpToLastPage: false)
     }
 
     func updateViewportSize(_ size: CGSize) {

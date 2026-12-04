@@ -227,4 +227,30 @@ final class LegadoRuleEngineTests: XCTestCase {
         XCTAssertFalse(clean.contains("<div"))
         XCTAssertFalse(clean.contains("svg+xml"))
     }
+
+    func testExploreUrlParsingStaticJSONAndJS() async throws {
+        let textKinds = LegadoProvider.parseExploreKinds(from: "男频热榜::/rank/male&&女频热榜::/rank/female\n分组标题::")
+        XCTAssertEqual(textKinds.count, 3)
+        XCTAssertEqual(textKinds[0].title, "男频热榜")
+        XCTAssertEqual(textKinds[0].url, "/rank/male")
+        XCTAssertTrue(textKinds[2].isHeader)
+
+        let jsSource = LegadoBookSource(
+            bookSourceUrl: "https://explore.demo",
+            bookSourceName: "发现测试源",
+            exploreUrl: """
+            <js>
+            JSON.stringify([
+              { title: "总榜", url: "https://explore.demo/top?page={{page}}" },
+              { title: "完本", url: "" }
+            ]);
+            </js>
+            """
+        )
+        let kinds = try await LegadoProvider(source: jsSource, store: isolatedStore).fetchExploreKinds()
+        XCTAssertEqual(kinds.count, 2)
+        XCTAssertEqual(kinds[0].title, "总榜")
+        XCTAssertFalse(kinds[0].isHeader)
+        XCTAssertTrue(kinds[1].isHeader)
+    }
 }

@@ -7,6 +7,12 @@ struct ReaderTOCView: View {
 
     let chapters: [Chapter]
     let currentChapterIndex: Int
+    var canBatchCache: Bool = false
+    var isBatchCaching: Bool = false
+    var batchCacheCompleted: Int = 0
+    var batchCacheTotal: Int = 0
+    var onBatchCache: ((Int?) -> Void)? = nil
+    var onCancelBatchCache: (() -> Void)? = nil
     let onSelectChapter: (Int) -> Void
 
     @State private var isReversed = false
@@ -73,8 +79,27 @@ struct ReaderTOCView: View {
                     .foregroundStyle(palette.accent)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
-                        .foregroundStyle(palette.inkPrimary)
+                    HStack(spacing: 12) {
+                        if canBatchCache {
+                            if isBatchCaching {
+                                Button("停止 \(batchCacheCompleted)/\(batchCacheTotal)") {
+                                    onCancelBatchCache?()
+                                }
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.accent)
+                            } else {
+                                Menu {
+                                    Button("缓存后 50 章") { onBatchCache?(50) }
+                                    Button("缓存全本剩余章节") { onBatchCache?(nil) }
+                                } label: {
+                                    Image(systemName: "arrow.down.circle")
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                        }
+                        Button("关闭") { dismiss() }
+                            .foregroundStyle(palette.inkPrimary)
+                    }
                 }
             }
         }

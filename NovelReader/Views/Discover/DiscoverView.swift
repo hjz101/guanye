@@ -27,6 +27,7 @@ struct DiscoverView: View {
                         headerSection
                         searchBarCard
                         sourceStatusStrip
+                        exploreSourcesSection
 
                         if !results.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
@@ -152,6 +153,51 @@ struct DiscoverView: View {
         .padding(.vertical, 6)
         .background(palette.cardSurface, in: Capsule())
         .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+    }
+
+    @ViewBuilder
+    private var exploreSourcesSection: some View {
+        let exploreCapable = enabledBookSources.compactMap(\.parsedSource).filter {
+            !($0.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+        if !exploreCapable.isEmpty && results.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("书源发现榜单")
+                    .font(.bookSerif(size: 17, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+
+                ForEach(exploreCapable, id: \.bookSourceUrl) { src in
+                    NavigationLink {
+                        SourceExploreView(source: src)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 34, height: 34)
+                                .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(src.bookSourceName)
+                                    .font(.bookSerif(size: 15.5, weight: .semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Text("点击逛分类榜单与热门推荐")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .padding(14)
+                        .studyCard(palette, cornerRadius: 18)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private var quickStartCard: some View {

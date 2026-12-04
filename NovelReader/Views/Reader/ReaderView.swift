@@ -14,6 +14,7 @@ struct ReaderView: View {
     @State private var showTOC = false
     @State private var showBookmarks = false
     @State private var showSettings = false
+    @State private var showSourceSwitch = false
 
     var body: some View {
         ZStack {
@@ -68,11 +69,27 @@ struct ReaderView: View {
             if let vm = viewModel {
                 ReaderTOCView(
                     chapters: vm.chapters,
-                    currentChapterIndex: vm.currentChapterIndex
+                    currentChapterIndex: vm.currentChapterIndex,
+                    canBatchCache: book.sourceType == .customAPI || book.sourceType == .legadoSource,
+                    isBatchCaching: vm.isBatchCaching,
+                    batchCacheCompleted: vm.batchCacheCompleted,
+                    batchCacheTotal: vm.batchCacheTotal,
+                    onBatchCache: { limit in vm.startBatchCache(limit: limit) },
+                    onCancelBatchCache: { vm.cancelBatchCache() }
                 ) { targetIndex in
                     showTOC = false
                     showHUD = false
                     Task { await vm.loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false) }
+                }
+            }
+        }
+        .sheet(isPresented: $showSourceSwitch) {
+            if let vm = viewModel {
+                SourceSwitchSheet(
+                    book: book,
+                    currentChapterTitle: vm.currentChapterTitle
+                ) {
+                    Task { await vm.reloadAfterSourceSwitch() }
                 }
             }
         }
@@ -222,6 +239,15 @@ struct ReaderView: View {
                 }
 
                 Spacer()
+
+                Button {
+                    showSourceSwitch = true
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 32, height: 32)
+                }
+                .accessibilityLabel("切换书源")
 
                 Button {
                     vm.toggleBookmark()

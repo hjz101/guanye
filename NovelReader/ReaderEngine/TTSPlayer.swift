@@ -498,7 +498,9 @@ final class TTSPlayer: NSObject {
         currentExcerpt = ""
         cancelSleepTimer()
         teardownRemoteCommands()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Self.audioSessionQueue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     // MARK: - Sleep Timer
@@ -826,10 +828,14 @@ final class TTSPlayer: NSObject {
         return ReplaceRuleEngine.apply(rules: activeRules.map(\.snapshot), to: raw, bookTitle: bookTitle)
     }
 
+    private static let audioSessionQueue = DispatchQueue(label: "com.novelreader.tts.audiosession", qos: .userInitiated)
+
     private func configureAudioSession() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.allowBluetoothA2DP])
-        try? session.setActive(true)
+        Self.audioSessionQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.allowBluetoothA2DP])
+            try? session.setActive(true)
+        }
     }
 
     private func updateNowPlayingInfo() {

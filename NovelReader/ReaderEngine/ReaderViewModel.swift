@@ -54,6 +54,7 @@ final class ReaderViewModel {
 
     /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
     private var pendingJumpToLastPage: Bool = false
+    private var chapterLoadGeneration: UInt64 = 0
     private var preloadTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
 
@@ -155,6 +156,8 @@ final class ReaderViewModel {
 
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
         guard chapters.indices.contains(index) else { return }
+        chapterLoadGeneration &+= 1
+        let generation = chapterLoadGeneration
         let chapter = chapters[index]
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
@@ -170,6 +173,7 @@ final class ReaderViewModel {
 
         do {
             let structured = try await resolveStructuredContent(for: chapter)
+            guard generation == chapterLoadGeneration else { return }
             let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
             let cleaned = applyActiveReplaceRules(to: stripped)
             rawChapterText = cleaned
@@ -186,6 +190,7 @@ final class ReaderViewModel {
             isLoading = false
             schedulePreloadAndAdjacentPages(around: index)
         } catch {
+            guard generation == chapterLoadGeneration else { return }
             isLoading = false
             errorMessage = error.localizedDescription
         }
@@ -270,32 +275,118 @@ final class ReaderViewModel {
         }
     }
 
-    /// Batch caches upcoming chapters (`limit == nil` caches all remaining chapters).
+    /// Batch caches upcoming chapters (`limit == nil` caches all remaining chapters)
+    /// using bounded 4-way concurrency and batched SwiftData saves.
     func startBatchCache(limit: Int?) {
         batchCacheTask?.cancel()
         guard book.sourceType == .customAPI || book.sourceType == .legadoSource else { return }
 
         let startIndex = max(0, currentChapterIndex)
         let endIndex = limit.map { min(chapters.count, startIndex + $0) } ?? chapters.count
-        let pendingIndices = (startIndex..<endIndex).filter { idx in
+        let pendingItems: [(index: Int, meta: ChapterMeta)] = (startIndex..<endIndex).compactMap { idx in
             let ch = chapters[idx]
-            return ch.cachedContent?.isEmpty != false
+            guard ch.cachedContent?.isEmpty != false else { return nil }
+            let meta = ChapterMeta(
+                index: ch.index,
+                title: ch.title,
+                url: ch.url,
+                byteOffset: ch.byteOffset,
+                byteLength: ch.byteLength
+            )
+            return (idx, meta)
         }
-        guard !pendingIndices.isEmpty else { return }
+        guard !pendingItems.isEmpty else { return }
+
+        let descriptor = BookDescriptor(book: book)
+        let sourceType = book.sourceType
+        let apiSnapshot = apiConfigSnapshot
+        let resolvedLegadoSource: LegadoBookSource? = {
+            guard sourceType == .legadoSource else { return nil }
+            let sourceURL = book.sourceIdentifier
+            let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+            return (try? modelContext.fetch(query).first)?.parsedSource
+        }()
+        if sourceType == .legadoSource && resolvedLegadoSource == nil { return }
 
         isBatchCaching = true
         batchCacheCompleted = 0
-        batchCacheTotal = pendingIndices.count
+        batchCacheTotal = pendingItems.count
 
         batchCacheTask = Task { [weak self] in
             guard let self else { return }
             defer { self.isBatchCaching = false }
-            for idx in pendingIndices {
-                if Task.isCancelled { break }
-                let ch = self.chapters[idx]
-                _ = try? await self.resolveStructuredContent(for: ch)
-                self.batchCacheCompleted += 1
+
+            let maxConcurrency = 4
+            var nextCursor = 0
+            var unsavedWrites = 0
+
+            await withTaskGroup(of: (Int, ParsedStructuredChapter?).self) { group in
+                func enqueueNext() {
+                    guard nextCursor < pendingItems.count else { return }
+                    let work = pendingItems[nextCursor]
+                    nextCursor += 1
+                    group.addTask {
+                        let parsed = try? await Self.fetchRemoteStructuredChapter(
+                            sourceType: sourceType,
+                            descriptor: descriptor,
+                            meta: work.meta,
+                            apiSnapshot: apiSnapshot,
+                            legadoSource: resolvedLegadoSource
+                        )
+                        return (work.index, parsed)
+                    }
+                }
+
+                for _ in 0..<min(maxConcurrency, pendingItems.count) {
+                    enqueueNext()
+                }
+
+                for await (idx, parsed) in group {
+                    if Task.isCancelled { break }
+                    if let parsed, !parsed.plainText.isEmpty, self.chapters.indices.contains(idx) {
+                        let ch = self.chapters[idx]
+                        ch.cachedContent = parsed.plainText
+                        ch.cachedCommentsJSON = self.encodeCommentsJSON(parsed.comments)
+                        unsavedWrites += 1
+                        if unsavedWrites >= 8 {
+                            try? self.modelContext.save()
+                            unsavedWrites = 0
+                        }
+                        if idx == self.currentChapterIndex + 1 {
+                            await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
+                        }
+                    }
+                    self.batchCacheCompleted += 1
+                    enqueueNext()
+                }
             }
+
+            if unsavedWrites > 0 {
+                try? self.modelContext.save()
+            }
+        }
+    }
+
+    private nonisolated static func fetchRemoteStructuredChapter(
+        sourceType: BookSourceType,
+        descriptor: BookDescriptor,
+        meta: ChapterMeta,
+        apiSnapshot: CustomAPISettingsSnapshot,
+        legadoSource: LegadoBookSource?
+    ) async throws -> ParsedStructuredChapter {
+        switch sourceType {
+        case .customAPI:
+            let provider = CustomAPIProvider(config: apiSnapshot)
+            let content = try await provider.fetchContent(for: descriptor, chapter: meta)
+            let comments = await provider.fetchComments(for: descriptor, chapter: meta)
+            return ParsedStructuredChapter(plainText: content, comments: comments)
+        case .legadoSource:
+            guard let legadoSource else {
+                throw BookProviderError.notConfigured("未找到书源配置")
+            }
+            return try await LegadoProvider(source: legadoSource).fetchStructuredContent(for: descriptor, chapter: meta)
+        case .localTXT, .localEPUB:
+            return ParsedStructuredChapter(plainText: "", comments: .empty)
         }
     }
 

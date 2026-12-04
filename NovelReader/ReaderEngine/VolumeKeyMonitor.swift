@@ -16,26 +16,32 @@ final class VolumeKeyMonitor: NSObject {
     var onVolumeUp: (() -> Void)?
     var onVolumeDown: (() -> Void)?
 
+    private static let audioSessionQueue = DispatchQueue(label: "com.novelreader.volume.audiosession", qos: .userInitiated)
+
     func start() {
         guard !isActive else { return }
         isActive = true
 
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, options: [.mixWithOthers])
-        try? session.setActive(true)
-
-        let current = session.outputVolume
-        baselineVolume = min(max(current, 0.12), 0.88)
-
         installHiddenVolumeView()
-        if abs(current - baselineVolume) > 0.01 {
-            setSystemVolume(baselineVolume)
-        }
 
-        observation = session.observe(\.outputVolume, options: [.new, .old]) { [weak self] _, change in
-            guard let newVal = change.newValue else { return }
+        Self.audioSessionQueue.async { [weak self] in
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+            try? session.setActive(true)
+            let current = session.outputVolume
+
             Task { @MainActor [weak self] in
-                self?.handleVolumeChange(to: newVal)
+                guard let self, self.isActive else { return }
+                self.baselineVolume = min(max(current, 0.12), 0.88)
+                if abs(current - self.baselineVolume) > 0.01 {
+                    self.setSystemVolume(self.baselineVolume)
+                }
+                self.observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new, .old]) { [weak self] _, change in
+                    guard let newVal = change.newValue else { return }
+                    Task { @MainActor [weak self] in
+                        self?.handleVolumeChange(to: newVal)
+                    }
+                }
             }
         }
     }

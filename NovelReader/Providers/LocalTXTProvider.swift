@@ -121,18 +121,26 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         let nsText = utf8Text as NSString
         let matches = regex?.matches(in: utf8Text, range: NSRange(location: 0, length: nsText.length)) ?? []
 
-        // Convert matches to (title, utf8ByteOffset)
+        // Convert matches to (title, utf8ByteOffset) in strictly O(N) via advancing UTF-8 cursor
         var rawPoints: [(title: String, byteOffset: Int)] = []
         rawPoints.reserveCapacity(matches.count)
+        var cursorUTF8 = utf8View.startIndex
+        var runningByteOffset = 0
 
         for match in matches {
             guard let swiftRange = Range(match.range, in: utf8Text) else { continue }
             let rawTitle = utf8Text[swiftRange].trimmingCharacters(in: .whitespacesAndNewlines)
             guard !rawTitle.isEmpty, rawTitle.count <= 60 else { continue }
-            let byteOffset = utf8View.distance(from: utf8View.startIndex, to: swiftRange.lowerBound.samePosition(in: utf8View) ?? utf8View.startIndex)
+            let targetUTF8 = swiftRange.lowerBound.samePosition(in: utf8View) ?? utf8View.startIndex
+            if targetUTF8 >= cursorUTF8 {
+                runningByteOffset += utf8View.distance(from: cursorUTF8, to: targetUTF8)
+            } else {
+                runningByteOffset = utf8View.distance(from: utf8View.startIndex, to: targetUTF8)
+            }
+            cursorUTF8 = targetUTF8
             // Deduplicate consecutive matches at identical offset
-            if let last = rawPoints.last, last.byteOffset == byteOffset { continue }
-            rawPoints.append((rawTitle, byteOffset))
+            if let last = rawPoints.last, last.byteOffset == runningByteOffset { continue }
+            rawPoints.append((rawTitle, runningByteOffset))
         }
 
         // If no chapter headings found, split cleanly on newline boundaries

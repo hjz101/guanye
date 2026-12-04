@@ -54,34 +54,63 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             throw BookProviderError.fileNotFound(chapter.url)
         }
-        let html = try String(contentsOf: fileURL, encoding: .utf8)
+        let rawData = try Data(contentsOf: fileURL)
+        let html = try LocalTXTProvider.decodeText(from: rawData)
         return try Self.extractPlainText(fromXHTML: html)
     }
 
     /// Converts EPUB XHTML content into cleanly paragraphed plain text for CoreText pagination.
+    /// Handles `<p>`, `<div>`-only web-novel EPUBs, `<br>` line breaks, and nested `<blockquote><p>`
+    /// without collapsing paragraphs or duplicating nested blocks.
     static func extractPlainText(fromXHTML html: String) throws -> String {
         let doc = try SwiftSoup.parse(html)
-        try doc.select("script, style, head").remove()
+        try doc.select("script, style, head, rt, rp").remove()
 
         guard let body = doc.body() else {
             return try doc.text()
         }
 
-        // Preserve explicit <br> breaks as newlines before reading block elements
-        for br in try body.select("br") {
-            try br.after("\n")
+        let blockTags: Set<String> = [
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "p", "div", "li", "blockquote", "pre",
+            "section", "article", "header", "footer", "tr", "dt", "dd"
+        ]
+
+        var paragraphs: [String] = []
+        var buffer = ""
+
+        func flushBuffer() {
+            let collapsed = buffer
+                .replacingOccurrences(of: "\u{00A0}", with: " ")
+                .replacingOccurrences(of: #"[ \t\r\n]+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !collapsed.isEmpty {
+                paragraphs.append(collapsed)
+            }
+            buffer = ""
         }
 
-        let blockElements = try body.select("h1, h2, h3, h4, h5, h6, p, li, blockquote")
-        var paragraphs: [String] = []
-        if !blockElements.isEmpty() {
-            for el in blockElements {
-                let text = try el.text().trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    paragraphs.append(text)
-                }
+        func walk(_ node: Node) {
+            if let textNode = node as? TextNode {
+                buffer.append(textNode.getWholeText())
+                return
             }
+            guard let el = node as? Element else { return }
+            let tag = el.tagName().lowercased()
+            if tag == "br" {
+                flushBuffer()
+                return
+            }
+            let isBlock = blockTags.contains(tag)
+            if isBlock { flushBuffer() }
+            for child in el.getChildNodes() {
+                walk(child)
+            }
+            if isBlock { flushBuffer() }
         }
+
+        walk(body)
+        flushBuffer()
 
         if paragraphs.isEmpty {
             let fallback = try body.text().trimmingCharacters(in: .whitespacesAndNewlines)

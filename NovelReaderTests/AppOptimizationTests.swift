@@ -102,4 +102,41 @@ struct AppOptimizationTests {
         #expect(aggregated[0].intro.contains("1127"))
         #expect(aggregated[1].title == "绍宋：穿越大宋")
     }
+
+    @Test func epubExtractorHandlesDivOnlyParagraphsBrAndNestedBlockquoteWithoutDuplication() throws {
+        let html = """
+        <html><body>
+          <div class="chapter">
+            <div>第一段正文<br/>第二段折行</div>
+            <div>第三段独立段落</div>
+            <blockquote><p>引用独白段落</p></blockquote>
+          </div>
+        </body></html>
+        """
+        let extracted = try LocalEPUBProvider.extractPlainText(fromXHTML: html)
+        let lines = extracted.split(separator: "\n").map(String.init)
+        #expect(lines == ["第一段正文", "第二段折行", "第三段独立段落", "引用独白段落"])
+    }
+
+    @Test func txtIncrementalCursorChapterSplitProducesExactUTF8ByteOffsets() {
+        var chunks: [String] = []
+        for i in 1...400 {
+            chunks.append("第\(i)章 风起云涌\n这里是第\(i)章的中文正文内容，测试游标字节偏移精度。\n")
+        }
+        let fullText = chunks.joined()
+        let utf8Bytes = Array(fullText.utf8)
+
+        let chapters = LocalTXTProvider.splitChapters(utf8Text: fullText)
+        #expect(chapters.count == 400)
+
+        for idx in [0, 1, 199, 399] {
+            let meta = chapters[idx]
+            let start = Int(meta.byteOffset)
+            let end = start + meta.byteLength
+            #expect(start >= 0 && end <= utf8Bytes.count)
+            let slice = String(decoding: utf8Bytes[start..<end], as: UTF8.self)
+            #expect(slice.hasPrefix("第\(idx + 1)章 风起云涌"))
+            #expect(slice.contains("这里是第\(idx + 1)章的中文正文内容"))
+        }
+    }
 }

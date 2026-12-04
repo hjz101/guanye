@@ -859,7 +859,7 @@ struct BookshelfView: View {
     }
 
     private func deleteBook(_ book: Book) {
-        if book.sourceType == .localTXT || book.sourceType == .localEPUB {
+        if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.coverLocalPath != nil {
             LocalFileStorage.deleteBookFiles(for: book.id)
         }
         modelContext.delete(book)
@@ -880,26 +880,60 @@ struct BookshelfView: View {
             }
         )
 
+        let bookByID: [UUID: Book] = Dictionary(uniqueKeysWithValues: onlineBooks.map { ($0.id, $0) })
+        let jobs: [(bookID: UUID, descriptor: BookDescriptor, sourceType: BookSourceType, legadoSource: LegadoBookSource?)] = onlineBooks.map { book in
+            (
+                book.id,
+                BookDescriptor(book: book),
+                book.sourceType,
+                book.sourceType == .legadoSource ? sourceMap[book.sourceIdentifier] : nil
+            )
+        }
+
+        var fetchedByBook: [UUID: [ChapterMeta]] = [:]
+        let maxConcurrency = 5
+        var nextIndex = 0
+
+        await withTaskGroup(of: (UUID, [ChapterMeta]?).self) { group in
+            func enqueueNext() {
+                guard nextIndex < jobs.count else { return }
+                let job = jobs[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let chapters: [ChapterMeta]?
+                    switch job.sourceType {
+                    case .customAPI:
+                        chapters = try? await CustomAPIProvider(config: apiSnapshot).fetchChapters(for: job.descriptor)
+                    case .legadoSource:
+                        if let src = job.legadoSource {
+                            chapters = try? await LegadoProvider(source: src).fetchChapters(for: job.descriptor)
+                        } else {
+                            chapters = nil
+                        }
+                    case .localTXT, .localEPUB:
+                        chapters = nil
+                    }
+                    return (job.bookID, chapters)
+                }
+            }
+
+            for _ in 0..<min(maxConcurrency, jobs.count) {
+                enqueueNext()
+            }
+
+            for await (bookID, chapters) in group {
+                if let chapters {
+                    fetchedByBook[bookID] = chapters
+                }
+                enqueueNext()
+            }
+        }
+
         var totalNewChapters = 0
         var updatedBookCount = 0
 
-        for book in onlineBooks {
-            let descriptor = BookDescriptor(book: book)
-            let fetched: [ChapterMeta]?
-            switch book.sourceType {
-            case .customAPI:
-                fetched = try? await CustomAPIProvider(config: apiSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource:
-                if let src = sourceMap[book.sourceIdentifier] {
-                    fetched = try? await LegadoProvider(source: src).fetchChapters(for: descriptor)
-                } else {
-                    fetched = nil
-                }
-            case .localTXT, .localEPUB:
-                fetched = nil
-            }
-
-            guard let fetched, fetched.count > book.chapters.count else { continue }
+        for (bookID, fetched) in fetchedByBook {
+            guard let book = bookByID[bookID], fetched.count > book.chapters.count else { continue }
             let oldCount = book.chapters.count
             let added = fetched.dropFirst(oldCount)
             for meta in added {

@@ -309,10 +309,11 @@ struct ChapterCommentsTests {
 
     @Test func jsSessionExecutesMutatingLetScriptStrictlyOnceWithoutDoubleRun() throws {
         let hexPayload = Data(#"{"book_id":"42","sources":"番茄"}"#.utf8).map { String(format: "%02x", $0) }.joined()
+        let runKey = "runCount_\(UUID().uuidString)"
         let script = """
         let res = JSON.parse(java.hexDecodeToString(result));
-        let count = Number(java.get("runCount") || 0) + 1;
-        java.put("runCount", String(count));
+        let count = Number(java.get("\(runKey)") || 0) + 1;
+        java.put("\(runKey)", String(count));
         result = JSON.stringify({ id: res.book_id, runs: count });
         result
         """
@@ -323,6 +324,6 @@ struct ChapterCommentsTests {
 
         #expect(output.contains("\"id\":\"42\""))
         #expect(output.contains("\"runs\":1"))
-        #expect(varBag.get("runCount") == "1")
+        #expect(varBag.get(runKey) == "1")
     }
 }

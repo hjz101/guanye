@@ -63,6 +63,15 @@ struct ReaderView: View {
                         }
                     }
 
+                if showHUD || showSettings {
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            dismissAllReaderOverlays()
+                        }
+                }
+
                 if showHUD {
                     hudOverlay(vm: vm)
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -114,7 +123,7 @@ struct ReaderView: View {
                 }
 
                 // Left-edge vertical brightness gesture strip
-                if settings.brightnessGestureEnabled && !showHUD {
+                if settings.brightnessGestureEnabled && !showHUD && !showSettings {
                     HStack {
                         Color.clear
                             .frame(width: 26)
@@ -309,9 +318,7 @@ struct ReaderView: View {
                         Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
                     },
                     onToggleHUD: {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            showHUD.toggle()
-                        }
+                        toggleOrDismissHUD()
                     },
                     onSelectCommentAnchor: { anchorID in
                         if let anchor = vm.chapterComments.anchor(withID: anchorID) {
@@ -489,9 +496,7 @@ struct ReaderView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.22)) {
-                showHUD.toggle()
-            }
+            toggleOrDismissHUD()
         }
     }
 
@@ -659,19 +664,17 @@ struct ReaderView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .onTapGesture {}
+            }
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
             .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
             .padding(.horizontal, 16)
             .padding(.top, 8)
 
             Spacer()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showHUD = false
-                    }
-                }
 
             // Floating Bottom Bookcraft Control Dock
             VStack(spacing: 14) {
@@ -806,7 +809,11 @@ struct ReaderView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .onTapGesture {}
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 28, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
@@ -814,6 +821,24 @@ struct ReaderView: View {
             .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
+        }
+    }
+
+    private func dismissAllReaderOverlays() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showSettings = false
+            showHUD = false
+        }
+    }
+
+    private func toggleOrDismissHUD() {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            if showSettings || showHUD {
+                showSettings = false
+                showHUD = false
+            } else {
+                showHUD = true
+            }
         }
     }
 

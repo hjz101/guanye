@@ -158,6 +158,21 @@ struct SettingsView: View {
                             .buttonStyle(.plain)
                         }
 
+                        // Sync & Tools Card
+                        settingsGroup(title: "数据同步与传书") {
+                            NavigationLink {
+                                WebDAVSettingsView()
+                            } label: {
+                                settingsRow(
+                                    icon: "externaldrive.badge.icloud",
+                                    title: "WebDAV 备份与恢复",
+                                    subtitle: "兼容坚果云 / NAS，同步进度、书签、书源与规则",
+                                    trailing: "配置"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         // Local Format & About
                         settingsGroup(title: "关于轻阅") {
                             settingsRow(

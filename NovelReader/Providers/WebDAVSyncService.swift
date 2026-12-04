@@ -1,0 +1,442 @@
+import Foundation
+import Observation
+import SwiftData
+
+struct WebDAVConfigSnapshot: Sendable {
+    let serverURL: String
+    let username: String
+    let password: String
+    let remoteFolder: String
+}
+
+@Observable
+@MainActor
+final class WebDAVConfigStore {
+    private enum Keys {
+        static let serverURL = "webdav.serverURL"
+        static let username = "webdav.username"
+        static let remoteFolder = "webdav.remoteFolder"
+        static let lastBackupDate = "webdav.lastBackupDate"
+        static let passwordAccount = "webdav.appPassword"
+    }
+
+    private let defaults: UserDefaults
+
+    var serverURL: String {
+        didSet { defaults.set(serverURL, forKey: Keys.serverURL) }
+    }
+    var username: String {
+        didSet { defaults.set(username, forKey: Keys.username) }
+    }
+    var password: String {
+        didSet { KeychainHelper.save(password, account: Keys.passwordAccount) }
+    }
+    var remoteFolder: String {
+        didSet { defaults.set(remoteFolder, forKey: Keys.remoteFolder) }
+    }
+    var lastBackupDate: Date? {
+        didSet {
+            if let d = lastBackupDate {
+                defaults.set(d.timeIntervalSince1970, forKey: Keys.lastBackupDate)
+            } else {
+                defaults.removeObject(forKey: Keys.lastBackupDate)
+            }
+        }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.serverURL = defaults.string(forKey: Keys.serverURL) ?? "https://dav.jianguoyun.com/dav/"
+        self.username = defaults.string(forKey: Keys.username) ?? ""
+        self.password = KeychainHelper.read(account: Keys.passwordAccount)
+        let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
+        self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
+        let ts = defaults.double(forKey: Keys.lastBackupDate)
+        self.lastBackupDate = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+    }
+
+    var snapshot: WebDAVConfigSnapshot {
+        WebDAVConfigSnapshot(
+            serverURL: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password,
+            remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        )
+    }
+}
+
+// MARK: - Portable Backup Schema
+
+struct NovelReaderBackupPayload: Codable, Sendable {
+    let schemaVersion: Int
+    let exportedAt: Date
+    let books: [BookBackupDTO]
+    let bookSources: [BookSourceBackupDTO]
+    let replaceRules: [ReplaceRuleBackupDTO]
+}
+
+struct BookBackupDTO: Codable, Sendable {
+    let id: UUID
+    let title: String
+    let author: String
+    let intro: String
+    let sourceTypeRaw: String
+    let sourceIdentifier: String
+    let bookURL: String
+    let tocURL: String
+    let coverRemoteURL: String?
+    let currentChapterIndex: Int
+    let currentCharOffset: Int
+    let totalChapters: Int
+    let isPinned: Bool
+    let shelfGroup: String
+    let lastReadAt: Date
+    let bookmarks: [BookmarkBackupDTO]
+}
+
+struct BookmarkBackupDTO: Codable, Sendable {
+    let chapterIndex: Int
+    let chapterTitle: String
+    let charOffset: Int
+    let excerpt: String
+    let note: String
+    let createdAt: Date
+}
+
+struct BookSourceBackupDTO: Codable, Sendable {
+    let sourceURL: String
+    let name: String
+    let groupName: String
+    let enabled: Bool
+    let rawJSON: String
+}
+
+struct ReplaceRuleBackupDTO: Codable, Sendable {
+    let name: String
+    let pattern: String
+    let replacement: String
+    let isRegex: Bool
+    let isEnabled: Bool
+    let scope: String
+}
+
+struct WebDAVRestoreSummary: Sendable {
+    let booksUpdated: Int
+    let booksAdded: Int
+    let bookmarksAdded: Int
+    let sourcesMerged: Int
+    let rulesMerged: Int
+}
+
+// MARK: - Native URLSession WebDAV Client
+
+struct WebDAVSyncService: Sendable {
+    static let backupFileName = "novelreader_backup.json"
+
+    let config: WebDAVConfigSnapshot
+    let session: URLSession
+
+    init(config: WebDAVConfigSnapshot, session: URLSession = .shared) {
+        self.config = config
+        self.session = session
+    }
+
+    static func buildBasicAuthHeader(username: String, password: String) -> String {
+        let token = Data("\(username):\(password)".utf8).base64EncodedString()
+        return "Basic \(token)"
+    }
+
+    func folderURL() throws -> URL {
+        guard !config.serverURL.isEmpty,
+              let base = URL(string: config.serverURL.hasSuffix("/") ? config.serverURL : config.serverURL + "/"),
+              let scheme = base.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            throw BookProviderError.notConfigured("请填写有效的 WebDAV 服务器地址（如 https://dav.jianguoyun.com/dav/）")
+        }
+        guard !config.username.isEmpty, !config.password.isEmpty else {
+            throw BookProviderError.notConfigured("请填写 WebDAV 账号与应用密码")
+        }
+        if config.remoteFolder.isEmpty {
+            return base
+        }
+        return base.appendingPathComponent(config.remoteFolder, isDirectory: true)
+    }
+
+    func backupFileURL() throws -> URL {
+        try folderURL().appendingPathComponent(Self.backupFileName)
+    }
+
+    func testConnection() async throws -> String {
+        let url = try folderURL()
+        var req = authorizedRequest(url: url, method: "PROPFIND")
+        req.setValue("0", forHTTPHeaderField: "Depth")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw BookProviderError.networkError("无效的服务器响应")
+        }
+        switch http.statusCode {
+        case 200...299:
+            return "连接成功，备份目录已就绪（HTTP \(http.statusCode)）"
+        case 404:
+            try await ensureRemoteDirectory()
+            return "连接成功，已自动创建目录「\(config.remoteFolder)」"
+        case 401, 403:
+            throw BookProviderError.networkError("账号或应用密码认证失败（HTTP \(http.statusCode)）")
+        default:
+            throw BookProviderError.networkError("服务器返回 HTTP \(http.statusCode)")
+        }
+    }
+
+    func ensureRemoteDirectory() async throws {
+        guard !config.remoteFolder.isEmpty else { return }
+        let dirURL = try folderURL()
+        let req = authorizedRequest(url: dirURL, method: "MKCOL")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { return }
+        // 201 Created, 405 Method Not Allowed (already exists), 301/200 are all acceptable
+        if !(200...299).contains(http.statusCode) && http.statusCode != 405 && http.statusCode != 301 {
+            throw BookProviderError.networkError("创建目录失败（HTTP \(http.statusCode)）")
+        }
+    }
+
+    func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
+        try await ensureRemoteDirectory()
+        let fileURL = try backupFileURL()
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(payload)
+
+        var req = authorizedRequest(url: fileURL, method: "PUT")
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw BookProviderError.networkError("无效的上传响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw BookProviderError.networkError("备份上传失败（HTTP \(http.statusCode)）")
+        }
+    }
+
+    func downloadBackup() async throws -> NovelReaderBackupPayload {
+        let fileURL = try backupFileURL()
+        let req = authorizedRequest(url: fileURL, method: "GET")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw BookProviderError.networkError("无效的下载响应")
+        }
+        if http.statusCode == 404 {
+            throw BookProviderError.fileNotFound("云端尚无备份文件 \(Self.backupFileName)")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw BookProviderError.networkError("备份下载失败（HTTP \(http.statusCode)）")
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(NovelReaderBackupPayload.self, from: data)
+    }
+
+    private func authorizedRequest(url: URL, method: String) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 20
+        req.setValue(
+            Self.buildBasicAuthHeader(username: config.username, password: config.password),
+            forHTTPHeaderField: "Authorization"
+        )
+        return req
+    }
+
+    // MARK: - SwiftData Snapshot Export & Merge Restore
+
+    @MainActor
+    static func buildPayload(from modelContext: ModelContext) -> NovelReaderBackupPayload {
+        let books = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        let sources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        let rules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
+
+        let bookDTOs = books.map { b in
+            BookBackupDTO(
+                id: b.id,
+                title: b.title,
+                author: b.author,
+                intro: b.intro,
+                sourceTypeRaw: b.sourceTypeRaw,
+                sourceIdentifier: b.sourceIdentifier,
+                bookURL: b.bookURL,
+                tocURL: b.tocURL,
+                coverRemoteURL: b.coverRemoteURL,
+                currentChapterIndex: b.currentChapterIndex,
+                currentCharOffset: b.currentCharOffset,
+                totalChapters: b.totalChapters,
+                isPinned: b.isPinned,
+                shelfGroup: b.shelfGroup,
+                lastReadAt: b.lastReadAt,
+                bookmarks: b.bookmarks.map {
+                    BookmarkBackupDTO(
+                        chapterIndex: $0.chapterIndex,
+                        chapterTitle: $0.chapterTitle,
+                        charOffset: $0.charOffset,
+                        excerpt: $0.excerpt,
+                        note: $0.note,
+                        createdAt: $0.createdAt
+                    )
+                }
+            )
+        }
+
+        let sourceDTOs = sources.map {
+            BookSourceBackupDTO(
+                sourceURL: $0.sourceURL,
+                name: $0.name,
+                groupName: $0.groupName,
+                enabled: $0.enabled,
+                rawJSON: $0.rawJSON
+            )
+        }
+
+        let ruleDTOs = rules.map {
+            ReplaceRuleBackupDTO(
+                name: $0.name,
+                pattern: $0.pattern,
+                replacement: $0.replacement,
+                isRegex: $0.isRegex,
+                isEnabled: $0.isEnabled,
+                scope: $0.scope
+            )
+        }
+
+        return NovelReaderBackupPayload(
+            schemaVersion: 1,
+            exportedAt: .now,
+            books: bookDTOs,
+            bookSources: sourceDTOs,
+            replaceRules: ruleDTOs
+        )
+    }
+
+    @MainActor
+    static func mergeRestore(_ payload: NovelReaderBackupPayload, into modelContext: ModelContext) -> WebDAVRestoreSummary {
+        let existingBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        let existingSources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        let existingRules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
+
+        var booksUpdated = 0
+        var booksAdded = 0
+        var bookmarksAdded = 0
+
+        for dto in payload.books {
+            let matched = existingBooks.first(where: {
+                $0.id == dto.id ||
+                ($0.title == dto.title && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL)
+            })
+
+            let targetBook: Book
+            if let existing = matched {
+                if dto.lastReadAt >= existing.lastReadAt {
+                    existing.currentChapterIndex = dto.currentChapterIndex
+                    existing.currentCharOffset = dto.currentCharOffset
+                    existing.lastReadAt = dto.lastReadAt
+                }
+                existing.isPinned = existing.isPinned || dto.isPinned
+                if existing.shelfGroup.isEmpty && !dto.shelfGroup.isEmpty {
+                    existing.shelfGroup = dto.shelfGroup
+                }
+                targetBook = existing
+                booksUpdated += 1
+            } else if dto.sourceTypeRaw == BookSourceType.customAPI.rawValue || dto.sourceTypeRaw == BookSourceType.legadoSource.rawValue {
+                let newBook = Book(
+                    id: dto.id,
+                    title: dto.title,
+                    author: dto.author,
+                    intro: dto.intro,
+                    sourceType: BookSourceType(rawValue: dto.sourceTypeRaw) ?? .customAPI,
+                    sourceIdentifier: dto.sourceIdentifier,
+                    bookURL: dto.bookURL,
+                    tocURL: dto.tocURL,
+                    coverRemoteURL: dto.coverRemoteURL,
+                    currentChapterIndex: dto.currentChapterIndex,
+                    currentCharOffset: dto.currentCharOffset,
+                    totalChapters: dto.totalChapters,
+                    lastReadAt: dto.lastReadAt
+                )
+                newBook.isPinned = dto.isPinned
+                newBook.shelfGroup = dto.shelfGroup
+                modelContext.insert(newBook)
+                targetBook = newBook
+                booksAdded += 1
+            } else {
+                // Local TXT/EPUB binary is not in JSON backup; skip creating broken empty shell
+                continue
+            }
+
+            for bm in dto.bookmarks {
+                let duplicate = targetBook.bookmarks.contains {
+                    $0.chapterIndex == bm.chapterIndex && abs($0.charOffset - bm.charOffset) < 20
+                }
+                if !duplicate {
+                    let record = Bookmark(
+                        chapterIndex: bm.chapterIndex,
+                        chapterTitle: bm.chapterTitle,
+                        charOffset: bm.charOffset,
+                        excerpt: bm.excerpt,
+                        note: bm.note,
+                        createdAt: bm.createdAt,
+                        book: targetBook
+                    )
+                    modelContext.insert(record)
+                    bookmarksAdded += 1
+                }
+            }
+        }
+
+        var sourcesMerged = 0
+        for s in payload.bookSources {
+            if let existing = existingSources.first(where: { $0.sourceURL == s.sourceURL }) {
+                existing.name = s.name
+                existing.groupName = s.groupName
+                existing.enabled = s.enabled
+                existing.rawJSON = s.rawJSON
+                existing.updatedAt = .now
+            } else {
+                modelContext.insert(BookSourceRecord(
+                    sourceURL: s.sourceURL,
+                    name: s.name,
+                    groupName: s.groupName,
+                    enabled: s.enabled,
+                    rawJSON: s.rawJSON
+                ))
+            }
+            sourcesMerged += 1
+        }
+
+        var rulesMerged = 0
+        for r in payload.replaceRules {
+            let exists = existingRules.contains { $0.pattern == r.pattern && $0.replacement == r.replacement }
+            if !exists {
+                modelContext.insert(ReplaceRule(
+                    name: r.name,
+                    pattern: r.pattern,
+                    replacement: r.replacement,
+                    isRegex: r.isRegex,
+                    isEnabled: r.isEnabled,
+                    scope: r.scope
+                ))
+                rulesMerged += 1
+            }
+        }
+
+        try? modelContext.save()
+        return WebDAVRestoreSummary(
+            booksUpdated: booksUpdated,
+            booksAdded: booksAdded,
+            bookmarksAdded: bookmarksAdded,
+            sourcesMerged: sourcesMerged,
+            rulesMerged: rulesMerged
+        )
+    }
+}

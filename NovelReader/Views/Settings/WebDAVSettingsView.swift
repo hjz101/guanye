@@ -1,0 +1,132 @@
+import SwiftData
+import SwiftUI
+
+struct WebDAVSettingsView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
+
+    @State private var configStore = WebDAVConfigStore()
+    @State private var isBusy = false
+    @State private var statusMessage: String?
+
+    private var palette: AppSkinPalette {
+        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("服务器地址（如坚果云 https://dav.jianguoyun.com/dav/）", text: $configStore.serverURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                TextField("账号 / 邮箱", text: $configStore.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                SecureField("应用密码（存于系统钥匙串）", text: $configStore.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                TextField("远程备份目录", text: $configStore.remoteFolder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } header: {
+                Text("WebDAV 账户")
+            } footer: {
+                Text("兼容坚果云、群晖 NAS、Nextcloud 等标准 WebDAV 服务。密码仅加密保存在本机系统钥匙串中。")
+            }
+
+            Section("云端同步操作") {
+                Button {
+                    Task { await runTest() }
+                } label: {
+                    Label("测试连接", systemImage: "antenna.radiowaves.left.and.right")
+                }
+                .disabled(isBusy)
+
+                Button {
+                    Task { await runBackup() }
+                } label: {
+                    Label("立即备份到云端", systemImage: "icloud.and.arrow.up")
+                }
+                .disabled(isBusy)
+
+                Button {
+                    Task { await runRestore() }
+                } label: {
+                    Label("从云端恢复并合并", systemImage: "icloud.and.arrow.down")
+                }
+                .disabled(isBusy)
+            }
+
+            if isBusy || statusMessage != nil || configStore.lastBackupDate != nil {
+                Section("状态") {
+                    if isBusy {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在与 WebDAV 通信...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.footnote)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    if let last = configStore.lastBackupDate {
+                        LabeledContent("上次备份", value: last.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .studyCanvas(palette)
+        .navigationTitle("WebDAV 备份同步")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func runTest() async {
+        isBusy = true
+        statusMessage = nil
+        defer { isBusy = false }
+        let service = WebDAVSyncService(config: configStore.snapshot)
+        do {
+            statusMessage = try await service.testConnection()
+        } catch {
+            statusMessage = "测试失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func runBackup() async {
+        isBusy = true
+        statusMessage = nil
+        defer { isBusy = false }
+        let payload = WebDAVSyncService.buildPayload(from: modelContext)
+        let service = WebDAVSyncService(config: configStore.snapshot)
+        do {
+            try await service.uploadBackup(payload)
+            configStore.lastBackupDate = .now
+            statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则。"
+        } catch {
+            statusMessage = "备份失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func runRestore() async {
+        isBusy = true
+        statusMessage = nil
+        defer { isBusy = false }
+        let service = WebDAVSyncService(config: configStore.snapshot)
+        do {
+            let payload = try await service.downloadBackup()
+            let summary = WebDAVSyncService.mergeRestore(payload, into: modelContext)
+            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则。"
+        } catch {
+            statusMessage = "恢复失败：\(error.localizedDescription)"
+        }
+    }
+}

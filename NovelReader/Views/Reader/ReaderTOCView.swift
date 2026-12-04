@@ -1,25 +1,21 @@
 import SwiftUI
 
 struct ReaderTOCView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
 
     let chapters: [Chapter]
     let currentChapterIndex: Int
-    var canBatchCache: Bool = false
-    var isBatchCaching: Bool = false
-    var batchCacheCompleted: Int = 0
-    var batchCacheTotal: Int = 0
-    var onBatchCache: ((Int?) -> Void)? = nil
-    var onCancelBatchCache: (() -> Void)? = nil
+    var isRefreshing: Bool = false
+    var refreshMessage: String? = nil
+    var onRefreshTOC: (() -> Void)? = nil
     let onSelectChapter: (Int) -> Void
 
     @State private var isReversed = false
     @State private var searchText = ""
 
     private var palette: AppSkinPalette {
-        AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var displayedChapters: [Chapter] {
@@ -31,74 +27,94 @@ struct ReaderTOCView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                List(displayedChapters) { chapter in
-                    let isCurrent = chapter.index == currentChapterIndex
-                    Button {
-                        onSelectChapter(chapter.index)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(String(format: "%02d", chapter.index + 1))
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
-                                .frame(minWidth: 26, alignment: .leading)
-
-                            Text(chapter.title)
-                                .font(isCurrent ? .bookSerif(size: 15.5, weight: .bold) : .body)
-                                .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
-                                .lineLimit(1)
-
-                            Spacer()
-
-                            if chapter.isCached {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkMuted)
-                            }
-                        }
-                        .padding(.vertical, 3)
+            VStack(spacing: 0) {
+                if let msg = refreshMessage, !msg.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: msg.contains("失败") ? "exclamationmark.circle" : "checkmark.circle")
+                            .font(.caption2)
+                            .foregroundStyle(palette.accent)
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                        Spacer()
                     }
-                    .listRowBackground(isCurrent ? palette.accent.opacity(0.08) : palette.cardSurface)
-                    .id(chapter.index)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 7)
+                    .background(palette.cardElevated.opacity(0.6))
+                    .transition(.opacity)
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .studyCanvas(palette)
-                .onAppear {
-                    proxy.scrollTo(currentChapterIndex, anchor: .center)
+
+                ScrollViewReader { proxy in
+                    List(displayedChapters) { chapter in
+                        let isCurrent = chapter.index == currentChapterIndex
+                        Button {
+                            onSelectChapter(chapter.index)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(String(format: "%02d", chapter.index + 1))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                    .frame(minWidth: 26, alignment: .leading)
+
+                                Text(chapter.title)
+                                    .font(isCurrent ? .bookSerif(size: 15.5, weight: .bold) : .body)
+                                    .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
+                                    .lineLimit(1)
+
+                                Spacer()
+
+                                if chapter.isCached {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .listRowBackground(isCurrent ? palette.accent.opacity(0.08) : palette.cardSurface)
+                        .id(chapter.index)
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .onAppear {
+                        proxy.scrollTo(currentChapterIndex, anchor: .center)
+                    }
                 }
             }
+            .studyCanvas(palette)
             .navigationTitle("目录（共 \(chapters.count) 章）")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "筛选章节")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(isReversed ? "正序" : "倒序") {
-                        isReversed.toggle()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isReversed.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
                     }
-                    .foregroundStyle(palette.accent)
+                    .accessibilityLabel(isReversed ? "切换正序" : "切换倒序")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
-                        if canBatchCache {
-                            if isBatchCaching {
-                                Button("停止 \(batchCacheCompleted)/\(batchCacheTotal)") {
-                                    onCancelBatchCache?()
-                                }
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(palette.accent)
+
+                if let onRefreshTOC {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onRefreshTOC) {
+                            if isRefreshing {
+                                ProgressView()
+                                    .tint(palette.accent)
+                                    .scaleEffect(0.8)
                             } else {
-                                Menu {
-                                    Button("缓存后 50 章") { onBatchCache?(50) }
-                                    Button("缓存全本剩余章节") { onBatchCache?(nil) }
-                                } label: {
-                                    Image(systemName: "arrow.down.circle")
-                                        .foregroundStyle(palette.accent)
-                                }
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(palette.inkPrimary)
                             }
                         }
-                        Button("关闭") { dismiss() }
-                            .foregroundStyle(palette.inkPrimary)
+                        .disabled(isRefreshing)
+                        .accessibilityLabel("刷新目录")
                     }
                 }
             }

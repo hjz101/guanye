@@ -12,6 +12,12 @@ struct ReaderSettingsSheet: View {
     var isAutoPaging: Bool = false
     var onToggleAutoPaging: (() -> Void)? = nil
     var onOpenInBookSearch: (() -> Void)? = nil
+    var canBatchCache: Bool = false
+    var isBatchCaching: Bool = false
+    var batchCacheCompleted: Int = 0
+    var batchCacheTotal: Int = 0
+    var onBatchCache: ((Int?) -> Void)? = nil
+    var onCancelBatchCache: (() -> Void)? = nil
     let onTypographyChanged: () -> Void
 
     @State private var subpage: SettingsSubpage = .main
@@ -433,15 +439,15 @@ struct ReaderSettingsSheet: View {
                 .padding(4)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
 
-                if onOpenInBookSearch != nil || onToggleAutoPaging != nil {
+                if onOpenInBookSearch != nil || onToggleAutoPaging != nil || canBatchCache {
                     HStack(spacing: 8) {
                         if let onOpenInBookSearch {
                             Button(action: onOpenInBookSearch) {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 4) {
                                     Image(systemName: "magnifyingglass")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(palette.inkPrimary)
-                                    Text("书内搜索")
+                                    Text(canBatchCache ? "搜索" : "书内搜索")
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(palette.inkPrimary)
                                         .lineLimit(1)
@@ -455,11 +461,11 @@ struct ReaderSettingsSheet: View {
 
                         if let onToggleAutoPaging {
                             Button(action: onToggleAutoPaging) {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 4) {
                                     Image(systemName: isAutoPaging ? "pause.circle.fill" : "play.circle")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(isAutoPaging ? palette.accent : palette.inkPrimary)
-                                    Text(isAutoPaging ? "停止自动" : "自动翻页")
+                                    Text(isAutoPaging ? "停止" : (canBatchCache ? "自动" : "自动翻页"))
                                         .font(.caption.weight(isAutoPaging ? .semibold : .medium))
                                         .foregroundStyle(isAutoPaging ? palette.accent : palette.inkPrimary)
                                         .lineLimit(1)
@@ -481,11 +487,61 @@ struct ReaderSettingsSheet: View {
                             .buttonStyle(.plain)
                         }
 
+                        if canBatchCache {
+                            if isBatchCaching {
+                                Button {
+                                    onCancelBatchCache?()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        ProgressView()
+                                            .tint(palette.accent)
+                                            .scaleEffect(0.65)
+                                        Text("\(batchCacheCompleted)/\(batchCacheTotal)")
+                                            .font(.caption2.monospacedDigit().weight(.semibold))
+                                            .foregroundStyle(palette.accent)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(
+                                        palette.accent.opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(palette.accent, lineWidth: 1.4)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("停止离线下载")
+                            } else {
+                                Menu {
+                                    Button("下载后 50 章") { onBatchCache?(50) }
+                                    Button("下载后 100 章") { onBatchCache?(100) }
+                                    Button("下载全本剩余章节") { onBatchCache?(nil) }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.down.circle")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text("下载")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .studyCard(palette, cornerRadius: 14)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
                         Button {
                             subpage = .ergonomics
                         } label: {
-                            HStack(spacing: 4) {
-                                Text("更多设置")
+                            HStack(spacing: 3) {
+                                Text(canBatchCache ? "更多" : "更多设置")
                                     .font(.caption.weight(.semibold))
                                     .lineLimit(1)
                                 Image(systemName: "chevron.right")

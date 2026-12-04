@@ -218,17 +218,19 @@ struct ReaderView: View {
                 ReaderTOCView(
                     chapters: vm.chapters,
                     currentChapterIndex: vm.currentChapterIndex,
-                    canBatchCache: book.sourceType == .customAPI || book.sourceType == .legadoSource,
-                    isBatchCaching: vm.isBatchCaching,
-                    batchCacheCompleted: vm.batchCacheCompleted,
-                    batchCacheTotal: vm.batchCacheTotal,
-                    onBatchCache: { limit in vm.startBatchCache(limit: limit) },
-                    onCancelBatchCache: { vm.cancelBatchCache() }
+                    isRefreshing: vm.isRefreshingTOC,
+                    refreshMessage: vm.tocRefreshMessage,
+                    onRefreshTOC: {
+                        Task { await vm.refreshTOC() }
+                    }
                 ) { targetIndex in
                     showTOC = false
                     showHUD = false
                     Task { await vm.loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false) }
                 }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
             }
         }
         .sheet(isPresented: $showSourceSwitch) {
@@ -267,7 +269,13 @@ struct ReaderView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                         showInBookSearch = true
                     }
-                }
+                },
+                canBatchCache: book.sourceType == .customAPI || book.sourceType == .legadoSource,
+                isBatchCaching: viewModel?.isBatchCaching ?? false,
+                batchCacheCompleted: viewModel?.batchCacheCompleted ?? 0,
+                batchCacheTotal: viewModel?.batchCacheTotal ?? 0,
+                onBatchCache: { limit in viewModel?.startBatchCache(limit: limit) },
+                onCancelBatchCache: { viewModel?.cancelBatchCache() }
             ) {
                 viewModel?.applyTypographyChange()
             }

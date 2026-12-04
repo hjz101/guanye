@@ -109,17 +109,14 @@ struct AudiobookPlayerView: View {
             if !player.chapters.isEmpty {
                 ReaderTOCView(
                     chapters: player.chapters,
-                    currentChapterIndex: player.currentChapterIndex,
-                    canBatchCache: false,
-                    isBatchCaching: false,
-                    batchCacheCompleted: 0,
-                    batchCacheTotal: 0,
-                    onBatchCache: { _ in },
-                    onCancelBatchCache: {}
+                    currentChapterIndex: player.currentChapterIndex
                 ) { targetIndex in
                     showTOCSheet = false
                     player.jumpToChapter(at: targetIndex)
                 }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
             }
         }
     }

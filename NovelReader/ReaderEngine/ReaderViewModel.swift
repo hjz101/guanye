@@ -35,6 +35,8 @@ final class ReaderViewModel {
     var isBatchCaching: Bool = false
     var batchCacheCompleted: Int = 0
     var batchCacheTotal: Int = 0
+    var isRefreshingTOC: Bool = false
+    var tocRefreshMessage: String? = nil
 
     /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
     private var pendingJumpToLastPage: Bool = false
@@ -221,6 +223,78 @@ final class ReaderViewModel {
     func cancelBatchCache() {
         batchCacheTask?.cancel()
         isBatchCaching = false
+    }
+
+    /// Re-fetches the latest remote chapter list for online books (preserving cached chapters)
+    /// or re-syncs local chapters, updating `chapters` and `tocRefreshMessage`.
+    func refreshTOC() async {
+        guard !isRefreshingTOC else { return }
+        isRefreshingTOC = true
+        tocRefreshMessage = nil
+        defer { isRefreshingTOC = false }
+
+        if book.sourceType == .localTXT || book.sourceType == .localEPUB {
+            chapters = book.sortedChapters
+            tocRefreshMessage = "目录已同步（共 \(chapters.count) 章）"
+            return
+        }
+
+        let descriptor = BookDescriptor(book: book)
+        do {
+            let fetched: [ChapterMeta]
+            switch book.sourceType {
+            case .customAPI:
+                fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
+            case .legadoSource:
+                let sourceURL = book.sourceIdentifier
+                let query = FetchDescriptor<BookSourceRecord>(
+                    predicate: #Predicate { $0.sourceURL == sourceURL }
+                )
+                guard let record = try? modelContext.fetch(query).first,
+                      let source = record.parsedSource else {
+                    throw BookProviderError.notConfigured("未找到对应书源配置")
+                }
+                fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+            case .localTXT, .localEPUB:
+                fetched = []
+            }
+
+            guard !fetched.isEmpty else {
+                tocRefreshMessage = "未获取到章节，请稍后重试"
+                return
+            }
+
+            let existingByIndex = Dictionary(uniqueKeysWithValues: book.chapters.map { ($0.index, $0) })
+            var addedCount = 0
+            for meta in fetched {
+                if let existing = existingByIndex[meta.index] {
+                    if existing.title != meta.title { existing.title = meta.title }
+                    if existing.url != meta.url { existing.url = meta.url }
+                } else {
+                    let ch = Chapter(
+                        index: meta.index,
+                        title: meta.title,
+                        url: meta.url,
+                        byteOffset: meta.byteOffset,
+                        byteLength: meta.byteLength,
+                        book: book
+                    )
+                    modelContext.insert(ch)
+                    addedCount += 1
+                }
+            }
+            book.totalChapters = max(book.chapters.count, fetched.count)
+            try? modelContext.save()
+            chapters = book.sortedChapters
+
+            if addedCount > 0 {
+                tocRefreshMessage = "已刷新，新增 \(addedCount) 章"
+            } else {
+                tocRefreshMessage = "已是最新目录（共 \(chapters.count) 章）"
+            }
+        } catch {
+            tocRefreshMessage = "刷新失败：\(error.localizedDescription)"
+        }
     }
 
     func reloadAfterSourceSwitch() async {

@@ -295,6 +295,7 @@ struct BookSourceManagerView: View {
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("书源 3.0 管理")
+        .hidesMainDock()
         .searchable(text: $searchText, prompt: "搜索书源名称或分组")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -698,6 +699,7 @@ struct BookSourceDetailDebugView: View {
         .studyCanvas(palette)
         .navigationTitle("书源详情与调试")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
     }
 
     private func runDebug() async {

@@ -75,6 +75,7 @@ struct TTSEngineConfigView: View {
         .studyCanvas(palette)
         .navigationTitle("听书引擎与音色")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
     }
 
     // MARK: - 4-Engine Segmented Selector

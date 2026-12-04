@@ -575,6 +575,7 @@ struct CustomAPISettingsView: View {
         .studyCanvas(palette)
         .navigationTitle("自有后端 API")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
     }
 
     private func runTest() async {
@@ -716,6 +717,7 @@ struct CacheStorageView: View {
         .studyCanvas(palette)
         .navigationTitle("缓存与存储空间")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .onAppear {
             refreshSizes()
         }

@@ -107,6 +107,7 @@ struct WiFiTransferView: View {
         }
         .navigationTitle("Wi-Fi 传书")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             startServer()

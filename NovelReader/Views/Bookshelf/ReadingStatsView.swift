@@ -124,6 +124,7 @@ struct ReadingStatsView: View {
         }
         .navigationTitle("阅读手账")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
     }
 
     private func kpiCard(label: String, value: String, unit: String) -> some View {

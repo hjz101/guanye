@@ -143,6 +143,7 @@ struct BookSourceLoginView: View {
         .studyCanvas(palette)
         .navigationTitle("登录与书源配置")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .onAppear {
             loadSavedFormValues()
         }

@@ -104,6 +104,7 @@ struct ThemeStudioView: View {
         .studyCanvas(palette)
         .navigationTitle("主题工坊")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .navigationDestination(item: $editingPack) { pack in
             ThemeEditorView(pack: pack)
         }

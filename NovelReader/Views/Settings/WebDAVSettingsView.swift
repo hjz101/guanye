@@ -89,6 +89,7 @@ struct WebDAVSettingsView: View {
         .studyCanvas(palette)
         .navigationTitle("WebDAV 备份同步")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
     }
 
     private func runTest() async {

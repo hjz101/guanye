@@ -96,6 +96,7 @@ struct ReplaceRulesView: View {
         .studyCanvas(palette)
         .navigationTitle("正文净化替换")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

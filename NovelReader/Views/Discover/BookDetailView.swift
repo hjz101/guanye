@@ -344,6 +344,7 @@ struct BookDetailView: View {
         }
         .navigationTitle("书籍详情")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .task(id: "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)") {
             if let existing = existingBook, !existing.chapters.isEmpty {
                 chapters = existing.sortedChapters.map {

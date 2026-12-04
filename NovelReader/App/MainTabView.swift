@@ -1,5 +1,45 @@
+import Observation
 import SwiftData
 import SwiftUI
+
+/// Tracks whether any pushed secondary detail page is currently visible so the floating 3+1 tab dock
+/// hides cleanly (preventing double bottom bars on pages with iOS 26 bottom `.searchable` bars).
+@Observable
+@MainActor
+final class DockVisibilityStore {
+    private var hiddenTokens: Set<UUID> = []
+
+    var isHidden: Bool { !hiddenTokens.isEmpty }
+
+    func hide(token: UUID) {
+        hiddenTokens.insert(token)
+    }
+
+    func show(token: UUID) {
+        hiddenTokens.remove(token)
+    }
+}
+
+private struct HideMainDockModifier: ViewModifier {
+    @Environment(DockVisibilityStore.self) private var dockVisibility: DockVisibilityStore?
+    @State private var token = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                dockVisibility?.hide(token: token)
+            }
+            .onDisappear {
+                dockVisibility?.show(token: token)
+            }
+    }
+}
+
+extension View {
+    func hidesMainDock() -> some View {
+        modifier(HideMainDockModifier())
+    }
+}
 
 struct MainTabView: View {
     private enum RootTab: String, CaseIterable, Identifiable {
@@ -35,6 +75,7 @@ struct MainTabView: View {
 
     @State private var uiBridge = LegadoUIBridge.shared
     @State private var lockManager = AppLockManager()
+    @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
     @State private var isSearchExpanded = false
     @State private var searchQuery = ""
@@ -74,26 +115,31 @@ struct MainTabView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
-                    if ttsPlayer.isActive && !isSearchExpanded {
-                        TTSMiniPlayerBar(
-                            player: ttsPlayer,
-                            onExpand: {
-                                showAudioPlayer = true
-                            },
-                            onClose: {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    ttsPlayer.stop()
+                if !dockVisibility.isHidden {
+                    VStack(spacing: 8) {
+                        if ttsPlayer.isActive && !isSearchExpanded {
+                            TTSMiniPlayerBar(
+                                player: ttsPlayer,
+                                onExpand: {
+                                    showAudioPlayer = true
+                                },
+                                onClose: {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        ttsPlayer.stop()
+                                    }
                                 }
-                            }
-                        )
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                            )
+                            .padding(.horizontal, 16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        floating3Plus1Dock
                     }
-                    floating3Plus1Dock
+                    .animation(.spring(response: 0.32, dampingFraction: 0.85), value: ttsPlayer.isActive)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .animation(.spring(response: 0.32, dampingFraction: 0.85), value: ttsPlayer.isActive)
             }
+            .animation(.easeInOut(duration: 0.2), value: dockVisibility.isHidden)
+            .environment(dockVisibility)
 
             if lockManager.isLocked {
                 studyLockOverlay

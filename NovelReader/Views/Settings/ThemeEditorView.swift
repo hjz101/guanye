@@ -118,6 +118,7 @@ struct ThemeEditorView: View {
         .studyCanvas(previewPalette)
         .navigationTitle(draft.name.isEmpty ? "定制主题" : draft.name)
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .onChange(of: draft) { _, newValue in
             themeManager.updatePack(newValue)
             if themeManager.activePackID == newValue.id {

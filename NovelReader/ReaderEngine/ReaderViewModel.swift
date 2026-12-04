@@ -209,6 +209,22 @@ final class ReaderViewModel {
         saveProgress()
     }
 
+    func turnPageForward() async {
+        if currentPageIndex + 1 < pageSlices.count {
+            handlePageChanged(to: currentPageIndex + 1)
+        } else {
+            await goToNextChapter()
+        }
+    }
+
+    func turnPageBackward() async {
+        if currentPageIndex > 0 {
+            handlePageChanged(to: currentPageIndex - 1)
+        } else {
+            await goToPreviousChapter(jumpToLastPage: true)
+        }
+    }
+
     func goToNextChapter() async {
         guard currentChapterIndex + 1 < chapters.count else { return }
         await loadChapter(at: currentChapterIndex + 1, targetCharOffset: 0, jumpToLastPage: false)

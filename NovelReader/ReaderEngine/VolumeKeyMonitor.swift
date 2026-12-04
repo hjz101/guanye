@@ -1,0 +1,89 @@
+import AVFoundation
+import MediaPlayer
+import UIKit
+
+/// Listens to hardware volume button presses via AVAudioSession outputVolume KVO
+/// while suppressing the system HUD using an offscreen MPVolumeView slider reset.
+/// Automatically yields to normal volume control whenever TTS audio is playing.
+@MainActor
+final class VolumeKeyMonitor: NSObject {
+    private var observation: NSKeyValueObservation?
+    private var hiddenVolumeView: MPVolumeView?
+    private var baselineVolume: Float = 0.5
+    private var isResetting = false
+    private var isActive = false
+
+    var onVolumeUp: (() -> Void)?
+    var onVolumeDown: (() -> Void)?
+
+    func start() {
+        guard !isActive else { return }
+        isActive = true
+
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient, options: [.mixWithOthers])
+        try? session.setActive(true)
+
+        let current = session.outputVolume
+        baselineVolume = min(max(current, 0.12), 0.88)
+
+        installHiddenVolumeView()
+        if abs(current - baselineVolume) > 0.01 {
+            setSystemVolume(baselineVolume)
+        }
+
+        observation = session.observe(\.outputVolume, options: [.new, .old]) { [weak self] _, change in
+            guard let newVal = change.newValue else { return }
+            Task { @MainActor [weak self] in
+                self?.handleVolumeChange(to: newVal)
+            }
+        }
+    }
+
+    func stop() {
+        guard isActive else { return }
+        isActive = false
+        observation?.invalidate()
+        observation = nil
+        hiddenVolumeView?.removeFromSuperview()
+        hiddenVolumeView = nil
+    }
+
+    private func handleVolumeChange(to newValue: Float) {
+        guard isActive, !isResetting else { return }
+        let delta = newValue - baselineVolume
+        guard abs(delta) > 0.005 else { return }
+
+        if delta > 0 {
+            onVolumeUp?()
+        } else {
+            onVolumeDown?()
+        }
+
+        // Restore baseline volume silently so repeated button presses keep firing
+        isResetting = true
+        setSystemVolume(baselineVolume)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.isResetting = false
+        }
+    }
+
+    private func installHiddenVolumeView() {
+        guard hiddenVolumeView == nil,
+              let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let window = windowScene.windows.first else {
+            return
+        }
+        let volView = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+        volView.alpha = 0.001
+        window.addSubview(volView)
+        hiddenVolumeView = volView
+    }
+
+    private func setSystemVolume(_ value: Float) {
+        guard let slider = hiddenVolumeView?.subviews.compactMap({ $0 as? UISlider }).first else {
+            return
+        }
+        slider.value = value
+    }
+}

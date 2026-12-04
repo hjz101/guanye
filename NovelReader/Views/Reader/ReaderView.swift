@@ -11,12 +11,19 @@ struct ReaderView: View {
 
     @State private var viewModel: ReaderViewModel?
     @State private var ttsPlayer = TTSPlayer()
+    @State private var volumeMonitor = VolumeKeyMonitor()
     @State private var showHUD = false
     @State private var showTOC = false
     @State private var showBookmarks = false
     @State private var showSettings = false
     @State private var showSourceSwitch = false
     @State private var showInBookSearch = false
+
+    @State private var isAutoPaging = false
+    @State private var autoPageTask: Task<Void, Never>?
+    @State private var brightnessHUDValue: CGFloat? = nil
+    @State private var dragStartBrightness: CGFloat? = nil
+    @State private var brightnessHideTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -69,15 +76,96 @@ struct ReaderView: View {
                             },
                             onClose: {
                                 ttsPlayer.stop()
+                                syncVolumeMonitor(vm: vm)
                             }
                         )
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if isAutoPaging {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.circle.fill")
+                                .foregroundStyle(Color(red: 0.72, green: 0.24, blue: 0.17))
+                            Text("自动翻页 · 每 \(Int(settings.autoPageIntervalSeconds)) 秒")
+                                .font(.caption.monospacedDigit())
+                            Button("暂停") {
+                                stopAutoPaging()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.72, green: 0.24, blue: 0.17))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                        .padding(.bottom, 22)
+                    }
+                    .transition(.opacity)
+                }
+
+                // Left-edge vertical brightness gesture strip
+                if settings.brightnessGestureEnabled && !showHUD {
+                    HStack {
+                        Color.clear
+                            .frame(width: 26)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 12)
+                                    .onChanged { value in
+                                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                                        adjustBrightness(verticalTranslation: value.translation.height)
+                                    }
+                                    .onEnded { _ in
+                                        dragStartBrightness = nil
+                                        scheduleHideBrightnessHUD()
+                                    }
+                            )
+                        Spacer()
+                    }
+                    .ignoresSafeArea()
+                }
+
+                // Brightness visual HUD pill
+                if let brightness = brightnessHUDValue {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: brightness > 0.5 ? "sun.max.fill" : "sun.min.fill")
+                                .font(.caption)
+                                .foregroundStyle(Color(red: 0.72, green: 0.24, blue: 0.17))
+                            ProgressView(value: Double(brightness))
+                                .tint(Color(red: 0.72, green: 0.24, blue: 0.17))
+                                .frame(width: 110)
+                            Text("\(Int(brightness * 100))%")
+                                .font(.caption2.monospacedDigit())
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                        .padding(.top, 56)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
             }
         }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
+        }
+        .onChange(of: settings.keepScreenAwake) { _, awake in
+            UIApplication.shared.isIdleTimerDisabled = awake
+        }
+        .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
+            if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+        }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             ttsPlayer.stop()
+            volumeMonitor.stop()
+            stopAutoPaging()
         }
         .statusBarHidden(!showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
@@ -91,6 +179,7 @@ struct ReaderView: View {
                 )
                 viewModel = vm
                 await vm.loadInitialChapter()
+                syncVolumeMonitor(vm: vm)
             }
         }
         .sheet(isPresented: $showTOC) {
@@ -277,6 +366,21 @@ struct ReaderView: View {
                 }
 
                 Spacer()
+
+                Button {
+                    if isAutoPaging {
+                        stopAutoPaging()
+                    } else {
+                        showHUD = false
+                        startAutoPaging(vm: vm)
+                    }
+                } label: {
+                    Image(systemName: isAutoPaging ? "pause.circle.fill" : "play.circle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(isAutoPaging ? Color(red: 0.72, green: 0.24, blue: 0.17) : .primary)
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel("自动翻页")
 
                 Button {
                     showInBookSearch = true
@@ -494,5 +598,72 @@ struct ReaderView: View {
             chapterTitle: vm.currentChapterTitle,
             text: vm.currentChapterText
         )
+        volumeMonitor.stop()
+    }
+
+    private func syncVolumeMonitor(vm: ReaderViewModel) {
+        if settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
+            volumeMonitor.onVolumeUp = {
+                Task { await vm.turnPageBackward() }
+            }
+            volumeMonitor.onVolumeDown = {
+                Task { await vm.turnPageForward() }
+            }
+            volumeMonitor.start()
+        } else {
+            volumeMonitor.stop()
+        }
+    }
+
+    private func startAutoPaging(vm: ReaderViewModel) {
+        stopAutoPaging()
+        isAutoPaging = true
+        autoPageTask = Task {
+            while !Task.isCancelled && isAutoPaging {
+                let seconds = max(2.0, settings.autoPageIntervalSeconds)
+                try? await Task.sleep(for: .seconds(seconds))
+                if Task.isCancelled || !isAutoPaging { break }
+                if vm.currentChapterIndex + 1 >= vm.chapters.count && vm.currentPageIndex + 1 >= vm.pageSlices.count {
+                    isAutoPaging = false
+                    break
+                }
+                await vm.turnPageForward()
+            }
+        }
+    }
+
+    private func stopAutoPaging() {
+        autoPageTask?.cancel()
+        autoPageTask = nil
+        isAutoPaging = false
+    }
+
+    private var activeScreen: UIScreen? {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
+    }
+
+    private func adjustBrightness(verticalTranslation: CGFloat) {
+        guard let screen = activeScreen else { return }
+        if dragStartBrightness == nil {
+            dragStartBrightness = screen.brightness
+        }
+        let base = dragStartBrightness ?? screen.brightness
+        let delta = -verticalTranslation / 320.0
+        let target = min(max(base + delta, 0.02), 1.0)
+        screen.brightness = target
+        brightnessHUDValue = target
+        brightnessHideTask?.cancel()
+    }
+
+    private func scheduleHideBrightnessHUD() {
+        brightnessHideTask?.cancel()
+        brightnessHideTask = Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    brightnessHUDValue = nil
+                }
+            }
+        }
     }
 }

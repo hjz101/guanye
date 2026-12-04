@@ -21,6 +21,10 @@ final class ReaderSettingsStore {
         static let firstLineIndent = "reader.firstLineIndent"
         static let textAlignment = "reader.textAlignment"
         static let shelfIsGrid = "shelf.isGrid"
+        static let volumeKeyPaging = "reader.volumeKeyPaging"
+        static let keepScreenAwake = "reader.keepScreenAwake"
+        static let brightnessGesture = "reader.brightnessGesture"
+        static let autoPageInterval = "reader.autoPageInterval"
     }
 
     private let defaults: UserDefaults
@@ -68,6 +72,18 @@ final class ReaderSettingsStore {
     var shelfIsGrid: Bool {
         didSet { defaults.set(shelfIsGrid, forKey: Keys.shelfIsGrid) }
     }
+    var volumeKeyPagingEnabled: Bool {
+        didSet { defaults.set(volumeKeyPagingEnabled, forKey: Keys.volumeKeyPaging) }
+    }
+    var keepScreenAwake: Bool {
+        didSet { defaults.set(keepScreenAwake, forKey: Keys.keepScreenAwake) }
+    }
+    var brightnessGestureEnabled: Bool {
+        didSet { defaults.set(brightnessGestureEnabled, forKey: Keys.brightnessGesture) }
+    }
+    var autoPageIntervalSeconds: Double {
+        didSet { defaults.set(autoPageIntervalSeconds, forKey: Keys.autoPageInterval) }
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -91,6 +107,11 @@ final class ReaderSettingsStore {
         self.firstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
         self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
         self.shelfIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool ?? true
+        self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false
+        self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? true
+        self.brightnessGestureEnabled = defaults.object(forKey: Keys.brightnessGesture) as? Bool ?? true
+        let storedAuto = defaults.double(forKey: Keys.autoPageInterval)
+        self.autoPageIntervalSeconds = storedAuto > 0 ? storedAuto : 8
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 

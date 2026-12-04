@@ -211,6 +211,17 @@ struct ReaderSettingsSheet: View {
                     .pickerStyle(.segmented)
                     .onChange(of: settings.textAlignment) { _, _ in onTypographyChanged() }
                 }
+
+                // Reading Ergonomics & Gestures
+                Section("阅读手感与交互") {
+                    Toggle("音量键单手翻页（听书时自动暂停）", isOn: $settings.volumeKeyPagingEnabled)
+                    Toggle("左边缘上下滑调节亮度", isOn: $settings.brightnessGestureEnabled)
+                    Toggle("阅读时保持屏幕常亮", isOn: $settings.keepScreenAwake)
+                    VStack(alignment: .leading) {
+                        LabeledContent("自动翻页间隔", value: "\(Int(settings.autoPageIntervalSeconds)) 秒/页")
+                        Slider(value: $settings.autoPageIntervalSeconds, in: 3...20, step: 1)
+                    }
+                }
             }
             .scrollContentBackground(.hidden)
             .studyCanvas(palette)

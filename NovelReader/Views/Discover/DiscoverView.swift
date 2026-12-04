@@ -120,9 +120,17 @@ struct DiscoverView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
-        .shadow(color: palette.shelfShadow.opacity(0.6), radius: 8, y: 4)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(palette.cardSurface)
+                .shadow(
+                    color: palette.usesHardShadow ? palette.shelfShadow : palette.shelfShadow.opacity(0.6),
+                    radius: palette.usesHardShadow ? 0 : 8,
+                    x: palette.usesHardShadow ? 2.5 : 0,
+                    y: palette.usesHardShadow ? 2.5 : 4
+                )
+        }
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
     }
 
     private var sourceStatusStrip: some View {

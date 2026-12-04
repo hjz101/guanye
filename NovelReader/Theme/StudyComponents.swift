@@ -56,17 +56,21 @@ extension View {
     }
 
     /// Wraps content in the unified paper/ink card surface honoring the active skin's border & shadow rules.
+    /// Shadow is scoped strictly to the background shape so inner text always stays razor-sharp.
     func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat = 20, elevated: Bool = false) -> some View {
-        background(elevated ? palette.cardElevated : palette.cardSurface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-            )
-            .shadow(
-                color: palette.usesHardShadow ? palette.shelfShadow : .clear,
-                radius: palette.usesHardShadow ? 0 : 0,
-                x: palette.usesHardShadow ? 3 : 0,
-                y: palette.usesHardShadow ? 3 : 0
-            )
+        background {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(elevated ? palette.cardElevated : palette.cardSurface)
+                .shadow(
+                    color: palette.usesHardShadow ? palette.shelfShadow : .clear,
+                    radius: 0,
+                    x: palette.usesHardShadow ? 2.5 : 0,
+                    y: palette.usesHardShadow ? 2.5 : 0
+                )
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+        )
     }
 }

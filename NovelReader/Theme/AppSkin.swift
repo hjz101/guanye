@@ -134,39 +134,39 @@ struct AppSkinPalette {
                 return AppSkinPalette(
                     canvasTop: Color(red: 0.08, green: 0.082, blue: 0.08),
                     canvasBottom: Color(red: 0.08, green: 0.082, blue: 0.08),
-                    cardSurface: Color(red: 0.12, green: 0.125, blue: 0.12),
-                    cardElevated: Color(red: 0.16, green: 0.165, blue: 0.155),
-                    cardBorder: Color(red: 0.85, green: 0.98, blue: 0.30).opacity(0.55),
-                    cardBorderWidth: 1.4,
+                    cardSurface: Color(red: 0.125, green: 0.13, blue: 0.125),
+                    cardElevated: Color(red: 0.16, green: 0.165, blue: 0.16),
+                    cardBorder: Color(red: 0.85, green: 0.98, blue: 0.30).opacity(0.65),
+                    cardBorderWidth: 1.25,
                     usesHardShadow: true,
-                    inkPrimary: Color(red: 0.95, green: 0.95, blue: 0.92),
-                    inkSecondary: Color(red: 0.70, green: 0.70, blue: 0.66),
-                    inkMuted: Color(red: 0.50, green: 0.50, blue: 0.47),
-                    accent: Color(red: 0.78, green: 0.95, blue: 0.25),
+                    inkPrimary: Color(red: 0.97, green: 0.97, blue: 0.94),
+                    inkSecondary: Color(red: 0.78, green: 0.78, blue: 0.74),
+                    inkMuted: Color(red: 0.58, green: 0.58, blue: 0.54),
+                    accent: Color(red: 0.80, green: 0.96, blue: 0.28),
                     primaryButtonBg: Color(red: 0.84, green: 0.98, blue: 0.30),
-                    primaryButtonFg: Color(red: 0.08, green: 0.08, blue: 0.08),
+                    primaryButtonFg: Color(red: 0.07, green: 0.07, blue: 0.07),
                     shelfTop: Color(red: 0.20, green: 0.205, blue: 0.195),
                     shelfBottom: Color(red: 0.14, green: 0.145, blue: 0.14),
-                    shelfShadow: Color.black.opacity(0.75)
+                    shelfShadow: Color(red: 0.85, green: 0.98, blue: 0.30).opacity(0.24)
                 )
             } else {
                 return AppSkinPalette(
-                    canvasTop: Color(red: 0.915, green: 0.91, blue: 0.885),
-                    canvasBottom: Color(red: 0.915, green: 0.91, blue: 0.885),
-                    cardSurface: Color(red: 0.965, green: 0.96, blue: 0.935),
-                    cardElevated: Color(red: 0.93, green: 0.925, blue: 0.895),
-                    cardBorder: Color(red: 0.09, green: 0.09, blue: 0.09),
-                    cardBorderWidth: 1.4,
+                    canvasTop: Color(red: 0.925, green: 0.92, blue: 0.895),
+                    canvasBottom: Color(red: 0.925, green: 0.92, blue: 0.895),
+                    cardSurface: Color(red: 0.975, green: 0.97, blue: 0.95),
+                    cardElevated: Color(red: 0.94, green: 0.935, blue: 0.91),
+                    cardBorder: Color(red: 0.08, green: 0.08, blue: 0.08),
+                    cardBorderWidth: 1.25,
                     usesHardShadow: true,
-                    inkPrimary: Color(red: 0.08, green: 0.08, blue: 0.08),
-                    inkSecondary: Color(red: 0.32, green: 0.32, blue: 0.30),
-                    inkMuted: Color(red: 0.46, green: 0.46, blue: 0.43),
-                    accent: Color(red: 0.14, green: 0.46, blue: 0.32),
-                    primaryButtonBg: Color(red: 0.09, green: 0.09, blue: 0.09),
+                    inkPrimary: Color(red: 0.06, green: 0.06, blue: 0.06),
+                    inkSecondary: Color(red: 0.26, green: 0.26, blue: 0.24),
+                    inkMuted: Color(red: 0.40, green: 0.40, blue: 0.38),
+                    accent: Color(red: 0.12, green: 0.44, blue: 0.30),
+                    primaryButtonBg: Color(red: 0.08, green: 0.08, blue: 0.08),
                     primaryButtonFg: Color(red: 0.85, green: 0.99, blue: 0.32),
                     shelfTop: Color(red: 0.15, green: 0.15, blue: 0.145),
                     shelfBottom: Color(red: 0.09, green: 0.09, blue: 0.09),
-                    shelfShadow: Color(red: 0.08, green: 0.08, blue: 0.08).opacity(0.32)
+                    shelfShadow: Color(red: 0.08, green: 0.08, blue: 0.08)
                 )
             }
         }

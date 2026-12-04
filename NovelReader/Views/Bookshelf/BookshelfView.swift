@@ -317,19 +317,26 @@ struct BookshelfView: View {
             }
         }
         .padding(18)
-        .background(
-            LinearGradient(
-                colors: [palette.cardSurface, palette.cardElevated],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [palette.cardSurface, palette.cardElevated],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .shadow(
+                    color: palette.shelfShadow,
+                    radius: palette.usesHardShadow ? 0 : 14,
+                    x: palette.usesHardShadow ? 3 : 0,
+                    y: palette.usesHardShadow ? 3 : 7
+                )
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: 1)
+                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
         )
-        .shadow(color: palette.shelfShadow, radius: 14, y: 7)
         .onTapGesture {
             activeZoomSourceID = "hero-\(book.id)"
             activeBook = book

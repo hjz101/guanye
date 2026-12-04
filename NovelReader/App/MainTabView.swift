@@ -29,6 +29,7 @@ struct MainTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
 
     @State private var uiBridge = LegadoUIBridge.shared
     @State private var lockManager = AppLockManager()
@@ -36,6 +37,8 @@ struct MainTabView: View {
     @State private var isSearchExpanded = false
     @State private var searchQuery = ""
     @State private var searchSubmitToken = UUID()
+    @State private var showAudioPlayer = false
+    @State private var audioReaderBook: Book?
 
     @FocusState private var isSearchFieldFocused: Bool
     @Namespace private var dockNamespace
@@ -69,7 +72,25 @@ struct MainTabView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                floating3Plus1Dock
+                VStack(spacing: 8) {
+                    if ttsPlayer.isActive && !isSearchExpanded {
+                        TTSMiniPlayerBar(
+                            player: ttsPlayer,
+                            onExpand: {
+                                showAudioPlayer = true
+                            },
+                            onClose: {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    ttsPlayer.stop()
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    floating3Plus1Dock
+                }
+                .animation(.spring(response: 0.32, dampingFraction: 0.85), value: ttsPlayer.isActive)
             }
 
             if lockManager.isLocked {
@@ -110,6 +131,20 @@ struct MainTabView: View {
             LegadoWebViewSheet(request: req) { result in
                 uiBridge.finishBrowser(result: result)
             }
+        }
+        .fullScreenCover(isPresented: $showAudioPlayer) {
+            AudiobookPlayerView {
+                let targetBook = ttsPlayer.activeBook
+                showAudioPlayer = false
+                if let targetBook {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        audioReaderBook = targetBook
+                    }
+                }
+            }
+        }
+        .fullScreenCover(item: $audioReaderBook) { book in
+            ReaderView(book: book)
         }
     }
 

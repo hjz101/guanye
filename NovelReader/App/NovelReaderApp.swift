@@ -6,6 +6,7 @@ struct NovelReaderApp: App {
     @State private var settings = ReaderSettingsStore()
     @State private var apiConfig = CustomAPIConfigStore()
     @State private var themeManager = ThemeManager.shared
+    @State private var ttsPlayer = TTSPlayer()
 
     init() {
         CustomFontManager.registerAllStoredFonts()
@@ -35,6 +36,7 @@ struct NovelReaderApp: App {
                 .environment(settings)
                 .environment(apiConfig)
                 .environment(themeManager)
+                .environment(ttsPlayer)
         }
         .modelContainer(sharedModelContainer)
     }

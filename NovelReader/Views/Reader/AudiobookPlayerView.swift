@@ -1,0 +1,842 @@
+import SwiftUI
+
+/// Full-screen fused audiobook player combining:
+/// - Default Cover Studio mode (Style 1): 3D Hardcover showcase + ambient study glow + live spoken excerpt
+/// - Switchable Literary Desk mode (Style 2): synced scrolling chapter transcript with tap-any-paragraph jump
+struct AudiobookPlayerView: View {
+    private enum StageMode: String, CaseIterable {
+        case cover = "书封"
+        case transcript = "文稿"
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var player
+
+    /// Optional callback invoked when the user taps "看原文" (e.g., open ReaderView from Bookshelf,
+    /// or simply return to the underlying ReaderView when already reading).
+    var onReadOriginal: (() -> Void)? = nil
+
+    @State private var stageMode: StageMode = .cover
+    @State private var isScrubbing = false
+    @State private var scrubbingValue: Double = 0
+    @State private var showSpeedSheet = false
+    @State private var showVoiceSheet = false
+    @State private var showTOCSheet = false
+
+    @Namespace private var modeNamespace
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var paragraphCount: Int {
+        max(1, player.paragraphs.count)
+    }
+
+    private var displayedParagraphIndex: Int {
+        if isScrubbing {
+            return min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
+        }
+        return min(max(0, player.currentParagraphIndex), paragraphCount - 1)
+    }
+
+    private var displayedPercent: Int {
+        Int((Double(displayedParagraphIndex + 1) / Double(paragraphCount) * 100.0).rounded())
+    }
+
+    var body: some View {
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette)
+                .ignoresSafeArea()
+
+            // Soft study-toned radial glow in Cover mode (recedes cleanly in Transcript mode)
+            if stageMode == .cover && !palette.usesHardShadow {
+                RadialGradient(
+                    colors: [
+                        palette.accent.opacity(colorScheme == .dark ? 0.20 : 0.11),
+                        palette.accent.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.28),
+                    startRadius: 20,
+                    endRadius: 310
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
+            VStack(spacing: 0) {
+                topBar
+
+                if let err = player.errorMessage {
+                    errorBanner(err)
+                }
+
+                // Fused Middle Stage: Style 1 (Cover Studio) <-> Style 2 (Synced Transcript Desk)
+                Group {
+                    if stageMode == .cover {
+                        coverStudioStage
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    } else {
+                        transcriptDeskStage
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                bottomConsole
+            }
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: stageMode)
+        .sheet(isPresented: $showSpeedSheet) {
+            speedPickerSheet
+                .presentationDetents([.height(250)])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(26)
+        }
+        .sheet(isPresented: $showVoiceSheet) {
+            voicePickerSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(26)
+        }
+        .sheet(isPresented: $showTOCSheet) {
+            if !player.chapters.isEmpty {
+                ReaderTOCView(
+                    chapters: player.chapters,
+                    currentChapterIndex: player.currentChapterIndex,
+                    canBatchCache: false,
+                    isBatchCaching: false,
+                    batchCacheCompleted: 0,
+                    batchCacheTotal: 0,
+                    onBatchCache: { _ in },
+                    onCancelBatchCache: {}
+                ) { targetIndex in
+                    showTOCSheet = false
+                    player.jumpToChapter(at: targetIndex)
+                }
+            }
+        }
+    }
+
+    // MARK: - Top Bar
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(palette.cardElevated, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("收起到迷你播放器")
+
+            Spacer()
+
+            // Segmented Pill: Style 1 (书封) <-> Style 2 (文稿)
+            HStack(spacing: 2) {
+                ForEach(StageMode.allCases, id: \.self) { mode in
+                    let isSelected = (stageMode == mode)
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            stageMode = mode
+                        }
+                    } label: {
+                        Text(mode.rawValue)
+                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6.5)
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(palette.cardSurface)
+                                        .shadow(color: palette.shelfShadow.opacity(0.6), radius: 4, y: 2)
+                                        .matchedGeometryEffect(id: "stageModePill", in: modeNamespace)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(palette.cardElevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+
+            Spacer()
+
+            Button {
+                if let onReadOriginal {
+                    onReadOriginal()
+                } else {
+                    dismiss()
+                }
+            } label: {
+                Text("看原文")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(palette.accent.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("回到原文阅读")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(palette.accent)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(2)
+            Spacer()
+            Button("重试") {
+                player.jumpToChapter(at: player.currentChapterIndex)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.accent)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .studyCard(palette, cornerRadius: 14)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: - Stage 1 (Default): Cover Studio
+
+    private var coverStudioStage: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 10)
+
+            // Hardcover Book Showcase (tapping flips straight into Synced Transcript)
+            Group {
+                if let book = player.activeBook {
+                    HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 12)
+                        .frame(width: 192, height: 256)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(palette.cardSurface)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(palette.cardBorder, lineWidth: 1)
+                            )
+                        VStack(spacing: 12) {
+                            Image(systemName: "headphones")
+                                .font(.system(size: 42))
+                                .foregroundStyle(palette.accent)
+                            Text(player.currentBookTitle.isEmpty ? "轻阅听书" : player.currentBookTitle)
+                                .font(.bookSerif(size: 18, weight: .bold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 16)
+                        }
+                    }
+                    .frame(width: 192, height: 256)
+                }
+            }
+            .scaleEffect(player.isPlaying ? 1.0 : 0.94)
+            .animation(.spring(response: 0.42, dampingFraction: 0.78), value: player.isPlaying)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    stageMode = .transcript
+                }
+            }
+            .accessibilityHint("轻点书封切换到同步文稿视图")
+
+            Spacer(minLength: 18)
+
+            // Book & Chapter Titles
+            VStack(spacing: 5) {
+                Text(player.currentBookTitle.isEmpty ? "正在朗读" : player.currentBookTitle)
+                    .font(.bookSerif(size: 22, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+
+                Text(player.currentChapterTitle.isEmpty ? "当前章节" : player.currentChapterTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 24)
+
+            // Live Spoken Excerpt Card (1-tap jump to Synced Transcript)
+            Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    stageMode = .transcript
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 14)
+
+                    Text(
+                        player.isLoadingChapter
+                            ? "正在加载章节内容..."
+                            : (player.currentExcerpt.isEmpty ? "准备开始朗读..." : player.currentExcerpt)
+                    )
+                    .font(.bookSerif(size: 14, weight: .regular))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 2) {
+                        Text("文稿")
+                            .font(.caption2.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .studyCard(palette, cornerRadius: 16)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+
+            Spacer(minLength: 10)
+        }
+    }
+
+    // MARK: - Stage 2 (Switchable): Literary Synced Transcript Desk
+
+    private var transcriptDeskStage: some View {
+        VStack(spacing: 10) {
+            // Compact Book Header (tap to return to Cover Studio)
+            Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    stageMode = .cover
+                }
+            } label: {
+                HStack(spacing: 11) {
+                    if let book = player.activeBook {
+                        HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5)
+                            .frame(width: 34, height: 46)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.currentBookTitle.isEmpty ? "正在朗读" : player.currentBookTitle)
+                            .font(.bookSerif(size: 15, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                        Text(player.currentChapterTitle)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Text(player.formattedRate)
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                        Text("·")
+                        Text(player.selectedVoiceDisplayName)
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(palette.cardElevated, in: Capsule())
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .studyCard(palette, cornerRadius: 16)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 18)
+            .padding(.top, 4)
+
+            // Synced Paragraph Stream (Tap ANY paragraph to speak from there!)
+            if player.paragraphs.isEmpty {
+                VStack(spacing: 10) {
+                    if player.isLoadingChapter {
+                        ProgressView()
+                            .tint(palette.accent)
+                        Text("正在加载本章文稿...")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkSecondary)
+                    } else {
+                        Text("当前章节暂无可展示文稿")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("轻点任意段落可从该段起播")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                                Spacer()
+                                Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.bottom, 4)
+
+                            ForEach(Array(player.paragraphs.enumerated()), id: \.offset) { idx, para in
+                                let isCurrent = (idx == player.currentParagraphIndex)
+                                Button {
+                                    player.jumpToParagraph(idx)
+                                } label: {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                            .fill(isCurrent ? palette.accent : Color.clear)
+                                            .frame(width: 3)
+                                            .padding(.vertical, 2)
+
+                                        Text(para)
+                                            .font(.bookSerif(
+                                                size: isCurrent ? 17.5 : 15,
+                                                weight: isCurrent ? .semibold : .regular
+                                            ))
+                                            .foregroundStyle(isCurrent ? palette.inkPrimary : palette.inkMuted)
+                                            .lineSpacing(isCurrent ? 7 : 5)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, isCurrent ? 12 : 8)
+                                    .background {
+                                        if isCurrent {
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .fill(palette.cardSurface)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                        .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                                                )
+                                                .shadow(color: palette.shelfShadow.opacity(0.45), radius: 8, y: 3)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .id(idx)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                    }
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(player.currentParagraphIndex, anchor: .center)
+                            }
+                        }
+                    }
+                    .onChange(of: player.currentParagraphIndex) { _, newIdx in
+                        withAnimation(.easeInOut(duration: 0.28)) {
+                            proxy.scrollTo(newIdx, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Bottom Control Console
+
+    private var bottomConsole: some View {
+        VStack(spacing: 16) {
+            // Paragraph Progress Slider
+            VStack(spacing: 6) {
+                Slider(
+                    value: Binding(
+                        get: {
+                            isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
+                        },
+                        set: { newVal in
+                            scrubbingValue = newVal
+                        }
+                    ),
+                    in: 0...Double(max(1, paragraphCount - 1)),
+                    step: 1,
+                    onEditingChanged: { editing in
+                        if editing {
+                            scrubbingValue = Double(player.currentParagraphIndex)
+                            isScrubbing = true
+                        } else {
+                            let target = min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
+                            isScrubbing = false
+                            if target != player.currentParagraphIndex {
+                                player.jumpToParagraph(target)
+                            }
+                        }
+                    }
+                )
+                .tint(palette.accent)
+                .disabled(player.paragraphs.count <= 1 || player.isLoadingChapter)
+
+                HStack {
+                    Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text("\(displayedPercent)% · \(player.selectedVoiceDisplayName)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            // 5-Key Primary Transport
+            HStack(spacing: 0) {
+                Button {
+                    player.previousChapter()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "backward.end.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text("上章")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(player.canGoPreviousChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
+                    .frame(width: 48, height: 48)
+                }
+                .buttonStyle(.plain)
+                .disabled(!player.canGoPreviousChapter || player.isLoadingChapter)
+
+                Spacer()
+
+                Button {
+                    player.previousParagraph()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "gobackward")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text("上一段")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 52, height: 48)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(player.isLoadingChapter)
+
+                Spacer()
+
+                Button {
+                    player.togglePlayPause()
+                } label: {
+                    Group {
+                        if player.isLoadingChapter {
+                            ProgressView()
+                                .tint(palette.primaryButtonFg)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .offset(x: player.isPlaying ? 0 : 2)
+                        }
+                    }
+                    .frame(width: 66, height: 66)
+                    .background(palette.accent, in: Circle())
+                    .shadow(color: palette.accent.opacity(0.32), radius: 14, y: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "暂停朗读" : "开始朗读")
+
+                Spacer()
+
+                Button {
+                    player.nextParagraph()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "goforward")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text("下一段")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 52, height: 48)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(player.isLoadingChapter)
+
+                Spacer()
+
+                Button {
+                    player.nextChapter()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "forward.end.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text("下章")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(player.canGoNextChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
+                    .frame(width: 48, height: 48)
+                }
+                .buttonStyle(.plain)
+                .disabled(!player.canGoNextChapter || player.isLoadingChapter)
+            }
+
+            // 4 Utility Action Cards
+            HStack(spacing: 10) {
+                utilityCardButton(
+                    topText: player.formattedRate,
+                    icon: nil,
+                    label: "语速",
+                    isHighlighted: abs(player.rateMultiplier - 1.0) > 0.05
+                ) {
+                    showSpeedSheet = true
+                }
+
+                utilityCardButton(
+                    topText: nil,
+                    icon: "person.wave.2",
+                    label: player.selectedVoiceDisplayName,
+                    isHighlighted: !player.selectedVoiceIdentifier.isEmpty
+                ) {
+                    showVoiceSheet = true
+                }
+
+                Menu {
+                    Button {
+                        player.cancelSleepTimer()
+                    } label: {
+                        Label("关闭定时", systemImage: player.sleepTimerMode == .off ? "checkmark" : "xmark")
+                    }
+                    Button {
+                        player.setSleepAfterCurrentChapter()
+                    } label: {
+                        Label("播完本章停止", systemImage: player.sleepTimerMode == .endOfChapter ? "checkmark" : "book.closed")
+                    }
+                    Divider()
+                    ForEach([15, 30, 45, 60], id: \.self) { mins in
+                        Button("\(mins) 分钟后停止") {
+                            player.setSleepTimer(minutes: mins)
+                        }
+                    }
+                } label: {
+                    utilityCardLabel(
+                        topText: player.formattedSleepRemaining,
+                        icon: player.formattedSleepRemaining == nil ? "moon.zzz" : nil,
+                        label: "定时",
+                        isHighlighted: player.sleepTimerMode != .off
+                    )
+                }
+                .buttonStyle(.plain)
+
+                utilityCardButton(
+                    topText: nil,
+                    icon: "list.bullet",
+                    label: "目录",
+                    isHighlighted: false
+                ) {
+                    showTOCSheet = true
+                }
+                .disabled(player.chapters.isEmpty)
+                .opacity(player.chapters.isEmpty ? 0.45 : 1)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 18)
+    }
+
+    private func utilityCardButton(
+        topText: String?,
+        icon: String?,
+        label: String,
+        isHighlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            utilityCardLabel(topText: topText, icon: icon, label: label, isHighlighted: isHighlighted)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func utilityCardLabel(
+        topText: String?,
+        icon: String?,
+        label: String,
+        isHighlighted: Bool
+    ) -> some View {
+        VStack(spacing: 4) {
+            if let topText {
+                Text(topText)
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            } else if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+            }
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 52)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(isHighlighted ? palette.accent.opacity(0.11) : palette.cardSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isHighlighted ? palette.accent.opacity(0.35) : palette.cardBorder,
+                    lineWidth: palette.cardBorderWidth
+                )
+        )
+    }
+
+    // MARK: - Speed Picker Sheet
+
+    private var speedPickerSheet: some View {
+        let presets: [Double] = [0.7, 0.9, 1.0, 1.2, 1.5, 1.8]
+        return VStack(spacing: 18) {
+            HStack {
+                Text("朗读语速")
+                    .font(.bookSerif(size: 18, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text(player.formattedRate)
+                    .font(.title3.monospacedDigit().weight(.bold))
+                    .foregroundStyle(palette.accent)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { player.rateMultiplier },
+                    set: { player.rateMultiplier = ($0 * 10).rounded() / 10 }
+                ),
+                in: 0.5...2.0,
+                step: 0.1
+            )
+            .tint(palette.accent)
+
+            HStack(spacing: 8) {
+                ForEach(presets, id: \.self) { val in
+                    let selected = abs(player.rateMultiplier - val) < 0.05
+                    Button {
+                        player.rateMultiplier = val
+                    } label: {
+                        Text(String(format: "%.1fx", val))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected ? palette.accent : palette.cardElevated)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .studyCanvas(palette)
+    }
+
+    // MARK: - Voice Picker Sheet
+
+    private var voicePickerSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        player.selectedVoiceIdentifier = ""
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("系统默认中文语音")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("跟随 iOS 默认朗读声音")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            Spacer()
+                            if player.selectedVoiceIdentifier.isEmpty {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(palette.accent)
+                            }
+                        }
+                    }
+
+                    ForEach(player.availableVoices) { voice in
+                        Button {
+                            player.selectedVoiceIdentifier = voice.id
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(voice.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text(voice.qualityLabel)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(voice.qualityLabel == "标准" ? palette.inkMuted : palette.accent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(
+                                                (voice.qualityLabel == "标准" ? palette.cardElevated : palette.accent.opacity(0.12)),
+                                                in: Capsule()
+                                            )
+                                    }
+                                    Text(voice.language)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                Spacer()
+                                if player.selectedVoiceIdentifier == voice.id {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("提示：若觉得标准声音偏机械，可在 iOS「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」中免费下载「增强 / 高级」语音，下载后即可在此直接选用。")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .studyCanvas(palette)
+            .navigationTitle("选择朗读音色")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        showVoiceSheet = false
+                    }
+                    .foregroundStyle(palette.accent)
+                }
+            }
+        }
+    }
+}

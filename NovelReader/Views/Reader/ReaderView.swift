@@ -7,11 +7,11 @@ struct ReaderView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
 
     let book: Book
 
     @State private var viewModel: ReaderViewModel?
-    @State private var ttsPlayer = TTSPlayer()
     @State private var volumeMonitor = VolumeKeyMonitor()
     @State private var showHUD = false
     @State private var showTOC = false
@@ -19,6 +19,7 @@ struct ReaderView: View {
     @State private var showSettings = false
     @State private var showSourceSwitch = false
     @State private var showInBookSearch = false
+    @State private var showAudioPlayer = false
     @State private var activeCommentAnchor: CommentAnchor?
 
     @State private var isAutoPaging = false
@@ -78,25 +79,18 @@ struct ReaderView: View {
                 } else if ttsPlayer.isActive {
                     VStack {
                         Spacer()
-                        TTSControlBar(
+                        TTSMiniPlayerBar(
                             player: ttsPlayer,
-                            onPreviousChapter: {
-                                Task {
-                                    await vm.goToPreviousChapter(jumpToLastPage: false)
-                                    startTTSForCurrentChapter(vm: vm)
-                                }
-                            },
-                            onNextChapter: {
-                                Task {
-                                    await vm.goToNextChapter()
-                                    startTTSForCurrentChapter(vm: vm)
-                                }
+                            onExpand: {
+                                showAudioPlayer = true
                             },
                             onClose: {
                                 ttsPlayer.stop()
                                 syncVolumeMonitor(vm: vm)
                             }
                         )
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if isAutoPaging {
@@ -186,7 +180,7 @@ struct ReaderView: View {
         .onDisappear {
             recordReadingSession()
             UIApplication.shared.isIdleTimerDisabled = false
-            ttsPlayer.stop()
+            ttsPlayer.onChapterSynced = nil
             volumeMonitor.stop()
             stopAutoPaging()
         }
@@ -202,7 +196,13 @@ struct ReaderView: View {
                 )
                 viewModel = vm
                 await vm.loadInitialChapter()
+                bindTTSChapterSync(vm: vm)
                 syncVolumeMonitor(vm: vm)
+            }
+        }
+        .fullScreenCover(isPresented: $showAudioPlayer) {
+            AudiobookPlayerView {
+                showAudioPlayer = false
             }
         }
         .sheet(isPresented: $showTOC) {
@@ -774,15 +774,16 @@ struct ReaderView: View {
                     }
                     Spacer()
                     hudActionButton(
-                        title: ttsPlayer.isActive ? "停止听书" : "听书",
+                        title: (ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id) ? "听书页" : "听书",
                         slot: .readerTTS,
-                        fallbackSymbol: ttsPlayer.isActive ? "stop.circle" : "headphones"
+                        fallbackSymbol: (ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id) ? "waveform" : "headphones"
                     ) {
-                        if ttsPlayer.isActive {
-                            ttsPlayer.stop()
+                        showHUD = false
+                        if ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id {
+                            showAudioPlayer = true
                         } else {
-                            showHUD = false
                             startTTSForCurrentChapter(vm: vm)
+                            showAudioPlayer = true
                         }
                     }
                     Spacer()
@@ -872,33 +873,26 @@ struct ReaderView: View {
         .buttonStyle(.plain)
     }
 
+    private func bindTTSChapterSync(vm: ReaderViewModel) {
+        ttsPlayer.onChapterSynced = { syncedBookID, chapterIdx in
+            guard syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+            Task {
+                await vm.loadChapter(at: chapterIdx, targetCharOffset: 0, jumpToLastPage: false)
+            }
+        }
+    }
+
     private func startTTSForCurrentChapter(vm: ReaderViewModel) {
-        ttsPlayer.onChapterCompleted = {
-            Task {
-                guard vm.currentChapterIndex + 1 < vm.chapters.count else {
-                    ttsPlayer.stop()
-                    return
-                }
-                await vm.goToNextChapter()
-                startTTSForCurrentChapter(vm: vm)
-            }
-        }
-        ttsPlayer.onRequestNextChapter = {
-            Task {
-                await vm.goToNextChapter()
-                startTTSForCurrentChapter(vm: vm)
-            }
-        }
-        ttsPlayer.onRequestPreviousChapter = {
-            Task {
-                await vm.goToPreviousChapter(jumpToLastPage: false)
-                startTTSForCurrentChapter(vm: vm)
-            }
-        }
-        ttsPlayer.start(
-            bookTitle: book.title,
+        bindTTSChapterSync(vm: vm)
+        ttsPlayer.startBookPlayback(
+            book: book,
+            chapters: vm.chapters,
+            chapterIndex: vm.currentChapterIndex,
             chapterTitle: vm.currentChapterTitle,
-            text: vm.currentChapterText
+            text: vm.currentChapterText,
+            modelContext: modelContext,
+            settings: settings,
+            apiConfigSnapshot: apiConfig.snapshot
         )
         volumeMonitor.stop()
     }

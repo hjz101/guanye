@@ -55,12 +55,18 @@ extension View {
         background(palette.canvasGradient.ignoresSafeArea())
     }
 
-    /// Wraps content in the unified warm paper card surface with hairline border.
+    /// Wraps content in the unified paper/ink card surface honoring the active skin's border & shadow rules.
     func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat = 20, elevated: Bool = false) -> some View {
         background(elevated ? palette.cardElevated : palette.cardSurface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: 0.85)
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+            )
+            .shadow(
+                color: palette.usesHardShadow ? palette.shelfShadow : .clear,
+                radius: palette.usesHardShadow ? 0 : 0,
+                x: palette.usesHardShadow ? 3 : 0,
+                y: palette.usesHardShadow ? 3 : 0
             )
     }
 }

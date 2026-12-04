@@ -1,27 +1,40 @@
 import SwiftUI
 
-/// Future-proof app skin identifier so additional skins (e.g. Song Ink, E-Ink)
-/// can be registered later without rewriting views or business logic.
+/// Multi-skin theme registry decoupled from business logic.
 enum AppSkinKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case tactileBookcraft
+    case songInk
+    case eInkGeek
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .tactileBookcraft: return "实体书房"
+        case .songInk: return "宋韵宣纸"
+        case .eInkGeek: return "墨水极客"
+        }
+    }
+
+    var tagline: String {
+        switch self {
+        case .tactileBookcraft: return "暖亚麻与木质书架"
+        case .songInk: return "宣纸留白与朱砂印"
+        case .eInkGeek: return "电子纸高对比硬卡"
         }
     }
 }
 
-/// Semantic visual tokens for the app chrome (Bookshelf, Discover, Settings, HUD).
-/// Automatically adapts between warm ivory linen (Light) and dark mahogany study (Dark).
+/// Semantic visual tokens for the app chrome (Bookshelf, Discover, Settings, Stats, HUD).
+/// Automatically adapts for Light and Dark appearance across every registered skin.
 struct AppSkinPalette {
     let canvasTop: Color
     let canvasBottom: Color
     let cardSurface: Color
     let cardElevated: Color
     let cardBorder: Color
+    let cardBorderWidth: CGFloat
+    let usesHardShadow: Bool
     let inkPrimary: Color
     let inkSecondary: Color
     let inkMuted: Color
@@ -42,6 +55,8 @@ struct AppSkinPalette {
                     cardSurface: Color(red: 0.15, green: 0.135, blue: 0.12),
                     cardElevated: Color(red: 0.18, green: 0.16, blue: 0.14),
                     cardBorder: Color(red: 0.85, green: 0.76, blue: 0.64).opacity(0.14),
+                    cardBorderWidth: 0.85,
+                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.94, green: 0.91, blue: 0.86),
                     inkSecondary: Color(red: 0.72, green: 0.67, blue: 0.60),
                     inkMuted: Color(red: 0.52, green: 0.48, blue: 0.43),
@@ -59,6 +74,8 @@ struct AppSkinPalette {
                     cardSurface: Color(red: 0.995, green: 0.988, blue: 0.968),
                     cardElevated: Color(red: 0.965, green: 0.935, blue: 0.88),
                     cardBorder: Color(red: 0.47, green: 0.38, blue: 0.27).opacity(0.16),
+                    cardBorderWidth: 0.85,
+                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.18, green: 0.14, blue: 0.10),
                     inkSecondary: Color(red: 0.48, green: 0.41, blue: 0.33),
                     inkMuted: Color(red: 0.62, green: 0.54, blue: 0.45),
@@ -68,6 +85,88 @@ struct AppSkinPalette {
                     shelfTop: Color(red: 0.87, green: 0.805, blue: 0.71),
                     shelfBottom: Color(red: 0.77, green: 0.69, blue: 0.575),
                     shelfShadow: Color(red: 0.28, green: 0.20, blue: 0.11).opacity(0.20)
+                )
+            }
+
+        case .songInk:
+            if colorScheme == .dark {
+                return AppSkinPalette(
+                    canvasTop: Color(red: 0.085, green: 0.09, blue: 0.095),
+                    canvasBottom: Color(red: 0.065, green: 0.07, blue: 0.075),
+                    cardSurface: Color(red: 0.12, green: 0.125, blue: 0.13),
+                    cardElevated: Color(red: 0.145, green: 0.15, blue: 0.16),
+                    cardBorder: Color(red: 0.82, green: 0.82, blue: 0.79).opacity(0.14),
+                    cardBorderWidth: 0.6,
+                    usesHardShadow: false,
+                    inkPrimary: Color(red: 0.92, green: 0.91, blue: 0.88),
+                    inkSecondary: Color(red: 0.66, green: 0.66, blue: 0.63),
+                    inkMuted: Color(red: 0.48, green: 0.48, blue: 0.46),
+                    accent: Color(red: 0.82, green: 0.32, blue: 0.26),
+                    primaryButtonBg: Color(red: 0.86, green: 0.85, blue: 0.81),
+                    primaryButtonFg: Color(red: 0.10, green: 0.10, blue: 0.11),
+                    shelfTop: Color(red: 0.18, green: 0.20, blue: 0.21),
+                    shelfBottom: Color(red: 0.13, green: 0.145, blue: 0.155),
+                    shelfShadow: Color.black.opacity(0.40)
+                )
+            } else {
+                return AppSkinPalette(
+                    canvasTop: Color(red: 0.955, green: 0.945, blue: 0.92),
+                    canvasBottom: Color(red: 0.925, green: 0.915, blue: 0.885),
+                    cardSurface: Color(red: 0.985, green: 0.98, blue: 0.96),
+                    cardElevated: Color(red: 0.945, green: 0.935, blue: 0.905),
+                    cardBorder: Color(red: 0.18, green: 0.17, blue: 0.15).opacity(0.14),
+                    cardBorderWidth: 0.6,
+                    usesHardShadow: false,
+                    inkPrimary: Color(red: 0.145, green: 0.135, blue: 0.12),
+                    inkSecondary: Color(red: 0.42, green: 0.40, blue: 0.37),
+                    inkMuted: Color(red: 0.56, green: 0.53, blue: 0.49),
+                    accent: Color(red: 0.71, green: 0.23, blue: 0.17),
+                    primaryButtonBg: Color(red: 0.15, green: 0.14, blue: 0.125),
+                    primaryButtonFg: Color(red: 0.97, green: 0.96, blue: 0.93),
+                    shelfTop: Color(red: 0.83, green: 0.84, blue: 0.81),
+                    shelfBottom: Color(red: 0.74, green: 0.76, blue: 0.73),
+                    shelfShadow: Color(red: 0.14, green: 0.14, blue: 0.13).opacity(0.14)
+                )
+            }
+
+        case .eInkGeek:
+            if colorScheme == .dark {
+                return AppSkinPalette(
+                    canvasTop: Color(red: 0.08, green: 0.082, blue: 0.08),
+                    canvasBottom: Color(red: 0.08, green: 0.082, blue: 0.08),
+                    cardSurface: Color(red: 0.12, green: 0.125, blue: 0.12),
+                    cardElevated: Color(red: 0.16, green: 0.165, blue: 0.155),
+                    cardBorder: Color(red: 0.85, green: 0.98, blue: 0.30).opacity(0.55),
+                    cardBorderWidth: 1.4,
+                    usesHardShadow: true,
+                    inkPrimary: Color(red: 0.95, green: 0.95, blue: 0.92),
+                    inkSecondary: Color(red: 0.70, green: 0.70, blue: 0.66),
+                    inkMuted: Color(red: 0.50, green: 0.50, blue: 0.47),
+                    accent: Color(red: 0.78, green: 0.95, blue: 0.25),
+                    primaryButtonBg: Color(red: 0.84, green: 0.98, blue: 0.30),
+                    primaryButtonFg: Color(red: 0.08, green: 0.08, blue: 0.08),
+                    shelfTop: Color(red: 0.20, green: 0.205, blue: 0.195),
+                    shelfBottom: Color(red: 0.14, green: 0.145, blue: 0.14),
+                    shelfShadow: Color.black.opacity(0.75)
+                )
+            } else {
+                return AppSkinPalette(
+                    canvasTop: Color(red: 0.915, green: 0.91, blue: 0.885),
+                    canvasBottom: Color(red: 0.915, green: 0.91, blue: 0.885),
+                    cardSurface: Color(red: 0.965, green: 0.96, blue: 0.935),
+                    cardElevated: Color(red: 0.93, green: 0.925, blue: 0.895),
+                    cardBorder: Color(red: 0.09, green: 0.09, blue: 0.09),
+                    cardBorderWidth: 1.4,
+                    usesHardShadow: true,
+                    inkPrimary: Color(red: 0.08, green: 0.08, blue: 0.08),
+                    inkSecondary: Color(red: 0.32, green: 0.32, blue: 0.30),
+                    inkMuted: Color(red: 0.46, green: 0.46, blue: 0.43),
+                    accent: Color(red: 0.14, green: 0.46, blue: 0.32),
+                    primaryButtonBg: Color(red: 0.09, green: 0.09, blue: 0.09),
+                    primaryButtonFg: Color(red: 0.85, green: 0.99, blue: 0.32),
+                    shelfTop: Color(red: 0.15, green: 0.15, blue: 0.145),
+                    shelfBottom: Color(red: 0.09, green: 0.09, blue: 0.09),
+                    shelfShadow: Color(red: 0.08, green: 0.08, blue: 0.08).opacity(0.32)
                 )
             }
         }

@@ -46,13 +46,73 @@ struct SettingsView: View {
 
                             Divider().opacity(0.35).padding(.leading, 44)
 
-                            settingsRow(
-                                icon: "paintbrush.pointed.fill",
-                                title: "书房主题皮肤",
-                                subtitle: "已按 Token 层解耦，支持后续扩展多套皮肤",
-                                trailing: settings.appSkin.displayName,
-                                showChevron: false
-                            )
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text("界面皮肤")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Spacer()
+                                    Text(settings.appSkin.displayName)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.accent)
+                                }
+
+                                HStack(spacing: 10) {
+                                    ForEach(AppSkinKind.allCases) { skin in
+                                        let preview = AppSkinPalette.palette(for: skin, colorScheme: colorScheme)
+                                        let isSelected = settings.appSkin == skin
+                                        Button {
+                                            withAnimation(.easeInOut(duration: 0.22)) {
+                                                settings.appSkin = skin
+                                            }
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                HStack(spacing: 5) {
+                                                    Circle().fill(preview.canvasTop).frame(width: 14, height: 14)
+                                                        .overlay(Circle().strokeBorder(preview.inkPrimary.opacity(0.25), lineWidth: 0.6))
+                                                    Circle().fill(preview.accent).frame(width: 14, height: 14)
+                                                    Spacer()
+                                                    if isSelected {
+                                                        Image(systemName: "checkmark.circle.fill")
+                                                            .font(.caption)
+                                                            .foregroundStyle(preview.accent)
+                                                    }
+                                                }
+                                                Text(skin.displayName)
+                                                    .font(.bookSerif(size: 13.5, weight: .semibold))
+                                                    .foregroundStyle(preview.inkPrimary)
+                                                Text(skin.tagline)
+                                                    .font(.system(size: 9.5))
+                                                    .foregroundStyle(preview.inkMuted)
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(10)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(preview.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .strokeBorder(isSelected ? preview.accent : preview.cardBorder, lineWidth: isSelected ? 1.8 : 0.8)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 10)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
+                                ReadingStatsView()
+                            } label: {
+                                settingsRow(
+                                    icon: "chart.bar.doc.horizontal",
+                                    title: "阅读手账与统计",
+                                    subtitle: "今日时长、连续打卡天数与近七日阅读分布",
+                                    trailing: "查看"
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
 
                         // Online Sources Card
@@ -143,8 +203,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.9))
+            .studyCard(palette, cornerRadius: 20)
         }
     }
 

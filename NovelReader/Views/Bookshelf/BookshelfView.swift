@@ -19,15 +19,44 @@ struct BookshelfView: View {
     @State private var isProcessingImport = false
     @State private var searchText = ""
     @State private var showSearchBar = false
+    @State private var selectedGroup: String = "全部"
+    @State private var groupingBook: Book?
+    @State private var groupInputText = ""
 
     private var palette: AppSkinPalette {
         AppSkinPalette.palette(for: settings.appSkin, colorScheme: colorScheme)
     }
 
+    private var availableGroups: [String] {
+        var result = ["全部"]
+        if books.contains(where: \.isPinned) {
+            result.append("已置顶")
+        }
+        let custom = Set(books.map { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        result.append(contentsOf: custom.sorted())
+        return result
+    }
+
+    private var orderedBooks: [Book] {
+        books.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.lastReadAt > rhs.lastReadAt
+        }
+    }
+
     private var filteredBooks: [Book] {
+        let byGroup: [Book]
+        if selectedGroup == "全部" {
+            byGroup = orderedBooks
+        } else if selectedGroup == "已置顶" {
+            byGroup = orderedBooks.filter(\.isPinned)
+        } else {
+            byGroup = orderedBooks.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
+        }
+
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return books }
-        return books.filter {
+        guard !query.isEmpty else { return byGroup }
+        return byGroup.filter {
             $0.title.localizedCaseInsensitiveContains(query) ||
             $0.author.localizedCaseInsensitiveContains(query)
         }
@@ -57,7 +86,11 @@ struct BookshelfView: View {
                                 searchField
                             }
 
-                            if searchText.isEmpty, let heroBook = books.first {
+                            if availableGroups.count > 1 {
+                                groupFilterStrip
+                            }
+
+                            if searchText.isEmpty, selectedGroup == "全部", let heroBook = orderedBooks.first {
                                 heroReadingCard(book: heroBook)
                             }
 
@@ -100,6 +133,22 @@ struct BookshelfView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+            .alert("设置书架分组", isPresented: Binding(
+                get: { groupingBook != nil },
+                set: { if !$0 { groupingBook = nil } }
+            )) {
+                TextField("输入分组名（留空清除分组）", text: $groupInputText)
+                Button("取消", role: .cancel) { groupingBook = nil }
+                Button("保存") {
+                    if let target = groupingBook {
+                        target.shelfGroup = groupInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try? modelContext.save()
+                    }
+                    groupingBook = nil
+                }
+            } message: {
+                Text("为《\(groupingBook?.title ?? "")》指定书架分组")
+            }
         }
     }
 
@@ -119,6 +168,18 @@ struct BookshelfView: View {
             Spacer()
 
             HStack(spacing: 10) {
+                NavigationLink {
+                    ReadingStatsView()
+                } label: {
+                    Image(systemName: "chart.bar.doc.horizontal")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 38, height: 38)
+                        .background(palette.cardSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                }
+                .accessibilityLabel("阅读手账")
+
                 Button {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         showSearchBar.toggle()
@@ -274,9 +335,54 @@ struct BookshelfView: View {
             activeBook = book
         }
         .contextMenu {
-            Button(role: .destructive) { deleteBook(book) } label: {
-                Label("移出书架", systemImage: "trash")
+            bookContextMenu(for: book)
+        }
+    }
+
+    private var groupFilterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(availableGroups, id: \.self) { group in
+                    let isSelected = selectedGroup == group
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedGroup = group
+                        }
+                    } label: {
+                        Text(group)
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkSecondary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? palette.primaryButtonBg : palette.cardSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: isSelected ? 0 : 0.8))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func bookContextMenu(for book: Book) -> some View {
+        Button {
+            book.isPinned.toggle()
+            try? modelContext.save()
+        } label: {
+            Label(book.isPinned ? "取消置顶" : "置顶书籍", systemImage: book.isPinned ? "pin.slash" : "pin.fill")
+        }
+
+        Button {
+            groupInputText = book.shelfGroup
+            groupingBook = book
+        } label: {
+            Label(book.shelfGroup.isEmpty ? "加入分组" : "修改分组（\(book.shelfGroup)）", systemImage: "folder")
+        }
+
+        Button(role: .destructive) {
+            deleteBook(book)
+        } label: {
+            Label("移出书架", systemImage: "trash")
         }
     }
 
@@ -317,11 +423,7 @@ struct BookshelfView: View {
                                         activeBook = book
                                     }
                                     .contextMenu {
-                                        Button(role: .destructive) {
-                                            deleteBook(book)
-                                        } label: {
-                                            Label("移出书架", systemImage: "trash")
-                                        }
+                                        bookContextMenu(for: book)
                                     }
                             }
                             if rowBooks.count < 3 {
@@ -367,9 +469,7 @@ struct BookshelfView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    Button(role: .destructive) { deleteBook(book) } label: {
-                        Label("移出书架", systemImage: "trash")
-                    }
+                    bookContextMenu(for: book)
                 }
             }
         }

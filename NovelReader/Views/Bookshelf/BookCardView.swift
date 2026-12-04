@@ -247,10 +247,17 @@ struct BookCardView: View {
             HardcoverBookView(book: book)
                 .aspectRatio(0.70, contentMode: .fit)
 
-            Text(book.title)
-                .font(.bookSerif(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-                .foregroundStyle(palette.inkPrimary)
+            HStack(spacing: 3) {
+                if book.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(palette.accent)
+                }
+                Text(book.title)
+                    .font(.bookSerif(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(palette.inkPrimary)
+            }
         }
     }
 }

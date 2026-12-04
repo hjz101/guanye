@@ -38,6 +38,8 @@ final class Book {
     var currentChapterIndex: Int
     var currentCharOffset: Int
     var totalChapters: Int
+    var isPinned: Bool = false
+    var shelfGroup: String = ""
     var addedAt: Date
     var lastReadAt: Date
 

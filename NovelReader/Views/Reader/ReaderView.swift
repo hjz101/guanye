@@ -24,6 +24,7 @@ struct ReaderView: View {
     @State private var brightnessHUDValue: CGFloat? = nil
     @State private var dragStartBrightness: CGFloat? = nil
     @State private var brightnessHideTask: Task<Void, Never>?
+    @State private var sessionStartDate: Date = .now
 
     var body: some View {
         ZStack {
@@ -153,6 +154,7 @@ struct ReaderView: View {
             }
         }
         .onAppear {
+            sessionStartDate = .now
             UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
         }
         .onChange(of: settings.keepScreenAwake) { _, awake in
@@ -162,6 +164,7 @@ struct ReaderView: View {
             if let vm = viewModel { syncVolumeMonitor(vm: vm) }
         }
         .onDisappear {
+            recordReadingSession()
             UIApplication.shared.isIdleTimerDisabled = false
             ttsPlayer.stop()
             volumeMonitor.stop()
@@ -665,5 +668,17 @@ struct ReaderView: View {
                 }
             }
         }
+    }
+
+    private func recordReadingSession() {
+        let elapsed = Int(Date().timeIntervalSince(sessionStartDate))
+        guard elapsed >= 5 else { return }
+        let session = ReadingSession(
+            bookID: book.id,
+            bookTitle: book.title,
+            durationSeconds: elapsed
+        )
+        modelContext.insert(session)
+        try? modelContext.save()
     }
 }

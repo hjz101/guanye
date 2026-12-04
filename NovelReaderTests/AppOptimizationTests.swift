@@ -139,4 +139,35 @@ struct AppOptimizationTests {
             #expect(slice.contains("这里是第\(idx + 1)章的中文正文内容"))
         }
     }
+
+    @Test func legadoAudioStreamParserHandlesInlineHeadersHTMLAudioAndHLS() {
+        let withHeaders = #"https://cdn.audio.test/ep01.mp3,{"headers":{"Referer":"https://ting.test/book/1"}}"#
+        let parsed1 = LegadoProvider.parseAudioStreamSpec(withHeaders, baseUrl: "https://ting.test")
+        #expect(parsed1?.url.absoluteString == "https://cdn.audio.test/ep01.mp3")
+        #expect(parsed1?.headers["Referer"] == "https://ting.test/book/1")
+
+        let htmlAudio = #"<div class="player"><audio controls src="https://stream.test/ch2.m3u8?token=abc&amp;t=1"></audio></div>"#
+        let parsed2 = LegadoProvider.parseAudioStreamSpec(htmlAudio, baseUrl: "https://stream.test")
+        #expect(parsed2?.url.absoluteString == "https://stream.test/ch2.m3u8?token=abc&t=1")
+
+        let protoRel = "//media.test/ep3.m4a"
+        let parsed3 = LegadoProvider.parseAudioStreamSpec(protoRel, baseUrl: "https://media.test")
+        #expect(parsed3?.url.absoluteString == "https://media.test/ep3.m4a")
+    }
+
+    @Test func localAudioHelpersValidateExtensionsAndFormatDurations() {
+        #expect(LocalAudioProvider.isSupportedAudioURL(URL(fileURLWithPath: "/tmp/01.mp3")))
+        #expect(LocalAudioProvider.isSupportedAudioURL(URL(fileURLWithPath: "/tmp/book.M4B")))
+        #expect(LocalAudioProvider.isSupportedAudioURL(URL(fileURLWithPath: "/tmp/track.flac")))
+        #expect(!LocalAudioProvider.isSupportedAudioURL(URL(fileURLWithPath: "/tmp/novel.txt")))
+        #expect(!LocalAudioProvider.isSupportedAudioURL(URL(fileURLWithPath: "/tmp/source.json")))
+
+        #expect(LocalAudioProvider.formatDuration(0) == "00:00")
+        #expect(LocalAudioProvider.formatDuration(125) == "02:05")
+        #expect(LocalAudioProvider.formatDuration(3665) == "1:01:05")
+
+        let audioSource = LegadoBookSource(bookSourceUrl: "https://a.test", bookSourceName: "有声源", bookSourceType: 1)
+        #expect(audioSource.isAudioSource)
+        #expect(!audioSource.hasExploreRules)
+    }
 }

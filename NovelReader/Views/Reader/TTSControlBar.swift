@@ -73,7 +73,9 @@ struct TTSMiniPlayerBar: View {
                 Text(
                     player.isLoadingChapter
                         ? "正在加载章节..."
-                        : (player.currentExcerpt.isEmpty ? player.currentChapterTitle : player.currentExcerpt)
+                        : (player.isAudioStreamMode && player.audioDuration > 0
+                            ? "\(player.currentChapterTitle) · \(player.formattedAudioCurrentTime)/\(player.formattedAudioDuration)"
+                            : (player.currentExcerpt.isEmpty ? player.currentChapterTitle : player.currentExcerpt))
                 )
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)

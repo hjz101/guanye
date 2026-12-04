@@ -7,6 +7,7 @@ struct BookDetailView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     @Query private var shelfBooks: [Book]
     @Query private var bookSources: [BookSourceRecord]
 
@@ -19,6 +20,7 @@ struct BookDetailView: View {
     @State private var errorMessage: String?
     @State private var shelfFeedback: String?
     @State private var readerBook: Book?
+    @State private var showAudioPlayer = false
     @State private var showSourceLogin = false
     @State private var introExpanded = false
     @State private var isTOCReversed = false
@@ -41,7 +43,7 @@ struct BookDetailView: View {
     }
 
     private var matchingLegadoSource: LegadoBookSource? {
-        guard activeResult.sourceType == .legadoSource else { return nil }
+        guard activeResult.sourceType == .legadoSource || activeResult.sourceType == .legadoAudio else { return nil }
         return bookSources.first(where: { $0.sourceURL == activeResult.sourceIdentifier })?.parsedSource
     }
 
@@ -157,10 +159,23 @@ struct BookDetailView: View {
                         HStack(spacing: 12) {
                             Button {
                                 if let book = ensureBookInShelf() {
-                                    readerBook = book
+                                    if book.isAudioBook {
+                                        ttsPlayer.startAudioBook(
+                                            book: book,
+                                            modelContext: modelContext,
+                                            settings: settings,
+                                            apiConfig: apiConfig.snapshot
+                                        )
+                                        showAudioPlayer = true
+                                    } else {
+                                        readerBook = book
+                                    }
                                 }
                             } label: {
-                                Label("立即阅读", systemImage: "book.pages.fill")
+                                Label(
+                                    activeResult.sourceType.isAudio ? "立即听书" : "立即阅读",
+                                    systemImage: activeResult.sourceType.isAudio ? "headphones" : "book.pages.fill"
+                                )
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.primaryButtonFg)
                                     .frame(maxWidth: .infinity)
@@ -357,6 +372,11 @@ struct BookDetailView: View {
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
         }
+        .fullScreenCover(isPresented: $showAudioPlayer) {
+            AudiobookPlayerView {
+                showAudioPlayer = false
+            }
+        }
         .sheet(isPresented: $showSourceLogin) {
             if let src = matchingLegadoSource {
                 NavigationStack {
@@ -410,11 +430,24 @@ struct BookDetailView: View {
 
     private func openAtChapter(_ index: Int) {
         guard let book = ensureBookInShelf() else { return }
-        book.currentChapterIndex = max(0, min(index, max(0, book.totalChapters - 1)))
+        let safeIdx = max(0, min(index, max(0, book.totalChapters - 1)))
+        book.currentChapterIndex = safeIdx
         book.currentCharOffset = 0
         book.lastReadAt = .now
         try? modelContext.save()
-        readerBook = book
+        if book.isAudioBook {
+            ttsPlayer.startAudioBook(
+                book: book,
+                chapterIndex: safeIdx,
+                resumeSeconds: 0,
+                modelContext: modelContext,
+                settings: settings,
+                apiConfig: apiConfig.snapshot
+            )
+            showAudioPlayer = true
+        } else {
+            readerBook = book
+        }
     }
 
     private func loadChapters() async {
@@ -437,12 +470,12 @@ struct BookDetailView: View {
             switch target.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
-            case .legadoSource:
+            case .legadoSource, .legadoAudio:
                 guard let source = matchingLegadoSource else {
                     throw BookProviderError.notConfigured("未找到对应的书源 3.0 配置")
                 }
                 fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB:
+            case .localTXT, .localEPUB, .localAudio:
                 fetched = []
             }
             guard !Task.isCancelled else { return }

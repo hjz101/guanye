@@ -73,6 +73,17 @@ struct HardcoverBookView: View {
                     )
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
                 }
+                .overlay(alignment: .bottomLeading) {
+                    if book.isAudioBook {
+                        Image(systemName: "headphones")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(5)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(.leading, 10)
+                            .padding(.bottom, 6)
+                    }
+                }
         }
         .padding(.trailing, 4.5)
         .shadow(color: Color(red: 0.16, green: 0.11, blue: 0.06).opacity(0.24), radius: 8, x: 3, y: 6)
@@ -180,8 +191,10 @@ struct HardcoverBookView: View {
         switch book.sourceType {
         case .localTXT: return "TXT"
         case .localEPUB: return "EPUB"
+        case .localAudio: return "有声"
         case .customAPI: return "API"
         case .legadoSource: return "书源"
+        case .legadoAudio: return "有声"
         }
     }
 

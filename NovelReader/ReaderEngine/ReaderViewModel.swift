@@ -113,7 +113,7 @@ final class ReaderViewModel {
             switch book.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource:
+            case .legadoSource, .legadoAudio:
                 let sourceURL = book.sourceIdentifier
                 let query = FetchDescriptor<BookSourceRecord>(
                     predicate: #Predicate { $0.sourceURL == sourceURL }
@@ -123,7 +123,7 @@ final class ReaderViewModel {
                     throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
                 }
                 fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB:
+            case .localTXT, .localEPUB, .localAudio:
                 fetched = []
             }
 
@@ -380,12 +380,12 @@ final class ReaderViewModel {
             let content = try await provider.fetchContent(for: descriptor, chapter: meta)
             let comments = await provider.fetchComments(for: descriptor, chapter: meta)
             return ParsedStructuredChapter(plainText: content, comments: comments)
-        case .legadoSource:
+        case .legadoSource, .legadoAudio:
             guard let legadoSource else {
                 throw BookProviderError.notConfigured("未找到书源配置")
             }
             return try await LegadoProvider(source: legadoSource).fetchStructuredContent(for: descriptor, chapter: meta)
-        case .localTXT, .localEPUB:
+        case .localTXT, .localEPUB, .localAudio:
             return ParsedStructuredChapter(plainText: "", comments: .empty)
         }
     }
@@ -415,7 +415,7 @@ final class ReaderViewModel {
             switch book.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource:
+            case .legadoSource, .legadoAudio:
                 let sourceURL = book.sourceIdentifier
                 let query = FetchDescriptor<BookSourceRecord>(
                     predicate: #Predicate { $0.sourceURL == sourceURL }
@@ -425,7 +425,7 @@ final class ReaderViewModel {
                     throw BookProviderError.notConfigured("未找到对应书源配置")
                 }
                 fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB:
+            case .localTXT, .localEPUB, .localAudio:
                 fetched = []
             }
 
@@ -815,6 +815,8 @@ final class ReaderViewModel {
         case .localEPUB:
             let text = try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
             return ParsedStructuredChapter(plainText: text, comments: .empty)
+        case .localAudio:
+            throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
         case .customAPI:
             let provider = CustomAPIProvider(config: apiConfigSnapshot)
             let content = try await provider.fetchContent(for: descriptor, chapter: meta)
@@ -823,7 +825,7 @@ final class ReaderViewModel {
             chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
             try? modelContext.save()
             return ParsedStructuredChapter(plainText: content, comments: comments)
-        case .legadoSource:
+        case .legadoSource, .legadoAudio:
             let sourceURL = book.sourceIdentifier
             let descriptorQuery = FetchDescriptor<BookSourceRecord>(
                 predicate: #Predicate { $0.sourceURL == sourceURL }

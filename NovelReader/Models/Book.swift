@@ -4,15 +4,23 @@ import SwiftData
 enum BookSourceType: String, Codable, CaseIterable, Sendable {
     case localTXT
     case localEPUB
+    case localAudio
     case customAPI
     case legadoSource
+    case legadoAudio
+
+    var isAudio: Bool {
+        self == .localAudio || self == .legadoAudio
+    }
 
     var displayName: String {
         switch self {
         case .localTXT: return "本地 TXT"
         case .localEPUB: return "本地 EPUB"
+        case .localAudio: return "本地有声"
         case .customAPI: return "自有 API"
         case .legadoSource: return "书源 3.0"
+        case .legadoAudio: return "有声书源"
         }
     }
 }
@@ -53,6 +61,10 @@ final class Book {
     var sourceType: BookSourceType {
         get { BookSourceType(rawValue: sourceTypeRaw) ?? .localTXT }
         set { sourceTypeRaw = newValue.rawValue }
+    }
+
+    var isAudioBook: Bool {
+        sourceType.isAudio
     }
 
     var sortedChapters: [Chapter] {

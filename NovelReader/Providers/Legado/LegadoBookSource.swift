@@ -23,6 +23,16 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     var ruleToc: LegadoRuleToc?
     var ruleContent: LegadoRuleContent?
 
+    /// Legado 3.0 `bookSourceType == 1` indicates an audio/audiobook stream source.
+    var isAudioSource: Bool {
+        bookSourceType == 1
+    }
+
+    /// True when the source defines non-empty Discover/Explore rules.
+    var hasExploreRules: Bool {
+        !(exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
     enum CodingKeys: String, CodingKey {
         case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType
         case enabled, enabledCookieJar, header, jsLib, loginUrl, loginUi

@@ -9,6 +9,7 @@ struct BookshelfView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
     private var books: [Book]
@@ -17,6 +18,7 @@ struct BookshelfView: View {
     @Namespace private var shelfNamespace
 
     @State private var activeBook: Book?
+    @State private var showAudioPlayer = false
     @State private var activeZoomSourceID: String = ""
     @State private var errorMessage: String?
     @State private var isProcessingImport = false
@@ -184,6 +186,11 @@ struct BookshelfView: View {
                             try? modelContext.save()
                         }
                     }
+            }
+            .fullScreenCover(isPresented: $showAudioPlayer) {
+                AudiobookPlayerView {
+                    showAudioPlayer = false
+                }
             }
             .overlay {
                 if isProcessingImport {
@@ -385,13 +392,12 @@ struct BookshelfView: View {
                 .padding(.top, 2)
 
                 Button {
-                    activeZoomSourceID = "hero-\(book.id)"
-                    activeBook = book
+                    openBook(book, zoomSourceID: "hero-\(book.id)")
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "book.pages.fill")
+                        Image(systemName: book.isAudioBook ? "headphones" : "book.pages.fill")
                             .font(.caption)
-                        Text("继续阅读")
+                        Text(book.isAudioBook ? "继续听书" : "继续阅读")
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(palette.primaryButtonFg)
@@ -424,8 +430,7 @@ struct BookshelfView: View {
                 .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
         )
         .onTapGesture {
-            activeZoomSourceID = "hero-\(book.id)"
-            activeBook = book
+            openBook(book, zoomSourceID: "hero-\(book.id)")
         }
         .contextMenu {
             bookContextMenu(for: book)
@@ -688,8 +693,7 @@ struct BookshelfView: View {
                                         if isBatchEditing {
                                             toggleBatchSelection(for: book)
                                         } else {
-                                            activeZoomSourceID = "shelf-\(book.id)"
-                                            activeBook = book
+                                            openBook(book, zoomSourceID: "shelf-\(book.id)")
                                         }
                                     }
                                     .contextMenu {
@@ -734,8 +738,7 @@ struct BookshelfView: View {
                     if isBatchEditing {
                         toggleBatchSelection(for: book)
                     } else {
-                        activeZoomSourceID = "hero-\(book.id)"
-                        activeBook = book
+                        openBook(book, zoomSourceID: "hero-\(book.id)")
                     }
                 } label: {
                     HStack(spacing: 10) {
@@ -795,6 +798,25 @@ struct BookshelfView: View {
         .padding(32)
     }
 
+    private func openBook(_ book: Book, zoomSourceID: String) {
+        if book.isAudioBook {
+            if book.unreadUpdateCount > 0 {
+                book.unreadUpdateCount = 0
+                try? modelContext.save()
+            }
+            ttsPlayer.startAudioBook(
+                book: book,
+                modelContext: modelContext,
+                settings: settings,
+                apiConfig: apiConfig.snapshot
+            )
+            showAudioPlayer = true
+        } else {
+            activeZoomSourceID = zoomSourceID
+            activeBook = book
+        }
+    }
+
     // MARK: - Import & Delete
 
     private func presentBookFilePicker() {
@@ -812,7 +834,20 @@ struct BookshelfView: View {
             isProcessingImport = true
             Task {
                 defer { isProcessingImport = false }
-                for url in urls {
+
+                let audioURLs = urls.filter { LocalAudioProvider.isSupportedAudioURL($0) }
+                let docURLs = urls.filter { !LocalAudioProvider.isSupportedAudioURL($0) }
+
+                if !audioURLs.isEmpty {
+                    do {
+                        let imported = try await LocalAudioProvider().importAudioFiles(from: audioURLs)
+                        persistImportedLocalBook(imported, fileName: audioURLs.first?.lastPathComponent ?? "")
+                    } catch {
+                        errorMessage = "有声书导入失败：\(error.localizedDescription)"
+                    }
+                }
+
+                for url in docURLs {
                     let ext = url.pathExtension.lowercased()
                     if ext == "json" {
                         errorMessage = "「\(url.lastPathComponent)」是 JSON 文件，导入书源请前往「设置 → 书源 3.0 管理」。"
@@ -826,32 +861,7 @@ struct BookshelfView: View {
                                 return try LocalTXTProvider().importFile(from: url)
                             }
                         }.value
-
-                        let book = Book(
-                            id: imported.bookID,
-                            title: imported.title,
-                            author: imported.author,
-                            intro: imported.intro,
-                            sourceType: imported.sourceType,
-                            sourceIdentifier: imported.bookID.uuidString,
-                            bookURL: url.lastPathComponent,
-                            coverLocalPath: imported.coverLocalPath,
-                            totalChapters: imported.chapters.count
-                        )
-                        modelContext.insert(book)
-
-                        for meta in imported.chapters {
-                            let chapter = Chapter(
-                                index: meta.index,
-                                title: meta.title,
-                                url: meta.url,
-                                byteOffset: meta.byteOffset,
-                                byteLength: meta.byteLength,
-                                book: book
-                            )
-                            modelContext.insert(chapter)
-                        }
-                        try modelContext.save()
+                        persistImportedLocalBook(imported, fileName: url.lastPathComponent)
                     } catch {
                         errorMessage = "\(url.lastPathComponent)：\(error.localizedDescription)"
                     }
@@ -860,8 +870,36 @@ struct BookshelfView: View {
         }
     }
 
+    private func persistImportedLocalBook(_ imported: ImportedLocalBook, fileName: String) {
+        let book = Book(
+            id: imported.bookID,
+            title: imported.title,
+            author: imported.author,
+            intro: imported.intro,
+            sourceType: imported.sourceType,
+            sourceIdentifier: imported.bookID.uuidString,
+            bookURL: fileName,
+            coverLocalPath: imported.coverLocalPath,
+            totalChapters: imported.chapters.count
+        )
+        modelContext.insert(book)
+
+        for meta in imported.chapters {
+            let chapter = Chapter(
+                index: meta.index,
+                title: meta.title,
+                url: meta.url,
+                byteOffset: meta.byteOffset,
+                byteLength: meta.byteLength,
+                book: book
+            )
+            modelContext.insert(chapter)
+        }
+        try? modelContext.save()
+    }
+
     private func deleteBook(_ book: Book) {
-        if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.coverLocalPath != nil {
+        if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.sourceType == .localAudio || book.coverLocalPath != nil {
             LocalFileStorage.deleteBookFiles(for: book.id)
         }
         modelContext.delete(book)
@@ -869,7 +907,7 @@ struct BookshelfView: View {
     }
 
     private func checkOnlineBooksForUpdates() async {
-        let onlineBooks = books.filter { $0.sourceType == .customAPI || $0.sourceType == .legadoSource }
+        let onlineBooks = books.filter { $0.sourceType == .customAPI || $0.sourceType == .legadoSource || $0.sourceType == .legadoAudio }
         guard !onlineBooks.isEmpty else {
             updateBanner = "书架暂无在线追更书籍"
             return
@@ -888,7 +926,7 @@ struct BookshelfView: View {
                 book.id,
                 BookDescriptor(book: book),
                 book.sourceType,
-                book.sourceType == .legadoSource ? sourceMap[book.sourceIdentifier] : nil
+                (book.sourceType == .legadoSource || book.sourceType == .legadoAudio) ? sourceMap[book.sourceIdentifier] : nil
             )
         }
 
@@ -906,13 +944,13 @@ struct BookshelfView: View {
                     switch job.sourceType {
                     case .customAPI:
                         chapters = try? await CustomAPIProvider(config: apiSnapshot).fetchChapters(for: job.descriptor)
-                    case .legadoSource:
+                    case .legadoSource, .legadoAudio:
                         if let src = job.legadoSource {
                             chapters = try? await LegadoProvider(source: src).fetchChapters(for: job.descriptor)
                         } else {
                             chapters = nil
                         }
-                    case .localTXT, .localEPUB:
+                    case .localTXT, .localEPUB, .localAudio:
                         chapters = nil
                     }
                     return (job.bookID, chapters)

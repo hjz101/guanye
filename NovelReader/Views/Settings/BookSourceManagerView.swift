@@ -252,6 +252,24 @@ struct BookSourceManagerView: View {
                                         }
                                     }
                                     HStack(spacing: 6) {
+                                        if let parsed = record.parsedSource {
+                                            if parsed.isAudioSource {
+                                                Text("有声")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .foregroundStyle(palette.accent)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(palette.accent.opacity(0.14), in: Capsule())
+                                            }
+                                            if !parsed.hasExploreRules {
+                                                Text("仅搜索")
+                                                    .font(.system(size: 9.5, weight: .medium))
+                                                    .foregroundStyle(palette.inkMuted)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(palette.cardElevated, in: Capsule())
+                                            }
+                                        }
                                         if !record.groupName.isEmpty {
                                             Text(record.groupName)
                                                 .font(.caption2)

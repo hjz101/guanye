@@ -374,7 +374,7 @@ struct LegadoRuleEngine: Sendable {
                     latestChapter: (latest?.isEmpty == false) ? latest : nil,
                     sourceName: sourceName,
                     sourceIdentifier: sourceIdentifier,
-                    sourceType: .legadoSource
+                    sourceType: (engineCopy.config.source?.isAudioSource == true) ? .legadoAudio : .legadoSource
                 ))
             }
 

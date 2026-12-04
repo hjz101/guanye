@@ -207,14 +207,19 @@ struct MainTabView: View {
         Task {
             do {
                 switch ext {
-                case "epub", "txt":
-                    let imported = try await Task.detached(priority: .userInitiated) {
-                        if ext == "epub" {
-                            return try LocalEPUBProvider().importFile(from: url)
-                        } else {
-                            return try LocalTXTProvider().importFile(from: url)
-                        }
-                    }.value
+                case "epub", "txt", "mp3", "m4a", "m4b", "aac", "wav", "flac":
+                    let imported: ImportedLocalBook
+                    if LocalAudioProvider.supportedExtensions.contains(ext) {
+                        imported = try await LocalAudioProvider().importAudioFiles(from: [url])
+                    } else {
+                        imported = try await Task.detached(priority: .userInitiated) {
+                            if ext == "epub" {
+                                return try LocalEPUBProvider().importFile(from: url)
+                            } else {
+                                return try LocalTXTProvider().importFile(from: url)
+                            }
+                        }.value
+                    }
                     let book = Book(
                         id: imported.bookID,
                         title: imported.title,

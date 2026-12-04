@@ -23,7 +23,7 @@ final class Chapter {
         if let cachedContent, !cachedContent.isEmpty {
             return true
         }
-        return byteLength > 0 || book?.sourceType == .localEPUB
+        return byteLength > 0 || book?.sourceType == .localEPUB || book?.sourceType == .localAudio
     }
 
     init(

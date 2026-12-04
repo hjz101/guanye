@@ -79,7 +79,7 @@ struct AudiobookPlayerView: View {
 
                 // Fused Middle Stage: Style 1 (Cover Studio) <-> Style 2 (Synced Transcript Desk)
                 Group {
-                    if stageMode == .cover {
+                    if stageMode == .cover || player.isAudioStreamMode {
                         coverStudioStage
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
@@ -140,54 +140,73 @@ struct AudiobookPlayerView: View {
 
             Spacer()
 
-            // Segmented Pill: Style 1 (书封) <-> Style 2 (文稿)
-            HStack(spacing: 2) {
-                ForEach(StageMode.allCases, id: \.self) { mode in
-                    let isSelected = (stageMode == mode)
-                    Button {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                            stageMode = mode
-                        }
-                    } label: {
-                        Text(mode.rawValue)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6.5)
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(palette.cardSurface)
-                                        .shadow(color: palette.shelfShadow.opacity(0.6), radius: 4, y: 2)
-                                        .matchedGeometryEffect(id: "stageModePill", in: modeNamespace)
-                                }
+            if player.isAudioStreamMode {
+                HStack(spacing: 6) {
+                    Image(systemName: "headphones")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                    Text(player.activeBook?.sourceType == .localAudio ? "本地有声书" : "真人有声书")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(palette.cardElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+
+                Spacer()
+
+                Color.clear.frame(width: 36, height: 36)
+            } else {
+                // Segmented Pill: Style 1 (书封) <-> Style 2 (文稿)
+                HStack(spacing: 2) {
+                    ForEach(StageMode.allCases, id: \.self) { mode in
+                        let isSelected = (stageMode == mode)
+                        Button {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                stageMode = mode
                             }
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6.5)
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(palette.cardSurface)
+                                            .shadow(color: palette.shelfShadow.opacity(0.6), radius: 4, y: 2)
+                                            .matchedGeometryEffect(id: "stageModePill", in: modeNamespace)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-            }
-            .padding(3)
-            .background(palette.cardElevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                .padding(3)
+                .background(palette.cardElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
 
-            Spacer()
+                Spacer()
 
-            Button {
-                if let onReadOriginal {
-                    onReadOriginal()
-                } else {
-                    dismiss()
+                Button {
+                    if let onReadOriginal {
+                        onReadOriginal()
+                    } else {
+                        dismiss()
+                    }
+                } label: {
+                    Text("看原文")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
                 }
-            } label: {
-                Text("看原文")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(palette.accent.opacity(0.12), in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("回到原文阅读")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("回到原文阅读")
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
@@ -486,43 +505,80 @@ struct AudiobookPlayerView: View {
 
     private var bottomConsole: some View {
         VStack(spacing: 16) {
-            // Paragraph Progress Slider
+            // Progress Slider (Real Time Scrubber for Audio Streams vs Paragraph Scrubber for TTS)
             VStack(spacing: 6) {
-                Slider(
-                    value: Binding(
-                        get: {
-                            isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
-                        },
-                        set: { newVal in
-                            scrubbingValue = newVal
-                        }
-                    ),
-                    in: 0...Double(max(1, paragraphCount - 1)),
-                    step: 1,
-                    onEditingChanged: { editing in
-                        if editing {
-                            scrubbingValue = Double(player.currentParagraphIndex)
-                            isScrubbing = true
-                        } else {
-                            let target = min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
-                            isScrubbing = false
-                            if target != player.currentParagraphIndex {
-                                player.jumpToParagraph(target)
+                if player.isAudioStreamMode {
+                    let maxDur = max(1, player.audioDuration)
+                    Slider(
+                        value: Binding(
+                            get: {
+                                isScrubbing ? scrubbingValue : min(player.audioCurrentTime, maxDur)
+                            },
+                            set: { newVal in
+                                scrubbingValue = newVal
+                            }
+                        ),
+                        in: 0...maxDur,
+                        onEditingChanged: { editing in
+                            if editing {
+                                scrubbingValue = player.audioCurrentTime
+                                isScrubbing = true
+                            } else {
+                                let target = scrubbingValue
+                                isScrubbing = false
+                                player.seekAudio(to: target)
                             }
                         }
-                    }
-                )
-                .tint(palette.accent)
-                .disabled(player.paragraphs.count <= 1 || player.isLoadingChapter)
+                    )
+                    .tint(palette.accent)
+                    .disabled(player.audioDuration <= 0 || player.isLoadingChapter)
 
-                HStack {
-                    Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.inkMuted)
-                    Spacer()
-                    Text("\(displayedPercent)% · \(player.selectedVoiceDisplayName)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.inkMuted)
+                    HStack {
+                        Text(LocalAudioProvider.formatDuration(isScrubbing ? scrubbingValue : player.audioCurrentTime))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Text(player.audioDuration > 0 ? player.formattedAudioDuration : "--:--")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                } else {
+                    Slider(
+                        value: Binding(
+                            get: {
+                                isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
+                            },
+                            set: { newVal in
+                                scrubbingValue = newVal
+                            }
+                        ),
+                        in: 0...Double(max(1, paragraphCount - 1)),
+                        step: 1,
+                        onEditingChanged: { editing in
+                            if editing {
+                                scrubbingValue = Double(player.currentParagraphIndex)
+                                isScrubbing = true
+                            } else {
+                                let target = min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
+                                isScrubbing = false
+                                if target != player.currentParagraphIndex {
+                                    player.jumpToParagraph(target)
+                                }
+                            }
+                        }
+                    )
+                    .tint(palette.accent)
+                    .disabled(player.paragraphs.count <= 1 || player.isLoadingChapter)
+
+                    HStack {
+                        Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Text("\(displayedPercent)% · \(player.selectedVoiceDisplayName)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
                 }
             }
 
@@ -534,7 +590,7 @@ struct AudiobookPlayerView: View {
                     VStack(spacing: 3) {
                         Image(systemName: "backward.end.fill")
                             .font(.system(size: 18, weight: .semibold))
-                        Text("上章")
+                        Text(player.isAudioStreamMode ? "上集" : "上章")
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(player.canGoPreviousChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
@@ -546,16 +602,20 @@ struct AudiobookPlayerView: View {
                 Spacer()
 
                 Button {
-                    player.previousParagraph()
+                    if player.isAudioStreamMode {
+                        player.skipAudio(by: -15)
+                    } else {
+                        player.previousParagraph()
+                    }
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "gobackward")
+                        Image(systemName: player.isAudioStreamMode ? "gobackward.15" : "gobackward")
                             .font(.system(size: 17, weight: .semibold))
-                        Text("上一段")
+                        Text(player.isAudioStreamMode ? "后退15秒" : "上一段")
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 52, height: 48)
+                    .frame(width: 56, height: 48)
                     .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -582,21 +642,25 @@ struct AudiobookPlayerView: View {
                     .shadow(color: palette.accent.opacity(0.32), radius: 14, y: 6)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(player.isPlaying ? "暂停朗读" : "开始朗读")
+                .accessibilityLabel(player.isPlaying ? "暂停播放" : "开始播放")
 
                 Spacer()
 
                 Button {
-                    player.nextParagraph()
+                    if player.isAudioStreamMode {
+                        player.skipAudio(by: 15)
+                    } else {
+                        player.nextParagraph()
+                    }
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "goforward")
+                        Image(systemName: player.isAudioStreamMode ? "goforward.15" : "goforward")
                             .font(.system(size: 17, weight: .semibold))
-                        Text("下一段")
+                        Text(player.isAudioStreamMode ? "快进15秒" : "下一段")
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 52, height: 48)
+                    .frame(width: 56, height: 48)
                     .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -610,7 +674,7 @@ struct AudiobookPlayerView: View {
                     VStack(spacing: 3) {
                         Image(systemName: "forward.end.fill")
                             .font(.system(size: 18, weight: .semibold))
-                        Text("下章")
+                        Text(player.isAudioStreamMode ? "下集" : "下章")
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(player.canGoNextChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
@@ -620,24 +684,26 @@ struct AudiobookPlayerView: View {
                 .disabled(!player.canGoNextChapter || player.isLoadingChapter)
             }
 
-            // 4 Utility Action Cards
+            // Utility Action Cards
             HStack(spacing: 10) {
                 utilityCardButton(
                     topText: player.formattedRate,
                     icon: nil,
-                    label: "语速",
+                    label: "倍速",
                     isHighlighted: abs(player.rateMultiplier - 1.0) > 0.05
                 ) {
                     showSpeedSheet = true
                 }
 
-                utilityCardButton(
-                    topText: nil,
-                    icon: "person.wave.2",
-                    label: player.selectedVoiceDisplayName,
-                    isHighlighted: player.engineConfig.activeEngine != .system || !player.selectedVoiceIdentifier.isEmpty
-                ) {
-                    showVoiceSheet = true
+                if !player.isAudioStreamMode {
+                    utilityCardButton(
+                        topText: nil,
+                        icon: "person.wave.2",
+                        label: player.selectedVoiceDisplayName,
+                        isHighlighted: player.engineConfig.activeEngine != .system || !player.selectedVoiceIdentifier.isEmpty
+                    ) {
+                        showVoiceSheet = true
+                    }
                 }
 
                 Menu {

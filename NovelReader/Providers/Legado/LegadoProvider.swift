@@ -400,6 +400,167 @@ struct LegadoProvider: BookContentProvider, Sendable {
         return ParsedStructuredChapter(plainText: cleanProse, comments: parsed.comments)
     }
 
+    // MARK: - Audio Stream Resolution (`bookSourceType == 1`)
+
+    struct ResolvedAudioStream: Sendable, Equatable {
+        let url: URL
+        let headers: [String: String]
+    }
+
+    /// Resolves a playable audio stream URL + anti-hotlink headers for Legado `bookSourceType == 1` audio sources.
+    func fetchAudioStream(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ResolvedAudioStream {
+        guard !chapter.url.isEmpty else {
+            throw BookProviderError.networkError("音频章节链接为空")
+        }
+
+        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let baseHeaders = Self.decodeHeaderJSON(resolvedHeader)
+
+        let contentRule = source.ruleContent?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        // Case 1: chapter URL itself is already a direct audio stream and no ruleContent extraction is configured
+        if contentRule.isEmpty,
+           let direct = Self.parseAudioStreamSpec(chapter.url, baseUrl: source.bookSourceUrl, fallbackHeaders: baseHeaders) {
+            return direct
+        }
+
+        // Case 2: Fetch chapter page & evaluate `ruleContent.content` (or JS rule) to obtain the stream URL
+        let resp = try await LegadoNetwork.fetch(
+            urlSpec: chapter.url,
+            baseUrl: source.bookSourceUrl,
+            sourceHeaderJSON: resolvedHeader,
+            store: store,
+            session: session
+        )
+
+        let bookSnapshot = LegadoJSBookSnapshot(
+            id: book.id.uuidString,
+            name: book.title,
+            bookUrl: book.bookURL,
+            tocUrl: book.tocURL,
+            durChapterIndex: chapter.index,
+            durChapterTitle: chapter.title
+        )
+
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: resp.finalURL,
+            book: bookSnapshot,
+            chapterIndex: chapter.index,
+            resolvedHeaderJSON: resolvedHeader,
+            store: store,
+            session: session
+        ))
+
+        var extracted = contentRule.isEmpty
+            ? resp.body
+            : try await engine.evaluateStringAsync(rule: contentRule, in: resp.body)
+
+        if let replaceRegex = source.ruleContent?.replaceRegex, !replaceRegex.isEmpty {
+            let parts = replaceRegex.components(separatedBy: "##")
+            if parts.count >= 2 {
+                extracted = engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: extracted)
+            }
+        }
+
+        if let stream = Self.parseAudioStreamSpec(extracted, baseUrl: resp.finalURL, fallbackHeaders: baseHeaders) {
+            return stream
+        }
+
+        // Fallback: if chapter.url itself was a direct stream URL (some sources redirect directly to audio)
+        if let direct = Self.parseAudioStreamSpec(resp.finalURL, baseUrl: source.bookSourceUrl, fallbackHeaders: baseHeaders) {
+            return direct
+        }
+
+        throw BookProviderError.parseError("未能从音频书源解析出有效的音频播放地址")
+    }
+
+    /// Parses a Legado audio content output (direct URL, `url,{"headers":{...}}`, `<audio src="...">`,
+    /// or JSON/text embedding an `http(s)://...` audio URL) into a playable `ResolvedAudioStream`.
+    static func parseAudioStreamSpec(
+        _ raw: String,
+        baseUrl: String,
+        fallbackHeaders: [String: String] = [:]
+    ) -> ResolvedAudioStream? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        var candidate = trimmed
+        var headers = fallbackHeaders
+
+        // 1. Parse Legado inline URL options: `https://.../ep1.mp3,{"headers":{"Referer":"..."}}`
+        if let commaRange = candidate.range(of: ",{") {
+            let left = String(candidate[..<commaRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let right = String(candidate[candidate.index(after: commaRange.lowerBound)...])
+            if let data = right.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                candidate = left
+                if let rawH = obj["headers"] as? [String: Any] {
+                    for (k, v) in rawH { headers[k] = String(describing: v) }
+                } else if let hStr = obj["headers"] as? String {
+                    for (k, v) in decodeHeaderJSON(hStr) { headers[k] = v }
+                }
+            }
+        }
+
+        // 2. If candidate contains HTML `<audio src="...">` or `<source src="...">` or embedded URL, extract URL
+        if !(candidate.hasPrefix("http://") || candidate.hasPrefix("https://") || candidate.hasPrefix("//")) {
+            let patterns = [
+                #"(?i)(?:<audio|<source)[^>]+src\s*=\s*["']([^"']+)["']"#,
+                #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus|mp4)(?:\?[^\s"'<>\\]*)?)"#,
+                #"(https?://[^\s"'<>\\]+)"#
+            ]
+            for pattern in patterns {
+                if let regex = try? NSRegularExpression(pattern: pattern),
+                   let match = regex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
+                   match.numberOfRanges >= 2,
+                   let range = Range(match.range(at: 1), in: candidate) {
+                    candidate = String(candidate[range]).replacingOccurrences(of: "&amp;", with: "&")
+                    break
+                }
+            }
+        }
+
+        candidate = candidate.trimmingCharacters(in: CharacterSet(charactersIn: "\"' \t\r\n"))
+        if candidate.hasPrefix("//") {
+            candidate = "https:" + candidate
+        }
+
+        let resolvedURL: URL?
+        if let direct = URL(string: candidate), let s = direct.scheme?.lowercased(), s == "http" || s == "https" {
+            resolvedURL = direct
+        } else if let encoded = candidate.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let direct = URL(string: encoded), let s = direct.scheme?.lowercased(), s == "http" || s == "https" {
+            resolvedURL = direct
+        } else if let base = URL(string: baseUrl),
+                  let rel = URL(string: candidate, relativeTo: base)?.absoluteURL,
+                  let s = rel.scheme?.lowercased(), s == "http" || s == "https" {
+            resolvedURL = rel
+        } else {
+            resolvedURL = nil
+        }
+
+        guard let url = resolvedURL else { return nil }
+
+        if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
+            headers["User-Agent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        }
+        return ResolvedAudioStream(url: url, headers: headers)
+    }
+
+    private static func decodeHeaderJSON(_ json: String?) -> [String: String] {
+        guard let json = json?.trimmingCharacters(in: .whitespacesAndNewlines), !json.isEmpty,
+              let data = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        var out: [String: String] = [:]
+        for (k, v) in dict {
+            out[k] = String(describing: v)
+        }
+        return out
+    }
+
     // MARK: - Login UI Action Runner
 
     func executeLoginAction(action: String, formValues: [String: String]) async throws -> String {
@@ -460,7 +621,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let descriptor = BookDescriptor(
             id: UUID(),
             title: firstBook.title,
-            sourceType: .legadoSource,
+            sourceType: source.isAudioSource ? .legadoAudio : .legadoSource,
             sourceIdentifier: source.bookSourceUrl,
             bookURL: firstBook.bookURL,
             tocURL: firstBook.tocURL

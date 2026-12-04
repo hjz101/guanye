@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Dedicated far-right Search tab (`Tab(role: .search)`) for searching novels across all enabled
-/// Legado 3.0 book sources & Custom API, with per-source targeting and search history.
+/// Dedicated book-source search canvas driven directly by the expanded bottom search bar
+/// in `MainTabView`'s 3+1 morphing dock.
 struct SourceSearchView: View {
     private enum HistoryKey {
         static let recentQueries = "search.recentQueries"
@@ -21,12 +21,15 @@ struct SourceSearchView: View {
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
     private var enabledBookSources: [BookSourceRecord]
 
-    @State private var searchText = ""
+    @Binding var searchText: String
+    let submitToken: UUID
+
     @State private var scope: SearchScope = .all
     @State private var results: [SearchBookResult] = []
     @State private var isSearching = false
     @State private var statusMessage: String?
     @State private var recentQueries: [String] = []
+    @State private var activeSearchTask: Task<Void, Never>?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -48,7 +51,7 @@ struct SourceSearchView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         StudyPageHeader(
-                            subtitle: "支持全部并发聚合或定向单源检索",
+                            subtitle: "底部直接输入 · 支持全部并发或单源定向检索",
                             title: "搜索书源",
                             palette: palette
                         )
@@ -109,7 +112,6 @@ struct SourceSearchView: View {
                             .padding(26)
                             .studyCard(palette)
                         } else {
-                            // Idle state: Recent search history + active source tips
                             if !recentQueries.isEmpty {
                                 recentSearchesCard
                             }
@@ -118,20 +120,19 @@ struct SourceSearchView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, 24)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(
-                text: $searchText,
-                placement: .automatic,
-                prompt: "输入书名或作者搜索书源..."
-            )
-            .onSubmit(of: .search) {
-                Task { await performSearch(keyword: searchText) }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 loadRecentQueries()
+            }
+            .onDisappear {
+                activeSearchTask?.cancel()
+            }
+            .onChange(of: submitToken) { _, _ in
+                triggerSearch(keyword: searchText)
             }
         }
     }
@@ -157,6 +158,9 @@ struct SourceSearchView: View {
                     selected: scope == .all
                 ) {
                     scope = .all
+                    if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        triggerSearch(keyword: searchText)
+                    }
                 }
 
                 if apiConfig.isEnabled {
@@ -165,6 +169,9 @@ struct SourceSearchView: View {
                         selected: scope == .customAPI
                     ) {
                         scope = .customAPI
+                        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            triggerSearch(keyword: searchText)
+                        }
                     }
                 }
 
@@ -174,6 +181,9 @@ struct SourceSearchView: View {
                         selected: scope == .legadoSource(src.bookSourceUrl)
                     ) {
                         scope = .legadoSource(src.bookSourceUrl)
+                        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            triggerSearch(keyword: searchText)
+                        }
                     }
                 }
             }
@@ -214,7 +224,7 @@ struct SourceSearchView: View {
                 ForEach(recentQueries, id: \.self) { query in
                     Button {
                         searchText = query
-                        Task { await performSearch(keyword: query) }
+                        triggerSearch(keyword: query)
                     } label: {
                         Text(query)
                             .font(.caption)
@@ -250,7 +260,7 @@ struct SourceSearchView: View {
                 .buttonStyle(.plain)
             }
 
-            Text("当前共 \(totalActiveSourcesCount) 个可用源（\(parsedSources.count) 个阅读 3.0 书源\(apiConfig.isEnabled ? " + 自有 API" : "")）。可在上方点选单个书源精准检索，或保持「全部书源」并发聚合搜索。")
+            Text("当前共 \(totalActiveSourcesCount) 个可用源（\(parsedSources.count) 个阅读 3.0 书源\(apiConfig.isEnabled ? " + 自有 API" : "")）。在下方搜索框输入书名或作者即可直接检索，也可点选上方单书源定向搜索。")
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .lineSpacing(3.5)
@@ -259,7 +269,7 @@ struct SourceSearchView: View {
                 Button {
                     searchText = ""
                     scope = .customAPI
-                    Task { await performSearch(keyword: "") }
+                    triggerSearch(keyword: "")
                 } label: {
                     Label("查看内置示例书库", systemImage: "sparkles")
                 }
@@ -273,6 +283,13 @@ struct SourceSearchView: View {
     }
 
     // MARK: - Search Execution & History
+
+    private func triggerSearch(keyword: String) {
+        activeSearchTask?.cancel()
+        activeSearchTask = Task {
+            await performSearch(keyword: keyword)
+        }
+    }
 
     private func performSearch(keyword: String) async {
         let trimmedKey = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -336,10 +353,11 @@ struct SourceSearchView: View {
             }
         }
 
+        guard !Task.isCancelled else { return }
         results = aggregated
         if aggregated.isEmpty {
             if trimmedKey.isEmpty && !shouldSearchAPI {
-                statusMessage = "请输入书名或作者关键词后再搜索"
+                statusMessage = "请在下方搜索框输入书名或作者关键词"
             } else {
                 statusMessage = errors.isEmpty ? "没有找到匹配「\(trimmedKey)」的书籍" : errors.joined(separator: "\n")
             }

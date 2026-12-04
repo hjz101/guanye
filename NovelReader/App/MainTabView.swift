@@ -1,12 +1,44 @@
 import SwiftUI
 
 struct MainTabView: View {
+    private enum RootTab: String, CaseIterable, Identifiable {
+        case bookshelf
+        case discover
+        case settings
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .bookshelf: return "书架"
+            case .discover: return "发现"
+            case .settings: return "设置"
+            }
+        }
+
+        var iconSlot: ThemeIconSlot {
+            switch self {
+            case .bookshelf: return .tabBookshelf
+            case .discover: return .tabDiscover
+            case .settings: return .tabSettings
+            }
+        }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+
     @State private var uiBridge = LegadoUIBridge.shared
     @State private var lockManager = AppLockManager()
+    @State private var selectedTab: RootTab = .bookshelf
+    @State private var isSearchExpanded = false
+    @State private var searchQuery = ""
+    @State private var searchSubmitToken = UUID()
+
+    @FocusState private var isSearchFieldFocused: Bool
+    @Namespace private var dockNamespace
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -14,32 +46,31 @@ struct MainTabView: View {
 
     var body: some View {
         ZStack {
-            TabView {
-                Tab {
-                    BookshelfView()
-                } label: {
-                    ThemeTabLabel(title: "书架", slot: .tabBookshelf)
-                }
+            // Keep the 3 primary tabs alive so switching tabs or toggling search preserves scroll & nav state
+            ZStack {
+                BookshelfView()
+                    .opacity(!isSearchExpanded && selectedTab == .bookshelf ? 1 : 0)
+                    .allowsHitTesting(!isSearchExpanded && selectedTab == .bookshelf)
 
-                Tab {
-                    DiscoverView()
-                } label: {
-                    ThemeTabLabel(title: "发现", slot: .tabDiscover)
-                }
+                DiscoverView()
+                    .opacity(!isSearchExpanded && selectedTab == .discover ? 1 : 0)
+                    .allowsHitTesting(!isSearchExpanded && selectedTab == .discover)
 
-                Tab {
-                    SettingsView()
-                } label: {
-                    ThemeTabLabel(title: "设置", slot: .tabSettings)
-                }
+                SettingsView()
+                    .opacity(!isSearchExpanded && selectedTab == .settings ? 1 : 0)
+                    .allowsHitTesting(!isSearchExpanded && selectedTab == .settings)
 
-                Tab(role: .search) {
-                    SourceSearchView()
-                } label: {
-                    ThemeTabLabel(title: "搜索", slot: .tabSearch)
+                if isSearchExpanded {
+                    SourceSearchView(
+                        searchText: $searchQuery,
+                        submitToken: searchSubmitToken
+                    )
+                    .transition(.opacity)
                 }
             }
-            .tint(palette.accent)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                floating3Plus1Dock
+            }
 
             if lockManager.isLocked {
                 studyLockOverlay
@@ -70,7 +101,7 @@ struct MainTabView: View {
                     .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .shadow(radius: 8)
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 64)
+                    .padding(.bottom, 80)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -82,9 +113,187 @@ struct MainTabView: View {
         }
     }
 
+    // MARK: - 3 + 1 Detached Floating Morphing Dock (Style 1)
+
+    private var floating3Plus1Dock: some View {
+        HStack(spacing: 10) {
+            // Left Pill: 3 Primary Tabs (Normal) <-> Single Compact Current-Tab Orb (Search Expanded)
+            if !isSearchExpanded {
+                HStack(spacing: 4) {
+                    ForEach(RootTab.allCases) { tab in
+                        let isSelected = (selectedTab == tab)
+                        Button {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            VStack(spacing: 3) {
+                                ThemeSlotIconView(
+                                    slot: tab.iconSlot,
+                                    size: 17,
+                                    weight: isSelected ? .semibold : .regular
+                                )
+                                Text(tab.title)
+                                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isSelected ? palette.accent : palette.inkSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(palette.accent.opacity(0.14))
+                                        .matchedGeometryEffect(id: "activeTabHighlight", in: dockNamespace)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(tab.title)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background { dockSurface(shape: Capsule()) }
+                .matchedGeometryEffect(id: "leftDockSurface", in: dockNamespace)
+            } else {
+                Button {
+                    collapseSearch()
+                } label: {
+                    ThemeSlotIconView(slot: selectedTab.iconSlot, size: 19, weight: .semibold)
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 54, height: 54)
+                        .background { dockSurface(shape: Circle()) }
+                        .matchedGeometryEffect(id: "leftDockSurface", in: dockNamespace)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回\(selectedTab.title)")
+            }
+
+            // Right Pill: Detached Circular Search Orb (Normal) <-> Expanded Bottom Search Input Bar
+            if !isSearchExpanded {
+                Button {
+                    expandSearch()
+                } label: {
+                    ThemeSlotIconView(slot: .tabSearch, size: 19, weight: .semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 54, height: 54)
+                        .background { dockSurface(shape: Circle()) }
+                        .matchedGeometryEffect(id: "rightSearchSurface", in: dockNamespace)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("搜索书源")
+            } else {
+                HStack(spacing: 8) {
+                    ThemeSlotIconView(slot: .tabSearch, size: 16, weight: .semibold)
+                        .foregroundStyle(palette.accent)
+
+                    TextField("输入书名或作者搜书源...", text: $searchQuery)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($isSearchFieldFocused)
+                        .onSubmit {
+                            submitSearch()
+                        }
+
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                            isSearchFieldFocused = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清空搜索词")
+
+                        Button("搜索") {
+                            submitSearch()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(palette.primaryButtonBg, in: Capsule())
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            collapseSearch()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(palette.inkSecondary)
+                                .frame(width: 26, height: 26)
+                                .background(palette.cardElevated, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭搜索")
+                    }
+                }
+                .padding(.leading, 15)
+                .padding(.trailing, 10)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background { dockSurface(shape: Capsule()) }
+                .matchedGeometryEffect(id: "rightSearchSurface", in: dockNamespace)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isSearchExpanded)
+    }
+
+    @ViewBuilder
+    private func dockSurface<S: InsettableShape>(shape: S) -> some View {
+        ZStack {
+            if palette.usesHardShadow {
+                shape
+                    .fill(palette.cardSurface)
+                    .shadow(color: palette.shelfShadow, radius: 0, x: 2.5, y: 2.5)
+            } else {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay(shape.fill(palette.cardSurface.opacity(0.68)))
+                    .shadow(color: palette.shelfShadow.opacity(0.85), radius: 14, y: 6)
+            }
+        }
+        .overlay(
+            shape.strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+        )
+    }
+
+    private func expandSearch() {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            isSearchExpanded = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            isSearchFieldFocused = true
+        }
+    }
+
+    private func collapseSearch() {
+        isSearchFieldFocused = false
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            isSearchExpanded = false
+        }
+    }
+
+    private func submitSearch() {
+        isSearchFieldFocused = false
+        searchSubmitToken = UUID()
+    }
+
+    // MARK: - Privacy Lock Overlay
+
     private var studyLockOverlay: some View {
         ZStack {
-            palette.canvasGradient.ignoresSafeArea()
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 46))

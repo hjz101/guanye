@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// Full-screen fused audiobook player combining:
@@ -112,7 +113,9 @@ struct AudiobookPlayerView: View {
             if !player.chapters.isEmpty {
                 ReaderTOCView(
                     chapters: player.chapters,
-                    currentChapterIndex: player.currentChapterIndex
+                    currentChapterIndex: player.currentChapterIndex,
+                    cachedIndicesOverride: player.isAudioStreamMode ? player.cachedEpisodeIndices : nil,
+                    isAudioBook: player.isAudioStreamMode
                 ) { targetIndex in
                     showTOCSheet = false
                     player.jumpToChapter(at: targetIndex)
@@ -171,22 +174,33 @@ struct AudiobookPlayerView: View {
 
                 Spacer()
 
-                Button {
-                    showAudioNotesSheet = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(player.currentBookAudioNotes.isEmpty ? "笔记" : "\(player.currentBookAudioNotes.count)")
-                            .font(.caption.monospacedDigit().weight(.semibold))
+                HStack(spacing: 8) {
+                    AirPlayRoutePickerButton(
+                        tintColor: UIColor(palette.inkPrimary),
+                        activeTintColor: UIColor(palette.accent)
+                    )
+                    .frame(width: 34, height: 34)
+                    .background(palette.cardElevated, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                    .accessibilityLabel("切换音频输出设备")
+
+                    Button {
+                        showAudioNotesSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bookmark.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(player.currentBookAudioNotes.isEmpty ? "笔记" : "\(player.currentBookAudioNotes.count)")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                        }
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
                     }
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(palette.accent.opacity(0.12), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("声音时间点笔记")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("声音时间点笔记")
             } else {
                 // Segmented Pill: Style 1 (书封) <-> Style 2 (文稿)
                 HStack(spacing: 2) {
@@ -1160,5 +1174,24 @@ struct AudiobookPlayerView: View {
             }
         }
         .studyCanvas(palette)
+    }
+}
+
+/// Native iOS AirPlay / Bluetooth / Speaker audio output route switcher (`AVRoutePickerView`).
+private struct AirPlayRoutePickerButton: UIViewRepresentable {
+    let tintColor: UIColor
+    let activeTintColor: UIColor
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = false
+        picker.tintColor = tintColor
+        picker.activeTintColor = activeTintColor
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        uiView.tintColor = tintColor
+        uiView.activeTintColor = activeTintColor
     }
 }

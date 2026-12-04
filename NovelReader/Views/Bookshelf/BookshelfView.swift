@@ -902,6 +902,9 @@ struct BookshelfView: View {
         if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.sourceType == .localAudio || book.coverLocalPath != nil {
             LocalFileStorage.deleteBookFiles(for: book.id)
         }
+        if book.sourceType == .legadoAudio {
+            AudioEpisodeCache.shared.clearCache(for: book.id)
+        }
         modelContext.delete(book)
         try? modelContext.save()
     }

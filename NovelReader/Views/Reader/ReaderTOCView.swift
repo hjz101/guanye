@@ -9,6 +9,8 @@ struct ReaderTOCView: View {
     var isRefreshing: Bool = false
     var refreshMessage: String? = nil
     var onRefreshTOC: (() -> Void)? = nil
+    var cachedIndicesOverride: Set<Int>? = nil
+    var isAudioBook: Bool = false
     let onSelectChapter: (Int) -> Void
 
     @State private var isReversed = false
@@ -64,10 +66,10 @@ struct ReaderTOCView: View {
 
                                 Spacer()
 
-                                if chapter.isCached {
+                                if chapter.isCached || (cachedIndicesOverride?.contains(chapter.index) == true) {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.caption)
-                                        .foregroundStyle(palette.inkMuted)
+                                        .foregroundStyle(isAudioBook ? palette.accent : palette.inkMuted)
                                 }
                             }
                             .padding(.vertical, 3)
@@ -83,9 +85,9 @@ struct ReaderTOCView: View {
                 }
             }
             .studyCanvas(palette)
-            .navigationTitle("目录（共 \(chapters.count) 章）")
+            .navigationTitle(isAudioBook ? "剧集（共 \(chapters.count) 集）" : "目录（共 \(chapters.count) 章）")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "筛选章节")
+            .searchable(text: $searchText, prompt: isAudioBook ? "筛选剧集" : "筛选章节")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {

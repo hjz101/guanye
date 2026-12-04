@@ -646,19 +646,37 @@ struct LegadoProvider: BookContentProvider, Sendable {
         guard let firstChapter = chapters.first else { return steps }
 
         let t3 = Date()
-        do {
-            let content = try await fetchContent(for: descriptor, chapter: firstChapter)
-            let ms = Int(Date().timeIntervalSince(t3) * 1000)
-            steps.append(LegadoDebugStep(
-                stage: "3. 正文提取",
-                success: !content.isEmpty,
-                summary: "成功提取 \(content.count) 字",
-                detail: String(content.prefix(240)),
-                durationMs: ms
-            ))
-        } catch {
-            let ms = Int(Date().timeIntervalSince(t3) * 1000)
-            steps.append(LegadoDebugStep(stage: "3. 正文提取", success: false, summary: "失败", detail: error.localizedDescription, durationMs: ms))
+        if source.isAudioSource {
+            do {
+                let stream = try await fetchAudioStream(for: descriptor, chapter: firstChapter)
+                let ms = Int(Date().timeIntervalSince(t3) * 1000)
+                let headerDesc = stream.headers.isEmpty ? "无自定义头" : "请求头：\(stream.headers.keys.sorted().joined(separator: ", "))"
+                steps.append(LegadoDebugStep(
+                    stage: "3. 音频流解析",
+                    success: true,
+                    summary: "解析到可播放音频流（\(stream.url.pathExtension.isEmpty ? "stream" : stream.url.pathExtension.uppercased())）",
+                    detail: "\(stream.url.absoluteString)\n\(headerDesc)",
+                    durationMs: ms
+                ))
+            } catch {
+                let ms = Int(Date().timeIntervalSince(t3) * 1000)
+                steps.append(LegadoDebugStep(stage: "3. 音频流解析", success: false, summary: "失败", detail: error.localizedDescription, durationMs: ms))
+            }
+        } else {
+            do {
+                let content = try await fetchContent(for: descriptor, chapter: firstChapter)
+                let ms = Int(Date().timeIntervalSince(t3) * 1000)
+                steps.append(LegadoDebugStep(
+                    stage: "3. 正文提取",
+                    success: !content.isEmpty,
+                    summary: "成功提取 \(content.count) 字",
+                    detail: String(content.prefix(240)),
+                    durationMs: ms
+                ))
+            } catch {
+                let ms = Int(Date().timeIntervalSince(t3) * 1000)
+                steps.append(LegadoDebugStep(stage: "3. 正文提取", success: false, summary: "失败", detail: error.localizedDescription, durationMs: ms))
+            }
         }
 
         return steps

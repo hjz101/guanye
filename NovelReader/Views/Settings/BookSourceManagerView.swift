@@ -261,7 +261,14 @@ struct BookSourceManagerView: View {
                                                     .padding(.vertical, 2)
                                                     .background(palette.accent.opacity(0.14), in: Capsule())
                                             }
-                                            if !parsed.hasExploreRules {
+                                            if parsed.hasExploreRules {
+                                                Text("发现")
+                                                    .font(.system(size: 9.5, weight: .medium))
+                                                    .foregroundStyle(palette.accent)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(palette.accent.opacity(0.10), in: Capsule())
+                                            } else {
                                                 Text("仅搜索")
                                                     .font(.system(size: 9.5, weight: .medium))
                                                     .foregroundStyle(palette.inkMuted)

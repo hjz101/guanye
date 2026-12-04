@@ -73,7 +73,14 @@ struct DiscoverView: View {
     private var exploreSources: [LegadoBookSource] {
         enabledBookSources
             .compactMap(\.parsedSource)
-            .filter { !($0.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
+            .filter(\.hasExploreRules)
+    }
+
+    private var searchOnlySourcesCount: Int {
+        enabledBookSources
+            .compactMap(\.parsedSource)
+            .filter { !$0.hasExploreRules }
+            .count
     }
 
     private var totalActiveDiscoverSources: Int {
@@ -214,6 +221,9 @@ struct DiscoverView: View {
     private var headerSubtitle: String {
         switch selection {
         case .allAggregated:
+            if searchOnlySourcesCount > 0 {
+                return "\(totalActiveDiscoverSources) 个榜单源 · 另 \(searchOnlySourcesCount) 源仅支持右下角搜索"
+            }
             return "\(totalActiveDiscoverSources) 个活跃书源 · 并发聚合"
         case .singleSource:
             if let source = activeSingleSource {

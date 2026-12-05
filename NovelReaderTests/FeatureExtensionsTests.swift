@@ -33,6 +33,20 @@ struct FeatureExtensionsTests {
         // 4. Short-drama `.m3u8` in forceVideo mode
         let hls = "https://cdn.drama.test/ep02/index.m3u8"
         #expect(LegadoProvider.detectVideoStreamContent(hls, forceVideo: true)?.url.absoluteString == hls)
+
+        // 5. Direct aggregate-source bookURL detection (UXX `?uxt=4`/`?uxt=1` + Shushan `data:detailsUrl;base64,...`)
+        #expect(LegadoProvider.isMangaBookURL("https://uxxtv.com/book/123?uxt=4"))
+        #expect(LegadoProvider.isVideoBookURL("https://uxxtv.com/book/456?uxt=1"))
+        #expect(!LegadoProvider.isMangaBookURL("https://uxxtv.com/book/789?uxt=2"))
+        #expect(!LegadoProvider.isVideoBookURL("https://uxxtv.com/book/789?uxt=2"))
+
+        let shushanComicB64 = Data(#"{"source":"测试","tab":"comic","book_id":"100"}"#.utf8).base64EncodedString()
+        let shushanVideoB64 = Data(#"{"source":"测试","tab":"video","book_id":"200"}"#.utf8).base64EncodedString()
+        let shushanNovelB64 = Data(#"{"source":"测试","tab":"novel","book_id":"300"}"#.utf8).base64EncodedString()
+        #expect(LegadoProvider.isMangaBookURL(#"data:detailsUrl;base64,\#(shushanComicB64),{"type":"susan"}"#))
+        #expect(LegadoProvider.isVideoBookURL(#"data:detailsUrl;base64,\#(shushanVideoB64),{"type":"susan"}"#))
+        #expect(!LegadoProvider.isMangaBookURL(#"data:detailsUrl;base64,\#(shushanNovelB64),{"type":"susan"}"#))
+        #expect(!LegadoProvider.isVideoBookURL(#"data:detailsUrl;base64,\#(shushanNovelB64),{"type":"susan"}"#))
     }
 
     @Test func highlightInkColorsAndLocalNoteMetadataWorkCleanly() {

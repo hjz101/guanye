@@ -800,7 +800,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         store: LegadoRuntimeStore = .shared
     ) -> Bool {
         let tab = activeAggregateModeName(sourceURL: sourceURL, store: store).lowercased()
-        return tab.contains("漫画") || tab.contains("漫") || tab == "manga" || tab == "comic"
+        return tab.contains("漫画") || tab.contains("漫") || tab.contains("manga") || tab.contains("comic")
     }
 
     /// Reads the active tab/mode from a multi-mode aggregate source (`loginInfo` / `sourceVariable`)
@@ -810,7 +810,103 @@ struct LegadoProvider: BookContentProvider, Sendable {
         store: LegadoRuntimeStore = .shared
     ) -> Bool {
         let tab = activeAggregateModeName(sourceURL: sourceURL, store: store).lowercased()
-        return tab.contains("短剧") || tab.contains("视频") || tab.contains("影视") || tab == "video" || tab == "drama"
+        return tab.contains("短剧") || tab.contains("视频") || tab.contains("影视") || tab.contains("video") || tab.contains("drama")
+    }
+
+    /// Inspects a raw `bookURL` / `tocURL` / `chapterURL` (including `data:...;base64,...` payloads)
+    /// to detect manga books emitted by multi-mode aggregate sources (`UXX聚合`, `书山聚合`, etc.).
+    static func isMangaBookURL(_ rawURL: String) -> Bool {
+        let candidateText = decodedCandidateText(from: rawURL)
+        guard !candidateText.isEmpty else { return false }
+        let lower = candidateText.lowercased()
+
+        let mangaMarkers = [
+            "\"tab\":\"漫画\"", "\"tab\": \"漫画\"",
+            "\"tab\":\"comic\"", "\"tab\": \"comic\"",
+            "\"tab\":\"manga\"", "\"tab\": \"manga\"",
+            "\"mode\":\"comic\"", "\"mode\":\"manga\"",
+            "\"type\":\"comic\"", "\"type\":\"manga\"",
+            "tab=漫画", "tab=%e6%bc%ab%e7%94%bb",
+            "tab=comic", "tab=manga", "mode=comic", "mode=manga",
+            "?uxt=4", "&uxt=4", "/type/4/"
+        ]
+        return mangaMarkers.contains(where: { lower.contains($0) })
+    }
+
+    /// Inspects a raw `bookURL` / `tocURL` / `chapterURL` (including `data:...;base64,...` payloads)
+    /// to detect short-drama / video books emitted by multi-mode aggregate sources (`UXX聚合`, `书山聚合`, etc.).
+    static func isVideoBookURL(_ rawURL: String) -> Bool {
+        let candidateText = decodedCandidateText(from: rawURL)
+        guard !candidateText.isEmpty else { return false }
+        let lower = candidateText.lowercased()
+
+        let videoMarkers = [
+            "\"tab\":\"短剧\"", "\"tab\": \"短剧\"",
+            "\"tab\":\"视频\"", "\"tab\": \"视频\"",
+            "\"tab\":\"video\"", "\"tab\": \"video\"",
+            "\"tab\":\"drama\"", "\"tab\": \"drama\"",
+            "\"mode\":\"video\"", "\"mode\":\"drama\"",
+            "\"type\":\"video\"", "\"type\":\"drama\"",
+            "tab=短剧", "tab=视频", "tab=%e7%9f%ad%e5%89%a7", "tab=%e8%a7%86%e9%a2%91",
+            "tab=video", "tab=drama", "mode=video", "mode=drama",
+            "?uxt=1", "&uxt=1", "/type/1/"
+        ]
+        if videoMarkers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+
+        let urlPart = candidateText.components(separatedBy: ",{").first ?? candidateText
+        if let url = URL(string: urlPart) {
+            let ext = url.pathExtension.lowercased()
+            if ["mp4", "mkv", "mov", "flv", "webm"].contains(ext) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Determines whether a search/discover result should open `MangaReaderView` directly without flashing `ReaderView`.
+    static func isMangaBookResult(
+        _ result: SearchBookResult,
+        chapters: [ChapterMeta] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
+        if result.sourceType.isManga { return true }
+        if isMangaBookURL(result.bookURL) || isMangaBookURL(result.tocURL) { return true }
+        if let firstURL = chapters.first?.url, isMangaBookURL(firstURL) { return true }
+        if result.sourceType == .legadoSource && isSourceInMangaMode(sourceURL: result.sourceIdentifier, store: store) {
+            return true
+        }
+        return false
+    }
+
+    /// Determines whether a search/discover result should open `VideoPlayerView` directly without flashing `ReaderView`.
+    static func isVideoBookResult(
+        _ result: SearchBookResult,
+        chapters: [ChapterMeta] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
+        if result.sourceType.isVideo { return true }
+        if isVideoBookURL(result.bookURL) || isVideoBookURL(result.tocURL) { return true }
+        if let firstURL = chapters.first?.url, isVideoBookURL(firstURL) { return true }
+        if result.sourceType == .legadoSource && isSourceInVideoMode(sourceURL: result.sourceIdentifier, store: store) {
+            return true
+        }
+        return false
+    }
+
+    private static func decodedCandidateText(from rawURL: String) -> String {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let (parsedURL, _) = LegadoNetwork.parseURLSpec(trimmed)
+        if parsedURL.lowercased().hasPrefix("data:") {
+            let hex = LegadoNetwork.decodeDataURLToHex(parsedURL)
+            let decoded = LegadoJSSandbox.hexDecodeToString(hex)
+            if !decoded.isEmpty {
+                return decoded
+            }
+        }
+        return trimmed
     }
 
     private static func activeAggregateModeName(
@@ -822,14 +918,14 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let raw = store.getSourceVariable(sourceKey: trimmedSource)
         if let data = raw.data(using: .utf8),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["find_tab", "discover_mode", "mode", "tab", "模式", "类型", "频道", "type"] {
+            for key in ["find_tab", "discover_mode", "currentMode", "mode", "tab", "模式", "类型", "频道", "type"] {
                 if let val = dict[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return val.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
             }
         }
         let loginMap = store.getLoginInfoMap(sourceKey: trimmedSource)
-        for key in ["模式", "类型", "频道", "mode"] {
+        for key in ["模式", "类型", "频道", "mode", "tab"] {
             if let val = loginMap[key], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return val.trimmingCharacters(in: .whitespacesAndNewlines)
             }

@@ -370,10 +370,12 @@ struct LegadoRuleEngine: Sendable {
                 let resolvedType: BookSourceType = {
                     if isAudio { return .legadoAudio }
                     if engineCopy.config.source?.isMangaSource == true
+                        || LegadoProvider.isMangaBookURL(bookUrl)
                         || LegadoProvider.isSourceInMangaMode(sourceURL: sourceIdentifier, store: engineCopy.config.store) {
                         return .legadoManga
                     }
                     if engineCopy.config.source?.isVideoSource == true
+                        || LegadoProvider.isVideoBookURL(bookUrl)
                         || LegadoProvider.isSourceInVideoMode(sourceURL: sourceIdentifier, store: engineCopy.config.store) {
                         return .legadoVideo
                     }

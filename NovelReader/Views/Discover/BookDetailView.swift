@@ -65,6 +65,43 @@ struct BookDetailView: View {
             || LegadoProvider.isAudioBookResult(activeResult, chapters: chapters)
     }
 
+    private var isMangaTarget: Bool {
+        !isAudioTarget && (
+            activeResult.sourceType.isManga
+                || existingBook?.isMangaBook == true
+                || LegadoProvider.isMangaBookResult(activeResult, chapters: chapters)
+        )
+    }
+
+    private var isVideoTarget: Bool {
+        !isAudioTarget && !isMangaTarget && (
+            activeResult.sourceType.isVideo
+                || existingBook?.isVideoBook == true
+                || LegadoProvider.isVideoBookResult(activeResult, chapters: chapters)
+        )
+    }
+
+    private var resolvedTargetSourceType: BookSourceType {
+        if isAudioTarget { return .legadoAudio }
+        if isMangaTarget { return .legadoManga }
+        if isVideoTarget { return .legadoVideo }
+        return activeResult.sourceType
+    }
+
+    private var primaryOpenLabel: String {
+        if isAudioTarget { return "立即听书" }
+        if isMangaTarget { return "开始看漫" }
+        if isVideoTarget { return "立即追剧" }
+        return "立即阅读"
+    }
+
+    private var primaryOpenIcon: String {
+        if isAudioTarget { return "headphones" }
+        if isMangaTarget { return "photo.on.rectangle.angled" }
+        if isVideoTarget { return "play.rectangle.fill" }
+        return "book.pages.fill"
+    }
+
     private var displayedChapters: [ChapterMeta] {
         let ordered = isTOCReversed ? Array(chapters.reversed()) : chapters
         return Array(ordered.prefix(80))
@@ -169,7 +206,7 @@ struct BookDetailView: View {
                         HStack(spacing: 12) {
                             Button {
                                 if let book = ensureBookInShelf() {
-                                    if book.isAudioBook {
+                                    if book.isAudioBook || isAudioTarget {
                                         ttsPlayer.startAudioBook(
                                             book: book,
                                             modelContext: modelContext,
@@ -177,14 +214,18 @@ struct BookDetailView: View {
                                             apiConfig: apiConfig.snapshot
                                         )
                                         showAudioPlayer = true
+                                    } else if book.isMangaBook || isMangaTarget {
+                                        mangaBook = book
+                                    } else if book.isVideoBook || isVideoTarget {
+                                        videoBook = book
                                     } else {
                                         readerBook = book
                                     }
                                 }
                             } label: {
                                 Label(
-                                    isAudioTarget ? "立即听书" : "立即阅读",
-                                    systemImage: isAudioTarget ? "headphones" : "book.pages.fill"
+                                    primaryOpenLabel,
+                                    systemImage: primaryOpenIcon
                                 )
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.primaryButtonFg)
@@ -514,8 +555,9 @@ struct BookDetailView: View {
 
     private func ensureBookInShelf() -> Book? {
         if let existing = existingBook {
-            if isAudioTarget && !existing.isAudioBook {
-                existing.sourceType = .legadoAudio
+            let targetType = resolvedTargetSourceType
+            if targetType != existing.sourceType && targetType != .legadoSource {
+                existing.sourceType = targetType
                 try? modelContext.save()
             }
             if existing.chapters.isEmpty && !chapters.isEmpty {
@@ -528,7 +570,7 @@ struct BookDetailView: View {
             title: activeResult.title,
             author: activeResult.author,
             intro: activeResult.intro,
-            sourceType: isAudioTarget ? .legadoAudio : activeResult.sourceType,
+            sourceType: resolvedTargetSourceType,
             sourceIdentifier: activeResult.sourceIdentifier,
             bookURL: activeResult.bookURL,
             tocURL: activeResult.tocURL,

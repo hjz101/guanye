@@ -10,8 +10,8 @@ final class MangaImageCache: @unchecked Sendable {
     private let diskDir: URL
 
     private init() {
-        memCache.countLimit = 40
-        memCache.totalCostLimit = 96 * 1024 * 1024
+        memCache.countLimit = 60
+        memCache.totalCostLimit = 128 * 1024 * 1024
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         diskDir = caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)
@@ -71,10 +71,16 @@ final class MangaImageCache: @unchecked Sendable {
     }
 }
 
-/// Native vertical webtoon manga reader (`bookSourceType == 2` or image-dominant aggregate chapters).
-/// Supports seamless vertical strip scrolling, pinch/double-tap zoom, custom Legado image headers,
-/// next-chapter image prefetching, and floating frosted capsule HUD.
+/// Native continuous infinite-scroll vertical webtoon manga reader (`bookSourceType == 2` or image-dominant aggregate chapters).
+/// Scrolling down automatically appends the next chapter seamlessly below the current one—no tapping "Next Chapter" required.
 struct MangaReaderView: View {
+    private struct LoadedChapterSection: Identifiable, Equatable {
+        let chapterIndex: Int
+        let chapterTitle: String
+        let images: [LegadoProvider.ResolvedMangaImage]
+        var id: Int { chapterIndex }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
@@ -85,15 +91,19 @@ struct MangaReaderView: View {
     var initialImages: [LegadoProvider.ResolvedMangaImage]? = nil
 
     @State private var chapters: [Chapter] = []
+    @State private var loadedSections: [LoadedChapterSection] = []
     @State private var currentChapterIndex: Int = 0
-    @State private var images: [LegadoProvider.ResolvedMangaImage] = []
-    @State private var isLoading = true
-    @State private var errorMessage: String?
+    @State private var visiblePageIndex: Int = 0
+    @State private var visibleChapterTotalPages: Int = 0
+    @State private var isLoadingInitial = true
+    @State private var initialErrorMessage: String?
+    @State private var loadingNextChapterIndex: Int? = nil
+    @State private var nextChapterError: (chapterIndex: Int, message: String)? = nil
     @State private var showHUD = true
     @State private var showTOC = false
     @State private var zoomScale: CGFloat = 1.0
     @State private var gestureScale: CGFloat = 1.0
-    @State private var visiblePageIndex: Int = 0
+    @State private var scrollResetToken = UUID()
     @State private var prefetchTask: Task<Void, Never>?
 
     private var palette: AppSkinPalette {
@@ -105,11 +115,16 @@ struct MangaReaderView: View {
         return chapters[currentChapterIndex].title
     }
 
+    private var hasMoreChaptersAfterLastLoaded: Bool {
+        guard let last = loadedSections.last else { return false }
+        return last.chapterIndex + 1 < chapters.count
+    }
+
     var body: some View {
         ZStack {
             palette.canvasBottom.ignoresSafeArea()
 
-            if isLoading && images.isEmpty {
+            if isLoadingInitial && loadedSections.isEmpty {
                 VStack(spacing: 12) {
                     ProgressView()
                         .tint(palette.accent)
@@ -117,18 +132,18 @@ struct MangaReaderView: View {
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }
-            } else if let errorMessage, images.isEmpty {
+            } else if let initialErrorMessage, loadedSections.isEmpty {
                 VStack(spacing: 14) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.largeTitle)
                         .foregroundStyle(palette.accent)
-                    Text(errorMessage)
+                    Text(initialErrorMessage)
                         .font(.subheadline)
                         .foregroundStyle(palette.inkPrimary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
                     Button("重试加载") {
-                        Task { await loadChapter(at: currentChapterIndex) }
+                        Task { await jumpToChapter(currentChapterIndex) }
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
@@ -138,58 +153,26 @@ struct MangaReaderView: View {
                         LazyVStack(spacing: 0) {
                             Color.clear.frame(height: 1).id("manga-top")
 
-                            ForEach(images) { item in
-                                MangaPageTileView(item: item, palette: palette)
-                                    .onAppear {
-                                        visiblePageIndex = item.index
-                                        if item.index >= max(0, images.count - 3) {
-                                            scheduleNextChapterPrefetch()
-                                        }
-                                    }
-                            }
+                            ForEach(loadedSections) { section in
+                                // Subtle continuous chapter transition divider between appended chapters
+                                if section.chapterIndex != loadedSections.first?.chapterIndex {
+                                    chapterDividerBanner(section: section)
+                                }
 
-                            // End-of-chapter footer strip
-                            VStack(spacing: 14) {
-                                Text("本话完 · \(currentChapterTitle)")
-                                    .font(.bookSerif(size: 15, weight: .semibold))
-                                    .foregroundStyle(palette.inkSecondary)
-
-                                HStack(spacing: 12) {
-                                    if currentChapterIndex > 0 {
-                                        Button {
-                                            Task {
-                                                await loadChapter(at: currentChapterIndex - 1)
-                                                proxy.scrollTo("manga-top", anchor: .top)
-                                            }
-                                        } label: {
-                                            Label("上一话", systemImage: "chevron.left")
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(palette.inkPrimary)
-                                                .padding(.horizontal, 18)
-                                                .padding(.vertical, 10)
-                                                .studyCard(palette, cornerRadius: 999)
+                                ForEach(section.images) { item in
+                                    MangaPageTileView(item: item, palette: palette)
+                                        .onAppear {
+                                            handleTileAppear(section: section, pageIndex: item.index)
                                         }
-                                        .buttonStyle(.plain)
-                                    }
-
-                                    if currentChapterIndex + 1 < chapters.count {
-                                        Button {
-                                            Task {
-                                                await loadChapter(at: currentChapterIndex + 1)
-                                                proxy.scrollTo("manga-top", anchor: .top)
-                                            }
-                                        } label: {
-                                            Label("下一话", systemImage: "chevron.right")
-                                        }
-                                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                                    }
                                 }
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
+
+                            // Continuous auto-load tail sentinel
+                            bottomStreamFooter
                         }
                         .frame(width: UIScreen.main.bounds.width * max(1.0, min(zoomScale * gestureScale, 2.8)))
                     }
+                    .id(scrollResetToken)
                     .simultaneousGesture(
                         MagnifyGesture()
                             .onChanged { value in
@@ -209,6 +192,9 @@ struct MangaReaderView: View {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             showHUD.toggle()
                         }
+                    }
+                    .onChange(of: scrollResetToken) { _, _ in
+                        proxy.scrollTo("manga-top", anchor: .top)
                     }
                 }
                 .ignoresSafeArea()
@@ -232,7 +218,7 @@ struct MangaReaderView: View {
                 isAudioBook: false
             ) { idx in
                 showTOC = false
-                Task { await loadChapter(at: idx) }
+                Task { await jumpToChapter(idx) }
             }
         }
         .task {
@@ -240,6 +226,70 @@ struct MangaReaderView: View {
         }
         .onDisappear {
             prefetchTask?.cancel()
+        }
+    }
+
+    private func chapterDividerBanner(section: LoadedChapterSection) -> some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(palette.cardBorder).frame(height: 0.7)
+            Text("第 \(section.chapterIndex + 1) 话 · \(section.chapterTitle)")
+                .font(.bookSerif(size: 12.5, weight: .semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+            Rectangle().fill(palette.cardBorder).frame(height: 0.7)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .background(palette.canvasBottom)
+    }
+
+    @ViewBuilder
+    private var bottomStreamFooter: some View {
+        if let err = nextChapterError {
+            VStack(spacing: 10) {
+                Text("下一话加载失败：\(err.message)")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .multilineTextAlignment(.center)
+                Button("重试加载下一话") {
+                    nextChapterError = nil
+                    Task { await appendNextChapterIfNeeded() }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .studyCard(palette, cornerRadius: 999)
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+        } else if loadingNextChapterIndex != nil {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small).tint(palette.accent)
+                Text("正在无缝加载下一话…")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+        } else if hasMoreChaptersAfterLastLoaded {
+            Color.clear
+                .frame(height: 80)
+                .onAppear {
+                    Task { await appendNextChapterIfNeeded() }
+                }
+        } else {
+            VStack(spacing: 6) {
+                Text("— 已滑至最新一话 —")
+                    .font(.bookSerif(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.inkMuted)
+                Text(currentChapterTitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted.opacity(0.8))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
         }
     }
 
@@ -282,8 +332,8 @@ struct MangaReaderView: View {
                 .buttonStyle(.plain)
             }
 
-            if !images.isEmpty {
-                Text("\(min(visiblePageIndex + 1, images.count))/\(images.count)")
+            if visibleChapterTotalPages > 0 {
+                Text("\(min(visiblePageIndex + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
                     .font(.caption2.monospacedDigit().weight(.medium))
                     .foregroundStyle(palette.inkSecondary)
                     .padding(.trailing, 4)
@@ -301,7 +351,7 @@ struct MangaReaderView: View {
         HStack(spacing: 14) {
             Button {
                 if currentChapterIndex > 0 {
-                    Task { await loadChapter(at: currentChapterIndex - 1) }
+                    Task { await jumpToChapter(currentChapterIndex - 1) }
                 }
             } label: {
                 Image(systemName: "chevron.left")
@@ -331,7 +381,7 @@ struct MangaReaderView: View {
 
             Button {
                 if currentChapterIndex + 1 < chapters.count {
-                    Task { await loadChapter(at: currentChapterIndex + 1) }
+                    Task { await jumpToChapter(currentChapterIndex + 1) }
                 }
             } label: {
                 Image(systemName: "chevron.right")
@@ -350,7 +400,7 @@ struct MangaReaderView: View {
         .padding(.bottom, 12)
     }
 
-    // MARK: - Data Loading
+    // MARK: - Continuous Stream Loading & Progress Tracking
 
     private func resolveProvider() -> LegadoProvider? {
         guard let rec = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier }),
@@ -360,12 +410,36 @@ struct MangaReaderView: View {
         return LegadoProvider(source: src)
     }
 
+    private func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
+        visiblePageIndex = pageIndex
+        visibleChapterTotalPages = section.images.count
+
+        if currentChapterIndex != section.chapterIndex {
+            currentChapterIndex = section.chapterIndex
+            persistProgress(chapterIndex: section.chapterIndex)
+        }
+
+        // Seamless infinite scroll: when reaching the last 3 pages of the final loaded chapter,
+        // automatically append the next chapter directly into `loadedSections`!
+        if section.chapterIndex == loadedSections.last?.chapterIndex,
+           pageIndex >= max(0, section.images.count - 3) {
+            Task { await appendNextChapterIfNeeded() }
+        }
+    }
+
+    private func persistProgress(chapterIndex: Int) {
+        book.currentChapterIndex = chapterIndex
+        book.lastReadAt = .now
+        if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
+        try? modelContext.save()
+    }
+
     private func bootstrap() async {
         chapters = book.sortedChapters
         currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
 
         if chapters.isEmpty, let provider = resolveProvider() {
-            isLoading = true
+            isLoadingInitial = true
             do {
                 let metas = try await provider.fetchChapters(for: BookDescriptor(book: book))
                 for m in metas {
@@ -375,77 +449,103 @@ struct MangaReaderView: View {
                 book.totalChapters = metas.count
                 try? modelContext.save()
                 chapters = book.sortedChapters
+                currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
             } catch {
-                errorMessage = "目录加载失败：\(error.localizedDescription)"
-                isLoading = false
+                initialErrorMessage = "目录加载失败：\(error.localizedDescription)"
+                isLoadingInitial = false
                 return
             }
         }
 
         if let initialImages, !initialImages.isEmpty {
-            images = initialImages
-            isLoading = false
+            let title = chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].title : book.title
+            loadedSections = [LoadedChapterSection(chapterIndex: currentChapterIndex, chapterTitle: title, images: initialImages)]
+            visibleChapterTotalPages = initialImages.count
+            isLoadingInitial = false
+            persistProgress(chapterIndex: currentChapterIndex)
             return
         }
 
-        await loadChapter(at: currentChapterIndex)
+        await jumpToChapter(currentChapterIndex)
     }
 
-    private func loadChapter(at index: Int) async {
+    /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
+    private func jumpToChapter(_ index: Int) async {
         guard chapters.indices.contains(index) else {
-            isLoading = false
-            errorMessage = "当前漫画暂无可用章节"
+            isLoadingInitial = false
+            initialErrorMessage = "当前漫画暂无可用章节"
             return
         }
         guard let provider = resolveProvider() else {
-            isLoading = false
-            errorMessage = "未找到对应的漫画书源"
+            isLoadingInitial = false
+            initialErrorMessage = "未找到对应的漫画书源"
             return
         }
 
+        prefetchTask?.cancel()
+        prefetchTask = nil
         currentChapterIndex = index
         visiblePageIndex = 0
         zoomScale = 1.0
-        isLoading = true
-        errorMessage = nil
-
-        book.currentChapterIndex = index
-        book.lastReadAt = .now
-        if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
-        try? modelContext.save()
+        loadedSections = []
+        loadingNextChapterIndex = nil
+        nextChapterError = nil
+        isLoadingInitial = true
+        initialErrorMessage = nil
+        persistProgress(chapterIndex: index)
 
         let ch = chapters[index]
         let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
         do {
             let resolved = try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
-            images = resolved
-            isLoading = false
+            loadedSections = [LoadedChapterSection(chapterIndex: index, chapterTitle: ch.title, images: resolved)]
+            visibleChapterTotalPages = resolved.count
+            scrollResetToken = UUID()
+            isLoadingInitial = false
+            prewarmImages(Array(resolved.prefix(4)))
         } catch {
-            images = []
-            errorMessage = error.localizedDescription
-            isLoading = false
+            initialErrorMessage = error.localizedDescription
+            isLoadingInitial = false
         }
     }
 
-    private func scheduleNextChapterPrefetch() {
-        let nextIdx = currentChapterIndex + 1
+    /// Seamlessly appends the chapter immediately following `loadedSections.last` for uninterrupted vertical scrolling.
+    private func appendNextChapterIfNeeded() async {
+        guard loadingNextChapterIndex == nil,
+              let lastLoaded = loadedSections.last else { return }
+        let nextIdx = lastLoaded.chapterIndex + 1
         guard chapters.indices.contains(nextIdx),
-              prefetchTask == nil,
+              !loadedSections.contains(where: { $0.chapterIndex == nextIdx }),
               let provider = resolveProvider() else { return }
 
-        let nextCh = chapters[nextIdx]
-        let descriptor = BookDescriptor(book: book)
-        let meta = ChapterMeta(index: nextCh.index, title: nextCh.title, url: nextCh.url)
+        loadingNextChapterIndex = nextIdx
+        nextChapterError = nil
 
-        prefetchTask = Task.detached(priority: .utility) {
-            if let nextImgs = try? await provider.fetchMangaImages(for: descriptor, chapter: meta) {
-                for item in nextImgs.prefix(4) {
-                    if Task.isCancelled { break }
-                    _ = try? await MangaImageCache.shared.fetchImage(item)
+        let ch = chapters[nextIdx]
+        let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
+        do {
+            let resolved = try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+            if !loadedSections.contains(where: { $0.chapterIndex == nextIdx }) {
+                loadedSections.append(LoadedChapterSection(chapterIndex: nextIdx, chapterTitle: ch.title, images: resolved))
+                // Cap memory footprint on ultra-long binges by keeping the latest 8 chapters in view hierarchy
+                if loadedSections.count > 8 {
+                    loadedSections.removeFirst(loadedSections.count - 8)
                 }
             }
-            await MainActor.run {
-                self.prefetchTask = nil
+            loadingNextChapterIndex = nil
+            prewarmImages(Array(resolved.prefix(4)))
+        } catch {
+            loadingNextChapterIndex = nil
+            nextChapterError = (nextIdx, error.localizedDescription)
+        }
+    }
+
+    private func prewarmImages(_ items: [LegadoProvider.ResolvedMangaImage]) {
+        guard !items.isEmpty else { return }
+        prefetchTask = Task.detached(priority: .utility) {
+            for item in items {
+                if Task.isCancelled { break }
+                _ = try? await MangaImageCache.shared.fetchImage(item)
             }
         }
     }

@@ -83,6 +83,8 @@ struct MainTabView: View {
     @State private var searchSubmitToken = UUID()
     @State private var showAudioPlayer = false
     @State private var audioReaderBook: Book?
+    @State private var deepLinkMangaBook: Book?
+    @State private var deepLinkVideoBook: Book?
 
     @FocusState private var isSearchFieldFocused: Bool
     @Namespace private var dockNamespace
@@ -198,6 +200,12 @@ struct MainTabView: View {
         .fullScreenCover(item: $audioReaderBook) { book in
             ReaderView(book: book)
         }
+        .fullScreenCover(item: $deepLinkMangaBook) { book in
+            MangaReaderView(book: book)
+        }
+        .fullScreenCover(item: $deepLinkVideoBook) { book in
+            VideoPlayerView(book: book)
+        }
         .onOpenURL { url in
             if url.scheme?.lowercased() == "guanye" {
                 handleDeepLinkURL(url)
@@ -232,6 +240,10 @@ struct MainTabView: View {
                         apiConfig: apiConfig.snapshot
                     )
                     showAudioPlayer = true
+                } else if book.isMangaBook {
+                    deepLinkMangaBook = book
+                } else if book.isVideoBook {
+                    deepLinkVideoBook = book
                 } else {
                     audioReaderBook = book
                 }

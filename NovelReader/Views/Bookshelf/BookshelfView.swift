@@ -414,9 +414,9 @@ struct BookshelfView: View {
                     openBook(book, zoomSourceID: "hero-\(book.id)")
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: book.isAudioBook ? "headphones" : "book.pages.fill")
+                        Image(systemName: book.isAudioBook ? "headphones" : (book.isMangaBook ? "photo.on.rectangle.angled" : (book.isVideoBook ? "play.rectangle.fill" : "book.pages.fill")))
                             .font(.caption)
-                        Text(book.isAudioBook ? "继续听书" : "继续阅读")
+                        Text(book.isAudioBook ? "继续听书" : (book.isMangaBook ? "继续看漫" : (book.isVideoBook ? "继续追剧" : "继续阅读")))
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(palette.primaryButtonFg)
@@ -835,9 +835,24 @@ struct BookshelfView: View {
     }
 
     private func openBook(_ book: Book, zoomSourceID: String) {
+        let firstChapterURL = book.sortedChapters.first?.url ?? ""
         let isAudio = book.isAudioBook
             || LegadoProvider.isAudioBookURL(book.bookURL)
-            || (book.sortedChapters.first.map { LegadoProvider.isAudioBookURL($0.url) } ?? false)
+            || LegadoProvider.isAudioBookURL(book.tocURL)
+            || LegadoProvider.isAudioBookURL(firstChapterURL)
+        let isManga = !isAudio && (
+            book.isMangaBook
+                || LegadoProvider.isMangaBookURL(book.bookURL)
+                || LegadoProvider.isMangaBookURL(book.tocURL)
+                || LegadoProvider.isMangaBookURL(firstChapterURL)
+        )
+        let isVideo = !isAudio && !isManga && (
+            book.isVideoBook
+                || LegadoProvider.isVideoBookURL(book.bookURL)
+                || LegadoProvider.isVideoBookURL(book.tocURL)
+                || LegadoProvider.isVideoBookURL(firstChapterURL)
+        )
+
         if isAudio {
             if !book.isAudioBook {
                 book.sourceType = .legadoAudio
@@ -854,9 +869,17 @@ struct BookshelfView: View {
                 apiConfig: apiConfig.snapshot
             )
             showAudioPlayer = true
-        } else if book.isMangaBook {
+        } else if isManga {
+            if !book.isMangaBook {
+                book.sourceType = .legadoManga
+                try? modelContext.save()
+            }
             activeMangaBook = book
-        } else if book.isVideoBook {
+        } else if isVideo {
+            if !book.isVideoBook {
+                book.sourceType = .legadoVideo
+                try? modelContext.save()
+            }
             activeVideoBook = book
         } else {
             activeZoomSourceID = zoomSourceID

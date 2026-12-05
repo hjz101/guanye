@@ -12,6 +12,7 @@ struct ThemeStudioView: View {
     @State private var exportURL: URL?
     @State private var packPendingDelete: ThemePack?
     @State private var storageBytes: Int64 = 0
+    @State private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -22,6 +23,9 @@ struct ThemeStudioView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // 1. Appearance Mode & Day/Night Auto-Switch Card
                 appearanceAndScheduleCard
+
+                // 1b. Alternate App Icon Picker Card
+                appIconSwitcherCard
 
                 // 2. Primary Action Strip (New / Import Archive / Paste Share Code)
                 VStack(spacing: 10) {
@@ -239,6 +243,101 @@ struct ThemeStudioView: View {
         }
         .padding(14)
         .studyCard(palette)
+    }
+
+    // MARK: - Alternate App Icon Switcher
+
+    private enum AppIconOption: String, CaseIterable, Identifiable {
+        case primary
+        case linen = "AppIconLinen"
+        case walnut = "AppIconWalnut"
+        case celadon = "AppIconCeladon"
+
+        var id: String { rawValue }
+
+        var alternateIconName: String? {
+            self == .primary ? nil : rawValue
+        }
+
+        var displayName: String {
+            switch self {
+            case .primary: return "默认观页"
+            case .linen: return "暖麻宣纸"
+            case .walnut: return "深夜胡桃"
+            case .celadon: return "青瓷竹韵"
+            }
+        }
+
+        var previewAssetName: String {
+            switch self {
+            case .primary: return "IconPreviewDefault"
+            case .linen: return "IconPreviewLinen"
+            case .walnut: return "IconPreviewWalnut"
+            case .celadon: return "IconPreviewCeladon"
+            }
+        }
+    }
+
+    private var appIconSwitcherCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("应用桌面图标")
+                    .font(.bookSerif(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("与书房皮肤呼应")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            HStack(spacing: 10) {
+                ForEach(AppIconOption.allCases) { option in
+                    let isSelected = (currentAlternateIconName == option.alternateIconName)
+                    Button {
+                        switchAppIcon(to: option)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(option.previewAssetName)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 54, height: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2.2 : 0.7)
+                                )
+                                .shadow(color: palette.shelfShadow.opacity(0.45), radius: 5, y: 2)
+
+                            Text(option.displayName)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .studyCard(palette)
+    }
+
+    private func switchAppIcon(to option: AppIconOption) {
+        guard UIApplication.shared.supportsAlternateIcons else {
+            statusBanner = "当前设备不支持更换桌面图标"
+            return
+        }
+        UIApplication.shared.setAlternateIconName(option.alternateIconName) { error in
+            Task { @MainActor in
+                if let error {
+                    statusBanner = "图标切换失败：\(error.localizedDescription)"
+                } else {
+                    currentAlternateIconName = option.alternateIconName
+                    statusBanner = "桌面图标已切换为「\(option.displayName)」"
+                }
+            }
+        }
     }
 
     // MARK: - Theme Pack Card

@@ -276,7 +276,18 @@ struct ReaderView: View {
 
     private var readerLifecycleStage: some View {
         readerCoreCanvas
+        .onAppear {
+            themeManager.activeBookOverrideID = book.id
+            if let boundID = themeManager.boundThemePackID(for: book.id),
+               let boundPack = themeManager.allPacks.first(where: { $0.id == boundID }),
+               boundPack.readerPaper.linkPaperColors {
+                settings.followThemePaperColors = true
+            }
+        }
         .onDisappear {
+            if themeManager.activeBookOverrideID == book.id {
+                themeManager.activeBookOverrideID = nil
+            }
             recordReadingSession()
             UIApplication.shared.isIdleTimerDisabled = false
             ttsPlayer.onChapterSynced = nil
@@ -382,6 +393,7 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(
+                bookID: book.id,
                 isAutoPaging: isAutoPaging,
                 onToggleAutoPaging: {
                     showSettings = false
@@ -583,6 +595,14 @@ struct ReaderView: View {
                 ProceduralPaperTextureView(
                     texture: pack.readerPaper.texture,
                     intensity: pack.readerPaper.textureIntensity,
+                    isDark: settings.effectiveIsDark
+                )
+            }
+            if pack.readerPaper.backdropArtwork != .none {
+                ReaderBackdropArtworkView(
+                    artwork: pack.readerPaper.backdropArtwork,
+                    accentColor: palette.accent,
+                    inkColor: settings.effectiveTextColor,
                     isDark: settings.effectiveIsDark
                 )
             }

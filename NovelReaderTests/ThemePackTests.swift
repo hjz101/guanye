@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 import UIKit
 @testable import NovelReader
@@ -423,5 +424,97 @@ struct ThemePackTests {
         #expect(imported.headerFooter.showHeaderDivider == true)
         #expect(imported.typographyPreset?.fontFamily == .kaiti)
         #expect(imported.typographyPreset?.fontSize == 21)
+    }
+
+    @Test @MainActor func perBookThemeOverrideContrastAuditArtworkAndWebDAVThemeRoundTrip() throws {
+        // 1. WCAG contrast audit & auto-fix
+        let lowContrast = ThemeContrastAuditor.contrastRatio(
+            foreground: UIColor(hexString: "#CCCCCC")!,
+            background: UIColor(hexString: "#F6EFE2")!
+        )
+        #expect(lowContrast < 4.5)
+        let fixedLightInk = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: "#F6EFE2")
+        #expect(ThemeContrastAuditor.contrastRatio(foreground: UIColor(hexString: fixedLightInk)!, background: UIColor(hexString: "#F6EFE2")!) >= 7.0)
+        let fixedDarkInk = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: "#181512")
+        #expect(ThemeContrastAuditor.contrastRatio(foreground: UIColor(hexString: fixedDarkInk)!, background: UIColor(hexString: "#181512")!) >= 7.0)
+
+        // 2. Built-in vector backdrop & frame rendering across all cases
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 360))
+        for art in ReaderBackdropArtwork.allCases where art != .none {
+            let rendered = renderer.image { ctx in
+                ReaderBackdropArtworkRenderer.draw(
+                    art,
+                    accent: UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1),
+                    ink: UIColor(red: 0.16, green: 0.13, blue: 0.10, alpha: 1),
+                    isDark: false,
+                    in: CGRect(x: 0, y: 0, width: 240, height: 360),
+                    context: ctx.cgContext
+                )
+            }
+            #expect(rendered.size.width == 240)
+        }
+
+        // 3. Per-book theme override + WebDAV custom theme & asset backup/restore
+        let suiteA = "test.theme.davA.\(UUID().uuidString)"
+        let suiteB = "test.theme.davB.\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeDavA-\(UUID().uuidString)", isDirectory: true)
+        let dirB = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeDavB-\(UUID().uuidString)", isDirectory: true)
+        let assetDirA = dirA.appendingPathComponent("assets", isDirectory: true)
+        let assetDirB = dirB.appendingPathComponent("assets", isDirectory: true)
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let storeA = ThemeAssetStore(directoryURL: assetDirA)
+        let managerA = ThemeManager(defaults: defaultsA, storageDirectory: dirA, assetStore: storeA)
+        var custom = managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步古籍")
+        custom.readerPaper.backdropArtwork = .classicDoubleFrame
+        custom.chrome.coverlessBookStyle = .threadBound
+        custom.chrome.audiobookStageStyle = .vinylStudio
+
+        let tinyPNG = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { ctx in
+            UIColor.brown.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }.pngData()!
+        let savedBg = try storeA.saveImage(from: tinyPNG)
+        custom.readerPaper.darkBackgroundImageFilename = savedBg
+        managerA.updatePack(custom)
+
+        let bookID = UUID()
+        managerA.bindTheme(custom.id, for: bookID)
+        managerA.activeBookOverrideID = bookID
+        #expect(managerA.effectivePack(for: .light).id == custom.id)
+        managerA.activeBookOverrideID = nil
+
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self])
+        let modelConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [modelConfig])
+        let ctx = ModelContext(container)
+
+        let payload = WebDAVSyncService.buildPayload(from: ctx, themeManager: managerA)
+        #expect(payload.themes?.customPacks.count == 1)
+        #expect(payload.themes?.assetsBase64?[savedBg] != nil)
+        #expect(payload.themes?.bookThemeBindings?[bookID.uuidString] == custom.id)
+
+        // Restore into a fresh ThemeManager + AssetStore (simulating a brand-new device!)
+        let storeB = ThemeAssetStore(directoryURL: assetDirB)
+        let managerB = ThemeManager(defaults: defaultsB, storageDirectory: dirB, assetStore: storeB)
+        let summary = WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
+        #expect(summary.themesMerged == 1)
+        let restoredPack = managerB.customPacks.first(where: { $0.id == custom.id })
+        #expect(restoredPack?.readerPaper.backdropArtwork == .classicDoubleFrame)
+        #expect(restoredPack?.chrome.coverlessBookStyle == .threadBound)
+        #expect(restoredPack?.chrome.audiobookStageStyle == .vinylStudio)
+        #expect(storeB.image(named: restoredPack?.readerPaper.darkBackgroundImageFilename) != nil)
+        #expect(managerB.boundThemePackID(for: bookID) == custom.id)
+
+        // Deleting bound theme must automatically clear stale per-book binding
+        managerB.deletePack(custom.id)
+        #expect(managerB.boundThemePackID(for: bookID) == nil)
     }
 }

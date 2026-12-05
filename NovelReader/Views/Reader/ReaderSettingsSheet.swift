@@ -9,6 +9,7 @@ struct ReaderSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    var bookID: UUID? = nil
     var showHeaderPreview: Bool = false
     var isAutoPaging: Bool = false
     var onToggleAutoPaging: (() -> Void)? = nil
@@ -405,6 +406,62 @@ struct ReaderSettingsSheet: View {
                         )
                     }
                     .buttonStyle(.plain)
+
+                    // Per-Book Theme Binding shortcut (only shown when opened inside a book)
+                    if let bookID {
+                        let boundName = themeManager.boundThemePackName(for: bookID)
+                        Menu {
+                            Button {
+                                themeManager.bindTheme(nil, for: bookID)
+                                onTypographyChanged()
+                            } label: {
+                                HStack {
+                                    Text("跟随全局主题")
+                                    if boundName == nil {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                            Divider()
+                            ForEach(themeManager.allPacks) { pack in
+                                Button {
+                                    themeManager.bindTheme(pack.id, for: bookID)
+                                    if pack.readerPaper.linkPaperColors {
+                                        settings.followThemePaperColors = true
+                                    }
+                                    if let preset = pack.typographyPreset {
+                                        settings.applyTypographyPreset(preset)
+                                    }
+                                    onTypographyChanged()
+                                } label: {
+                                    HStack {
+                                        Text(pack.name)
+                                        if themeManager.boundThemePackID(for: bookID) == pack.id {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: boundName == nil ? "book.pages" : "sparkles")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(boundName == nil ? palette.inkSecondary : palette.accent)
+                                Text(boundName == nil ? "本书主题" : "已绑专属")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(boundName == nil ? palette.inkSecondary : palette.accent)
+                            }
+                            .frame(width: 62, height: 52)
+                            .background(
+                                boundName == nil ? palette.cardElevated : palette.accent.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(boundName == nil ? palette.cardBorder : palette.accent, lineWidth: boundName == nil ? 0.9 : 1.5)
+                            )
+                        }
+                    }
 
                     // Direct shortcut to customize reader wallpaper, chapter title, bubbles & header/footer
                     Button {

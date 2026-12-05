@@ -27,6 +27,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let paperBackgroundOverlayOpacity: Double
     let paperTexture: ReaderPaperTexture
     let paperTextureIntensity: Double
+    let paperBackdropArtwork: ReaderBackdropArtwork
     let dialogueColorHex: String?
     let ttsHighlightStyle: TTSHighlightStyle
     let ttsHighlightHex: String?
@@ -57,6 +58,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         paperBackgroundOverlayOpacity: Double = 0.65,
         paperTexture: ReaderPaperTexture = .none,
         paperTextureIntensity: Double = 0.45,
+        paperBackdropArtwork: ReaderBackdropArtwork = .none,
         dialogueColorHex: String? = nil,
         ttsHighlightStyle: TTSHighlightStyle = .tintPill,
         ttsHighlightHex: String? = nil,
@@ -86,6 +88,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.paperBackgroundOverlayOpacity = paperBackgroundOverlayOpacity
         self.paperTexture = paperTexture
         self.paperTextureIntensity = paperTextureIntensity
+        self.paperBackdropArtwork = paperBackdropArtwork
         self.dialogueColorHex = dialogueColorHex
         self.ttsHighlightStyle = ttsHighlightStyle
         self.ttsHighlightHex = ttsHighlightHex

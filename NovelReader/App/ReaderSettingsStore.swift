@@ -286,6 +286,7 @@ final class ReaderSettingsStore {
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
             paperTexture: pack.readerPaper.texture,
             paperTextureIntensity: pack.readerPaper.textureIntensity,
+            paperBackdropArtwork: pack.readerPaper.backdropArtwork,
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,

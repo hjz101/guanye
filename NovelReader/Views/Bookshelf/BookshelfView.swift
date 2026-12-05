@@ -513,6 +513,40 @@ struct BookshelfView: View {
             Label(book.shelfGroup.isEmpty ? "加入分组" : "修改分组（\(book.shelfGroup)）", systemImage: "folder")
         }
 
+        if book.resolvedMediaCategory == .novel {
+            let boundPackName = themeManager.boundThemePackName(for: book.id)
+            Menu {
+                Button {
+                    themeManager.bindTheme(nil, for: book.id)
+                } label: {
+                    HStack {
+                        Text("跟随全局主题")
+                        if boundPackName == nil {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                Divider()
+                ForEach(themeManager.allPacks) { pack in
+                    Button {
+                        themeManager.bindTheme(pack.id, for: book.id)
+                    } label: {
+                        HStack {
+                            Text(pack.name)
+                            if themeManager.boundThemePackID(for: book.id) == pack.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label(
+                    boundPackName.map { "专属主题（\($0)）" } ?? "绑定本书专属主题",
+                    systemImage: "paintpalette"
+                )
+            }
+        }
+
         Button {
             coverPickingBook = book
             showCoverPicker = true

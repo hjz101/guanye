@@ -18,6 +18,7 @@ final class ThemeManager {
         static let useScheduledDayNight = "theme.useScheduledDayNight"
         static let nightStartMinutes = "theme.nightStartMinutes"
         static let nightEndMinutes = "theme.nightEndMinutes"
+        static let bookThemeBindings = "theme.bookThemeBindings"
     }
 
     static let shareCodePrefix = "GUANYE-THEME:v2:"
@@ -75,6 +76,14 @@ final class ThemeManager {
     }
     /// Incremented periodically when scheduled Day/Night switching is active so SwiftUI views refresh automatically.
     var scheduleTick: Int = 0
+    /// Per-book theme bindings (`bookID.uuidString -> packID`) persisted across launches.
+    var bookThemeBindings: [String: String] = [:] {
+        didSet {
+            defaults.set(bookThemeBindings, forKey: Keys.bookThemeBindings)
+        }
+    }
+    /// Non-nil while the user is reading a book that may have a per-book theme override.
+    var activeBookOverrideID: UUID? = nil
 
     init(
         defaults: UserDefaults = .standard,
@@ -106,6 +115,7 @@ final class ThemeManager {
         self.useScheduledDayNight = defaults.object(forKey: Keys.useScheduledDayNight) as? Bool ?? false
         self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
         self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
+        self.bookThemeBindings = defaults.dictionary(forKey: Keys.bookThemeBindings) as? [String: String] ?? [:]
 
         loadCustomPacks()
         validatePackReferences()
@@ -123,6 +133,10 @@ final class ThemeManager {
             nightPackID = validIDs.contains("builtin.pineSmokeNight")
                 ? "builtin.pineSmokeNight"
                 : ThemePack.builtInID(for: .tactileBookcraft)
+        }
+        let cleanedBindings = bookThemeBindings.filter { validIDs.contains($0.value) }
+        if cleanedBindings.count != bookThemeBindings.count {
+            bookThemeBindings = cleanedBindings
         }
     }
 
@@ -160,9 +174,37 @@ final class ThemeManager {
         scheduleTick &+= 1
     }
 
-    /// Returns the active pack for a given Light/Dark color scheme, honoring Day/Night auto-switching (system or scheduled).
+    func bindTheme(_ packID: String?, for bookID: UUID) {
+        let key = bookID.uuidString
+        if let packID, !packID.isEmpty, allPacks.contains(where: { $0.id == packID }) {
+            bookThemeBindings[key] = packID
+        } else {
+            bookThemeBindings.removeValue(forKey: key)
+        }
+    }
+
+    func boundThemePackID(for bookID: UUID) -> String? {
+        guard let id = bookThemeBindings[bookID.uuidString],
+              allPacks.contains(where: { $0.id == id }) else {
+            return nil
+        }
+        return id
+    }
+
+    func boundThemePackName(for bookID: UUID) -> String? {
+        guard let id = boundThemePackID(for: bookID) else { return nil }
+        return allPacks.first(where: { $0.id == id })?.name
+    }
+
+    /// Returns the active pack for a given Light/Dark color scheme, honoring per-book override first,
+    /// then Day/Night auto-switching (system or scheduled), and finally the global active pack.
     func effectivePack(for colorScheme: ColorScheme, at date: Date = .now) -> ThemePack {
         _ = scheduleTick
+        if let overrideBookID = activeBookOverrideID,
+           let boundID = bookThemeBindings[overrideBookID.uuidString],
+           let boundPack = allPacks.first(where: { $0.id == boundID }) {
+            return boundPack
+        }
         guard autoSwitchDayNightPacks else { return activePack }
         let useNight = useScheduledDayNight ? isScheduledNight(at: date) : (colorScheme == .dark)
         let targetID = useNight ? nightPackID : dayPackID
@@ -252,6 +294,10 @@ final class ThemeManager {
         }
         if nightPackID == id {
             nightPackID = "builtin.pineSmokeNight"
+        }
+        let remainingBindings = bookThemeBindings.filter { $0.value != id }
+        if remainingBindings.count != bookThemeBindings.count {
+            bookThemeBindings = remainingBindings
         }
         persistCustomPacks()
         pruneUnreferencedAssets()

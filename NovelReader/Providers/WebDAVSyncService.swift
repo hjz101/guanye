@@ -124,6 +124,41 @@ struct NovelReaderBackupPayload: Codable, Sendable {
     let books: [BookBackupDTO]
     let bookSources: [BookSourceBackupDTO]
     let replaceRules: [ReplaceRuleBackupDTO]
+    let themes: ThemeBackupDTO?
+
+    init(
+        schemaVersion: Int,
+        exportedAt: Date,
+        books: [BookBackupDTO],
+        bookSources: [BookSourceBackupDTO],
+        replaceRules: [ReplaceRuleBackupDTO],
+        themes: ThemeBackupDTO? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.exportedAt = exportedAt
+        self.books = books
+        self.bookSources = bookSources
+        self.replaceRules = replaceRules
+        self.themes = themes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        exportedAt = try c.decode(Date.self, forKey: .exportedAt)
+        books = try c.decodeIfPresent([BookBackupDTO].self, forKey: .books) ?? []
+        bookSources = try c.decodeIfPresent([BookSourceBackupDTO].self, forKey: .bookSources) ?? []
+        replaceRules = try c.decodeIfPresent([ReplaceRuleBackupDTO].self, forKey: .replaceRules) ?? []
+        themes = try c.decodeIfPresent(ThemeBackupDTO.self, forKey: .themes)
+    }
+}
+
+struct ThemeBackupDTO: Codable, Sendable {
+    let customPacks: [ThemePack]
+    let activePackID: String?
+    let bookThemeBindings: [String: String]?
+    /// Referenced custom wallpaper & icon files encoded as base64 (capped for fast JSON sync).
+    let assetsBase64: [String: String]?
 }
 
 struct BookBackupDTO: Codable, Sendable {
@@ -177,6 +212,7 @@ struct WebDAVRestoreSummary: Sendable {
     let bookmarksAdded: Int
     let sourcesMerged: Int
     let rulesMerged: Int
+    let themesMerged: Int
 }
 
 // MARK: - Native URLSession WebDAV Client
@@ -305,7 +341,10 @@ struct WebDAVSyncService: Sendable {
     // MARK: - SwiftData Snapshot Export & Merge Restore
 
     @MainActor
-    static func buildPayload(from modelContext: ModelContext) -> NovelReaderBackupPayload {
+    static func buildPayload(
+        from modelContext: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) -> NovelReaderBackupPayload {
         let books = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
         let sources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
         let rules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
@@ -361,17 +400,50 @@ struct WebDAVSyncService: Sendable {
             )
         }
 
+        let customPacks = themeManager.customPacks
+        let themeDTO: ThemeBackupDTO?
+        if !customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty {
+            var assetsBase64: [String: String] = [:]
+            var totalAssetBytes = 0
+            let maxSingleFileBytes = 4 * 1024 * 1024
+            let maxTotalBytes = 16 * 1024 * 1024
+            for pack in customPacks {
+                for filename in pack.referencedAssetFilenames {
+                    guard assetsBase64[filename] == nil,
+                          let fileURL = themeManager.assetStore.fileURL(for: filename),
+                          let raw = try? Data(contentsOf: fileURL),
+                          raw.count <= maxSingleFileBytes,
+                          totalAssetBytes + raw.count <= maxTotalBytes else { continue }
+                    assetsBase64[filename] = raw.base64EncodedString()
+                    totalAssetBytes += raw.count
+                }
+            }
+            themeDTO = ThemeBackupDTO(
+                customPacks: customPacks,
+                activePackID: themeManager.activePackID,
+                bookThemeBindings: themeManager.bookThemeBindings.isEmpty ? nil : themeManager.bookThemeBindings,
+                assetsBase64: assetsBase64.isEmpty ? nil : assetsBase64
+            )
+        } else {
+            themeDTO = nil
+        }
+
         return NovelReaderBackupPayload(
-            schemaVersion: 1,
+            schemaVersion: 2,
             exportedAt: .now,
             books: bookDTOs,
             bookSources: sourceDTOs,
-            replaceRules: ruleDTOs
+            replaceRules: ruleDTOs,
+            themes: themeDTO
         )
     }
 
     @MainActor
-    static func mergeRestore(_ payload: NovelReaderBackupPayload, into modelContext: ModelContext) -> WebDAVRestoreSummary {
+    static func mergeRestore(
+        _ payload: NovelReaderBackupPayload,
+        into modelContext: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) -> WebDAVRestoreSummary {
         let existingBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
         let existingSources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
         let existingRules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
@@ -485,13 +557,65 @@ struct WebDAVSyncService: Sendable {
             }
         }
 
+        var themesMerged = 0
+        if let themeBackup = payload.themes {
+            var remappedAssets: [String: String] = [:]
+            if let assetsMap = themeBackup.assetsBase64 {
+                for (origName, b64) in assetsMap {
+                    let cleanName = URL(fileURLWithPath: origName).lastPathComponent
+                    if themeManager.assetStore.fileURL(for: cleanName) != nil {
+                        remappedAssets[cleanName] = cleanName
+                    } else if let data = Data(base64Encoded: b64) {
+                        let ext = URL(fileURLWithPath: cleanName).pathExtension
+                        if let saved = try? themeManager.assetStore.saveRawAssetData(data, preferredExtension: ext) {
+                            remappedAssets[cleanName] = saved
+                        }
+                    }
+                }
+            }
+
+            func resolveRestoredAsset(_ ref: String?) -> String? {
+                guard let ref, !ref.isEmpty else { return nil }
+                let clean = URL(fileURLWithPath: ref).lastPathComponent
+                if let mapped = remappedAssets[clean] { return mapped }
+                return themeManager.assetStore.fileURL(for: clean) != nil ? clean : nil
+            }
+
+            for rawPack in themeBackup.customPacks where !rawPack.isBuiltIn {
+                var pack = rawPack
+                pack.chrome.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.backgroundImageFilename)
+                pack.readerPaper.backgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.backgroundImageFilename)
+                pack.readerPaper.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.darkBackgroundImageFilename)
+                var icons: [String: ThemeIconOverride] = [:]
+                for (slotKey, ov) in rawPack.iconOverrides {
+                    var copy = ov
+                    copy.imageFilename = resolveRestoredAsset(ov.imageFilename)
+                    if copy.imageFilename != nil || (copy.symbolName?.isEmpty == false) {
+                        icons[slotKey] = copy
+                    }
+                }
+                pack.iconOverrides = icons
+                themeManager.updatePack(pack, pruneOrphans: false)
+                themesMerged += 1
+            }
+
+            if let bindings = themeBackup.bookThemeBindings {
+                for (bookKey, packID) in bindings {
+                    if let uuid = UUID(uuidString: bookKey) {
+                        themeManager.bindTheme(packID, for: uuid)
+                    }
+                }
+            }
+        }
+
         try? modelContext.save()
         return WebDAVRestoreSummary(
             booksUpdated: booksUpdated,
             booksAdded: booksAdded,
             bookmarksAdded: bookmarksAdded,
             sourcesMerged: sourcesMerged,
-            rulesMerged: rulesMerged
+            rulesMerged: rulesMerged,
+            themesMerged: themesMerged
         )
     }
 }

@@ -500,6 +500,21 @@ private final class CoreTextPageView: UIView {
             )
         }
 
+        // Optional built-in zero-asset vector study backdrop or classical woodblock page frame
+        if config.paperBackdropArtwork != .none {
+            let artAccent = config.resolvedIsDark
+                ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
+                : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+            ReaderBackdropArtworkRenderer.draw(
+                config.paperBackdropArtwork,
+                accent: artAccent,
+                ink: config.resolvedTextUIColor,
+                isDark: config.resolvedIsDark,
+                in: bounds,
+                context: ctx
+            )
+        }
+
         let safeTop = safeAreaInsets.top
         let safeBottom = safeAreaInsets.bottom
         let availableSize = CGSize(width: bounds.width, height: max(80, bounds.height - safeTop - safeBottom))

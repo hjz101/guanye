@@ -51,6 +51,8 @@ struct AppSkinPalette {
     var backgroundOverlayOpacity: Double = 0.65
     var shelfPlankStyle: ShelfPlankStyle = .warmWood
     var dockStyle: DockChromeStyle = .frostedCapsule
+    var coverlessBookStyle: CoverlessBookStyle = .clothHardcover
+    var audiobookStageStyle: AudiobookStageStyle = .ambientGlow
 
     static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
@@ -139,7 +141,9 @@ struct AppSkinPalette {
             backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
             backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92),
             shelfPlankStyle: pack.chrome.shelfPlankStyle,
-            dockStyle: pack.chrome.dockStyle
+            dockStyle: pack.chrome.dockStyle,
+            coverlessBookStyle: pack.chrome.coverlessBookStyle,
+            audiobookStageStyle: pack.chrome.audiobookStageStyle
         )
     }
 

@@ -17,6 +17,7 @@ struct ThemeEditorView: View {
     @State private var editingIconSlot: ThemeIconSlot?
     @State private var photoError: String?
     @State private var feedbackNotice: String?
+    @State private var showFullscreenPreview = false
 
     private enum PreviewMode: String, CaseIterable, Identifiable {
         case reader = "阅读正文预览"
@@ -88,6 +89,20 @@ struct ThemeEditorView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("切换预览日夜外观")
+
+                    // Fullscreen Real Reader Page Preview trigger
+                    Button {
+                        showFullscreenPreview = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .frame(width: 30, height: 30)
+                            .background(editorChromePalette.cardSurface, in: Circle())
+                            .overlay(Circle().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("全屏预览当前主题效果")
                 }
 
                 if previewMode == .reader {
@@ -235,6 +250,12 @@ struct ThemeEditorView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $showFullscreenPreview) {
+            ThemeFullscreenReaderPreview(
+                pack: draft,
+                initialIsDark: previewIsDark
+            )
+        }
     }
 
     // MARK: - Live Previews
@@ -324,6 +345,14 @@ struct ThemeEditorView: View {
                 ProceduralPaperTextureView(
                     texture: draft.readerPaper.texture,
                     intensity: draft.readerPaper.textureIntensity,
+                    isDark: previewIsDark
+                )
+            }
+            if draft.readerPaper.backdropArtwork != .none {
+                ReaderBackdropArtworkView(
+                    artwork: draft.readerPaper.backdropArtwork,
+                    accentColor: defaultAccent,
+                    inkColor: paperTextColor,
                     isDark: previewIsDark
                 )
             }
@@ -782,6 +811,68 @@ struct ThemeEditorView: View {
                         .buttonStyle(.plain)
                     }
                 }
+
+                Divider().opacity(0.35)
+
+                Text("无封面书默认装帧风格")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+
+                HStack(spacing: 8) {
+                    ForEach(CoverlessBookStyle.allCases) { style in
+                        let selected = (draft.chrome.coverlessBookStyle == style)
+                        Button {
+                            draft.chrome.coverlessBookStyle = style
+                        } label: {
+                            Text(style.displayName)
+                                .font(.caption2.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .padding(.horizontal, 4)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Divider().opacity(0.35)
+
+                Text("听书播放器舞台风格")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+
+                HStack(spacing: 8) {
+                    ForEach(AudiobookStageStyle.allCases) { style in
+                        let selected = (draft.chrome.audiobookStageStyle == style)
+                        Button {
+                            draft.chrome.audiobookStageStyle = style
+                        } label: {
+                            Text(style.displayName)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
             .padding(14)
             .studyCard(editorChromePalette)
@@ -871,6 +962,38 @@ struct ThemeEditorView: View {
                             .tint(editorChromePalette.accent)
                     }
                 }
+
+                Divider().opacity(0.35)
+
+                Text("内置书房矢量底图与古籍页框")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkMuted)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
+                    ForEach(ReaderBackdropArtwork.allCases) { art in
+                        let selected = (draft.readerPaper.backdropArtwork == art)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                draft.readerPaper.backdropArtwork = art
+                            }
+                        } label: {
+                            Text(art.displayName)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
             .padding(14)
             .studyCard(editorChromePalette)
@@ -909,6 +1032,14 @@ struct ThemeEditorView: View {
                         hex: $draft.readerPaper.lightTextHex,
                         fallbackColor: ReaderTheme.paper.textColor
                     )
+                    contrastAuditBanner(
+                        modeLabel: "日间",
+                        bgHex: draft.readerPaper.lightBackgroundHex ?? "#F6EFE2",
+                        textHex: draft.readerPaper.lightTextHex ?? "#2C241B"
+                    ) { fixedHex in
+                        draft.readerPaper.lightTextHex = fixedHex
+                        feedbackNotice = "已优化日间护眼正文墨色（对比度 ≥ 7:1）"
+                    }
                     Divider().opacity(0.35)
                     optionalColorPickerRow(
                         title: "夜间纸张底色",
@@ -920,6 +1051,14 @@ struct ThemeEditorView: View {
                         hex: $draft.readerPaper.darkTextHex,
                         fallbackColor: ReaderTheme.dark.textColor
                     )
+                    contrastAuditBanner(
+                        modeLabel: "夜间",
+                        bgHex: draft.readerPaper.darkBackgroundHex ?? "#181512",
+                        textHex: draft.readerPaper.darkTextHex ?? "#CEC5B8"
+                    ) { fixedHex in
+                        draft.readerPaper.darkTextHex = fixedHex
+                        feedbackNotice = "已优化夜间护眼正文墨色（对比度 ≥ 7:1）"
+                    }
                 }
             }
             .padding(14)
@@ -1642,6 +1781,51 @@ struct ThemeEditorView: View {
             photoError = "背景图处理失败：\(error.localizedDescription)"
         }
     }
+
+    @ViewBuilder
+    private func contrastAuditBanner(
+        modeLabel: String,
+        bgHex: String,
+        textHex: String,
+        onFix: @escaping (String) -> Void
+    ) -> some View {
+        if let bg = UIColor(hexString: bgHex), let fg = UIColor(hexString: textHex) {
+            let ratio = ThemeContrastAuditor.contrastRatio(foreground: fg, background: bg)
+            let isHealthy = ratio >= 4.5
+            HStack(spacing: 8) {
+                Image(systemName: isHealthy ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(isHealthy ? editorChromePalette.inkMuted : editorChromePalette.accent)
+                Text(
+                    isHealthy
+                        ? "\(modeLabel)护眼对比度 \(String(format: "%.1f", ratio)):1（\(ratio >= 7.0 ? "优 AAA" : "良 AA")）"
+                        : "\(modeLabel)对比度仅 \(String(format: "%.1f", ratio)):1，长读易疲劳"
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(isHealthy ? editorChromePalette.inkMuted : editorChromePalette.accent)
+
+                Spacer(minLength: 4)
+
+                if !isHealthy {
+                    Button("一键调优") {
+                        onFix(ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: bgHex))
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.primaryButtonFg)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(editorChromePalette.primaryButtonBg, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                isHealthy ? editorChromePalette.cardElevated.opacity(0.6) : editorChromePalette.accent.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+        }
+    }
 }
 
 // MARK: - Per-Slot Icon Picker Sheet
@@ -1833,6 +2017,294 @@ private struct IconSlotPickerSheet: View {
             applyCurrent()
         } catch {
             errorMsg = "图标保存失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Fullscreen Real Reader Page Preview
+
+private struct ThemeFullscreenReaderPreview: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ReaderSettingsStore.self) private var settings
+
+    let pack: ThemePack
+    @State private var isDark: Bool
+
+    init(pack: ThemePack, initialIsDark: Bool) {
+        self.pack = pack
+        _isDark = State(initialValue: initialIsDark)
+    }
+
+    private var previewPalette: AppSkinPalette {
+        AppSkinPalette.palette(for: pack, colorScheme: isDark ? .dark : .light)
+    }
+
+    private var paperBgColor: Color {
+        if let linked = pack.readerPaper.resolvedPaperHexPair(isDark: isDark),
+           let ui = UIColor(hexString: linked.backgroundHex) {
+            return Color(uiColor: ui)
+        }
+        return isDark ? ReaderTheme.dark.backgroundColor : ReaderTheme.paper.backgroundColor
+    }
+
+    private var paperTextColor: Color {
+        if let linked = pack.readerPaper.resolvedPaperHexPair(isDark: isDark),
+           let ui = UIColor(hexString: linked.textHex) {
+            return Color(uiColor: ui)
+        }
+        return isDark ? ReaderTheme.dark.textColor : ReaderTheme.paper.textColor
+    }
+
+    var body: some View {
+        let cfg = settings.typographyConfig
+        let titleStyle = pack.chapterTitle
+        let cStyle = pack.commentStyle
+        let hf = pack.headerFooter
+        let accent = previewPalette.accent
+        let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? paperTextColor
+        let dialogueColor = pack.readerPaper.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let marginColor = paperTextColor.opacity(min(max(hf.opacity, 0.2), 0.95))
+        let split = titleStyle.splitChapterNumber
+            ? ChapterTitleThemeConfig.splitHeading("第十二章 朱雀街的灯笼")
+            : (kicker: nil as String?, mainTitle: "第十二章 朱雀街的灯笼")
+        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
+        let titleFontSize = cfg.fontSize + CGFloat(titleStyle.sizeDelta)
+        let titleUIFont = titleStyle.fontFamily?.uiFont(size: titleFontSize, weight: titleWeight)
+            ?? cfg.resolvedUIFont(size: titleFontSize, weight: titleWeight)
+        let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
+
+        let paragraphs = [
+            "立秋后的长安城，暮色比往日来得更早些。朱雀大街两侧的灯笼一盏盏亮了起来，暖黄光晕映在青石板上，像极了一川流动的星河。",
+            "“你听见了吗？更鼓刚敲过二更。”沈清秋合上折扇，指尖轻轻摩挲着半枚温润的铜鱼符，“这批旧卷宗，今夜怕是要有人来取。”",
+            "茶楼二层临窗的位置静悄悄的，唯有炭炉上的紫砂壶发出细微的松风声。窗外细雨渐密，檐角滴落的雨珠在灯火下划出银亮的细线。"
+        ]
+
+        ZStack {
+            paperBgColor.ignoresSafeArea()
+
+            if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
+                GeometryReader { geo in
+                    if pack.readerPaper.backgroundTileMode {
+                        Image(uiImage: img)
+                            .resizable(resizingMode: .tile)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    }
+                }
+                .ignoresSafeArea()
+                paperBgColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
+                    .ignoresSafeArea()
+            }
+
+            if pack.readerPaper.texture != .none {
+                ProceduralPaperTextureView(
+                    texture: pack.readerPaper.texture,
+                    intensity: pack.readerPaper.textureIntensity,
+                    isDark: isDark
+                )
+                .ignoresSafeArea()
+            }
+
+            if pack.readerPaper.backdropArtwork != .none {
+                ReaderBackdropArtworkView(
+                    artwork: pack.readerPaper.backdropArtwork,
+                    accentColor: accent,
+                    inkColor: paperTextColor,
+                    isDark: isDark
+                )
+                .ignoresSafeArea()
+            }
+
+            VStack(spacing: 0) {
+                // Header Margin
+                VStack(spacing: 4) {
+                    HStack {
+                        Text(slotText(hf.headerLeft))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(slotText(hf.headerCenter))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                        Text(slotText(hf.headerRight))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .font(.system(size: CGFloat(hf.fontSize), design: .monospaced))
+                    .foregroundStyle(marginColor)
+                    .lineLimit(1)
+
+                    if hf.showHeaderDivider {
+                        Rectangle().fill(marginColor.opacity(0.32)).frame(height: 0.6)
+                    }
+                }
+                .padding(.horizontal, CGFloat(settings.horizontalMargin))
+                .padding(.top, 10)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: CGFloat(settings.paragraphSpacing)) {
+                        // Chapter Title
+                        VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 6) {
+                            if let kicker = split.kicker {
+                                Text(kicker)
+                                    .font(.system(size: max(11, cfg.fontSize * 0.76), weight: .medium, design: .monospaced))
+                                    .foregroundStyle(titleColor.opacity(0.66))
+                            }
+                            HStack(spacing: 6) {
+                                if titleStyle.decoration == .cinnabarStamp {
+                                    RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 4, height: titleFontSize)
+                                }
+                                Text(split.mainTitle)
+                                    .font(Font(titleUIFont))
+                                    .foregroundStyle(titleColor)
+                            }
+                            if titleStyle.decoration == .thinLine {
+                                Rectangle().fill(accent.opacity(0.55)).frame(width: 110, height: 1.2)
+                            } else if titleStyle.decoration == .doubleBookLine {
+                                VStack(spacing: 3) {
+                                    Rectangle().fill(accent.opacity(0.55)).frame(height: 1.2)
+                                    Rectangle().fill(accent.opacity(0.28)).frame(height: 0.7)
+                                }
+                            } else if titleStyle.decoration == .diamondOrnament {
+                                HStack(spacing: 8) {
+                                    Rectangle().fill(accent.opacity(0.42)).frame(width: 48, height: 0.9)
+                                    Rectangle().fill(accent.opacity(0.78)).frame(width: 5.5, height: 5.5).rotationEffect(.degrees(45))
+                                    Rectangle().fill(accent.opacity(0.42)).frame(width: 48, height: 0.9)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: titleStyle.alignment == .center ? .center : .leading)
+                        .padding(.horizontal, titleStyle.decoration == .bannerTint ? 12 : 0)
+                        .padding(.vertical, titleStyle.decoration == .bannerTint ? 10 : 0)
+                        .background(
+                            titleStyle.decoration == .bannerTint ? accent.opacity(isDark ? 0.16 : 0.09) : .clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .padding(.top, max(10, CGFloat(titleStyle.topSpacing) + 12))
+                        .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - CGFloat(settings.paragraphSpacing)))
+
+                        ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
+                            let useDropCap = (idx == 0 && titleStyle.dropCapEnabled)
+                            let raw = (useDropCap || !settings.firstLineIndentEnabled ? "" : "　　") + para
+                            let styled: AttributedString = {
+                                var a = AttributedString(raw)
+                                if let dialogueColor {
+                                    for r in TextPaginator.dialogueRanges(in: raw) {
+                                        if let s = AttributedString.Index(r.lowerBound, within: a),
+                                           let e = AttributedString.Index(r.upperBound, within: a) {
+                                            a[s..<e].foregroundColor = dialogueColor
+                                        }
+                                    }
+                                }
+                                if useDropCap, let second = raw.index(raw.startIndex, offsetBy: 1, limitedBy: raw.endIndex),
+                                   let s = AttributedString.Index(raw.startIndex, within: a),
+                                   let e = AttributedString.Index(second, within: a) {
+                                    let capFont = titleStyle.fontFamily?.uiFont(size: cfg.fontSize * 1.52, weight: .bold)
+                                        ?? cfg.resolvedUIFont(size: cfg.fontSize * 1.52, weight: .bold)
+                                    a[s..<e].font = Font(capFont)
+                                    a[s..<e].foregroundColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
+                                }
+                                return a
+                            }()
+
+                            Text(styled)
+                                .font(Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular)))
+                                .lineSpacing(CGFloat(settings.lineSpacing))
+                                .foregroundStyle(paperTextColor)
+                        }
+
+                        // Sample God Comment Card
+                        HStack(spacing: 8) {
+                            if cStyle.godCommentStyle == .accentBar {
+                                RoundedRectangle(cornerRadius: 1.5).fill(accent).frame(width: 2.5, height: 22)
+                            }
+                            Text("神评")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(accent.opacity(0.12), in: Capsule())
+                            Text("长安夜雨配铜鱼符，这一幕的画面感绝了！")
+                                .font(.caption)
+                                .foregroundStyle(paperTextColor.opacity(0.75))
+                            Spacer(minLength: 0)
+                        }
+                        .padding(10)
+                        .background(
+                            cStyle.godCommentStyle == .accentBar ? .clear : accent.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    }
+                    .padding(.horizontal, CGFloat(settings.horizontalMargin))
+                    .padding(.bottom, 80)
+                }
+
+                // Footer Margin
+                HStack {
+                    Text(slotText(hf.footerLeft))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(slotText(hf.footerCenter))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    Text(slotText(hf.footerRight))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .font(.system(size: CGFloat(hf.fontSize), design: .monospaced))
+                .foregroundStyle(marginColor)
+                .lineLimit(1)
+                .padding(.horizontal, CGFloat(settings.horizontalMargin))
+                .padding(.bottom, 10)
+            }
+
+            // Floating Preview Controls Pill
+            VStack {
+                Spacer()
+                HStack(spacing: 12) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isDark.toggle()
+                        }
+                    } label: {
+                        Label(isDark ? "切日间预览" : "切夜间预览", systemImage: isDark ? "sun.max.fill" : "moon.stars.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(previewPalette.inkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(previewPalette.cardSurface.opacity(0.92), in: Capsule())
+                            .overlay(Capsule().strokeBorder(previewPalette.cardBorder, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label("退出全屏预览", systemImage: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(previewPalette.primaryButtonFg)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(previewPalette.primaryButtonBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .shadow(color: previewPalette.shelfShadow, radius: 12, y: 4)
+                .padding(.bottom, 28)
+            }
+        }
+        .preferredColorScheme(isDark ? .dark : .light)
+    }
+
+    private func slotText(_ slot: ReaderMarginSlot) -> String {
+        switch slot {
+        case .none: return ""
+        case .bookTitle: return "长安夜雨"
+        case .chapterTitle: return "第十二章 朱雀街的灯笼"
+        case .progressPercent: return "36.2%"
+        case .pageNumber: return "3 / 12"
+        case .time: return "21:30"
+        case .battery: return "88%"
+        case .timeAndBattery: return "21:30 · 88%"
         }
     }
 }

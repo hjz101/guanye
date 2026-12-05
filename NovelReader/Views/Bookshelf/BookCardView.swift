@@ -4,9 +4,16 @@ import UIKit
 /// Realistic 3D cloth-bound hardcover book casing with spine crease, stacked paper edge thickness,
 /// cinnabar publisher seal, vertical serif typography for coverless books, and ivory belly-band progress.
 struct HardcoverBookView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
     let book: Book
     var showBellyBand: Bool = true
     var cornerRadius: CGFloat = 8
+    var explicitCoverStyle: CoverlessBookStyle? = nil
+
+    private var activeCoverStyle: CoverlessBookStyle {
+        explicitCoverStyle ?? themeManager.effectivePack(for: colorScheme).chrome.coverlessBookStyle
+    }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -105,7 +112,132 @@ struct HardcoverBookView: View {
         }
     }
 
+    @ViewBuilder
     private var clothEditionCover: some View {
+        switch activeCoverStyle {
+        case .clothHardcover:
+            classicClothCover
+        case .threadBound:
+            threadBoundAncientCover
+        case .modernMinimal:
+            modernEditorialCover
+        }
+    }
+
+    private var threadBoundAncientCover: some View {
+        let indigoTop = Color(red: 0.14, green: 0.22, blue: 0.34)
+        let indigoBottom = Color(red: 0.09, green: 0.14, blue: 0.23)
+        let slipBg = Color(red: 0.965, green: 0.94, blue: 0.88)
+        let inkColor = Color(red: 0.17, green: 0.14, blue: 0.11)
+
+        return ZStack(alignment: .leading) {
+            LinearGradient(colors: [indigoTop, indigoBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+
+            // 4 traditional white thread-binding stitches along left spine
+            VStack(spacing: 0) {
+                Spacer(minLength: 10)
+                ForEach(0..<4, id: \.self) { idx in
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.65))
+                            .frame(width: 11, height: 1.2)
+                        Circle()
+                            .fill(Color.white.opacity(0.82))
+                            .frame(width: 2.5, height: 2.5)
+                    }
+                    if idx < 3 {
+                        Spacer(minLength: 8)
+                    }
+                }
+                Spacer(minLength: 10)
+            }
+            .padding(.leading, 2)
+
+            // Vertical paper stitch seam line
+            Rectangle()
+                .fill(Color.white.opacity(0.32))
+                .frame(width: 0.9)
+                .padding(.leading, 13.5)
+                .padding(.vertical, 6)
+
+            // Classic ivory title slip (`签条`) on upper-right
+            HStack {
+                Spacer()
+                VStack(spacing: 4) {
+                    VStack(spacing: 1.5) {
+                        let chars = Array(book.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(6))
+                        ForEach(Array(chars.enumerated()), id: \.offset) { _, ch in
+                            Text(String(ch))
+                                .font(.bookSerif(size: chars.count > 4 ? 10.5 : 12, weight: .bold))
+                                .foregroundStyle(inkColor)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .background(slipBg, in: RoundedRectangle(cornerRadius: 2))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2)
+                            .strokeBorder(inkColor.opacity(0.45), lineWidth: 0.7)
+                            .padding(2)
+                    )
+                    Spacer()
+                }
+                .padding(.top, 11)
+                .padding(.trailing, 10)
+            }
+        }
+    }
+
+    private var modernEditorialCover: some View {
+        let style = clothPalette(for: book.title)
+        let paperBg = Color(red: 0.965, green: 0.945, blue: 0.905)
+        let inkPrimary = Color(red: 0.16, green: 0.13, blue: 0.10)
+        let inkMuted = Color(red: 0.45, green: 0.39, blue: 0.32)
+
+        return ZStack {
+            paperBg
+            VStack(alignment: .leading, spacing: 6) {
+                Rectangle()
+                    .fill(style.accent)
+                    .frame(height: 4)
+
+                Text(shortSourceBadge)
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(style.accent)
+                    .padding(.top, 2)
+
+                Text(book.title)
+                    .font(.bookSerif(size: 13.5, weight: .bold))
+                    .foregroundStyle(inkPrimary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 4)
+
+                Text(book.author)
+                    .font(.system(size: 9))
+                    .foregroundStyle(inkMuted)
+                    .lineLimit(1)
+
+                if showBellyBand {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(inkPrimary.opacity(0.10))
+                            Capsule()
+                                .fill(style.accent)
+                                .frame(width: max(4, geo.size.width * book.readingProgress))
+                        }
+                    }
+                    .frame(height: 2.5)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .padding(.leading, 4)
+        }
+    }
+
+    private var classicClothCover: some View {
         let style = clothPalette(for: book.title)
         let sealChar = String(book.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
 

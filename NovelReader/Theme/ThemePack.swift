@@ -161,6 +161,60 @@ enum DockChromeStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum ReaderBackdropArtwork: String, CaseIterable, Identifiable, Codable, Sendable {
+    case none
+    case inkBamboo
+    case mistyMountains
+    case plumBlossom
+    case nightStardust
+    case classicDoubleFrame
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "无内置底图"
+        case .inkBamboo: return "淡墨竹影"
+        case .mistyMountains: return "远山青黛"
+        case .plumBlossom: return "梅枝宣纸"
+        case .nightStardust: return "暗夜星尘"
+        case .classicDoubleFrame: return "古籍页框"
+        }
+    }
+}
+
+enum CoverlessBookStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case clothHardcover
+    case threadBound
+    case modernMinimal
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .clothHardcover: return "布面精装竖排"
+        case .threadBound: return "线装古籍蓝皮"
+        case .modernMinimal: return "极简现代横排"
+        }
+    }
+}
+
+enum AudiobookStageStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case ambientGlow
+    case vinylStudio
+    case paperDesk
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .ambientGlow: return "书房柔光"
+        case .vinylStudio: return "黑胶唱片"
+        case .paperDesk: return "宣纸案头"
+        }
+    }
+}
+
 enum ReaderMarginSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case none
     case bookTitle
@@ -319,6 +373,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var cardOpacity: Double
     var shelfPlankStyle: ShelfPlankStyle
     var dockStyle: DockChromeStyle
+    var coverlessBookStyle: CoverlessBookStyle
+    var audiobookStageStyle: AudiobookStageStyle
 
     init(
         accentHex: String? = nil,
@@ -331,7 +387,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         cardCornerRadius: Double = 18,
         cardOpacity: Double = 1.0,
         shelfPlankStyle: ShelfPlankStyle = .warmWood,
-        dockStyle: DockChromeStyle = .frostedCapsule
+        dockStyle: DockChromeStyle = .frostedCapsule,
+        coverlessBookStyle: CoverlessBookStyle = .clothHardcover,
+        audiobookStageStyle: AudiobookStageStyle = .ambientGlow
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
@@ -344,6 +402,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.cardOpacity = cardOpacity
         self.shelfPlankStyle = shelfPlankStyle
         self.dockStyle = dockStyle
+        self.coverlessBookStyle = coverlessBookStyle
+        self.audiobookStageStyle = audiobookStageStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -359,6 +419,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         cardOpacity = try c.decodeIfPresent(Double.self, forKey: .cardOpacity) ?? 1.0
         shelfPlankStyle = try c.decodeIfPresent(ShelfPlankStyle.self, forKey: .shelfPlankStyle) ?? .warmWood
         dockStyle = try c.decodeIfPresent(DockChromeStyle.self, forKey: .dockStyle) ?? .frostedCapsule
+        coverlessBookStyle = try c.decodeIfPresent(CoverlessBookStyle.self, forKey: .coverlessBookStyle) ?? .clothHardcover
+        audiobookStageStyle = try c.decodeIfPresent(AudiobookStageStyle.self, forKey: .audiobookStageStyle) ?? .ambientGlow
     }
 
     static let `default` = ChromeThemeConfig()
@@ -372,6 +434,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var backgroundOverlayOpacity: Double
     var texture: ReaderPaperTexture
     var textureIntensity: Double
+    var backdropArtwork: ReaderBackdropArtwork
     var linkPaperColors: Bool
     var lightBackgroundHex: String?
     var lightTextHex: String?
@@ -389,6 +452,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         backgroundOverlayOpacity: Double = 0.65,
         texture: ReaderPaperTexture = .none,
         textureIntensity: Double = 0.45,
+        backdropArtwork: ReaderBackdropArtwork = .none,
         linkPaperColors: Bool = false,
         lightBackgroundHex: String? = nil,
         lightTextHex: String? = nil,
@@ -405,6 +469,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.texture = texture
         self.textureIntensity = textureIntensity
+        self.backdropArtwork = backdropArtwork
         self.linkPaperColors = linkPaperColors
         self.lightBackgroundHex = lightBackgroundHex
         self.lightTextHex = lightTextHex
@@ -424,6 +489,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
         texture = try c.decodeIfPresent(ReaderPaperTexture.self, forKey: .texture) ?? .none
         textureIntensity = try c.decodeIfPresent(Double.self, forKey: .textureIntensity) ?? 0.45
+        backdropArtwork = try c.decodeIfPresent(ReaderBackdropArtwork.self, forKey: .backdropArtwork) ?? .none
         linkPaperColors = try c.decodeIfPresent(Bool.self, forKey: .linkPaperColors) ?? false
         lightBackgroundHex = try c.decodeIfPresent(String.self, forKey: .lightBackgroundHex)
         lightTextHex = try c.decodeIfPresent(String.self, forKey: .lightTextHex)

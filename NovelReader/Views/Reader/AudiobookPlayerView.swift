@@ -55,17 +55,34 @@ struct AudiobookPlayerView: View {
             StudyCanvasBackgroundView(palette: palette)
                 .ignoresSafeArea()
 
-            // Soft study-toned radial glow in Cover mode (recedes cleanly in Transcript mode)
-            if stageMode == .cover && !palette.usesHardShadow {
+            // Theme-linked Audiobook Stage Atmosphere (`ambientGlow` / `vinylStudio` / `paperDesk`)
+            if palette.audiobookStageStyle == .paperDesk {
+                let activePack = themeManager.effectivePack(for: colorScheme)
+                ProceduralPaperTextureView(
+                    texture: activePack.readerPaper.texture == .none ? .xuanPaper : activePack.readerPaper.texture,
+                    intensity: 0.55,
+                    isDark: colorScheme == .dark
+                )
+                .ignoresSafeArea()
+                if activePack.readerPaper.backdropArtwork != .none {
+                    ReaderBackdropArtworkView(
+                        artwork: activePack.readerPaper.backdropArtwork,
+                        accentColor: palette.accent,
+                        inkColor: palette.inkPrimary,
+                        isDark: colorScheme == .dark
+                    )
+                    .ignoresSafeArea()
+                }
+            } else if stageMode == .cover && !palette.usesHardShadow {
                 RadialGradient(
                     colors: [
-                        palette.accent.opacity(colorScheme == .dark ? 0.20 : 0.11),
-                        palette.accent.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                        palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.13),
+                        palette.accent.opacity(colorScheme == .dark ? 0.10 : 0.05),
                         Color.clear
                     ],
                     center: UnitPoint(x: 0.5, y: 0.28),
                     startRadius: 20,
-                    endRadius: 310
+                    endRadius: 320
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -307,6 +324,38 @@ struct AudiobookPlayerView: View {
         .padding(.bottom, 6)
     }
 
+    private var vinylDiscDecoration: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.16, green: 0.15, blue: 0.14),
+                            Color(red: 0.08, green: 0.075, blue: 0.07),
+                            Color(red: 0.14, green: 0.135, blue: 0.13),
+                            Color(red: 0.06, green: 0.055, blue: 0.05)
+                        ],
+                        center: .center,
+                        startRadius: 24,
+                        endRadius: 108
+                    )
+                )
+            ForEach([48.0, 64.0, 80.0, 96.0], id: \.self) { radius in
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                    .frame(width: radius * 2, height: radius * 2)
+            }
+            Circle()
+                .fill(palette.accent)
+                .frame(width: 62, height: 62)
+            Circle()
+                .fill(palette.canvasTop)
+                .frame(width: 14, height: 14)
+        }
+        .frame(width: 214, height: 214)
+        .shadow(color: palette.shelfShadow.opacity(0.65), radius: 14, x: 4, y: 8)
+    }
+
     // MARK: - Stage 1 (Default): Cover Studio
 
     private var coverStudioStage: some View {
@@ -314,10 +363,16 @@ struct AudiobookPlayerView: View {
             Spacer(minLength: 10)
 
             // Hardcover Book Showcase (tapping flips straight into Synced Transcript)
-            Group {
+            ZStack {
+                if palette.audiobookStageStyle == .vinylStudio {
+                    vinylDiscDecoration
+                        .offset(x: 56)
+                }
+
                 if let book = player.activeBook {
                     HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 12)
                         .frame(width: 192, height: 256)
+                        .offset(x: palette.audiobookStageStyle == .vinylStudio ? -18 : 0)
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)

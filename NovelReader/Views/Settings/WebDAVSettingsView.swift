@@ -132,7 +132,7 @@ struct WebDAVSettingsView: View {
         do {
             try await service.uploadBackup(payload)
             configStore.lastBackupDate = .now
-            statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则。"
+            statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。"
         } catch {
             statusMessage = "备份失败：\(error.localizedDescription)"
         }
@@ -146,7 +146,7 @@ struct WebDAVSettingsView: View {
         do {
             let payload = try await service.downloadBackup()
             let summary = WebDAVSyncService.mergeRestore(payload, into: modelContext)
-            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则。"
+            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题。"
         } catch {
             statusMessage = "恢复失败：\(error.localizedDescription)"
         }

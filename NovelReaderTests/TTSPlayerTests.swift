@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import MediaPlayer
+import SwiftData
 import Testing
 @testable import NovelReader
 
@@ -110,5 +112,52 @@ struct TTSPlayerTests {
         #expect(parsed?.urlTemplate == "https://tts.example.com/api/speak")
         #expect(parsed?.headersJSON.contains("Bearer demo") == true)
         #expect(parsed?.bodyTemplate.contains("{{speakText}}") == true)
+    }
+
+    @Test func startBookPlaybackNowPlayingArtworkIsSafeFromBackgroundQueue() async throws {
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, ReadingSession.self, LocalReaderNote.self
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let context = container.mainContext
+        let book = Book(
+            title: "测试书封听书",
+            author: "作者",
+            sourceType: .localTXT,
+            sourceIdentifier: "test-book"
+        )
+        let chapter = Chapter(index: 0, title: "第一章", url: "0", book: book)
+        context.insert(book)
+        context.insert(chapter)
+        try context.save()
+
+        let player = TTSPlayer()
+        defer { player.stop() }
+
+        player.startBookPlayback(
+            book: book,
+            chapters: [chapter],
+            chapterIndex: 0,
+            chapterTitle: "第一章",
+            text: "这是测试朗读正文第一段。\n第二段。",
+            modelContext: context,
+            settings: ReaderSettingsStore(),
+            apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        )
+
+        let artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        #expect(artwork != nil)
+
+        // Apple's MediaRemote invokes MPMediaItemArtwork's requestHandler on a background XPC queue.
+        // In Swift 6, a @MainActor-isolated closure here crashes immediately with _dispatch_assert_queue_fail.
+        nonisolated(unsafe) let capturedArtwork = artwork
+        let renderedSize = await Task.detached(priority: .userInitiated) {
+            capturedArtwork?.image(at: CGSize(width: 240, height: 240))?.size ?? .zero
+        }.value
+        #expect(renderedSize.width > 0 && renderedSize.height > 0)
     }
 }

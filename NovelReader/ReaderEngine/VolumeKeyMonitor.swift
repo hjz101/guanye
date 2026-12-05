@@ -36,12 +36,16 @@ final class VolumeKeyMonitor: NSObject {
                 if abs(current - self.baselineVolume) > 0.01 {
                     self.setSystemVolume(self.baselineVolume)
                 }
-                self.observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new, .old]) { [weak self] _, change in
-                    guard let newVal = change.newValue else { return }
-                    Task { @MainActor [weak self] in
-                        self?.handleVolumeChange(to: newVal)
-                    }
-                }
+                self.observation = Self.observeOutputVolume(monitor: self)
+            }
+        }
+    }
+
+    private nonisolated static func observeOutputVolume(monitor: VolumeKeyMonitor) -> NSKeyValueObservation {
+        AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new, .old]) { [weak monitor] _, change in
+            guard let newVal = change.newValue else { return }
+            Task { @MainActor [weak monitor] in
+                monitor?.handleVolumeChange(to: newVal)
             }
         }
     }

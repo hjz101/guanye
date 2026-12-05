@@ -1211,72 +1211,9 @@ final class TTSPlayer: NSObject {
                 sp.automaticallyWaitsToMinimizeStalling = true
                 self.streamPlayer = sp
 
-                self.streamStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.streamPlayer?.currentItem === observedItem else { return }
-                        switch observedItem.status {
-                        case .readyToPlay:
-                            let rawDur = CMTimeGetSeconds(observedItem.duration)
-                            if self.currentChapterEndOffset == nil, rawDur.isFinite, rawDur > 0 {
-                                self.audioDuration = rawDur
-                            }
-                            self.isLoadingChapter = false
-                            let cacheTag = self.isCurrentEpisodeCached ? " · 已缓存" : ""
-                            self.currentExcerpt = "\(self.currentChapterTitle) · \(self.formattedAudioDuration)\(cacheTag)"
-                            self.updateNowPlayingInfo()
-                        case .failed:
-                            self.isLoadingChapter = false
-                            self.isPlaying = false
-                            self.errorMessage = "音频播放失败：\(observedItem.error?.localizedDescription ?? "无法解码该音频流")"
-                        default:
-                            break
-                        }
-                    }
-                }
-
-                self.streamEndObserver = NotificationCenter.default.addObserver(
-                    forName: .AVPlayerItemDidPlayToEndTime,
-                    object: item,
-                    queue: .main
-                ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        self?.handleAudioEpisodeFinished()
-                    }
-                }
-
-                let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
-                self.streamTimeObserver = sp.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isAudioStreamMode else { return }
-                        let rawSec = CMTimeGetSeconds(time)
-                        guard rawSec.isFinite else { return }
-
-                        if let endSec = self.currentChapterEndOffset, rawSec >= endSec - 0.15 {
-                            self.handleAudioEpisodeFinished()
-                            return
-                        }
-
-                        let relativeSec = max(0, rawSec - self.currentChapterBaseOffset)
-                        self.audioCurrentTime = relativeSec
-
-                        if self.audioDuration <= 0, let dur = self.streamPlayer?.currentItem?.duration {
-                            let dSec = CMTimeGetSeconds(dur)
-                            if dSec.isFinite && dSec > 0 {
-                                self.audioDuration = dSec
-                            }
-                        }
-
-                        // Skip Outro: advance cleanly before episode end when episode is long enough
-                        if self.currentBookSkipOutro > 0,
-                           self.audioDuration > Double(self.currentBookSkipIntro + self.currentBookSkipOutro + 8),
-                           self.audioDuration - relativeSec <= Double(self.currentBookSkipOutro) {
-                            self.handleAudioEpisodeFinished()
-                            return
-                        }
-
-                        self.persistAudioProgress(force: false)
-                    }
-                }
+                self.streamStatusObservation = Self.observePlayerItemStatus(item: item, player: self)
+                self.streamEndObserver = Self.observePlayerItemDidPlayToEnd(item: item, player: self)
+                self.streamTimeObserver = Self.observePeriodicTime(on: sp, player: self)
 
                 // Respect skip-intro only when duration is unknown or clearly longer than intro+5s
                 let safeIntroStart: Double = {
@@ -1559,15 +1496,131 @@ final class TTSPlayer: NSObject {
         try? modelContext.save()
     }
 
+    // MARK: - Nonisolated Callback Bridges (Swift 6 Safe)
+    // ObjC/MediaPlayer/AVFoundation callbacks may execute on background XPC or audio threads;
+    // creating closures inside `nonisolated static` helpers prevents Swift 6 from injecting
+    // `@MainActor` executor assertions (`_dispatch_assert_queue_fail`) on callback entry.
+
+    private nonisolated static func observePlayerItemStatus(
+        item: AVPlayerItem,
+        player: TTSPlayer
+    ) -> NSKeyValueObservation {
+        item.observe(\.status, options: [.new]) { [weak player] observedItem, _ in
+            let status = observedItem.status
+            let durationSec = CMTimeGetSeconds(observedItem.duration)
+            let errDesc = observedItem.error?.localizedDescription
+            let itemID = ObjectIdentifier(observedItem)
+            Task { @MainActor [weak player] in
+                player?.handleStreamStatusChange(
+                    itemID: itemID,
+                    status: status,
+                    durationSeconds: durationSec,
+                    errorDescription: errDesc
+                )
+            }
+        }
+    }
+
+    private func handleStreamStatusChange(
+        itemID: ObjectIdentifier,
+        status: AVPlayerItem.Status,
+        durationSeconds: Double,
+        errorDescription: String?
+    ) {
+        guard let currentItem = streamPlayer?.currentItem, ObjectIdentifier(currentItem) == itemID else { return }
+        switch status {
+        case .readyToPlay:
+            if currentChapterEndOffset == nil, durationSeconds.isFinite, durationSeconds > 0 {
+                audioDuration = durationSeconds
+            }
+            isLoadingChapter = false
+            let cacheTag = isCurrentEpisodeCached ? " · 已缓存" : ""
+            currentExcerpt = "\(currentChapterTitle) · \(formattedAudioDuration)\(cacheTag)"
+            updateNowPlayingInfo()
+        case .failed:
+            isLoadingChapter = false
+            isPlaying = false
+            errorMessage = "音频播放失败：\(errorDescription ?? "无法解码该音频流")"
+        default:
+            break
+        }
+    }
+
+    private nonisolated static func observePlayerItemDidPlayToEnd(
+        item: AVPlayerItem,
+        player: TTSPlayer
+    ) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak player] _ in
+            Task { @MainActor [weak player] in
+                player?.handleAudioEpisodeFinished()
+            }
+        }
+    }
+
+    private nonisolated static func observePeriodicTime(
+        on avPlayer: AVPlayer,
+        player: TTSPlayer
+    ) -> Any {
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        return avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak player] time in
+            let rawSec = CMTimeGetSeconds(time)
+            guard rawSec.isFinite else { return }
+            Task { @MainActor [weak player] in
+                player?.handleStreamTimeTick(rawSeconds: rawSec)
+            }
+        }
+    }
+
+    private func handleStreamTimeTick(rawSeconds rawSec: Double) {
+        guard isAudioStreamMode else { return }
+
+        if let endSec = currentChapterEndOffset, rawSec >= endSec - 0.15 {
+            handleAudioEpisodeFinished()
+            return
+        }
+
+        let relativeSec = max(0, rawSec - currentChapterBaseOffset)
+        audioCurrentTime = relativeSec
+
+        if audioDuration <= 0, let dur = streamPlayer?.currentItem?.duration {
+            let dSec = CMTimeGetSeconds(dur)
+            if dSec.isFinite && dSec > 0 {
+                audioDuration = dSec
+            }
+        }
+
+        // Skip Outro: advance cleanly before episode end when episode is long enough
+        if currentBookSkipOutro > 0,
+           audioDuration > Double(currentBookSkipIntro + currentBookSkipOutro + 8),
+           audioDuration - relativeSec <= Double(currentBookSkipOutro) {
+            handleAudioEpisodeFinished()
+            return
+        }
+
+        persistAudioProgress(force: false)
+    }
+
     // MARK: - Audio Session Interruptions & Headphone Route Protection
 
     private func installAudioSessionObservers() {
+        let (interruption, routeChange) = Self.registerAudioSessionObservers(player: self)
+        interruptionObserver = interruption
+        routeChangeObserver = routeChange
+    }
+
+    private nonisolated static func registerAudioSessionObservers(
+        player: TTSPlayer
+    ) -> (NSObjectProtocol, NSObjectProtocol) {
         let nc = NotificationCenter.default
-        interruptionObserver = nc.addObserver(
+        let interruption = nc.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: nil,
             queue: .main
-        ) { [weak self] notification in
+        ) { [weak player] notification in
             guard let info = notification.userInfo,
                   let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
@@ -1575,46 +1628,63 @@ final class TTSPlayer: NSObject {
             }
             let rawOpts = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
             let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                switch type {
-                case .began:
-                    self.wasPlayingBeforeInterruption = self.isPlaying
-                    if self.isPlaying {
-                        self.togglePlayPause()
-                    }
-                case .ended:
-                    if self.wasPlayingBeforeInterruption && opts.contains(.shouldResume) && self.isActive && !self.isPlaying {
-                        self.wasPlayingBeforeInterruption = false
-                        self.togglePlayPause()
-                    }
-                @unknown default:
-                    break
-                }
+            Task { @MainActor [weak player] in
+                player?.handleAudioInterruption(type: type, options: opts)
             }
         }
 
-        routeChangeObserver = nc.addObserver(
+        let routeChange = nc.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
             queue: .main
-        ) { [weak self] notification in
+        ) { [weak player] notification in
             guard let info = notification.userInfo,
                   let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
                   reason == .oldDeviceUnavailable else {
                 return
             }
-            Task { @MainActor [weak self] in
-                guard let self, self.isPlaying else { return }
-                // Headphones/Bluetooth disconnected -> immediately pause to prevent speaker blast
-                self.togglePlayPause()
-                self.statusNotice = "耳机已断开，已自动暂停播放"
+            Task { @MainActor [weak player] in
+                player?.handleHeadphoneDisconnected()
             }
+        }
+
+        return (interruption, routeChange)
+    }
+
+    private func handleAudioInterruption(
+        type: AVAudioSession.InterruptionType,
+        options opts: AVAudioSession.InterruptionOptions
+    ) {
+        switch type {
+        case .began:
+            wasPlayingBeforeInterruption = isPlaying
+            if isPlaying {
+                togglePlayPause()
+            }
+        case .ended:
+            if wasPlayingBeforeInterruption && opts.contains(.shouldResume) && isActive && !isPlaying {
+                wasPlayingBeforeInterruption = false
+                togglePlayPause()
+            }
+        @unknown default:
+            break
         }
     }
 
+    private func handleHeadphoneDisconnected() {
+        guard isPlaying else { return }
+        // Headphones/Bluetooth disconnected -> immediately pause to prevent speaker blast
+        togglePlayPause()
+        statusNotice = "耳机已断开，已自动暂停播放"
+    }
+
     // MARK: - Lock Screen & Dynamic Island Artwork
+
+    private nonisolated static func makeMediaArtwork(image: UIImage) -> MPMediaItemArtwork? {
+        guard image.size.width > 0 && image.size.height > 0 else { return nil }
+        return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
 
     private func resolveNowPlayingArtwork() -> MPMediaItemArtwork? {
         guard let book = activeBook else { return nil }
@@ -1642,8 +1712,7 @@ final class TTSPlayer: NSObject {
             sourceImage = Self.synthesizeLockScreenCover(title: book.title)
         }
 
-        guard let img = sourceImage else { return nil }
-        let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        guard let img = sourceImage, let artwork = Self.makeMediaArtwork(image: img) else { return nil }
         cachedArtworkBookID = book.id
         cachedNowPlayingArtwork = artwork
         return artwork
@@ -1716,43 +1785,51 @@ final class TTSPlayer: NSObject {
         center.skipForwardCommand.removeTarget(nil)
         center.skipBackwardCommand.removeTarget(nil)
 
-        center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                if self?.isPlaying == false { self?.togglePlayPause() }
+        Self.registerRemoteCommandTargets(player: self, center: center)
+    }
+
+    private nonisolated static func registerRemoteCommandTargets(
+        player: TTSPlayer,
+        center: MPRemoteCommandCenter
+    ) {
+        center.playCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in
+                if player?.isPlaying == false { player?.togglePlayPause() }
             }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                if self?.isPlaying == true { self?.togglePlayPause() }
+        center.pauseCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in
+                if player?.isPlaying == true { player?.togglePlayPause() }
             }
             return .success
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.togglePlayPause() }
+        center.togglePlayPauseCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in player?.togglePlayPause() }
             return .success
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.nextChapter() }
+        center.nextTrackCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in player?.nextChapter() }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.previousChapter() }
+        center.previousTrackCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in player?.previousChapter() }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        center.changePlaybackPositionCommand.addTarget { [weak player] event in
             guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            Task { @MainActor in
-                self?.seekAudio(to: posEvent.positionTime)
+            let targetTime = posEvent.positionTime
+            Task { @MainActor [weak player] in
+                player?.seekAudio(to: targetTime)
             }
             return .success
         }
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.skipAudio(by: 15) }
+        center.skipForwardCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in player?.skipAudio(by: 15) }
             return .success
         }
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.skipAudio(by: -15) }
+        center.skipBackwardCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in player?.skipAudio(by: -15) }
             return .success
         }
     }

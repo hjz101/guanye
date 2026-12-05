@@ -162,6 +162,7 @@ final class AudioEpisodeCache: @unchecked Sendable {
 enum AudioVoiceBoostProcessor {
     private final class TapState {
         var sampleRate: Float = 44100
+        var isFloat32: Bool = true
         var prevIn: [Float] = [0, 0]
         var prevOut: [Float] = [0, 0]
     }
@@ -189,8 +190,11 @@ enum AudioVoiceBoostProcessor {
             prepare: { tap, _, processingFormat in
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 let st = Unmanaged<TapState>.fromOpaque(storage).takeUnretainedValue()
+                guard st.isFloat32, !st.prevIn.isEmpty else { return }
                 let sr = Float(processingFormat.pointee.mSampleRate)
                 if sr > 1000 { st.sampleRate = sr }
+                st.isFloat32 = (processingFormat.pointee.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+                    && processingFormat.pointee.mBitsPerChannel == 32
                 let channels = max(1, Int(processingFormat.pointee.mChannelsPerFrame))
                 st.prevIn = [Float](repeating: 0, count: channels)
                 st.prevOut = [Float](repeating: 0, count: channels)
@@ -209,6 +213,7 @@ enum AudioVoiceBoostProcessor {
 
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 let st = Unmanaged<TapState>.fromOpaque(storage).takeUnretainedValue()
+                guard st.isFloat32, !st.prevIn.isEmpty else { return }
                 let rc: Float = 1.0 / (2.0 * Float.pi * 120.0)
                 let dt: Float = 1.0 / max(8000.0, st.sampleRate)
                 let alpha: Float = rc / (rc + dt)

@@ -556,7 +556,8 @@ struct AudiobookPlayerView: View {
                     Slider(
                         value: Binding(
                             get: {
-                                isScrubbing ? scrubbingValue : min(player.audioCurrentTime, maxDur)
+                                let raw = isScrubbing ? scrubbingValue : player.audioCurrentTime
+                                return raw.isFinite ? min(max(0, raw), maxDur) : 0
                             },
                             set: { newVal in
                                 scrubbingValue = newVal
@@ -587,16 +588,18 @@ struct AudiobookPlayerView: View {
                             .foregroundStyle(palette.inkMuted)
                     }
                 } else {
+                    let maxPara = Double(max(1, paragraphCount - 1))
                     Slider(
                         value: Binding(
                             get: {
-                                isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
+                                let raw = isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
+                                return raw.isFinite ? min(max(0, raw), maxPara) : 0
                             },
                             set: { newVal in
                                 scrubbingValue = newVal
                             }
                         ),
-                        in: 0...Double(max(1, paragraphCount - 1)),
+                        in: 0...maxPara,
                         step: 1,
                         onEditingChanged: { editing in
                             if editing {

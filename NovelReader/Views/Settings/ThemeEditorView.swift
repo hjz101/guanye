@@ -18,6 +18,7 @@ struct ThemeEditorView: View {
     @State private var photoError: String?
     @State private var feedbackNotice: String?
     @State private var showFullscreenPreview = false
+    @State private var isPreviewExpanded = true
 
     private enum PreviewMode: String, CaseIterable, Identifiable {
         case reader = "阅读正文预览"
@@ -103,18 +104,39 @@ struct ThemeEditorView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("全屏预览当前主题效果")
+
+                    // Collapse / Expand Preview Card to reclaim editing space
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            isPreviewExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isPreviewExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(editorChromePalette.inkSecondary)
+                            .frame(width: 30, height: 30)
+                            .background(editorChromePalette.cardSurface, in: Circle())
+                            .overlay(Circle().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPreviewExpanded ? "收起预览区域" : "展开预览区域")
                 }
 
-                if previewMode == .reader {
-                    liveReaderPreviewCard
-                        .environment(\.colorScheme, effectivePreviewScheme)
-                } else {
-                    liveChromePreviewCard
-                        .environment(\.colorScheme, effectivePreviewScheme)
+                if isPreviewExpanded {
+                    Group {
+                        if previewMode == .reader {
+                            liveReaderPreviewCard
+                                .environment(\.colorScheme, effectivePreviewScheme)
+                        } else {
+                            liveChromePreviewCard
+                                .environment(\.colorScheme, effectivePreviewScheme)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                // 5-Tab Section Bar
-                HStack(spacing: 6) {
+                // 6-Tab Section Bar
+                HStack(spacing: 4) {
                     ForEach(EditorSection.allCases) { sec in
                         let selected = (activeSection == sec)
                         Button {
@@ -126,25 +148,27 @@ struct ThemeEditorView: View {
                                 .font(.caption.weight(selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkMuted)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 7)
                                 .background(
                                     selected ? editorChromePalette.cardSurface : .clear,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                                         .strokeBorder(selected ? editorChromePalette.cardBorder : .clear, lineWidth: 0.7)
                                 )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(4)
-                .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .padding(3.5)
+                .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+
+            Divider().opacity(0.22)
 
             // Active Editor Controls
             ScrollView {
@@ -2023,7 +2047,7 @@ private struct IconSlotPickerSheet: View {
 
 // MARK: - Fullscreen Real Reader Page Preview
 
-private struct ThemeFullscreenReaderPreview: View {
+struct ThemeFullscreenReaderPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
 

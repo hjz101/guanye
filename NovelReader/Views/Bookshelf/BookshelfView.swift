@@ -38,7 +38,12 @@ struct BookshelfView: View {
     @State private var showBatchGroupAlert = false
     @State private var batchGroupInput = ""
     @State private var showBatchDeleteConfirm = false
-    @State private var exportedFileURL: URL?
+    private struct ExportedFileItem: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
+    @State private var exportedFileItem: ExportedFileItem?
     @State private var isExportingBook = false
 
     private var palette: AppSkinPalette {
@@ -202,8 +207,8 @@ struct BookshelfView: View {
             .fullScreenCover(item: $activeVideoBook) { book in
                 VideoPlayerView(book: book)
             }
-            .sheet(item: $exportedFileURL) { url in
-                BookExportShareSheet(url: url)
+            .sheet(item: $exportedFileItem) { item in
+                BookExportShareSheet(url: item.url)
             }
             .onAppear {
                 syncBookshelfToWidget()
@@ -989,7 +994,7 @@ struct BookshelfView: View {
                     chapters: chapters,
                     coverJPEGData: coverData
                 )
-                exportedFileURL = url
+                exportedFileItem = ExportedFileItem(url: url)
             } else {
                 let url = try BookExportService.exportTXT(
                     title: book.title,
@@ -997,7 +1002,7 @@ struct BookshelfView: View {
                     intro: book.intro,
                     chapters: chapters
                 )
-                exportedFileURL = url
+                exportedFileItem = ExportedFileItem(url: url)
             }
         } catch {
             errorMessage = error.localizedDescription

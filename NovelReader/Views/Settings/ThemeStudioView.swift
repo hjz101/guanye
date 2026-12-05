@@ -7,9 +7,14 @@ struct ThemeStudioView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
+    private struct ShareableURL: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
     @State private var editingPack: ThemePack?
     @State private var statusBanner: String?
-    @State private var exportURL: URL?
+    @State private var exportItem: ShareableURL?
     @State private var packPendingDelete: ThemePack?
     @State private var storageBytes: Int64 = 0
     @State private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
@@ -142,8 +147,8 @@ struct ThemeStudioView: View {
         .navigationDestination(item: $editingPack) { pack in
             ThemeEditorView(pack: pack)
         }
-        .sheet(item: $exportURL) { url in
-            ShareActivitySheet(activityItems: [url])
+        .sheet(item: $exportItem) { item in
+            ShareActivitySheet(activityItems: [item.url])
         }
         .alert(
             "删除自定义主题？",
@@ -554,7 +559,7 @@ struct ThemeStudioView: View {
 
     private func exportPack(_ pack: ThemePack) {
         do {
-            exportURL = try themeManager.exportPackArchive(pack)
+            exportItem = ShareableURL(url: try themeManager.exportPackArchive(pack))
         } catch {
             statusBanner = "导出失败：\(error.localizedDescription)"
         }
@@ -603,10 +608,6 @@ struct ThemeStudioView: View {
             }
         }
     }
-}
-
-extension URL: @retroactive Identifiable {
-    public var id: String { absoluteString }
 }
 
 private struct ShareActivitySheet: UIViewControllerRepresentable {

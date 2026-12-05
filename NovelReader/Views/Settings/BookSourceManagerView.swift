@@ -38,6 +38,14 @@ struct BookSourceManagerView: View {
     @State private var checkedCount = 0
     @State private var checkTotal = 0
     @State private var healthTask: Task<Void, Never>?
+    @State private var sortByLatency = false
+    @State private var showDeleteFailedConfirm = false
+
+    // Remote subscriptions
+    @State private var subscriptionStore = BookSourceSubscriptionStore.shared
+    @State private var showAddSubscriptionAlert = false
+    @State private var newSubName = ""
+    @State private var newSubURL = ""
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -82,11 +90,28 @@ struct BookSourceManagerView: View {
             }
         }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return list }
-        return list.filter {
-            $0.name.localizedCaseInsensitiveContains(q) ||
-            $0.groupName.localizedCaseInsensitiveContains(q) ||
-            $0.sourceURL.localizedCaseInsensitiveContains(q)
+        if !q.isEmpty {
+            list = list.filter {
+                $0.name.localizedCaseInsensitiveContains(q) ||
+                $0.groupName.localizedCaseInsensitiveContains(q) ||
+                $0.sourceURL.localizedCaseInsensitiveContains(q)
+            }
+        }
+        if sortByLatency && !healthResults.isEmpty {
+            list.sort { lhs, rhs in
+                latencyRank(for: lhs.sourceURL) < latencyRank(for: rhs.sourceURL)
+            }
+        }
+        return list
+    }
+
+    private func latencyRank(for url: String) -> Int {
+        switch healthResults[url] {
+        case .healthy(let ms, _): return ms
+        case .empty(let ms): return 50_000 + ms
+        case .checking: return 100_000
+        case .none: return 150_000
+        case .failed: return 200_000
         }
     }
 
@@ -183,16 +208,36 @@ struct BookSourceManagerView: View {
                                 Spacer()
 
                                 Button {
-                                    disableFailedSources()
+                                    sortByLatency.toggle()
                                 } label: {
-                                    Text("停用 \(failedSourceURLs.count) 个失效源")
+                                    Label("按耗时", systemImage: "arrow.up.arrow.down")
+                                        .font(.caption2.weight(sortByLatency ? .semibold : .medium))
+                                        .foregroundStyle(sortByLatency ? palette.primaryButtonFg : palette.inkSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(sortByLatency ? palette.primaryButtonBg : palette.cardElevated, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+
+                                Menu {
+                                    Button {
+                                        disableFailedSources()
+                                    } label: {
+                                        Label("一键停用 \(failedSourceURLs.count) 个失效源", systemImage: "pause.circle")
+                                    }
+                                    Button(role: .destructive) {
+                                        showDeleteFailedConfirm = true
+                                    } label: {
+                                        Label("彻底清理 \(failedSourceURLs.count) 个失效源", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Text("处理失效(\(failedSourceURLs.count))")
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(palette.accent)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(palette.accent.opacity(0.12), in: Capsule())
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
 
@@ -224,6 +269,79 @@ struct BookSourceManagerView: View {
                 }
                 .listRowBackground(palette.cardSurface)
             }
+
+            // Remote Book Source Subscriptions
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("在线书源订阅（\(subscriptionStore.subscriptions.count)）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("保存书源合集 URL，一键增量拉取更新")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Button {
+                        newSubName = ""
+                        newSubURL = ""
+                        showAddSubscriptionAlert = true
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(palette.accent)
+                    }
+                    .buttonStyle(.plain)
+
+                    if !subscriptionStore.subscriptions.isEmpty {
+                        Button {
+                            Task { await refreshSubscriptions() }
+                        } label: {
+                            if subscriptionStore.isRefreshing {
+                                ProgressView().controlSize(.small).tint(palette.accent)
+                            } else {
+                                Text("更新全部")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(palette.accent.opacity(0.12), in: Capsule())
+                            }
+                        }
+                        .disabled(subscriptionStore.isRefreshing)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                ForEach(subscriptionStore.subscriptions) { sub in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sub.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(sub.urlString)
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                            if let last = sub.lastUpdatedAt {
+                                Text("上次更新：\(last.formatted(date: .abbreviated, time: .shortened)) · 共 \(sub.lastSourceCount) 条")
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            subscriptionStore.removeSubscription(sub.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .listRowBackground(palette.cardSurface)
 
             if filteredSources.isEmpty {
                 ContentUnavailableView(
@@ -321,6 +439,28 @@ struct BookSourceManagerView: View {
         .studyCanvas(palette)
         .navigationTitle("书源 3.0 管理")
         .hidesMainDock()
+        .alert("彻底清理失效书源？", isPresented: $showDeleteFailedConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("删除 \(failedSourceURLs.count) 个失效源", role: .destructive) {
+                deleteFailedSources()
+            }
+        } message: {
+            Text("将永久删除本次体检失败的 \(failedSourceURLs.count) 条书源记录，无法撤销。")
+        }
+        .alert("添加书源订阅", isPresented: $showAddSubscriptionAlert) {
+            TextField("订阅名称（如：精选书源合集）", text: $newSubName)
+            TextField("书源 JSON 订阅 URL (https://...)", text: $newSubURL)
+            Button("取消", role: .cancel) {}
+            Button("保存并订阅") {
+                if let added = subscriptionStore.addSubscription(name: newSubName, urlString: newSubURL) {
+                    statusBanner = "已添加订阅「\(added.name)」，点击「更新全部」拉取最新书源"
+                } else {
+                    statusBanner = "订阅链接格式无效，请输入 http/https 地址"
+                }
+            }
+        } message: {
+            Text("支持任意返回阅读 3.0 JSON 数组的远程链接。")
+        }
         .searchable(text: $searchText, prompt: "搜索书源名称或分组")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -497,6 +637,24 @@ struct BookSourceManagerView: View {
         }
         try? modelContext.save()
         statusBanner = "已一键停用 \(disabled) 个失效书源。"
+    }
+
+    private func deleteFailedSources() {
+        let targets = sources.filter { failedSourceURLs.contains($0.sourceURL) }
+        guard !targets.isEmpty else { return }
+        let count = targets.count
+        for rec in targets {
+            healthResults.removeValue(forKey: rec.sourceURL)
+            modelContext.delete(rec)
+        }
+        try? modelContext.save()
+        healthFilter = .all
+        statusBanner = "已彻底清理 \(count) 个失效书源。"
+    }
+
+    private func refreshSubscriptions() async {
+        let summary = await subscriptionStore.refreshAll(into: modelContext, existingRecords: sources)
+        statusBanner = "订阅更新完成（成功 \(summary.updatedSubscriptions) / 失败 \(summary.failedSubscriptions)）：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条。"
     }
 
     private func setAllEnabled(_ enabled: Bool) {

@@ -12,11 +12,14 @@ struct WebDAVConfigSnapshot: Sendable {
 @Observable
 @MainActor
 final class WebDAVConfigStore {
+    static let shared = WebDAVConfigStore()
+
     private enum Keys {
         static let serverURL = "webdav.serverURL"
         static let username = "webdav.username"
         static let remoteFolder = "webdav.remoteFolder"
         static let lastBackupDate = "webdav.lastBackupDate"
+        static let autoSyncEnabled = "webdav.autoSyncEnabled"
         static let passwordAccount = "webdav.appPassword"
     }
 
@@ -34,6 +37,10 @@ final class WebDAVConfigStore {
     var remoteFolder: String {
         didSet { defaults.set(remoteFolder, forKey: Keys.remoteFolder) }
     }
+    var autoSyncEnabled: Bool {
+        didSet { defaults.set(autoSyncEnabled, forKey: Keys.autoSyncEnabled) }
+    }
+    var lastAutoSyncStatus: String = ""
     var lastBackupDate: Date? {
         didSet {
             if let d = lastBackupDate {
@@ -44,6 +51,12 @@ final class WebDAVConfigStore {
         }
     }
 
+    var isCredentialsReady: Bool {
+        !serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !password.isEmpty
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.serverURL = defaults.string(forKey: Keys.serverURL) ?? "https://dav.jianguoyun.com/dav/"
@@ -51,6 +64,7 @@ final class WebDAVConfigStore {
         self.password = KeychainHelper.read(account: Keys.passwordAccount)
         let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
         self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
+        self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? false
         let ts = defaults.double(forKey: Keys.lastBackupDate)
         self.lastBackupDate = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
     }
@@ -62,6 +76,43 @@ final class WebDAVConfigStore {
             password: password,
             remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         )
+    }
+}
+
+/// Throttled background WebDAV auto-sync coordinator triggered on reader exit / app background.
+@MainActor
+final class WebDAVAutoSyncCoordinator {
+    static let shared = WebDAVAutoSyncCoordinator()
+
+    private var lastAttemptDate: Date = .distantPast
+    private var activeTask: Task<Void, Never>?
+    let minimumCooldownSeconds: TimeInterval = 30
+
+    private init() {}
+
+    func scheduleSilentSync(modelContext: ModelContext, trigger: String, force: Bool = false) {
+        let store = WebDAVConfigStore.shared
+        guard store.autoSyncEnabled, store.isCredentialsReady else { return }
+        if !force && Date().timeIntervalSince(lastAttemptDate) < minimumCooldownSeconds {
+            return
+        }
+        guard activeTask == nil else { return }
+
+        lastAttemptDate = .now
+        let payload = WebDAVSyncService.buildPayload(from: modelContext)
+        let snapshot = store.snapshot
+
+        activeTask = Task { [weak self] in
+            defer { self?.activeTask = nil }
+            let service = WebDAVSyncService(config: snapshot)
+            do {
+                try await service.uploadBackup(payload)
+                store.lastBackupDate = .now
+                store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
+            } catch {
+                store.lastAutoSyncStatus = "静默同步失败（\(trigger)）：\(error.localizedDescription)"
+            }
+        }
     }
 }
 

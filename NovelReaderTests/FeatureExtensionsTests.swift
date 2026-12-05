@@ -105,4 +105,40 @@ struct FeatureExtensionsTests {
         #expect(prompt.system.contains("绝不可编造或剧透"))
         #expect(prompt.user.contains("沈清秋"))
     }
+
+    @Test @MainActor func bookSourceSubscriptionStorePersistsAndDeduplicates() {
+        let suite = "test.source.subs.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = BookSourceSubscriptionStore(defaults: defaults)
+        #expect(store.addSubscription(name: "无效", urlString: "ftp://bad.url") == nil)
+
+        let added = store.addSubscription(name: "精选书源", urlString: "https://example.test/sources.json")
+        #expect(added != nil)
+        #expect(store.subscriptions.count == 1)
+
+        // Adding same URL updates name instead of duplicating
+        _ = store.addSubscription(name: "精选书源 v2", urlString: "https://example.test/sources.json")
+        #expect(store.subscriptions.count == 1)
+        #expect(store.subscriptions[0].name == "精选书源 v2")
+
+        // Reload from UserDefaults
+        let reloaded = BookSourceSubscriptionStore(defaults: defaults)
+        #expect(reloaded.subscriptions.count == 1)
+        #expect(reloaded.subscriptions[0].name == "精选书源 v2")
+    }
+
+    @Test @MainActor func webDAVAutoSyncTogglePersists() {
+        let suite = "test.webdav.autosync.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = WebDAVConfigStore(defaults: defaults)
+        #expect(store.autoSyncEnabled == false)
+        store.autoSyncEnabled = true
+
+        let reloaded = WebDAVConfigStore(defaults: defaults)
+        #expect(reloaded.autoSyncEnabled == true)
+    }
 }

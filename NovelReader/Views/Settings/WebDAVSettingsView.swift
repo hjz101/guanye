@@ -7,7 +7,7 @@ struct WebDAVSettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
-    @State private var configStore = WebDAVConfigStore()
+    @State private var configStore = WebDAVConfigStore.shared
     @State private var isBusy = false
     @State private var statusMessage: String?
 
@@ -38,6 +38,20 @@ struct WebDAVSettingsView: View {
                 Text("WebDAV 账户")
             } footer: {
                 Text("兼容坚果云、群晖 NAS、Nextcloud 等标准 WebDAV 服务。密码仅加密保存在本机系统钥匙串中。")
+            }
+
+            Section {
+                Toggle(isOn: $configStore.autoSyncEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("自动静默同步阅读进度")
+                            .font(.subheadline)
+                        Text("离开阅读器或切后台时自动备份进度与书签（30 秒节流）")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("自动同步")
             }
 
             Section("云端同步操作") {
@@ -80,6 +94,11 @@ struct WebDAVSettingsView: View {
                     }
                     if let last = configStore.lastBackupDate {
                         LabeledContent("上次备份", value: last.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    if !configStore.lastAutoSyncStatus.isEmpty {
+                        Text(configStore.lastAutoSyncStatus)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
                     }
                 }
             }

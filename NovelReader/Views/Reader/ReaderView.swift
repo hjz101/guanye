@@ -282,6 +282,7 @@ struct ReaderView: View {
             ttsPlayer.onChapterSynced = nil
             volumeMonitor.stop()
             stopAutoPaging()
+            WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "退出阅读器")
         }
         .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)

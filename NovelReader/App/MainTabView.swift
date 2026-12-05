@@ -154,8 +154,11 @@ struct MainTabView: View {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background && settings.appLockEnabled {
-                lockManager.lockIfNeeded(enabled: true)
+            if newPhase == .background {
+                if settings.appLockEnabled {
+                    lockManager.lockIfNeeded(enabled: true)
+                }
+                WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "切入后台")
             } else if newPhase == .active && lockManager.isLocked {
                 Task { await lockManager.authenticate() }
             }

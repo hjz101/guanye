@@ -28,6 +28,25 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         bookSourceType == 1
     }
 
+    /// Legado 3.0 `bookSourceType == 2` indicates an image/manga source.
+    var isMangaSource: Bool {
+        bookSourceType == 2
+    }
+
+    /// Legado 3.0 `bookSourceType == 3` indicates a video/short-drama source.
+    var isVideoSource: Bool {
+        bookSourceType == 3
+    }
+
+    var preferredBookSourceType: BookSourceType {
+        switch bookSourceType {
+        case 1: return .legadoAudio
+        case 2: return .legadoManga
+        case 3: return .legadoVideo
+        default: return .legadoSource
+        }
+    }
+
     /// True when the source defines non-empty Discover/Explore rules.
     var hasExploreRules: Bool {
         !(exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)

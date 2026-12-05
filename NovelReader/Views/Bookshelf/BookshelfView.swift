@@ -18,6 +18,8 @@ struct BookshelfView: View {
     @Namespace private var shelfNamespace
 
     @State private var activeBook: Book?
+    @State private var activeMangaBook: Book?
+    @State private var activeVideoBook: Book?
     @State private var showAudioPlayer = false
     @State private var activeZoomSourceID: String = ""
     @State private var errorMessage: String?
@@ -191,6 +193,12 @@ struct BookshelfView: View {
                 AudiobookPlayerView {
                     showAudioPlayer = false
                 }
+            }
+            .fullScreenCover(item: $activeMangaBook) { book in
+                MangaReaderView(book: book)
+            }
+            .fullScreenCover(item: $activeVideoBook) { book in
+                VideoPlayerView(book: book)
             }
             .overlay {
                 if isProcessingImport {
@@ -818,6 +826,10 @@ struct BookshelfView: View {
                 apiConfig: apiConfig.snapshot
             )
             showAudioPlayer = true
+        } else if book.isMangaBook {
+            activeMangaBook = book
+        } else if book.isVideoBook {
+            activeVideoBook = book
         } else {
             activeZoomSourceID = zoomSourceID
             activeBook = book
@@ -917,7 +929,7 @@ struct BookshelfView: View {
     }
 
     private func checkOnlineBooksForUpdates() async {
-        let onlineBooks = books.filter { $0.sourceType == .customAPI || $0.sourceType == .legadoSource || $0.sourceType == .legadoAudio }
+        let onlineBooks = books.filter { $0.sourceType == .customAPI || $0.sourceType.isLegadoBacked }
         guard !onlineBooks.isEmpty else {
             updateBanner = "书架暂无在线追更书籍"
             return
@@ -936,7 +948,7 @@ struct BookshelfView: View {
                 book.id,
                 BookDescriptor(book: book),
                 book.sourceType,
-                (book.sourceType == .legadoSource || book.sourceType == .legadoAudio) ? sourceMap[book.sourceIdentifier] : nil
+                book.sourceType.isLegadoBacked ? sourceMap[book.sourceIdentifier] : nil
             )
         }
 
@@ -954,7 +966,7 @@ struct BookshelfView: View {
                     switch job.sourceType {
                     case .customAPI:
                         chapters = try? await CustomAPIProvider(config: apiSnapshot).fetchChapters(for: job.descriptor)
-                    case .legadoSource, .legadoAudio:
+                    case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
                         if let src = job.legadoSource {
                             chapters = try? await LegadoProvider(source: src).fetchChapters(for: job.descriptor)
                         } else {

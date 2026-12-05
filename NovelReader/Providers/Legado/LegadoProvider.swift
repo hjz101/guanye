@@ -715,6 +715,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         if lower.contains("<img") { return nil }
 
         let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "svg", "bmp", "avif", "heic"]
+        let videoExts: Set<String> = ["mp4", "mkv", "mov", "flv", "webm", "ts", "avi"]
         let audioExts: Set<String> = ["mp3", "m4a", "m4b", "aac", "m3u8", "wav", "flac", "ogg", "opus"]
         let webPageExts: Set<String> = ["html", "htm", "php", "jsp", "asp", "aspx"]
 
@@ -748,7 +749,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 if !urlPart.contains(" "),
                    let stream = parseAudioStreamSpec(line, baseUrl: baseUrl, fallbackHeaders: fallbackHeaders) {
                     let ext = stream.url.pathExtension.lowercased()
-                    if !imageExts.contains(ext) && !webPageExts.contains(ext) {
+                    if !imageExts.contains(ext) && !videoExts.contains(ext) && !webPageExts.contains(ext) {
                         return stream
                     }
                 }
@@ -774,6 +775,287 @@ struct LegadoProvider: BookContentProvider, Sendable {
         }
 
         return nil
+    }
+
+    // MARK: - Manga Image & Video Stream Detection (Full-Type Aggregate Sources)
+
+    struct ResolvedMangaImage: Hashable, Sendable, Identifiable {
+        let index: Int
+        let url: URL
+        let headers: [String: String]
+
+        var id: String { "\(index):\(url.absoluteString)" }
+    }
+
+    struct ResolvedVideoStream: Equatable, Sendable {
+        let url: URL
+        let headers: [String: String]
+        let rawSpec: String
+    }
+
+    /// Reads the active tab/mode from a multi-mode aggregate source (`loginInfo` / `sourceVariable`)
+    /// to check if the source is currently switched to 漫画 mode.
+    static func isSourceInMangaMode(
+        sourceURL: String,
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
+        let tab = activeAggregateModeName(sourceURL: sourceURL, store: store).lowercased()
+        return tab.contains("漫画") || tab.contains("漫") || tab == "manga" || tab == "comic"
+    }
+
+    /// Reads the active tab/mode from a multi-mode aggregate source (`loginInfo` / `sourceVariable`)
+    /// to check if the source is currently switched to 短剧 / 视频 mode.
+    static func isSourceInVideoMode(
+        sourceURL: String,
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
+        let tab = activeAggregateModeName(sourceURL: sourceURL, store: store).lowercased()
+        return tab.contains("短剧") || tab.contains("视频") || tab.contains("影视") || tab == "video" || tab == "drama"
+    }
+
+    private static func activeAggregateModeName(
+        sourceURL: String,
+        store: LegadoRuntimeStore
+    ) -> String {
+        let trimmedSource = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSource.isEmpty else { return "" }
+        let raw = store.getSourceVariable(sourceKey: trimmedSource)
+        if let data = raw.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for key in ["find_tab", "discover_mode", "mode", "tab", "模式", "类型", "频道", "type"] {
+                if let val = dict[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return val.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+        }
+        let loginMap = store.getLoginInfoMap(sourceKey: trimmedSource)
+        for key in ["模式", "类型", "频道", "mode"] {
+            if let val = loginMap[key], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return val.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return ""
+    }
+
+    /// Extracts ordered manga page image URLs from a chapter's raw content (supports HTML `<img>` tags,
+    /// `data-src` / `data-original`, and line-separated image URLs with optional Legado `,{headers}` specs).
+    /// Returns an empty array for normal text chapters so prose is never misclassified as manga.
+    static func detectMangaImageURLs(
+        _ raw: String,
+        baseUrl: String = "",
+        fallbackHeaders: [String: String] = [:],
+        forceManga: Bool = false
+    ) -> [ResolvedMangaImage] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        var results: [ResolvedMangaImage] = []
+        var seen: Set<String> = []
+        let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic"]
+
+        func appendCandidate(_ rawSpec: String) {
+            let spec = rawSpec
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "&amp;", with: "&")
+            guard !spec.isEmpty else { return }
+            let parsed = LegadoNetwork.parseURLSpec(spec)
+            var urlStr = parsed.url
+            if urlStr.hasPrefix("//") { urlStr = "https:\(urlStr)" }
+            let resolvedURL: URL? = {
+                if let direct = URL(string: urlStr), direct.scheme != nil { return direct }
+                if !baseUrl.isEmpty, let base = URL(string: baseUrl) {
+                    return URL(string: urlStr, relativeTo: base)?.absoluteURL
+                }
+                return nil
+            }()
+            guard let url = resolvedURL,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                return
+            }
+            guard !seen.contains(url.absoluteString) else { return }
+            seen.insert(url.absoluteString)
+            var mergedHeaders = fallbackHeaders
+            for (k, v) in (parsed.option?.headers ?? [:]) { mergedHeaders[k] = v }
+            if mergedHeaders["Referer"] == nil, !baseUrl.isEmpty {
+                mergedHeaders["Referer"] = baseUrl
+            }
+            results.append(ResolvedMangaImage(index: results.count, url: url, headers: mergedHeaders))
+        }
+
+        // 1. Extract `<img ...>` tags (src / data-src / data-original / data-lazy-src)
+        let imgPattern = #"<img\b[^>]*?(?:data-original|data-src|data-lazy-src|src)\s*=\s*["']([^"']+)["'][^>]*>"#
+        if let regex = try? NSRegularExpression(pattern: imgPattern, options: [.caseInsensitive]) {
+            let matches = regex.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed))
+            for m in matches where m.numberOfRanges >= 2 {
+                if let r = Range(m.range(at: 1), in: trimmed) {
+                    appendCandidate(String(trimmed[r]))
+                }
+            }
+        }
+
+        if !results.isEmpty {
+            // Check prose length outside `<img>` tags: if it's a long novel chapter with 1 stray illustration, don't hijack unless forced
+            if !forceManga && results.count < 2 {
+                let withoutImgs = trimmed.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if withoutImgs.count > 120 {
+                    return []
+                }
+            }
+            return results
+        }
+
+        // 2. Line-separated image URLs (with optional Legado `,{headers}` suffix)
+        let lines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var urlLines: [String] = []
+        for line in lines {
+            guard line.hasPrefix("http://") || line.hasPrefix("https://") || line.hasPrefix("//") else {
+                if !forceManga { return [] }
+                continue
+            }
+            let parsed = LegadoNetwork.parseURLSpec(line)
+            let ext = URL(string: parsed.url)?.pathExtension.lowercased() ?? ""
+            if forceManga || imageExts.contains(ext) || parsed.url.lowercased().contains("/img") || parsed.url.lowercased().contains("image") {
+                urlLines.append(line)
+            }
+        }
+
+        if forceManga ? !urlLines.isEmpty : urlLines.count >= 2 {
+            for line in urlLines {
+                appendCandidate(line)
+            }
+            return results
+        }
+
+        return []
+    }
+
+    /// Detects whether a chapter's content is a playable video/short-drama stream URL
+    /// (`.mp4`, `.m3u8`, `.mkv`, `.mov`, `<video src="...">`, or video-mode source stream).
+    static func detectVideoStreamContent(
+        _ raw: String,
+        baseUrl: String = "",
+        fallbackHeaders: [String: String] = [:],
+        forceVideo: Bool = false
+    ) -> ResolvedVideoStream? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 3000 else { return nil }
+        let lower = trimmed.lowercased()
+        if lower.contains("<img") && !forceVideo { return nil }
+
+        let videoExts: Set<String> = ["mp4", "m3u8", "mkv", "mov", "flv", "webm", "ts", "m4v"]
+        let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "svg", "bmp", "avif"]
+
+        func buildStream(_ rawSpec: String, requireVideoExt: Bool) -> ResolvedVideoStream? {
+            let parsed = LegadoNetwork.parseURLSpec(rawSpec.trimmingCharacters(in: .whitespacesAndNewlines))
+            var urlStr = parsed.url.replacingOccurrences(of: "&amp;", with: "&")
+            if urlStr.hasPrefix("//") { urlStr = "https:\(urlStr)" }
+            let resolvedURL: URL? = {
+                if let direct = URL(string: urlStr), direct.scheme != nil { return direct }
+                if !baseUrl.isEmpty, let base = URL(string: baseUrl) {
+                    return URL(string: urlStr, relativeTo: base)?.absoluteURL
+                }
+                return nil
+            }()
+            guard let url = resolvedURL,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                return nil
+            }
+            let ext = url.pathExtension.lowercased()
+            if imageExts.contains(ext) { return nil }
+            if requireVideoExt && !videoExts.contains(ext) && !urlStr.lowercased().contains(".m3u8") && !urlStr.lowercased().contains(".mp4") {
+                return nil
+            }
+            var headers = fallbackHeaders
+            for (k, v) in (parsed.option?.headers ?? [:]) { headers[k] = v }
+            return ResolvedVideoStream(url: url, headers: headers, rawSpec: rawSpec)
+        }
+
+        // Case 1: `<video src="...">` or `<source src="...">`
+        let videoTagPattern = #"<(?:video|source)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#
+        if let regex = try? NSRegularExpression(pattern: videoTagPattern, options: [.caseInsensitive]),
+           let m = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           m.numberOfRanges >= 2,
+           let r = Range(m.range(at: 1), in: trimmed) {
+            if let stream = buildStream(String(trimmed[r]), requireVideoExt: false) {
+                return stream
+            }
+        }
+
+        // Case 2: Standalone single-line URL
+        let lines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if lines.count == 1 {
+            let line = lines[0]
+            if line.hasPrefix("http://") || line.hasPrefix("https://") || line.hasPrefix("//") {
+                let requireExt = !forceVideo
+                if let stream = buildStream(line, requireVideoExt: requireExt) {
+                    // For `.m3u8` when NOT in explicit video mode, check if it's tagged as video/短剧
+                    if !forceVideo && stream.url.pathExtension.lowercased() == "m3u8" {
+                        return nil // Let audio detector handle generic `.m3u8` unless video-mode or explicit `.mp4`
+                    }
+                    return stream
+                }
+            }
+        }
+
+        // Case 3: Short wrapper (<= 3 lines) containing explicit video URL (`.mp4`, `.m3u8` with 短剧/视频 label)
+        if lines.count <= 3, trimmed.count <= 600 {
+            let pattern = #"(https?://[^\s"'<>\\]+\.(?:mp4|m3u8|mkv|mov|flv|webm)(?:\?[^\s"'<>\\]*)?)"#
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let m = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+               m.numberOfRanges >= 2,
+               let r = Range(m.range(at: 1), in: trimmed) {
+                let matched = String(trimmed[r])
+                let isM3U8 = matched.lowercased().contains(".m3u8")
+                if !isM3U8 || forceVideo || lower.contains("短剧") || lower.contains("视频") {
+                    if let stream = buildStream(matched, requireVideoExt: false) {
+                        return stream
+                    }
+                }
+            }
+        }
+
+        return nil
+    }
+
+    /// Fetches and extracts manga page images for a Legado manga chapter.
+    func fetchMangaImages(for book: BookDescriptor, chapter: ChapterMeta) async throws -> [ResolvedMangaImage] {
+        let raw = try await fetchContent(for: book, chapter: chapter)
+        let fallbackHeaders = Self.decodeHeaderJSON(source.header)
+        let images = Self.detectMangaImageURLs(
+            raw,
+            baseUrl: source.bookSourceUrl,
+            fallbackHeaders: fallbackHeaders,
+            forceManga: true
+        )
+        if images.isEmpty {
+            throw NSError(domain: "LegadoProvider", code: 404, userInfo: [NSLocalizedDescriptionKey: "本话未解析到漫画图片，请尝试换源或检查书源登录状态"])
+        }
+        return images
+    }
+
+    /// Resolves a playable video stream URL + headers for a Legado video/short-drama episode.
+    func fetchVideoStream(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ResolvedVideoStream {
+        let raw = try await fetchContent(for: book, chapter: chapter)
+        let fallbackHeaders = Self.decodeHeaderJSON(source.header)
+        if let stream = Self.detectVideoStreamContent(
+            raw,
+            baseUrl: source.bookSourceUrl,
+            fallbackHeaders: fallbackHeaders,
+            forceVideo: true
+        ) {
+            return stream
+        }
+        throw NSError(domain: "LegadoProvider", code: 404, userInfo: [NSLocalizedDescriptionKey: "本集未解析到可播放的视频地址"])
     }
 
     // MARK: - Explore Filter Action Runner (`type: "select"` / `"button"`)
@@ -1013,7 +1295,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let descriptor = BookDescriptor(
             id: UUID(),
             title: firstBook.title,
-            sourceType: source.isAudioSource ? .legadoAudio : .legadoSource,
+            sourceType: source.preferredBookSourceType,
             sourceIdentifier: source.bookSourceUrl,
             bookURL: firstBook.bookURL,
             tocURL: firstBook.tocURL

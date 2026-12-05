@@ -348,7 +348,11 @@ struct WebDAVSyncService: Sendable {
                 }
                 targetBook = existing
                 booksUpdated += 1
-            } else if dto.sourceTypeRaw == BookSourceType.customAPI.rawValue || dto.sourceTypeRaw == BookSourceType.legadoSource.rawValue || dto.sourceTypeRaw == BookSourceType.legadoAudio.rawValue {
+            } else if dto.sourceTypeRaw == BookSourceType.customAPI.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoSource.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoAudio.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoManga.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoVideo.rawValue {
                 let newBook = Book(
                     id: dto.id,
                     title: dto.title,

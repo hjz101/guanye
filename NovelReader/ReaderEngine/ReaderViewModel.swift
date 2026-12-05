@@ -48,6 +48,8 @@ final class ReaderViewModel {
     /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
     /// multi-mode sources switched to 听书) so `ReaderView` immediately hands off to `AudiobookPlayerView`.
     var detectedAudioStream: LegadoProvider.ResolvedAudioStream? = nil
+    var detectedMangaImages: [LegadoProvider.ResolvedMangaImage]? = nil
+    var detectedVideoStream: LegadoProvider.ResolvedVideoStream? = nil
 
     /// Batch offline caching progress for online books.
     var isBatchCaching: Bool = false
@@ -117,7 +119,7 @@ final class ReaderViewModel {
             switch book.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio:
+            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
                 let sourceURL = book.sourceIdentifier
                 let query = FetchDescriptor<BookSourceRecord>(
                     predicate: #Predicate { $0.sourceURL == sourceURL }
@@ -179,21 +181,53 @@ final class ReaderViewModel {
             let structured = try await resolveStructuredContent(for: chapter)
             guard generation == chapterLoadGeneration else { return }
 
-            // Aggregate sources (`bookSourceType == 0`) often return raw audio stream URLs for 听书 books:
-            // detect and hand off directly to AudiobookPlayerView instead of rendering the URL as text.
-            if (book.sourceType == .legadoSource || book.sourceType == .legadoAudio),
-               let audioStream = LegadoProvider.detectAudioStreamContent(
-                   structured.plainText,
-                   baseUrl: book.sourceIdentifier
-               ) {
-                chapter.cachedContent = nil
-                book.sourceType = .legadoAudio
-                book.currentChapterIndex = index
-                book.lastReadAt = .now
-                try? modelContext.save()
-                detectedAudioStream = audioStream
-                isLoading = false
-                return
+            // Aggregate sources (`bookSourceType == 0`) can return manga images, video streams, or audio streams:
+            // detect and hand off directly to the matching native media viewer instead of showing raw HTML/URLs.
+            if book.sourceType.isLegadoBacked {
+                let mangaImages = LegadoProvider.detectMangaImageURLs(
+                    structured.plainText,
+                    baseUrl: book.sourceIdentifier,
+                    forceManga: book.isMangaBook || LegadoProvider.isSourceInMangaMode(sourceURL: book.sourceIdentifier)
+                )
+                if !mangaImages.isEmpty {
+                    chapter.cachedContent = nil
+                    book.sourceType = .legadoManga
+                    book.currentChapterIndex = index
+                    book.lastReadAt = .now
+                    try? modelContext.save()
+                    detectedMangaImages = mangaImages
+                    isLoading = false
+                    return
+                }
+
+                if let videoStream = LegadoProvider.detectVideoStreamContent(
+                    structured.plainText,
+                    baseUrl: book.sourceIdentifier,
+                    forceVideo: book.isVideoBook || LegadoProvider.isSourceInVideoMode(sourceURL: book.sourceIdentifier)
+                ) {
+                    chapter.cachedContent = nil
+                    book.sourceType = .legadoVideo
+                    book.currentChapterIndex = index
+                    book.lastReadAt = .now
+                    try? modelContext.save()
+                    detectedVideoStream = videoStream
+                    isLoading = false
+                    return
+                }
+
+                if let audioStream = LegadoProvider.detectAudioStreamContent(
+                    structured.plainText,
+                    baseUrl: book.sourceIdentifier
+                ) {
+                    chapter.cachedContent = nil
+                    book.sourceType = .legadoAudio
+                    book.currentChapterIndex = index
+                    book.lastReadAt = .now
+                    try? modelContext.save()
+                    detectedAudioStream = audioStream
+                    isLoading = false
+                    return
+                }
             }
 
             let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
@@ -402,7 +436,7 @@ final class ReaderViewModel {
             let content = try await provider.fetchContent(for: descriptor, chapter: meta)
             let comments = await provider.fetchComments(for: descriptor, chapter: meta)
             return ParsedStructuredChapter(plainText: content, comments: comments)
-        case .legadoSource, .legadoAudio:
+        case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
             guard let legadoSource else {
                 throw BookProviderError.notConfigured("未找到书源配置")
             }
@@ -437,7 +471,7 @@ final class ReaderViewModel {
             switch book.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio:
+            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
                 let sourceURL = book.sourceIdentifier
                 let query = FetchDescriptor<BookSourceRecord>(
                     predicate: #Predicate { $0.sourceURL == sourceURL }
@@ -847,7 +881,7 @@ final class ReaderViewModel {
             chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
             try? modelContext.save()
             return ParsedStructuredChapter(plainText: content, comments: comments)
-        case .legadoSource, .legadoAudio:
+        case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
             let sourceURL = book.sourceIdentifier
             let descriptorQuery = FetchDescriptor<BookSourceRecord>(
                 predicate: #Predicate { $0.sourceURL == sourceURL }

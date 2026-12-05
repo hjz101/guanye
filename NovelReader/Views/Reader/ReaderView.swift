@@ -25,6 +25,8 @@ struct ReaderView: View {
     @State private var showSourceSwitch = false
     @State private var showInBookSearch = false
     @State private var showAudioPlayer = false
+    @State private var showMangaReader = false
+    @State private var showVideoPlayer = false
     @State private var activeCommentAnchor: CommentAnchor?
     @State private var selectedParagraph: SelectedParagraph? = nil
     @State private var quickToast: String? = nil
@@ -272,6 +274,10 @@ struct ReaderView: View {
                 await vm.loadInitialChapter()
                 if let audioStream = vm.detectedAudioStream {
                     launchDetectedAudioStream(audioStream, vm: vm)
+                } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {
+                    showMangaReader = true
+                } else if vm.detectedVideoStream != nil {
+                    showVideoPlayer = true
                 } else {
                     bindTTSChapterSync(vm: vm)
                     syncVolumeMonitor(vm: vm)
@@ -283,6 +289,16 @@ struct ReaderView: View {
                 launchDetectedAudioStream(newStream, vm: vm)
             }
         }
+        .onChange(of: viewModel?.detectedMangaImages) { _, imgs in
+            if let imgs, !imgs.isEmpty {
+                showMangaReader = true
+            }
+        }
+        .onChange(of: viewModel?.detectedVideoStream) { _, stream in
+            if stream != nil {
+                showVideoPlayer = true
+            }
+        }
         .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
             if viewModel?.detectedAudioStream != nil {
                 dismiss()
@@ -291,6 +307,20 @@ struct ReaderView: View {
             AudiobookPlayerView {
                 showAudioPlayer = false
             }
+        }
+        .fullScreenCover(isPresented: $showMangaReader, onDismiss: {
+            if viewModel?.detectedMangaImages != nil {
+                dismiss()
+            }
+        }) {
+            MangaReaderView(book: book, initialImages: viewModel?.detectedMangaImages)
+        }
+        .fullScreenCover(isPresented: $showVideoPlayer, onDismiss: {
+            if viewModel?.detectedVideoStream != nil {
+                dismiss()
+            }
+        }) {
+            VideoPlayerView(book: book, initialStream: viewModel?.detectedVideoStream)
         }
         .sheet(isPresented: $showTOC) {
             if let vm = viewModel {

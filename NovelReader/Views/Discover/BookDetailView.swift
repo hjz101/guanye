@@ -20,6 +20,8 @@ struct BookDetailView: View {
     @State private var errorMessage: String?
     @State private var shelfFeedback: String?
     @State private var readerBook: Book?
+    @State private var mangaBook: Book?
+    @State private var videoBook: Book?
     @State private var showAudioPlayer = false
     @State private var showSourceLogin = false
     @State private var introExpanded = false
@@ -43,15 +45,14 @@ struct BookDetailView: View {
     }
 
     private var matchingLegadoSource: LegadoBookSource? {
-        guard activeResult.sourceType == .legadoSource || activeResult.sourceType == .legadoAudio else { return nil }
+        guard activeResult.sourceType.isLegadoBacked else { return nil }
         return bookSources.first(where: { $0.sourceURL == activeResult.sourceIdentifier })?.parsedSource
     }
 
     private var existingBook: Book? {
         shelfBooks.first {
             let compatibleType = $0.sourceType == activeResult.sourceType
-                || ($0.sourceType == .legadoAudio && activeResult.sourceType == .legadoSource)
-                || ($0.sourceType == .legadoSource && activeResult.sourceType == .legadoAudio)
+                || ($0.sourceType.isLegadoBacked && activeResult.sourceType.isLegadoBacked)
             return compatibleType
                 && $0.sourceIdentifier == activeResult.sourceIdentifier
                 && $0.bookURL == activeResult.bookURL
@@ -381,6 +382,12 @@ struct BookDetailView: View {
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
         }
+        .fullScreenCover(item: $mangaBook) { book in
+            MangaReaderView(book: book)
+        }
+        .fullScreenCover(item: $videoBook) { book in
+            VideoPlayerView(book: book)
+        }
         .fullScreenCover(isPresented: $showAudioPlayer) {
             AudiobookPlayerView {
                 showAudioPlayer = false
@@ -454,6 +461,10 @@ struct BookDetailView: View {
                 apiConfig: apiConfig.snapshot
             )
             showAudioPlayer = true
+        } else if book.isMangaBook {
+            mangaBook = book
+        } else if book.isVideoBook {
+            videoBook = book
         } else {
             readerBook = book
         }
@@ -479,7 +490,7 @@ struct BookDetailView: View {
             switch target.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio:
+            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
                 guard let source = matchingLegadoSource else {
                     throw BookProviderError.notConfigured("未找到对应的书源 3.0 配置")
                 }

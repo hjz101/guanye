@@ -287,7 +287,7 @@ struct SourceSwitchSheet: View {
             switch candidate.sourceType {
             case .customAPI:
                 newChapters = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio:
+            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
                 guard let record = enabledSources.first(where: { $0.sourceURL == candidate.sourceIdentifier }),
                       let src = record.parsedSource else {
                     throw BookProviderError.notConfigured("书源不存在")

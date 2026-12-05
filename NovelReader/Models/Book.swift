@@ -8,9 +8,23 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
     case customAPI
     case legadoSource
     case legadoAudio
+    case legadoManga
+    case legadoVideo
 
     var isAudio: Bool {
         self == .localAudio || self == .legadoAudio
+    }
+
+    var isManga: Bool {
+        self == .legadoManga
+    }
+
+    var isVideo: Bool {
+        self == .legadoVideo
+    }
+
+    var isLegadoBacked: Bool {
+        self == .legadoSource || self == .legadoAudio || self == .legadoManga || self == .legadoVideo
     }
 
     var displayName: String {
@@ -21,6 +35,8 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
         case .customAPI: return "自有 API"
         case .legadoSource: return "书源 3.0"
         case .legadoAudio: return "有声书源"
+        case .legadoManga: return "漫画书源"
+        case .legadoVideo: return "短剧视频"
         }
     }
 }
@@ -65,6 +81,14 @@ final class Book {
 
     var isAudioBook: Bool {
         sourceType.isAudio
+    }
+
+    var isMangaBook: Bool {
+        sourceType.isManga
+    }
+
+    var isVideoBook: Bool {
+        sourceType.isVideo
     }
 
     var sortedChapters: [Chapter] {

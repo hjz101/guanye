@@ -195,6 +195,8 @@ struct HardcoverBookView: View {
         case .customAPI: return "API"
         case .legadoSource: return "书源"
         case .legadoAudio: return "有声"
+        case .legadoManga: return "漫画"
+        case .legadoVideo: return "短剧"
         }
     }
 

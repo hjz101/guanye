@@ -1100,7 +1100,7 @@ final class TTSPlayer: NSObject {
             chapter.cachedContent = content
             try? modelContext?.save()
             return content
-        case .legadoSource, .legadoAudio:
+        case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
             let sourceURL = book.sourceIdentifier
             let query = FetchDescriptor<BookSourceRecord>(
                 predicate: #Predicate { $0.sourceURL == sourceURL }
@@ -1181,7 +1181,7 @@ final class TTSPlayer: NSObject {
                     }
                     asset = AVURLAsset(url: fileURL)
 
-                case .legadoAudio, .legadoSource:
+                case .legadoAudio, .legadoSource, .legadoManga, .legadoVideo:
                     if let cachedURL = localCachedURL {
                         asset = AVURLAsset(url: cachedURL)
                     } else if let preResolvedStream {

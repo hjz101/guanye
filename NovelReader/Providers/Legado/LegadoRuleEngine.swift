@@ -367,6 +367,18 @@ struct LegadoRuleEngine: Sendable {
                 let cover = try? evalField(rule.coverUrl, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: true)
                 let latest = try? evalField(rule.lastChapter, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
                 let isAudio = sourceInAudioMode || LegadoProvider.isAudioBookURL(bookUrl)
+                let resolvedType: BookSourceType = {
+                    if isAudio { return .legadoAudio }
+                    if engineCopy.config.source?.isMangaSource == true
+                        || LegadoProvider.isSourceInMangaMode(sourceURL: sourceIdentifier, store: engineCopy.config.store) {
+                        return .legadoManga
+                    }
+                    if engineCopy.config.source?.isVideoSource == true
+                        || LegadoProvider.isSourceInVideoMode(sourceURL: sourceIdentifier, store: engineCopy.config.store) {
+                        return .legadoVideo
+                    }
+                    return .legadoSource
+                }()
 
                 results.append(SearchBookResult(
                     id: "legado:\(sourceIdentifier):\(bookUrl)",
@@ -379,7 +391,7 @@ struct LegadoRuleEngine: Sendable {
                     latestChapter: (latest?.isEmpty == false) ? latest : nil,
                     sourceName: sourceName,
                     sourceIdentifier: sourceIdentifier,
-                    sourceType: isAudio ? .legadoAudio : .legadoSource
+                    sourceType: resolvedType
                 ))
             }
 

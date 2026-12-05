@@ -35,6 +35,9 @@ final class AIReadingCompanionStore {
         static let baseURL = "ai.companion.baseURL"
         static let model = "ai.companion.model"
         static let apiKeyAccount = "ai.companion.apiKey"
+        static let defaultMode = "ai.companion.defaultMode"
+        static let contextChapterCount = "ai.companion.contextChapterCount"
+        static let customInstruction = "ai.companion.customInstruction"
     }
 
     private let defaults: UserDefaults
@@ -48,6 +51,22 @@ final class AIReadingCompanionStore {
     var apiKey: String {
         didSet { KeychainHelper.save(apiKey, account: Keys.apiKeyAccount) }
     }
+    var defaultMode: AICompanionMode {
+        didSet { defaults.set(defaultMode.rawValue, forKey: Keys.defaultMode) }
+    }
+    var contextChapterCount: Int {
+        didSet {
+            let clamped = min(max(contextChapterCount, 1), 8)
+            if clamped != contextChapterCount {
+                contextChapterCount = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.contextChapterCount)
+        }
+    }
+    var customInstruction: String {
+        didSet { defaults.set(customInstruction, forKey: Keys.customInstruction) }
+    }
 
     var isConfigured: Bool {
         !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -59,9 +78,18 @@ final class AIReadingCompanionStore {
         self.baseURL = defaults.string(forKey: Keys.baseURL) ?? "https://api.openai.com/v1"
         self.modelName = defaults.string(forKey: Keys.model) ?? "gpt-4o-mini"
         self.apiKey = KeychainHelper.read(account: Keys.apiKeyAccount)
+        if let rawMode = defaults.string(forKey: Keys.defaultMode),
+           let parsedMode = AICompanionMode(rawValue: rawMode) {
+            self.defaultMode = parsedMode
+        } else {
+            self.defaultMode = .recap
+        }
+        let storedCount = defaults.object(forKey: Keys.contextChapterCount) as? Int ?? 4
+        self.contextChapterCount = min(max(storedCount, 1), 8)
+        self.customInstruction = defaults.string(forKey: Keys.customInstruction) ?? ""
     }
 
-    /// Resolves `/chat/completions` URL cleanly regardless of whether the user entered `/v1`, root host, or full endpoint.
+    /// Resolves `/chat/completions` URL cleanly regardless of whether the user entered `/v1`, `/v4`, `/openai`, root host, or full endpoint.
     static func resolveChatCompletionsURL(from rawBaseURL: String) -> URL? {
         let trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -69,7 +97,9 @@ final class AIReadingCompanionStore {
         if clean.hasSuffix("/chat/completions") {
             return URL(string: clean)
         }
-        if clean.hasSuffix("/v1") {
+        let lower = clean.lowercased()
+        let versionedSuffixes = ["/v1", "/v2", "/v3", "/v4", "/openai"]
+        if versionedSuffixes.contains(where: { lower.hasSuffix($0) }) {
             return URL(string: "\(clean)/chat/completions")
         }
         return URL(string: "\(clean)/v1/chat/completions")
@@ -82,11 +112,16 @@ final class AIReadingCompanionStore {
         author: String,
         currentChapterTitle: String,
         contextExcerpt: String,
-        userQuery: String = ""
+        userQuery: String = "",
+        customInstruction: String = ""
     ) -> (system: String, user: String) {
-        let system = """
+        var system = """
         你是「观页」书房的 AI 伴读助手。请严格仅基于用户提供的已读正文片段回答，绝不可编造或剧透尚未读到的后续剧情。回答请使用简洁清晰的中文条目，直击重点。
         """
+        let extra = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extra.isEmpty {
+            system += "\n用户补充偏好：\(extra)"
+        }
 
         let trimmedQuery = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let taskLine: String
@@ -122,6 +157,34 @@ final class AIReadingCompanionStore {
         contextExcerpt: String,
         userQuery: String = ""
     ) async throws -> String {
+        let prompt = Self.buildPrompt(
+            mode: mode,
+            bookTitle: bookTitle,
+            author: author,
+            currentChapterTitle: currentChapterTitle,
+            contextExcerpt: contextExcerpt,
+            userQuery: userQuery,
+            customInstruction: customInstruction
+        )
+        return try await sendChatRequest(
+            messages: [
+                ["role": "system", "content": prompt.system],
+                ["role": "user", "content": prompt.user]
+            ],
+            maxTokens: nil
+        )
+    }
+
+    func testConnection() async throws -> String {
+        try await sendChatRequest(
+            messages: [
+                ["role": "user", "content": "请简短回复：连接正常"]
+            ],
+            maxTokens: 24
+        )
+    }
+
+    private func sendChatRequest(messages: [[String: String]], maxTokens: Int?) async throws -> String {
         guard let url = Self.resolveChatCompletionsURL(from: baseURL) else {
             throw NSError(domain: "AICompanion", code: 1, userInfo: [NSLocalizedDescriptionKey: "请先配置有效的 OpenAI 兼容接口地址"])
         }
@@ -130,23 +193,15 @@ final class AIReadingCompanionStore {
             throw NSError(domain: "AICompanion", code: 2, userInfo: [NSLocalizedDescriptionKey: "请先填写 API Key"])
         }
 
-        let prompt = Self.buildPrompt(
-            mode: mode,
-            bookTitle: bookTitle,
-            author: author,
-            currentChapterTitle: currentChapterTitle,
-            contextExcerpt: contextExcerpt,
-            userQuery: userQuery
-        )
-
-        let body: [String: Any] = [
-            "model": modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "gpt-4o-mini" : modelName,
+        let resolvedModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body: [String: Any] = [
+            "model": resolvedModel.isEmpty ? "gpt-4o-mini" : resolvedModel,
             "temperature": 0.4,
-            "messages": [
-                ["role": "system", "content": prompt.system],
-                ["role": "user", "content": prompt.user]
-            ]
+            "messages": messages
         ]
+        if let maxTokens {
+            body["max_tokens"] = maxTokens
+        }
 
         var request = URLRequest(url: url, timeoutInterval: 45)
         request.httpMethod = "POST"

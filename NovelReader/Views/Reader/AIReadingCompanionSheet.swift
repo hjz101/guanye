@@ -185,6 +185,8 @@ struct AIReadingCompanionSheet: View {
                 if !initialQuery.isEmpty {
                     selectedMode = .characterLookup
                     queryText = initialQuery
+                } else {
+                    selectedMode = store.defaultMode
                 }
                 if !store.isConfigured {
                     showConfig = true
@@ -197,9 +199,10 @@ struct AIReadingCompanionSheet: View {
         if selectedMode == .chapterSummary {
             return "【\(currentChapterTitle)】\n\(currentChapterText)"
         }
-        // Gather up to the last 4 read/cached chapters (strictly <= currentChapterIndex to guarantee zero spoilers!)
+        // Gather up to `store.contextChapterCount` recent read/cached chapters (strictly <= currentChapterIndex to guarantee zero spoilers!)
         let sorted = book.sortedChapters
-        let startIdx = max(0, currentChapterIndex - 3)
+        let lookback = max(0, store.contextChapterCount - 1)
+        let startIdx = max(0, currentChapterIndex - lookback)
         var chunks: [String] = []
         for idx in startIdx...min(currentChapterIndex, max(0, sorted.count - 1)) {
             if idx == currentChapterIndex {

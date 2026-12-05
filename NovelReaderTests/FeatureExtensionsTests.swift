@@ -106,6 +106,8 @@ struct FeatureExtensionsTests {
     @Test @MainActor func aiCompanionURLResolutionAndSpoilerSafePromptWork() {
         #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://api.openai.com/v1")?.absoluteString == "https://api.openai.com/v1/chat/completions")
         #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://api.deepseek.com")?.absoluteString == "https://api.deepseek.com/v1/chat/completions")
+        #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://open.bigmodel.cn/api/paas/v4")?.absoluteString == "https://open.bigmodel.cn/api/paas/v4/chat/completions")
+        #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://generativelanguage.googleapis.com/v1beta/openai")?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
         #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://proxy.test/v1/chat/completions")?.absoluteString == "https://proxy.test/v1/chat/completions")
 
         let prompt = AIReadingCompanionStore.buildPrompt(
@@ -114,10 +116,27 @@ struct FeatureExtensionsTests {
             author: "测试作者",
             currentChapterTitle: "第十二章",
             contextExcerpt: "沈清秋手执折扇步入茶楼。",
-            userQuery: "沈清秋"
+            userQuery: "沈清秋",
+            customInstruction: "重点标出伏笔"
         )
         #expect(prompt.system.contains("绝不可编造或剧透"))
+        #expect(prompt.system.contains("重点标出伏笔"))
         #expect(prompt.user.contains("沈清秋"))
+
+        let suite = "test.ai.companion.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AIReadingCompanionStore(defaults: defaults)
+        store.defaultMode = .chapterSummary
+        store.contextChapterCount = 99
+        store.customInstruction = "精炼要点"
+        #expect(store.contextChapterCount == 8)
+
+        let reloaded = AIReadingCompanionStore(defaults: defaults)
+        #expect(reloaded.defaultMode == .chapterSummary)
+        #expect(reloaded.contextChapterCount == 8)
+        #expect(reloaded.customInstruction == "精炼要点")
     }
 
     @Test @MainActor func bookSourceSubscriptionStorePersistsAndDeduplicates() {

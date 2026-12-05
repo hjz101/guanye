@@ -13,6 +13,7 @@ struct SettingsView: View {
 
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
+    @State private var aiCompanion = AIReadingCompanionStore.shared
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -326,6 +327,50 @@ struct SettingsView: View {
                                     badge: ttsPlayer.selectedVoiceDisplayName,
                                     accentBadge: ttsPlayer.engineConfig.activeEngine != .system
                                 )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
+                                AICompanionSettingsView()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("AI 伴读助手")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text(aiCompanion.isConfigured ? "防剧透前情提要、人物速查与本章精要" : "配置 OpenAI 兼容接口开启阅读伴读")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    let modelBadge = aiCompanion.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    Text(aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "未配置")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(aiCompanion.isConfigured ? palette.accent : palette.inkSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            aiCompanion.isConfigured ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            in: Capsule()
+                                        )
+                                        .lineLimit(1)
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.vertical, 10)
                             }
                             .buttonStyle(.plain)
                         }

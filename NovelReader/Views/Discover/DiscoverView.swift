@@ -39,6 +39,7 @@ private struct DiscoverShelfState: Identifiable {
     var title: String
     var books: [SearchBookResult]
     var isLoading: Bool
+    var hasLoaded: Bool = true
     var errorMessage: String?
 }
 
@@ -834,65 +835,31 @@ struct DiscoverView: View {
                     .padding(.horizontal, 18)
             }
 
-            // 2. Multi-Shelf Bookstore Exhibition (top 3 ranking categories concurrently)
-            ForEach(Array(singleSourceShelves.enumerated()), id: \.element.id) { idx, shelf in
-                VStack(alignment: .leading, spacing: 12) {
-                    shelfSectionHeader(
-                        title: shelf.title,
-                        actionTitle: "查看全部"
-                    ) {
-                        if let k = shelf.kind {
-                            openFocusedCategory(k, from: source)
-                        }
-                    }
-
-                    shelfBooksDisplay(
-                        shelf: shelf,
-                        useCompactColumns: idx == 1,
-                        onRetry: {
-                            Task { await reloadSingleStoreShelf(shelfID: shelf.id, source: source, forceRefresh: true) }
-                        }
-                    )
-                }
-            }
-
-            // 3. Remaining Categories Quick Grid Footer
-            let extraKinds = Self.rankingKinds(in: singleSourceKinds).dropFirst(singleSourceShelves.count)
-            if !extraKinds.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("更多分类榜单")
-                            .font(.bookSerif(size: 16.5, weight: .bold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Spacer()
-                        Button("展开全部 ›") {
-                            showCategorySheet = true
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .buttonStyle(.plain)
-                    }
-
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        ForEach(Array(extraKinds.prefix(9))) { kind in
-                            Button {
-                                openFocusedCategory(kind, from: source)
-                            } label: {
-                                Text(kind.title)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .padding(.horizontal, 8)
-                                    .studyCard(palette, cornerRadius: 12)
+            // 2. Directly expand ALL ranking shelves vertically (lazy-loaded on scroll; top-right 「分类」 handles direct jumping)
+            LazyVStack(alignment: .leading, spacing: 20) {
+                ForEach(Array(singleSourceShelves.enumerated()), id: \.element.id) { idx, shelf in
+                    VStack(alignment: .leading, spacing: 12) {
+                        shelfSectionHeader(
+                            title: shelf.title,
+                            actionTitle: "查看全部"
+                        ) {
+                            if let k = shelf.kind {
+                                openFocusedCategory(k, from: source)
                             }
-                            .buttonStyle(.plain)
                         }
+
+                        shelfBooksDisplay(
+                            shelf: shelf,
+                            useCompactColumns: idx % 2 == 1,
+                            onRetry: {
+                                Task { await reloadSingleStoreShelf(shelfID: shelf.id, source: source, forceRefresh: true) }
+                            }
+                        )
+                    }
+                    .onAppear {
+                        ensureSingleStoreShelfLoaded(shelfID: shelf.id, source: source)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
             }
         }
     }
@@ -1216,7 +1183,7 @@ struct DiscoverView: View {
         useCompactColumns: Bool,
         onRetry: @escaping () -> Void
     ) -> some View {
-        if shelf.isLoading && shelf.books.isEmpty {
+        if (shelf.isLoading || !shelf.hasLoaded) && shelf.books.isEmpty {
             HStack(spacing: 10) {
                 ProgressView()
                     .tint(palette.accent)
@@ -1754,16 +1721,19 @@ struct DiscoverView: View {
             }
         }
 
-        let topKinds = Array(Self.rankingKinds(in: loadedKinds).prefix(3))
-        guard !topKinds.isEmpty else {
+        let allRankingKinds = Self.rankingKinds(in: loadedKinds)
+        guard !allRankingKinds.isEmpty else {
             singleSourceShelves = []
             return
         }
 
-        // Seed 3 bookstore shelves immediately (0ms from cache if warm!)
-        singleSourceShelves = topKinds.map { kind in
+        let eagerCount = 3
+        // Seed all ranking shelves directly so scrolling expands every ranking smoothly without a redundant picker;
+        // top 3 fetch immediately while deeper shelves lazy-load on appear (or render at 0ms if cached).
+        singleSourceShelves = allRankingKinds.enumerated().map { idx, kind in
             let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
             let cached = !forceRefresh ? (cache.booksByKey[key] ?? []) : []
+            let isEager = idx < eagerCount
             return DiscoverShelfState(
                 id: kind.id,
                 sourceURL: source.bookSourceUrl,
@@ -1771,18 +1741,31 @@ struct DiscoverView: View {
                 kind: kind,
                 title: kind.title,
                 books: cached,
-                isLoading: cached.isEmpty,
+                isLoading: isEager && cached.isEmpty,
+                hasLoaded: !cached.isEmpty,
                 errorMessage: nil
             )
         }
 
-        // Concurrently populate all 3 ranking shelves!
+        // Concurrently populate the initial top 3 ranking shelves immediately!
         await withTaskGroup(of: Void.self) { group in
-            for kind in topKinds {
+            for kind in allRankingKinds.prefix(eagerCount) {
                 group.addTask {
                     await self.fetchSingleStoreShelf(kind: kind, source: source, generation: gen, forceRefresh: forceRefresh)
                 }
             }
+        }
+    }
+
+    private func ensureSingleStoreShelfLoaded(shelfID: String, source: LegadoBookSource) {
+        guard let shelf = singleSourceShelves.first(where: { $0.id == shelfID }),
+              !shelf.hasLoaded,
+              !shelf.isLoading,
+              let kind = shelf.kind else { return }
+        let gen = loadGeneration
+        updateSingleStoreShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+        Task {
+            await fetchSingleStoreShelf(kind: kind, source: source, generation: gen, forceRefresh: false)
         }
     }
 
@@ -1799,6 +1782,7 @@ struct DiscoverView: View {
             updateSingleStoreShelf(id: kind.id) {
                 $0.books = cached
                 $0.isLoading = false
+                $0.hasLoaded = true
                 $0.errorMessage = nil
             }
             return
@@ -1813,6 +1797,7 @@ struct DiscoverView: View {
             updateSingleStoreShelf(id: kind.id) {
                 $0.books = fetched
                 $0.isLoading = false
+                $0.hasLoaded = true
                 $0.errorMessage = nil
             }
         } catch is CancellationError {
@@ -1821,6 +1806,7 @@ struct DiscoverView: View {
             guard loadGeneration == generation else { return }
             updateSingleStoreShelf(id: kind.id) {
                 $0.isLoading = false
+                $0.hasLoaded = true
                 $0.errorMessage = error.localizedDescription
             }
         }

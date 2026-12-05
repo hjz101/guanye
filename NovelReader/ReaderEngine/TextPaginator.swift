@@ -491,14 +491,20 @@ enum TextPaginator {
         var slices: [PageSlice] = []
         var currentOffset = 0
         var pageIndex = 0
-        let maxPagesGuard = 5000
 
-        while currentOffset < totalLength && pageIndex < maxPagesGuard {
+        while currentOffset < totalLength {
             let cfRange = CFRange(location: currentOffset, length: 0)
             let frame = CTFramesetterCreateFrame(framesetter, cfRange, path, nil)
             let visibleRange = CTFrameGetVisibleStringRange(frame)
 
             guard visibleRange.length > 0 else {
+                let remainder = NSRange(location: currentOffset, length: totalLength - currentOffset)
+                let previewLen = min(60, remainder.length)
+                let preview = nsString
+                    .substring(with: NSRange(location: remainder.location, length: previewLen))
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                slices.append(PageSlice(pageIndex: pageIndex, range: remainder, plainTextPreview: preview))
                 break
             }
 

@@ -34,12 +34,9 @@ struct NovelReaderApp: App {
 
     /// One-time invalidation of chapter prose cached by the legacy HTML sanitizer, which dropped
     /// text outside leaf `<p>`/`<div>` blocks. Those chapters are re-fetched on next read.
-    static func invalidateLegacyProseCache(
-        in container: ModelContainer,
-        defaults: UserDefaults = .standard,
-        saveContext: (ModelContext) throws -> Void = { try $0.save() }
-    ) {
+    private static func invalidateLegacyProseCache(in container: ModelContainer) {
         let key = "migration.proseSanitizer.v2"
+        let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: key) else { return }
 
         let context = ModelContext(container)
@@ -51,13 +48,7 @@ struct NovelReaderApp: App {
             chapter.cachedCommentsJSON = nil
             cleared += 1
         }
-        if cleared > 0 {
-            do {
-                try saveContext(context)
-            } catch {
-                return
-            }
-        }
+        if cleared > 0 { try? context.save() }
         defaults.set(true, forKey: key)
     }
 

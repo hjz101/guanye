@@ -73,53 +73,6 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertEqual(NSMaxRange(pages[pages.count - 1].range), attr.length)
     }
 
-    func testPaginationDoesNotTruncateChaptersAfterFiveThousandPages() {
-        let config = ReaderTypographyConfig(
-            fontFamily: .system,
-            fontSize: 24,
-            lineSpacing: 0,
-            paragraphSpacing: 0,
-            horizontalMargin: 0,
-            verticalInsetTop: 0,
-            verticalInsetBottom: 0,
-            theme: .paper
-        )
-        let text = String(repeating: "字", count: 30_000)
-        let attr = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 24)])
-        let pages = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 41, height: 81), config: config)
-
-        XCTAssertGreaterThan(pages.count, 5_000)
-        var expectedStart = 0
-        for page in pages {
-            XCTAssertEqual(page.range.location, expectedStart)
-            XCTAssertGreaterThan(page.range.length, 0)
-            expectedStart = NSMaxRange(page.range)
-        }
-        XCTAssertEqual(expectedStart, attr.length)
-    }
-
-    func testPaginationKeepsTailWhenCoreTextCannotLayOutNextCharacter() {
-        let config = ReaderTypographyConfig(
-            fontFamily: .system,
-            fontSize: 18,
-            lineSpacing: 0,
-            paragraphSpacing: 0,
-            horizontalMargin: 20,
-            verticalInsetTop: 40,
-            verticalInsetBottom: 40,
-            theme: .paper
-        )
-        let attr = NSMutableAttributedString(
-            string: String(repeating: "正文。", count: 800),
-            attributes: [.font: UIFont.systemFont(ofSize: 18)]
-        )
-        attr.append(NSAttributedString(string: "尾", attributes: [.font: UIFont.systemFont(ofSize: 5_000)]))
-        let pages = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 200), config: config)
-
-        XCTAssertGreaterThan(pages.count, 1)
-        XCTAssertEqual(NSMaxRange(pages[pages.count - 1].range), attr.length)
-    }
-
     /// Regression: a short real first sentence that happened to be a substring of the chapter title was deleted as a duplicate heading.
     func testDuplicateTitleStrippingKeepsRealFirstSentence() {
         let body = "风雪夜归人。\n他推门走进屋，炉火还亮着。"

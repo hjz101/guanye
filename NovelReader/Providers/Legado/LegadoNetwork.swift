@@ -258,7 +258,50 @@ enum LegadoNetwork {
             candidateIndex = trimmed.range(of: ",{", range: nextStart..<trimmed.endIndex)?.lowerBound
         }
 
+        // Resilient fallback for JS scripts (e.g., NanoPlus httpTTS) that interpolate raw unescaped quotes
+        // inside `"body":"text=他说"你好"&..."` before `,"headers":{...},"method":"POST"}`.
+        if let firstOpt = trimmed.range(of: ",{", range: searchStart..<trimmed.endIndex) {
+            let urlPart = String(trimmed[..<firstOpt.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawOpt = String(trimmed[trimmed.index(after: firstOpt.lowerBound)...])
+            if let recovered = recoverMalformedBodyOption(rawOpt) {
+                return (urlPart, recovered)
+            }
+        }
+
         return (trimmed, nil)
+    }
+
+    private static func recoverMalformedBodyOption(_ rawOpt: String) -> RequestOption? {
+        guard let bodyKey = rawOpt.range(of: #""body"\s*:\s*""#, options: .regularExpression) else {
+            return nil
+        }
+        // Locate the next top-level JSON field key after body (`","headers":` or `","method":` or `","charset":`)
+        let tailRange = bodyKey.upperBound..<rawOpt.endIndex
+        let nextKeyPattern = #"\"\s*,\s*\"(?:headers|method|charset|type)\"\s*:"#
+        guard let nextKey = rawOpt.range(of: nextKeyPattern, options: .regularExpression, range: tailRange) else {
+            return nil
+        }
+        let rawBodyValue = String(rawOpt[bodyKey.upperBound..<nextKey.lowerBound])
+        let escapedBody = rawBodyValue
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\t", with: "\\t")
+
+        let repaired = String(rawOpt[..<bodyKey.upperBound]) + escapedBody + String(rawOpt[nextKey.lowerBound...])
+        guard let data = repaired.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let method = json["method"] as? String
+        let charset = json["charset"] as? String
+        let bodyStr = json["body"] as? String
+        var headersMap: [String: String]?
+        if let hDict = json["headers"] as? [String: Any] {
+            headersMap = hDict.mapValues { "\($0)" }
+        }
+        return RequestOption(method: method, body: bodyStr, charset: charset, headers: headersMap)
     }
 
     private static func resolveURL(_ raw: String, baseUrl: String) -> URL? {

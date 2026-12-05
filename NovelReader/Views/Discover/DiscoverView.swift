@@ -54,21 +54,15 @@ struct DiscoverView: View {
         case customAPI
     }
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ReaderSettingsStore.self) private var settings
-    @Environment(CustomAPIConfigStore.self) private var apiConfig
-    @Environment(ThemeManager.self) private var themeManager
-    @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
-    private var enabledBookSources: [BookSourceRecord]
-
-    @State private var selection: SelectionMode = .allAggregated
-    private enum AggregatedMediaMode: String, Equatable {
+    private enum AggregatedMediaMode: String, CaseIterable, Identifiable {
         case novel = "小说"
         case audio = "听书"
         case manga = "漫画"
         case video = "短剧"
 
-        static func detect(from label: String) -> AggregatedMediaMode? {
+        var id: String { rawValue }
+
+        static func match(label: String) -> AggregatedMediaMode? {
             let lower = label.lowercased()
             if lower.contains("短剧") || lower.contains("视频") || lower.contains("影视") || lower.contains("video") || lower.contains("drama") {
                 return .video
@@ -79,17 +73,21 @@ struct DiscoverView: View {
             if lower.contains("听书") || lower.contains("有声") || lower.contains("audio") {
                 return .audio
             }
-            if lower.contains("小说") || lower.contains("novel") || lower.contains("阅读") {
+            if lower.contains("小说") || lower.contains("novel") {
                 return .novel
             }
             return nil
         }
-
-        func matches(label: String) -> Bool {
-            Self.detect(from: label) == self
-        }
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Environment(ThemeManager.self) private var themeManager
+    @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
+    private var enabledBookSources: [BookSourceRecord]
+
+    @State private var selection: SelectionMode = .allAggregated
     @State private var aggregatedMediaMode: AggregatedMediaMode? = nil
     @State private var aggregatedShelves: [DiscoverShelfState] = []
     @State private var singleSourceKinds: [LegadoExploreKind] = []
@@ -589,34 +587,25 @@ struct DiscoverView: View {
             )
             exploreCache.invalidate(sourceURL: source.bookSourceUrl, notify: false)
 
-            // In "全部聚合" mode, when switching media mode (小说 / 听书 / 漫画 / 短剧),
-            // broadcast the switch to ALL other multi-mode sources and filter out non-matching sources!
-            let isModeSwitch = filter.title.contains("模式") || Self.isModeSwitchButton(filter) || AggregatedMediaMode.detect(from: option) != nil
-            if selection == .allAggregated, isModeSwitch, let targetMode = AggregatedMediaMode.detect(from: option) {
+            // In 「全部聚合」 mode, switching 小说/听书/漫画/短剧 must broadcast to ALL multi-mode sources
+            // and filter out pure-novel sources so the aggregated storefront actually shows the chosen media type!
+            let isModeAction = filter.title.contains("模式")
+                || Self.isModeSwitchButton(filter)
+                || filter.options.contains(where: { Self.mediaModeMatchesAny($0) })
+            if selection == .allAggregated, isModeAction, let targetMode = AggregatedMediaMode.match(label: option) {
                 aggregatedMediaMode = targetMode
                 for other in exploreSources where other.bookSourceUrl != source.bookSourceUrl {
                     let otherKinds = exploreCache.kindsBySource[other.bookSourceUrl] ?? []
-                    let otherSelects = otherKinds.filter(\.isSelectFilter)
-                    let otherButtons = otherKinds.filter { Self.isModeSwitchButton($0) }
-
-                    if let modeSelect = otherSelects.first(where: {
-                        $0.title.contains("模式") || $0.options.contains(where: { $0.contains("听书") || $0.contains("小说") })
-                    }), let matchedOpt = modeSelect.options.first(where: { targetMode.matches(label: $0) }) {
+                    if let (otherFilter, matchedOpt, otherSelects) = Self.matchingModeControl(in: otherKinds, for: targetMode) {
                         _ = try? await LegadoProvider(source: other).executeExploreFilterAction(
-                            kind: modeSelect,
+                            kind: otherFilter,
                             selectedOption: matchedOpt,
-                            allFilters: otherSelects
-                        )
-                        exploreCache.invalidate(sourceURL: other.bookSourceUrl, notify: false)
-                    } else if let matchedBtn = otherButtons.first(where: { targetMode.matches(label: $0.title) }) {
-                        _ = try? await LegadoProvider(source: other).executeExploreFilterAction(
-                            kind: matchedBtn,
-                            selectedOption: targetMode.rawValue,
                             allFilters: otherSelects
                         )
                         exploreCache.invalidate(sourceURL: other.bookSourceUrl, notify: false)
                     }
                 }
+                filterStatusNotice = "已切换全部聚合为「\(targetMode.rawValue)」模式"
             }
 
             focusedKind = nil
@@ -624,6 +613,52 @@ struct DiscoverView: View {
             await triggerReload(forceRefresh: true)
         } catch {
             filterStatusNotice = "切换「\(filter.title)」失败：\(error.localizedDescription)"
+        }
+    }
+
+    private static func mediaModeMatchesAny(_ label: String) -> Bool {
+        AggregatedMediaMode.match(label: label) != nil
+    }
+
+    private static func matchingModeControl(
+        in kinds: [LegadoExploreKind],
+        for targetMode: AggregatedMediaMode
+    ) -> (filter: LegadoExploreKind, option: String, allFilters: [LegadoExploreKind])? {
+        let selects = kinds.filter(\.isSelectFilter)
+        if let modeSelect = selects.first(where: { f in
+            (f.title.contains("模式") || f.options.contains(where: { $0.contains("听书") || $0.contains("小说") }))
+                && f.options.count >= 2 && f.options.count <= 6
+        }),
+           let opt = modeSelect.options.first(where: { AggregatedMediaMode.match(label: $0) == targetMode }) {
+            return (modeSelect, opt, selects)
+        }
+        let buttons = kinds.filter { Self.isModeSwitchButton($0) }
+        if let btn = buttons.first(where: { AggregatedMediaMode.match(label: $0.title) == targetMode }) {
+            let clean = btn.title
+                .replacingOccurrences(of: "✅", with: "")
+                .replacingOccurrences(of: "✓", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (btn, clean, selects)
+        }
+        return nil
+    }
+
+    private func sourceMatchesAggregatedMode(_ src: LegadoBookSource, mode: AggregatedMediaMode, cachedKinds: [LegadoExploreKind]) -> Bool {
+        switch mode {
+        case .video:
+            return src.isVideoSource
+                || LegadoProvider.isSourceInVideoMode(sourceURL: src.bookSourceUrl)
+                || Self.matchingModeControl(in: cachedKinds, for: .video) != nil
+        case .manga:
+            return src.isMangaSource
+                || LegadoProvider.isSourceInMangaMode(sourceURL: src.bookSourceUrl)
+                || Self.matchingModeControl(in: cachedKinds, for: .manga) != nil
+        case .audio:
+            return src.isAudioSource
+                || LegadoProvider.isSourceInAudioMode(sourceURL: src.bookSourceUrl)
+                || Self.matchingModeControl(in: cachedKinds, for: .audio) != nil
+        case .novel:
+            return !src.isAudioSource && !src.isMangaSource && !src.isVideoSource
         }
     }
 
@@ -714,67 +749,23 @@ struct DiscoverView: View {
 
     // MARK: - MODE 1: All Sources Aggregated Storefront (Plan A)
 
-    /// Filters aggregated shelves when the user selected a specific media mode (听书 / 漫画 / 短剧)
-    /// so pure novel sources don't pollute non-novel mode views.
-    private var visibleAggregatedShelves: [DiscoverShelfState] {
-        guard let mode = aggregatedMediaMode, mode != .novel else {
-            return aggregatedShelves
-        }
-        let filtered = aggregatedShelves.filter { shelf in
-            guard shelf.sourceURL != "__custom_api__",
-                  let src = exploreSources.first(where: { $0.bookSourceUrl == shelf.sourceURL }) else {
-                return false
-            }
-            switch mode {
-            case .audio:
-                if src.isAudioSource || LegadoProvider.isSourceInAudioMode(sourceURL: src.bookSourceUrl) { return true }
-            case .manga:
-                if src.isMangaSource || LegadoProvider.isSourceInMangaMode(sourceURL: src.bookSourceUrl) { return true }
-            case .video:
-                if src.isVideoSource || LegadoProvider.isSourceInVideoMode(sourceURL: src.bookSourceUrl) { return true }
-            case .novel:
-                return true
-            }
-            // Also keep multi-mode aggregate sources whose current explore kinds support this mode
-            let kinds = exploreCache.kindsBySource[src.bookSourceUrl] ?? []
-            return kinds.contains(where: { k in
-                (Self.isModeSwitchButton(k) && mode.matches(label: k.title))
-                    || (k.isSelectFilter && k.options.contains(where: { mode.matches(label: $0) }))
-            })
-        }
-        return filtered.isEmpty ? aggregatedShelves : filtered
-    }
     @ViewBuilder
     private var aggregatedStorefrontBody: some View {
-        let shelves = visibleAggregatedShelves
-        let spotlightItems: [(book: SearchBookResult, tag: String)] = shelves.compactMap { shelf in
+        let spotlightItems: [(book: SearchBookResult, tag: String)] = aggregatedShelves.compactMap { shelf in
             guard let top = shelf.books.first else { return nil }
             return (top, Self.shortSourceTitle(shelf.sourceName))
         }
 
-        if let mode = aggregatedMediaMode, mode != .novel {
-            HStack(spacing: 6) {
-                Image(systemName: Self.modeSymbol(for: mode.rawValue))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                Text("当前聚合筛选：\(mode.rawValue)模式（已自动过滤非\(mode.rawValue)书源）")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
-            }
-            .padding(.horizontal, 22)
-        }
-
         if !spotlightItems.isEmpty {
-            editorialSpotlightCarousel(items: spotlightItems, subtitlePrefix: aggregatedMediaMode.map { "\($0.rawValue)主推" } ?? "各源主推")
+            editorialSpotlightCarousel(items: spotlightItems, subtitlePrefix: "各源主推")
                 .padding(.horizontal, 18)
         }
 
-        if shelves.isEmpty {
+        if aggregatedShelves.isEmpty {
             loadingPlaceholderCard(text: "正在并发载入多书源热榜...")
                 .padding(.horizontal, 18)
         } else {
-            ForEach(Array(shelves.enumerated()), id: \.element.id) { idx, shelf in
+            ForEach(Array(aggregatedShelves.enumerated()), id: \.element.id) { idx, shelf in
                 VStack(alignment: .leading, spacing: 12) {
                     shelfSectionHeader(
                         title: shelf.title,
@@ -1575,12 +1566,19 @@ struct DiscoverView: View {
         let gen = UUID()
         loadGeneration = gen
         let cache = DiscoverExploreCache.shared
-        let sources = exploreSources
+        let activeMode = aggregatedMediaMode
+        let sources: [LegadoBookSource] = {
+            guard let activeMode else { return exploreSources }
+            let matched = exploreSources.filter { src in
+                sourceMatchesAggregatedMode(src, mode: activeMode, cachedKinds: cache.kindsBySource[src.bookSourceUrl] ?? [])
+            }
+            return matched.isEmpty ? exploreSources : matched
+        }()
 
         // Build initial skeleton shelves immediately so UI renders instantaneously
         var initialShelves: [DiscoverShelfState] = sources.map { src in
             let cachedKinds = cache.kindsBySource[src.bookSourceUrl] ?? []
-            let firstKind = Self.preferredInitialKind(in: cachedKinds, mediaMode: aggregatedMediaMode)
+            let firstKind = Self.preferredInitialKind(in: cachedKinds)
             let cachedBooks: [SearchBookResult]
             if !forceRefresh, let k = firstKind {
                 cachedBooks = cache.booksByKey[cache.cacheKey(sourceURL: src.bookSourceUrl, kindID: k.id)] ?? []
@@ -1602,7 +1600,8 @@ struct DiscoverView: View {
             )
         }
 
-        if hasRealCustomAPI {
+        let includeCustomAPI = hasRealCustomAPI && (activeMode == nil || activeMode == .novel)
+        if includeCustomAPI {
             let cachedAPI = !forceRefresh ? customAPIBooks : []
             initialShelves.append(
                 DiscoverShelfState(
@@ -1627,7 +1626,7 @@ struct DiscoverView: View {
                     await self.fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
                 }
             }
-            if hasRealCustomAPI {
+            if includeCustomAPI {
                 group.addTask {
                     await self.fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
                 }
@@ -1651,7 +1650,7 @@ struct DiscoverView: View {
             }
 
             guard loadGeneration == generation else { return }
-            guard let targetKind = Self.preferredInitialKind(in: kinds, mediaMode: aggregatedMediaMode) else {
+            guard let targetKind = Self.preferredInitialKind(in: kinds) else {
                 updateAggregatedShelf(id: source.bookSourceUrl) {
                     $0.isLoading = false
                     $0.errorMessage = "该书源暂无可解析榜单"
@@ -1919,18 +1918,8 @@ struct DiscoverView: View {
         return loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) }
     }
 
-    private static func preferredInitialKind(in loaded: [LegadoExploreKind], mediaMode: AggregatedMediaMode? = nil) -> LegadoExploreKind? {
-        // When a specific media mode is active (漫画/短剧/听书), prefer the ranking category whose
-        // title matches that mode so the aggregated shelf shows that mode's books instead of 小说.
-        if let mode = mediaMode, mode != .novel {
-            if let modeRanking = rankingKinds(in: loaded).first(where: { mode.matches(label: $0.title) }) {
-                return modeRanking
-            }
-            if let modeAny = loaded.first(where: { !$0.isHeader && !$0.url.isEmpty && mode.matches(label: $0.title) }) {
-                return modeAny
-            }
-        }
-        return rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty })
+    private static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
+        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty })
     }
 
     /// Trims noisy emoji/version suffixes from long Legado source names for crisp pills and shelf titles.

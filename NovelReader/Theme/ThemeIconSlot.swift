@@ -200,6 +200,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
 /// Renders an icon for a given `ThemeIconSlot` respecting custom PNG/JPG images and SF Symbol overrides
 /// from the active `ThemePack` (or an explicit preview `ThemePack`).
 struct ThemeSlotIconView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
 
     let slot: ThemeIconSlot
@@ -211,7 +212,7 @@ struct ThemeSlotIconView: View {
     var explicitPack: ThemePack? = nil
 
     private var activeOverride: ThemeIconOverride? {
-        let pack = explicitPack ?? themeManager.activePack
+        let pack = explicitPack ?? themeManager.effectivePack(for: colorScheme)
         return pack.iconOverrides[slot.rawValue]
     }
 
@@ -238,15 +239,15 @@ struct ThemeSlotIconView: View {
 
 /// TabView-friendly label supporting custom PNG/JPG tab icons scaled to standard 24×24pt UIKit tab-bar bounds.
 struct ThemeTabLabel: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
 
     let title: String
     let slot: ThemeIconSlot
 
     var body: some View {
-        let ov = themeManager.activePack.iconOverrides[slot.rawValue]
-        if let ov, let rawImg = ThemeAssetStore.shared.image(named: ov.imageFilename) {
-            let scaled = Self.tabBarImage(from: rawImg, originalColors: ov.useOriginalColors)
+        let ov = themeManager.effectivePack(for: colorScheme).iconOverrides[slot.rawValue]
+        if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
             Label {
                 Text(title)
             } icon: {
@@ -256,19 +257,5 @@ struct ThemeTabLabel: View {
             let symbol = (ov?.symbolName?.isEmpty == false) ? ov!.symbolName! : slot.defaultSymbol
             Label(title, systemImage: symbol)
         }
-    }
-
-    private static func tabBarImage(from image: UIImage, originalColors: Bool) -> UIImage {
-        let target = CGSize(width: 24, height: 24)
-        let format = UIGraphicsImageRendererFormat()
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: target, format: format)
-        let drawn = renderer.image { _ in
-            let scale = min(target.width / max(1, image.size.width), target.height / max(1, image.size.height))
-            let w = image.size.width * scale
-            let h = image.size.height * scale
-            image.draw(in: CGRect(x: (target.width - w) * 0.5, y: (target.height - h) * 0.5, width: w, height: h))
-        }
-        return drawn.withRenderingMode(originalColors ? .alwaysOriginal : .alwaysTemplate)
     }
 }

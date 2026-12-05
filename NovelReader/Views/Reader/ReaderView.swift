@@ -239,6 +239,18 @@ struct ReaderView: View {
         .onChange(of: themeManager.activePack) { _, _ in
             viewModel?.applyTypographyChange()
         }
+        .onChange(of: themeManager.autoSwitchDayNightPacks) { _, _ in
+            viewModel?.applyTypographyChange()
+        }
+        .onChange(of: themeManager.dayPackID) { _, _ in
+            viewModel?.applyTypographyChange()
+        }
+        .onChange(of: themeManager.nightPackID) { _, _ in
+            viewModel?.applyTypographyChange()
+        }
+        .onChange(of: settings.followThemePaperColors) { _, _ in
+            viewModel?.applyTypographyChange()
+        }
         .onDisappear {
             recordReadingSession()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -445,7 +457,7 @@ struct ReaderView: View {
     }
 
     private var readerPaperBackground: some View {
-        let pack = themeManager.activePack
+        let pack = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
         return ZStack {
             settings.effectiveBackgroundColor
             if let img = ThemeAssetStore.shared.image(named: pack.readerPaper.backgroundImageFilename) {
@@ -457,6 +469,13 @@ struct ReaderView: View {
                         .clipped()
                 }
                 settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
+            }
+            if pack.readerPaper.texture != .none {
+                ProceduralPaperTextureView(
+                    texture: pack.readerPaper.texture,
+                    intensity: pack.readerPaper.textureIntensity,
+                    isDark: settings.effectiveIsDark
+                )
             }
         }
     }

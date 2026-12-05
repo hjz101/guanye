@@ -163,10 +163,18 @@ struct SettingsView: View {
                             HStack(spacing: 10) {
                                 ForEach(AppSkinKind.allCases) { skin in
                                     let preview = AppSkinPalette.palette(for: skin, colorScheme: colorScheme)
-                                    let isSelected = (themeManager.activePackID == ThemePack.builtInID(for: skin))
+                                    let skinPackID = ThemePack.builtInID(for: skin)
+                                    let isSelected = (themeManager.effectivePack(for: colorScheme).id == skinPackID)
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.22)) {
                                             settings.appSkin = skin
+                                            if themeManager.autoSwitchDayNightPacks {
+                                                if colorScheme == .dark {
+                                                    themeManager.nightPackID = skinPackID
+                                                } else {
+                                                    themeManager.dayPackID = skinPackID
+                                                }
+                                            }
                                             themeManager.selectBuiltInSkin(skin)
                                         }
                                     } label: {
@@ -226,16 +234,28 @@ struct SettingsView: View {
                                 }
                             }
 
-                            if !themeManager.activePack.isBuiltIn {
+                            let currentEffectivePack = themeManager.effectivePack(for: colorScheme)
+                            let isCoreSkinPack = AppSkinKind.allCases.contains { ThemePack.builtInID(for: $0) == currentEffectivePack.id }
+                            if !isCoreSkinPack || themeManager.autoSwitchDayNightPacks || themeManager.appearanceMode != .system {
                                 NavigationLink {
                                     ThemeStudioView()
                                 } label: {
                                     HStack(spacing: 8) {
-                                        StudyBadge(text: "自定义主题", palette: palette)
-                                        Text(themeManager.activePack.name)
+                                        StudyBadge(
+                                            text: themeManager.autoSwitchDayNightPacks
+                                                ? "日夜联动"
+                                                : (currentEffectivePack.isBuiltIn ? "典藏主题" : "自定义主题"),
+                                            palette: palette
+                                        )
+                                        Text(currentEffectivePack.name)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(palette.inkPrimary)
                                             .lineLimit(1)
+                                        if themeManager.appearanceMode != .system {
+                                            Text("· \(themeManager.appearanceMode.shortName)")
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.inkMuted)
+                                        }
                                         Spacer()
                                         Text("管理 ›")
                                             .font(.caption)

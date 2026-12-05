@@ -16,10 +16,14 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let theme: ReaderTheme
     let customBackgroundHex: String?
     let customTextHex: String?
+    let linkedBackgroundHex: String?
+    let linkedTextHex: String?
     let chapterTitleStyle: ChapterTitleThemeConfig
     let commentStyle: CommentStyleThemeConfig
     let paperBackgroundImageFilename: String?
     let paperBackgroundOverlayOpacity: Double
+    let paperTexture: ReaderPaperTexture
+    let paperTextureIntensity: Double
     let showFooterTimeAndBattery: Bool
 
     init(
@@ -36,10 +40,14 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         theme: ReaderTheme,
         customBackgroundHex: String? = nil,
         customTextHex: String? = nil,
+        linkedBackgroundHex: String? = nil,
+        linkedTextHex: String? = nil,
         chapterTitleStyle: ChapterTitleThemeConfig = .default,
         commentStyle: CommentStyleThemeConfig = .default,
         paperBackgroundImageFilename: String? = nil,
         paperBackgroundOverlayOpacity: Double = 0.65,
+        paperTexture: ReaderPaperTexture = .none,
+        paperTextureIntensity: Double = 0.45,
         showFooterTimeAndBattery: Bool = true
     ) {
         self.fontFamily = fontFamily
@@ -55,14 +63,21 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.theme = theme
         self.customBackgroundHex = customBackgroundHex
         self.customTextHex = customTextHex
+        self.linkedBackgroundHex = linkedBackgroundHex
+        self.linkedTextHex = linkedTextHex
         self.chapterTitleStyle = chapterTitleStyle
         self.commentStyle = commentStyle
         self.paperBackgroundImageFilename = paperBackgroundImageFilename
         self.paperBackgroundOverlayOpacity = paperBackgroundOverlayOpacity
+        self.paperTexture = paperTexture
+        self.paperTextureIntensity = paperTextureIntensity
         self.showFooterTimeAndBattery = showFooterTimeAndBattery
     }
 
     var resolvedBackgroundUIColor: UIColor {
+        if let hex = linkedBackgroundHex, let col = UIColor(hexString: hex) {
+            return col
+        }
         if theme == .custom, let hex = customBackgroundHex, let col = UIColor(hexString: hex) {
             return col
         }
@@ -70,6 +85,9 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     }
 
     var resolvedTextUIColor: UIColor {
+        if let hex = linkedTextHex, let col = UIColor(hexString: hex) {
+            return col
+        }
         if theme == .custom, let hex = customTextHex, let col = UIColor(hexString: hex) {
             return col
         }

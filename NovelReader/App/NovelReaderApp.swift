@@ -37,6 +37,7 @@ struct NovelReaderApp: App {
                 .environment(apiConfig)
                 .environment(themeManager)
                 .environment(ttsPlayer)
+                .preferredColorScheme(themeManager.appearanceMode.preferredColorScheme)
         }
         .modelContainer(sharedModelContainer)
     }

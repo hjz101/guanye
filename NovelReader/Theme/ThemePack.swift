@@ -2,6 +2,70 @@ import Foundation
 import SwiftUI
 import UIKit
 
+// MARK: - Appearance & Paper Texture Enums
+
+enum AppAppearanceMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "始终浅色"
+        case .dark: return "始终深色"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+enum ReaderPaperTexture: String, CaseIterable, Identifiable, Codable, Sendable {
+    case none
+    case xuanPaper
+    case kraft
+    case parchment
+    case gridJournal
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "无纹理"
+        case .xuanPaper: return "宣纸纤维"
+        case .kraft: return "牛皮纸"
+        case .parchment: return "羊皮古卷"
+        case .gridJournal: return "护眼方格"
+        }
+    }
+
+    var deterministicSeed: UInt64 {
+        switch self {
+        case .none: return 1
+        case .xuanPaper: return 0xA11CE501
+        case .kraft: return 0xB00C2A47
+        case .parchment: return 0xC4A917E3
+        case .gridJournal: return 0xD77F0091
+        }
+    }
+}
+
 // MARK: - Sub-Configs
 
 enum ChapterTitleAlignment: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -77,31 +141,112 @@ enum GodCommentCardStyle: String, CaseIterable, Identifiable, Codable, Sendable 
 struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var accentHex: String?
     var canvasTintHex: String?
+    var darkAccentHex: String?
+    var darkCanvasTintHex: String?
     var backgroundImageFilename: String?
     var backgroundBlur: Double
     var backgroundOverlayOpacity: Double
     var cardCornerRadius: Double
     var cardOpacity: Double
 
-    static let `default` = ChromeThemeConfig(
-        accentHex: nil,
-        canvasTintHex: nil,
-        backgroundImageFilename: nil,
-        backgroundBlur: 0,
-        backgroundOverlayOpacity: 0.65,
-        cardCornerRadius: 18,
-        cardOpacity: 1.0
-    )
+    init(
+        accentHex: String? = nil,
+        canvasTintHex: String? = nil,
+        darkAccentHex: String? = nil,
+        darkCanvasTintHex: String? = nil,
+        backgroundImageFilename: String? = nil,
+        backgroundBlur: Double = 0,
+        backgroundOverlayOpacity: Double = 0.65,
+        cardCornerRadius: Double = 18,
+        cardOpacity: Double = 1.0
+    ) {
+        self.accentHex = accentHex
+        self.canvasTintHex = canvasTintHex
+        self.darkAccentHex = darkAccentHex
+        self.darkCanvasTintHex = darkCanvasTintHex
+        self.backgroundImageFilename = backgroundImageFilename
+        self.backgroundBlur = backgroundBlur
+        self.backgroundOverlayOpacity = backgroundOverlayOpacity
+        self.cardCornerRadius = cardCornerRadius
+        self.cardOpacity = cardOpacity
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        accentHex = try c.decodeIfPresent(String.self, forKey: .accentHex)
+        canvasTintHex = try c.decodeIfPresent(String.self, forKey: .canvasTintHex)
+        darkAccentHex = try c.decodeIfPresent(String.self, forKey: .darkAccentHex)
+        darkCanvasTintHex = try c.decodeIfPresent(String.self, forKey: .darkCanvasTintHex)
+        backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
+        backgroundBlur = try c.decodeIfPresent(Double.self, forKey: .backgroundBlur) ?? 0
+        backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
+        cardCornerRadius = try c.decodeIfPresent(Double.self, forKey: .cardCornerRadius) ?? 18
+        cardOpacity = try c.decodeIfPresent(Double.self, forKey: .cardOpacity) ?? 1.0
+    }
+
+    static let `default` = ChromeThemeConfig()
 }
 
 struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var backgroundImageFilename: String?
     var backgroundOverlayOpacity: Double
+    var texture: ReaderPaperTexture
+    var textureIntensity: Double
+    var linkPaperColors: Bool
+    var lightBackgroundHex: String?
+    var lightTextHex: String?
+    var darkBackgroundHex: String?
+    var darkTextHex: String?
 
-    static let `default` = ReaderPaperThemeConfig(
-        backgroundImageFilename: nil,
-        backgroundOverlayOpacity: 0.65
-    )
+    init(
+        backgroundImageFilename: String? = nil,
+        backgroundOverlayOpacity: Double = 0.65,
+        texture: ReaderPaperTexture = .none,
+        textureIntensity: Double = 0.45,
+        linkPaperColors: Bool = false,
+        lightBackgroundHex: String? = nil,
+        lightTextHex: String? = nil,
+        darkBackgroundHex: String? = nil,
+        darkTextHex: String? = nil
+    ) {
+        self.backgroundImageFilename = backgroundImageFilename
+        self.backgroundOverlayOpacity = backgroundOverlayOpacity
+        self.texture = texture
+        self.textureIntensity = textureIntensity
+        self.linkPaperColors = linkPaperColors
+        self.lightBackgroundHex = lightBackgroundHex
+        self.lightTextHex = lightTextHex
+        self.darkBackgroundHex = darkBackgroundHex
+        self.darkTextHex = darkTextHex
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
+        backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
+        texture = try c.decodeIfPresent(ReaderPaperTexture.self, forKey: .texture) ?? .none
+        textureIntensity = try c.decodeIfPresent(Double.self, forKey: .textureIntensity) ?? 0.45
+        linkPaperColors = try c.decodeIfPresent(Bool.self, forKey: .linkPaperColors) ?? false
+        lightBackgroundHex = try c.decodeIfPresent(String.self, forKey: .lightBackgroundHex)
+        lightTextHex = try c.decodeIfPresent(String.self, forKey: .lightTextHex)
+        darkBackgroundHex = try c.decodeIfPresent(String.self, forKey: .darkBackgroundHex)
+        darkTextHex = try c.decodeIfPresent(String.self, forKey: .darkTextHex)
+    }
+
+    func resolvedPaperHexPair(isDark: Bool) -> (backgroundHex: String, textHex: String)? {
+        guard linkPaperColors else { return nil }
+        if isDark {
+            guard let bg = darkBackgroundHex, !bg.isEmpty,
+                  let txt = darkTextHex, !txt.isEmpty else { return nil }
+            return (bg, txt)
+        } else {
+            guard let bg = lightBackgroundHex, !bg.isEmpty,
+                  let txt = lightTextHex, !txt.isEmpty else { return nil }
+            return (bg, txt)
+        }
+    }
+
+    static let `default` = ReaderPaperThemeConfig()
 }
 
 struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
@@ -156,7 +301,7 @@ struct ThemeIconOverride: Codable, Hashable, Sendable {
 /// Unified theme package shared by built-in skins and user-created custom themes.
 /// Supports JSON export/import and future `.qtheme` archive sharing.
 struct ThemePack: Identifiable, Codable, Hashable, Sendable {
-    static let schemaVersion = 1
+    static let schemaVersion = 2
 
     let id: String
     var version: Int
@@ -196,6 +341,17 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         self.iconOverrides = iconOverrides
     }
 
+    /// Returns all asset filenames referenced by this pack (wallpapers + custom icon PNGs).
+    var referencedAssetFilenames: Set<String> {
+        var names: Set<String> = []
+        if let bg = chrome.backgroundImageFilename, !bg.isEmpty { names.insert(bg) }
+        if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty { names.insert(pbg) }
+        for ov in iconOverrides.values {
+            if let img = ov.imageFilename, !img.isEmpty { names.insert(img) }
+        }
+        return names
+    }
+
     static func builtInID(for skin: AppSkinKind) -> String {
         "builtin.\(skin.rawValue)"
     }
@@ -219,15 +375,13 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             isBuiltIn: true,
             baseSkin: .songInk,
             chrome: ChromeThemeConfig(
-                accentHex: nil,
-                canvasTintHex: nil,
-                backgroundImageFilename: nil,
-                backgroundBlur: 0,
-                backgroundOverlayOpacity: 0.65,
                 cardCornerRadius: 16,
                 cardOpacity: 1.0
             ),
-            readerPaper: .default,
+            readerPaper: ReaderPaperThemeConfig(
+                texture: .xuanPaper,
+                textureIntensity: 0.40
+            ),
             chapterTitle: ChapterTitleThemeConfig(
                 alignment: .center,
                 sizeDelta: 5,
@@ -251,11 +405,6 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             isBuiltIn: true,
             baseSkin: .eInkGeek,
             chrome: ChromeThemeConfig(
-                accentHex: nil,
-                canvasTintHex: nil,
-                backgroundImageFilename: nil,
-                backgroundBlur: 0,
-                backgroundOverlayOpacity: 0.65,
                 cardCornerRadius: 12,
                 cardOpacity: 1.0
             ),
@@ -275,6 +424,123 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 bubbleCornerRadius: 8,
                 godCommentStyle: .tintedCard
             )
+        ),
+        ThemePack(
+            id: "builtin.celadonBamboo",
+            name: "青瓷竹韵",
+            tagline: "竹青护眼纸与宣纸纤维",
+            isBuiltIn: true,
+            baseSkin: .songInk,
+            chrome: ChromeThemeConfig(
+                accentHex: "#2D6A56",
+                canvasTintHex: "#EEF4F0",
+                darkAccentHex: "#5AB090",
+                darkCanvasTintHex: "#0E1614",
+                cardCornerRadius: 18,
+                cardOpacity: 1.0
+            ),
+            readerPaper: ReaderPaperThemeConfig(
+                texture: .xuanPaper,
+                textureIntensity: 0.45,
+                linkPaperColors: true,
+                lightBackgroundHex: "#EBF2EC",
+                lightTextHex: "#1F2D26",
+                darkBackgroundHex: "#101815",
+                darkTextHex: "#C0D0C7"
+            ),
+            chapterTitle: ChapterTitleThemeConfig(
+                alignment: .center,
+                sizeDelta: 5,
+                colorHex: nil,
+                decoration: .doubleBookLine,
+                bottomSpacing: 20
+            ),
+            commentStyle: CommentStyleThemeConfig(
+                bubbleStyle: .capsule,
+                bubbleFillHex: nil,
+                bubbleTextHex: nil,
+                bubbleBorderHex: nil,
+                bubbleCornerRadius: 8,
+                godCommentStyle: .tintedCard
+            )
+        ),
+        ThemePack(
+            id: "builtin.parchmentScroll",
+            name: "羊皮古卷",
+            tagline: "古卷羊皮纸与朱砂批注",
+            isBuiltIn: true,
+            baseSkin: .tactileBookcraft,
+            chrome: ChromeThemeConfig(
+                accentHex: "#9E4F28",
+                canvasTintHex: "#F4E9D8",
+                darkAccentHex: "#DC8A58",
+                darkCanvasTintHex: "#1B140F",
+                cardCornerRadius: 16,
+                cardOpacity: 1.0
+            ),
+            readerPaper: ReaderPaperThemeConfig(
+                texture: .parchment,
+                textureIntensity: 0.50,
+                linkPaperColors: true,
+                lightBackgroundHex: "#F2E5CE",
+                lightTextHex: "#342416",
+                darkBackgroundHex: "#1C1510",
+                darkTextHex: "#D2C0AA"
+            ),
+            chapterTitle: ChapterTitleThemeConfig(
+                alignment: .left,
+                sizeDelta: 5,
+                colorHex: nil,
+                decoration: .cinnabarStamp,
+                bottomSpacing: 20
+            ),
+            commentStyle: CommentStyleThemeConfig(
+                bubbleStyle: .stamp,
+                bubbleFillHex: nil,
+                bubbleTextHex: nil,
+                bubbleBorderHex: nil,
+                bubbleCornerRadius: 4,
+                godCommentStyle: .classicBox
+            )
+        ),
+        ThemePack(
+            id: "builtin.pineSmokeNight",
+            name: "松烟夜读",
+            tagline: "静谧松烟靛青与低眩光护眼",
+            isBuiltIn: true,
+            baseSkin: .songInk,
+            chrome: ChromeThemeConfig(
+                accentHex: "#35536B",
+                canvasTintHex: "#EEF1F3",
+                darkAccentHex: "#6FA3C7",
+                darkCanvasTintHex: "#0D1116",
+                cardCornerRadius: 16,
+                cardOpacity: 1.0
+            ),
+            readerPaper: ReaderPaperThemeConfig(
+                texture: .kraft,
+                textureIntensity: 0.35,
+                linkPaperColors: true,
+                lightBackgroundHex: "#ECEFF2",
+                lightTextHex: "#1E262E",
+                darkBackgroundHex: "#0E1318",
+                darkTextHex: "#C0CBD4"
+            ),
+            chapterTitle: ChapterTitleThemeConfig(
+                alignment: .left,
+                sizeDelta: 4,
+                colorHex: nil,
+                decoration: .thinLine,
+                bottomSpacing: 18
+            ),
+            commentStyle: CommentStyleThemeConfig(
+                bubbleStyle: .minimal,
+                bubbleFillHex: nil,
+                bubbleTextHex: nil,
+                bubbleBorderHex: nil,
+                bubbleCornerRadius: 6,
+                godCommentStyle: .accentBar
+            )
         )
     ]
 }
@@ -287,6 +553,7 @@ final class ThemeAssetStore: @unchecked Sendable {
     static let shared = ThemeAssetStore()
 
     private let cache = NSCache<NSString, UIImage>()
+    private let tabBarCache = NSCache<NSString, UIImage>()
     private let fileManager = FileManager.default
     private let directoryURL: URL
 
@@ -299,6 +566,7 @@ final class ThemeAssetStore: @unchecked Sendable {
             self.directoryURL = appSupport.appendingPathComponent("ThemeAssets", isDirectory: true)
         }
         cache.countLimit = 24
+        tabBarCache.countLimit = 32
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
     }
 
@@ -370,8 +638,75 @@ final class ThemeAssetStore: @unchecked Sendable {
     func deleteImage(named filename: String?) {
         guard let filename, !filename.isEmpty else { return }
         cache.removeObject(forKey: filename as NSString)
+        tabBarCache.removeObject(forKey: "\(filename)_orig" as NSString)
+        tabBarCache.removeObject(forKey: "\(filename)_tmpl" as NSString)
         let fileURL = directoryURL.appendingPathComponent(filename)
         try? fileManager.removeItem(at: fileURL)
+    }
+
+    /// Creates an independent on-disk copy of an asset file so duplicated themes never share mutable files.
+    func duplicateImage(named filename: String?) -> String? {
+        guard let filename, !filename.isEmpty,
+              let sourceURL = fileURL(for: filename),
+              let data = try? Data(contentsOf: sourceURL) else {
+            return nil
+        }
+        let ext = sourceURL.pathExtension
+        return try? saveRawAssetData(data, preferredExtension: ext)
+    }
+
+    /// Removes all asset files in storage that are NOT present in `referencedFilenames`.
+    @discardableResult
+    func pruneUnreferencedAssets(keeping referencedFilenames: Set<String>) -> Int {
+        guard let contents = try? fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) else {
+            return 0
+        }
+        var removed = 0
+        for url in contents {
+            let name = url.lastPathComponent
+            if !referencedFilenames.contains(name) {
+                deleteImage(named: name)
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    /// Computes total disk bytes occupied by stored theme assets.
+    func totalStorageBytes() -> Int64 {
+        guard let contents = try? fileManager.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.fileSizeKey]
+        ) else {
+            return 0
+        }
+        return contents.reduce(Int64(0)) { acc, url in
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return acc + Int64(size)
+        }
+    }
+
+    /// Cached 24×24pt UIKit tab bar icon renderer so SwiftUI body updates never re-draw every frame.
+    func tabBarImage(named filename: String?, originalColors: Bool) -> UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        let key = "\(filename)_\(originalColors ? "orig" : "tmpl")" as NSString
+        if let cached = tabBarCache.object(forKey: key) {
+            return cached
+        }
+        guard let rawImage = image(named: filename) else { return nil }
+        let target = CGSize(width: 24, height: 24)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        let drawn = renderer.image { _ in
+            let scale = min(target.width / max(1, rawImage.size.width), target.height / max(1, rawImage.size.height))
+            let w = rawImage.size.width * scale
+            let h = rawImage.size.height * scale
+            rawImage.draw(in: CGRect(x: (target.width - w) * 0.5, y: (target.height - h) * 0.5, width: w, height: h))
+        }
+        let result = drawn.withRenderingMode(originalColors ? .alwaysOriginal : .alwaysTemplate)
+        tabBarCache.setObject(result, forKey: key)
+        return result
     }
 
     private func downsample(_ image: UIImage, maxDimension: CGFloat, opaque: Bool = true) -> UIImage {

@@ -11,10 +11,17 @@ final class ThemeManager {
 
     private enum Keys {
         static let activePackID = "theme.activePackID"
+        static let appearanceMode = "theme.appearanceMode"
+        static let autoSwitchDayNightPacks = "theme.autoSwitchDayNightPacks"
+        static let dayPackID = "theme.dayPackID"
+        static let nightPackID = "theme.nightPackID"
     }
+
+    static let shareCodePrefix = "GUANYE-THEME:v2:"
 
     private let defaults: UserDefaults
     private let storageFileURL: URL
+    let assetStore: ThemeAssetStore
 
     var customPacks: [ThemePack] = []
     var activePackID: String {
@@ -22,9 +29,34 @@ final class ThemeManager {
             defaults.set(activePackID, forKey: Keys.activePackID)
         }
     }
+    var appearanceMode: AppAppearanceMode {
+        didSet {
+            defaults.set(appearanceMode.rawValue, forKey: Keys.appearanceMode)
+        }
+    }
+    var autoSwitchDayNightPacks: Bool {
+        didSet {
+            defaults.set(autoSwitchDayNightPacks, forKey: Keys.autoSwitchDayNightPacks)
+        }
+    }
+    var dayPackID: String {
+        didSet {
+            defaults.set(dayPackID, forKey: Keys.dayPackID)
+        }
+    }
+    var nightPackID: String {
+        didSet {
+            defaults.set(nightPackID, forKey: Keys.nightPackID)
+        }
+    }
 
-    init(defaults: UserDefaults = .standard, storageDirectory: URL? = nil) {
+    init(
+        defaults: UserDefaults = .standard,
+        storageDirectory: URL? = nil,
+        assetStore: ThemeAssetStore = .shared
+    ) {
         self.defaults = defaults
+        self.assetStore = assetStore
         let dir: URL
         if let storageDirectory {
             dir = storageDirectory
@@ -39,10 +71,29 @@ final class ThemeManager {
         let savedID = defaults.string(forKey: Keys.activePackID)
             ?? ThemePack.builtInID(for: .tactileBookcraft)
         self.activePackID = savedID
+        self.appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
+        self.autoSwitchDayNightPacks = defaults.object(forKey: Keys.autoSwitchDayNightPacks) as? Bool ?? false
+        self.dayPackID = defaults.string(forKey: Keys.dayPackID)
+            ?? ThemePack.builtInID(for: .tactileBookcraft)
+        self.nightPackID = defaults.string(forKey: Keys.nightPackID)
+            ?? "builtin.pineSmokeNight"
+
         loadCustomPacks()
-        // Validate activePackID exists
-        if !allPacks.contains(where: { $0.id == activePackID }) {
-            self.activePackID = ThemePack.builtInID(for: .tactileBookcraft)
+        validatePackReferences()
+    }
+
+    private func validatePackReferences() {
+        let validIDs = Set(allPacks.map(\.id))
+        if !validIDs.contains(activePackID) {
+            activePackID = ThemePack.builtInID(for: .tactileBookcraft)
+        }
+        if !validIDs.contains(dayPackID) {
+            dayPackID = ThemePack.builtInID(for: .tactileBookcraft)
+        }
+        if !validIDs.contains(nightPackID) {
+            nightPackID = validIDs.contains("builtin.pineSmokeNight")
+                ? "builtin.pineSmokeNight"
+                : ThemePack.builtInID(for: .tactileBookcraft)
         }
     }
 
@@ -53,6 +104,13 @@ final class ThemeManager {
     var activePack: ThemePack {
         allPacks.first(where: { $0.id == activePackID })
             ?? ThemePack.builtInPacks[0]
+    }
+
+    /// Returns the active pack for a given Light/Dark color scheme, honoring Day/Night auto-switching when enabled.
+    func effectivePack(for colorScheme: ColorScheme) -> ThemePack {
+        guard autoSwitchDayNightPacks else { return activePack }
+        let targetID = (colorScheme == .dark) ? nightPackID : dayPackID
+        return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }
 
     func selectPack(_ id: String) {
@@ -68,6 +126,30 @@ final class ThemeManager {
     func duplicatePack(_ source: ThemePack, name: String? = nil) -> ThemePack {
         let baseName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = (baseName?.isEmpty == false) ? baseName! : "\(source.name) · 自定义"
+
+        // Deep-copy referenced wallpaper & icon files so editing/deleting the clone never damages the original.
+        var copiedMap: [String: String] = [:]
+        func cloneAsset(_ filename: String?) -> String? {
+            guard let filename, !filename.isEmpty else { return nil }
+            if let already = copiedMap[filename] { return already }
+            guard let cloned = assetStore.duplicateImage(named: filename) else { return nil }
+            copiedMap[filename] = cloned
+            return cloned
+        }
+
+        var chromeCopy = source.chrome
+        chromeCopy.backgroundImageFilename = cloneAsset(source.chrome.backgroundImageFilename)
+
+        var paperCopy = source.readerPaper
+        paperCopy.backgroundImageFilename = cloneAsset(source.readerPaper.backgroundImageFilename)
+
+        var iconOverridesCopy: [String: ThemeIconOverride] = [:]
+        for (slotKey, ov) in source.iconOverrides {
+            var copyOv = ov
+            copyOv.imageFilename = cloneAsset(ov.imageFilename)
+            iconOverridesCopy[slotKey] = copyOv
+        }
+
         let copy = ThemePack(
             id: UUID().uuidString,
             version: ThemePack.schemaVersion,
@@ -75,11 +157,11 @@ final class ThemeManager {
             tagline: source.isBuiltIn ? "基于「\(source.name)」改造" : source.tagline,
             isBuiltIn: false,
             baseSkin: source.baseSkin,
-            chrome: source.chrome,
-            readerPaper: source.readerPaper,
+            chrome: chromeCopy,
+            readerPaper: paperCopy,
             chapterTitle: source.chapterTitle,
             commentStyle: source.commentStyle,
-            iconOverrides: source.iconOverrides
+            iconOverrides: iconOverridesCopy
         )
         customPacks.insert(copy, at: 0)
         persistCustomPacks()
@@ -87,7 +169,7 @@ final class ThemeManager {
         return copy
     }
 
-    func updatePack(_ updated: ThemePack) {
+    func updatePack(_ updated: ThemePack, pruneOrphans: Bool = true) {
         guard !updated.isBuiltIn else { return }
         if let idx = customPacks.firstIndex(where: { $0.id == updated.id }) {
             customPacks[idx] = updated
@@ -95,6 +177,9 @@ final class ThemeManager {
             customPacks.insert(updated, at: 0)
         }
         persistCustomPacks()
+        if pruneOrphans {
+            pruneUnreferencedAssets()
+        }
     }
 
     func deletePack(_ id: String) {
@@ -103,10 +188,108 @@ final class ThemeManager {
         if activePackID == id {
             activePackID = ThemePack.builtInID(for: removed.baseSkin)
         }
+        if dayPackID == id {
+            dayPackID = ThemePack.builtInID(for: .tactileBookcraft)
+        }
+        if nightPackID == id {
+            nightPackID = "builtin.pineSmokeNight"
+        }
         persistCustomPacks()
+        pruneUnreferencedAssets()
     }
 
-    // MARK: - JSON Export & Import
+    // MARK: - Asset Reference-Counted Garbage Collection
+
+    @discardableResult
+    func pruneUnreferencedAssets() -> Int {
+        var referenced: Set<String> = []
+        for pack in allPacks {
+            referenced.formUnion(pack.referencedAssetFilenames)
+        }
+        return assetStore.pruneUnreferencedAssets(keeping: referenced)
+    }
+
+    func assetStorageBytes() -> Int64 {
+        assetStore.totalStorageBytes()
+    }
+
+    // MARK: - Compact Clipboard Share Code (`GUANYE-THEME:v2:...`)
+
+    func exportShareCode(_ pack: ThemePack) throws -> String {
+        var stripped = pack
+        stripped.isBuiltIn = false
+        stripped.chrome.backgroundImageFilename = nil
+        stripped.readerPaper.backgroundImageFilename = nil
+        var strippedIcons: [String: ThemeIconOverride] = [:]
+        for (slotKey, ov) in pack.iconOverrides {
+            if let sym = ov.symbolName, !sym.isEmpty {
+                strippedIcons[slotKey] = ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
+            }
+        }
+        stripped.iconOverrides = strippedIcons
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let jsonData = try encoder.encode(stripped)
+        let compressed = try (jsonData as NSData).compressed(using: .zlib) as Data
+        return Self.shareCodePrefix + compressed.base64EncodedString()
+    }
+
+    @discardableResult
+    func importShareCode(_ rawText: String) throws -> ThemePack {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(domain: "ThemeManager", code: 10, userInfo: [NSLocalizedDescriptionKey: "剪贴板为空，未找到主题口令"])
+        }
+
+        let jsonData: Data
+        if let prefixRange = trimmed.range(of: Self.shareCodePrefix) {
+            let payloadPart = String(trimmed[prefixRange.upperBound...])
+                .components(separatedBy: .whitespacesAndNewlines)
+                .first ?? ""
+            guard let compressed = Data(base64Encoded: payloadPart) else {
+                throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令编码格式无效"])
+            }
+            jsonData = try (compressed as NSData).decompressed(using: .zlib) as Data
+        } else if trimmed.hasPrefix("{") {
+            jsonData = Data(trimmed.utf8)
+        } else {
+            throw NSError(domain: "ThemeManager", code: 12, userInfo: [NSLocalizedDescriptionKey: "未识别的主题口令（需以 \(Self.shareCodePrefix) 开头或为 JSON）"])
+        }
+
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: jsonData)
+        var sanitizedChrome = decoded.chrome
+        sanitizedChrome.backgroundImageFilename = nil
+        var sanitizedPaper = decoded.readerPaper
+        sanitizedPaper.backgroundImageFilename = nil
+        var sanitizedIcons: [String: ThemeIconOverride] = [:]
+        for (slotKey, ov) in decoded.iconOverrides {
+            if let sym = ov.symbolName, !sym.isEmpty {
+                sanitizedIcons[slotKey] = ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
+            }
+        }
+
+        let cleanName = decoded.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imported = ThemePack(
+            id: UUID().uuidString,
+            version: ThemePack.schemaVersion,
+            name: cleanName.isEmpty ? "口令导入主题" : cleanName,
+            tagline: decoded.tagline.isEmpty ? "通过主题口令导入" : decoded.tagline,
+            isBuiltIn: false,
+            baseSkin: decoded.baseSkin,
+            chrome: sanitizedChrome,
+            readerPaper: sanitizedPaper,
+            chapterTitle: decoded.chapterTitle,
+            commentStyle: decoded.commentStyle,
+            iconOverrides: sanitizedIcons
+        )
+        customPacks.insert(imported, at: 0)
+        persistCustomPacks()
+        activePackID = imported.id
+        return imported
+    }
+
+    // MARK: - JSON & Archive Export / Import
 
     func exportPackJSON(_ pack: ThemePack) throws -> Data {
         let encoder = JSONEncoder()
@@ -118,6 +301,10 @@ final class ThemeManager {
     func importPackJSON(_ data: Data) throws -> ThemePack {
         let decoder = JSONDecoder()
         let decoded = try decoder.decode(ThemePack.self, from: data)
+        var chrome = decoded.chrome
+        chrome.backgroundImageFilename = nil
+        var paper = decoded.readerPaper
+        paper.backgroundImageFilename = nil
         let imported = ThemePack(
             id: UUID().uuidString,
             version: ThemePack.schemaVersion,
@@ -125,11 +312,14 @@ final class ThemeManager {
             tagline: decoded.tagline.isEmpty ? "外部导入主题包" : decoded.tagline,
             isBuiltIn: false,
             baseSkin: decoded.baseSkin,
-            chrome: decoded.chrome,
-            readerPaper: decoded.readerPaper,
+            chrome: chrome,
+            readerPaper: paper,
             chapterTitle: decoded.chapterTitle,
             commentStyle: decoded.commentStyle,
-            iconOverrides: decoded.iconOverrides
+            iconOverrides: decoded.iconOverrides.compactMapValues { ov in
+                guard let sym = ov.symbolName, !sym.isEmpty else { return nil }
+                return ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
+            }
         )
         customPacks.insert(imported, at: 0)
         persistCustomPacks()
@@ -138,20 +328,22 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore = .shared) throws -> ThemePack {
-        let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: assetStore)
+    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil) throws -> ThemePack {
+        let store = assetStore ?? self.assetStore
+        let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: store)
         customPacks.insert(imported, at: 0)
         persistCustomPacks()
         activePackID = imported.id
         return imported
     }
 
-    func exportPackArchive(_ pack: ThemePack, assetStore: ThemeAssetStore = .shared) throws -> URL {
-        try ThemeArchiveService.exportArchive(pack: pack, assetStore: assetStore)
+    func exportPackArchive(_ pack: ThemePack, assetStore: ThemeAssetStore? = nil) throws -> URL {
+        let store = assetStore ?? self.assetStore
+        return try ThemeArchiveService.exportArchive(pack: pack, assetStore: store)
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
-        AppSkinPalette.palette(for: activePack, colorScheme: colorScheme)
+        AppSkinPalette.palette(for: effectivePack(for: colorScheme), colorScheme: colorScheme)
     }
 
     // MARK: - Persistence

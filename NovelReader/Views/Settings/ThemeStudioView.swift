@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ThemeStudioView: View {
@@ -9,6 +10,8 @@ struct ThemeStudioView: View {
     @State private var editingPack: ThemePack?
     @State private var statusBanner: String?
     @State private var exportURL: URL?
+    @State private var packPendingDelete: ThemePack?
+    @State private var storageBytes: Int64 = 0
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -17,11 +20,18 @@ struct ThemeStudioView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Header Actions
-                HStack(spacing: 10) {
+                // 1. Appearance Mode & Day/Night Auto-Switch Card
+                appearanceAndScheduleCard
+
+                // 2. Primary Action Strip (New / Import Archive / Paste Share Code)
+                VStack(spacing: 10) {
                     Button {
-                        let created = themeManager.duplicatePack(themeManager.activePack, name: "我的书房主题 \(themeManager.customPacks.count + 1)")
+                        let basePack = themeManager.effectivePack(for: colorScheme)
+                        let created = themeManager.duplicatePack(basePack, name: "我的书房主题 \(themeManager.customPacks.count + 1)")
                         settings.appSkin = created.baseSkin
+                        if created.readerPaper.linkPaperColors {
+                            settings.followThemePaperColors = true
+                        }
                         editingPack = created
                     } label: {
                         Label("新建自定义主题", systemImage: "plus")
@@ -29,19 +39,33 @@ struct ThemeStudioView: View {
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
 
-                    Button {
-                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
-                            handleImport(.success(urls))
+                    HStack(spacing: 10) {
+                        Button {
+                            SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                                handleImport(.success(urls))
+                            }
+                        } label: {
+                            Label("导入 .qtheme", systemImage: "square.and.arrow.down")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .studyCard(palette, cornerRadius: 999)
                         }
-                    } label: {
-                        Label("导入主题包", systemImage: "square.and.arrow.down")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.inkPrimary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .studyCard(palette, cornerRadius: 999)
+                        .buttonStyle(.plain)
+
+                        Button {
+                            importFromClipboardCode()
+                        } label: {
+                            Label("粘贴主题口令", systemImage: "doc.on.clipboard")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .studyCard(palette, cornerRadius: 999)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
 
                 if let statusBanner {
@@ -65,7 +89,7 @@ struct ThemeStudioView: View {
                     .studyCard(palette, cornerRadius: 14, elevated: true)
                 }
 
-                // Custom Theme Packs
+                // 3. Custom Theme Packs
                 if !themeManager.customPacks.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("我的自定义主题（\(themeManager.customPacks.count)）")
@@ -79,10 +103,10 @@ struct ThemeStudioView: View {
                     }
                 }
 
-                // Built-in Packs (Cloneable)
+                // 4. Built-in Curated Packs (Cloneable)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("内置典藏主题")
+                        Text("内置典藏主题（\(ThemePack.builtInPacks.count)）")
                             .font(.bookSerif(size: 16, weight: .semibold))
                             .foregroundStyle(palette.inkSecondary)
                         Spacer()
@@ -96,6 +120,9 @@ struct ThemeStudioView: View {
                         themePackCard(pack)
                     }
                 }
+
+                // 5. Theme Asset Storage & Garbage Collection Footer
+                storageMaintenanceCard
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
@@ -105,24 +132,140 @@ struct ThemeStudioView: View {
         .navigationTitle("主题工坊")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onAppear {
+            storageBytes = themeManager.assetStorageBytes()
+        }
         .navigationDestination(item: $editingPack) { pack in
             ThemeEditorView(pack: pack)
         }
         .sheet(item: $exportURL) { url in
             ShareActivitySheet(activityItems: [url])
         }
+        .alert(
+            "删除自定义主题？",
+            isPresented: Binding(
+                get: { packPendingDelete != nil },
+                set: { if !$0 { packPendingDelete = nil } }
+            ),
+            presenting: packPendingDelete
+        ) { target in
+            Button("删除", role: .destructive) {
+                withAnimation {
+                    themeManager.deletePack(target.id)
+                    storageBytes = themeManager.assetStorageBytes()
+                }
+                statusBanner = "已删除主题「\(target.name)」并清理关联素材"
+                packPendingDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                packPendingDelete = nil
+            }
+        } message: { target in
+            Text("「\(target.name)」及其专属壁纸、自定义图标将被永久移除，无法撤销。")
+        }
     }
+
+    // MARK: - Appearance & Day/Night Auto-Switch Card
+
+    private var appearanceAndScheduleCard: some View {
+        @Bindable var tm = themeManager
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("外观模式与日夜联动")
+                    .font(.bookSerif(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text(themeManager.appearanceMode.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            Picker("外观模式", selection: $tm.appearanceMode) {
+                ForEach(AppAppearanceMode.allCases) { mode in
+                    Text(mode.shortName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Divider().opacity(0.3)
+
+            Toggle(isOn: $tm.autoSwitchDayNightPacks) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("随日夜自动切换主题")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("浅色与深色外观分别绑定独立主题包")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+            .tint(palette.accent)
+
+            if themeManager.autoSwitchDayNightPacks {
+                VStack(spacing: 8) {
+                    HStack {
+                        Label("日间主题", systemImage: "sun.max.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Picker("日间主题", selection: $tm.dayPackID) {
+                            ForEach(themeManager.allPacks) { pack in
+                                Text(pack.name).tag(pack.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(palette.accent)
+                    }
+
+                    Divider().opacity(0.25)
+
+                    HStack {
+                        Label("夜间主题", systemImage: "moon.stars.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Picker("夜间主题", selection: $tm.nightPackID) {
+                            ForEach(themeManager.allPacks) { pack in
+                                Text(pack.name).tag(pack.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(palette.accent)
+                    }
+                }
+                .padding(10)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(14)
+        .studyCard(palette)
+    }
+
+    // MARK: - Theme Pack Card
 
     private func themePackCard(_ pack: ThemePack) -> some View {
         let preview = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
-        let isActive = (themeManager.activePackID == pack.id)
+        let currentEffectiveID = themeManager.effectivePack(for: colorScheme).id
+        let isActive = (currentEffectiveID == pack.id)
+        let isDayBound = themeManager.autoSwitchDayNightPacks && themeManager.dayPackID == pack.id
+        let isNightBound = themeManager.autoSwitchDayNightPacks && themeManager.nightPackID == pack.id
 
         return VStack(alignment: .leading, spacing: 12) {
             // Tap body to activate
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
+                    if themeManager.autoSwitchDayNightPacks {
+                        if colorScheme == .dark {
+                            themeManager.nightPackID = pack.id
+                        } else {
+                            themeManager.dayPackID = pack.id
+                        }
+                    }
                     themeManager.selectPack(pack.id)
                     settings.appSkin = pack.baseSkin
+                    if pack.readerPaper.linkPaperColors {
+                        settings.followThemePaperColors = true
+                    }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 10) {
@@ -145,6 +288,12 @@ struct ThemeStudioView: View {
                                 if isActive {
                                     StudyBadge(text: "使用中", palette: preview)
                                 }
+                                if isDayBound {
+                                    miniTag("☀︎ 日", palette: preview)
+                                }
+                                if isNightBound {
+                                    miniTag("☾ 夜", palette: preview)
+                                }
                             }
                             Text(pack.tagline)
                                 .font(.caption2)
@@ -160,14 +309,22 @@ struct ThemeStudioView: View {
                     }
 
                     // Compact feature summary pills
-                    HStack(spacing: 6) {
-                        miniTag("标题：\(pack.chapterTitle.decoration.displayName)", palette: preview)
-                        miniTag("气泡：\(pack.commentStyle.bubbleStyle.displayName)", palette: preview)
-                        if !pack.iconOverrides.isEmpty {
-                            miniTag("\(pack.iconOverrides.count) 图标", palette: preview)
-                        }
-                        if pack.chrome.backgroundImageFilename != nil || pack.readerPaper.backgroundImageFilename != nil {
-                            miniTag("壁纸", palette: preview)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            if pack.readerPaper.linkPaperColors {
+                                miniTag("联动纸色", palette: preview)
+                            }
+                            if pack.readerPaper.texture != .none {
+                                miniTag(pack.readerPaper.texture.displayName, palette: preview)
+                            }
+                            miniTag("标题：\(pack.chapterTitle.decoration.displayName)", palette: preview)
+                            miniTag("气泡：\(pack.commentStyle.bubbleStyle.displayName)", palette: preview)
+                            if !pack.iconOverrides.isEmpty {
+                                miniTag("\(pack.iconOverrides.count) 图标", palette: preview)
+                            }
+                            if pack.chrome.backgroundImageFilename != nil || pack.readerPaper.backgroundImageFilename != nil {
+                                miniTag("壁纸", palette: preview)
+                            }
                         }
                     }
                 }
@@ -192,6 +349,10 @@ struct ThemeStudioView: View {
                 Button {
                     let cloned = themeManager.duplicatePack(pack)
                     settings.appSkin = cloned.baseSkin
+                    if cloned.readerPaper.linkPaperColors {
+                        settings.followThemePaperColors = true
+                    }
+                    storageBytes = themeManager.assetStorageBytes()
                     editingPack = cloned
                 } label: {
                     Label(pack.isBuiltIn ? "复制改造" : "复制副本", systemImage: "doc.on.doc")
@@ -200,22 +361,28 @@ struct ThemeStudioView: View {
                 }
                 .buttonStyle(.plain)
 
-                Button {
-                    exportPack(pack)
+                Menu {
+                    Button {
+                        exportPack(pack)
+                    } label: {
+                        Label("导出 .qtheme 完整主题包（含壁纸/图标）", systemImage: "archivebox")
+                    }
+                    Button {
+                        copyShareCode(pack)
+                    } label: {
+                        Label("复制轻量主题口令（不含图片）", systemImage: "doc.on.clipboard")
+                    }
                 } label: {
-                    Label("导出 .qtheme", systemImage: "square.and.arrow.up")
+                    Label("分享导出", systemImage: "square.and.arrow.up")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(preview.inkSecondary)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
                 if !pack.isBuiltIn {
                     Button(role: .destructive) {
-                        withAnimation {
-                            themeManager.deletePack(pack.id)
-                        }
+                        packPendingDelete = pack
                     } label: {
                         Image(systemName: "trash")
                             .font(.caption)
@@ -246,6 +413,35 @@ struct ThemeStudioView: View {
         )
     }
 
+    private var storageMaintenanceCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("主题本地素材存储")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text("壁纸与自定义图标共占用 \(ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+            }
+            Spacer()
+            Button("清理冗余") {
+                let removed = themeManager.pruneUnreferencedAssets()
+                storageBytes = themeManager.assetStorageBytes()
+                statusBanner = removed > 0
+                    ? "已清理 \(removed) 个未被引用的冗余图片文件"
+                    : "当前无冗余主题素材文件"
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(palette.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(palette.accent.opacity(0.10), in: Capsule())
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .studyCard(palette)
+    }
+
     private func miniTag(_ text: String, palette: AppSkinPalette) -> some View {
         Text(text)
             .font(.system(size: 10.5, weight: .medium))
@@ -255,19 +451,37 @@ struct ThemeStudioView: View {
             .background(palette.cardElevated, in: Capsule())
     }
 
-    private var importableThemeTypes: [UTType] {
-        var types: [UTType] = [.json, .zip, .data]
-        if let qtheme = UTType(filenameExtension: "qtheme") {
-            types.insert(qtheme, at: 0)
-        }
-        return types
-    }
+    // MARK: - Actions
 
     private func exportPack(_ pack: ThemePack) {
         do {
             exportURL = try themeManager.exportPackArchive(pack)
         } catch {
             statusBanner = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func copyShareCode(_ pack: ThemePack) {
+        do {
+            let code = try themeManager.exportShareCode(pack)
+            UIPasteboard.general.string = code
+            statusBanner = "已复制「\(pack.name)」主题口令到剪贴板，可直接发送给好友"
+        } catch {
+            statusBanner = "生成口令失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func importFromClipboardCode() {
+        let raw = UIPasteboard.general.string ?? ""
+        do {
+            let imported = try themeManager.importShareCode(raw)
+            settings.appSkin = imported.baseSkin
+            if imported.readerPaper.linkPaperColors {
+                settings.followThemePaperColors = true
+            }
+            statusBanner = "已通过口令导入并启用主题「\(imported.name)」"
+        } catch {
+            statusBanner = error.localizedDescription
         }
     }
 
@@ -280,6 +494,10 @@ struct ThemeStudioView: View {
             do {
                 let imported = try themeManager.importPackArchive(from: url)
                 settings.appSkin = imported.baseSkin
+                if imported.readerPaper.linkPaperColors {
+                    settings.followThemePaperColors = true
+                }
+                storageBytes = themeManager.assetStorageBytes()
                 statusBanner = "已导入并启用主题包「\(imported.name)」"
             } catch {
                 statusBanner = "主题包解析失败：\(error.localizedDescription)"

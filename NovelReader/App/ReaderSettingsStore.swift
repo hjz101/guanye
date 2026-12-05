@@ -74,6 +74,7 @@ final class ReaderSettingsStore {
         static let tapPagingLayout = "reader.tapPagingLayout"
         static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
         static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
+        static let followThemePaperColors = "reader.followThemePaperColors"
     }
 
     private let defaults: UserDefaults
@@ -154,6 +155,9 @@ final class ReaderSettingsStore {
     var hideStatusBarWhileReading: Bool {
         didSet { defaults.set(hideStatusBarWhileReading, forKey: Keys.hideStatusBarWhileReading) }
     }
+    var followThemePaperColors: Bool {
+        didSet { defaults.set(followThemePaperColors, forKey: Keys.followThemePaperColors) }
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -189,6 +193,7 @@ final class ReaderSettingsStore {
         self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
         self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
         self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
+        self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 
@@ -199,7 +204,23 @@ final class ReaderSettingsStore {
         }
     }
 
+    /// Active `ThemePack` matching the reader's current Light/Dark state.
+    private var readerActivePack: ThemePack {
+        ThemeManager.shared.effectivePack(for: effectiveIsDark ? .dark : .light)
+    }
+
+    /// True when the active ThemePack defines linked paper colors AND the reader is following it.
+    var isUsingThemeLinkedPaperColors: Bool {
+        guard followThemePaperColors else { return false }
+        return readerActivePack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark) != nil
+    }
+
     var effectiveBackgroundUIColor: UIColor {
+        if followThemePaperColors,
+           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark),
+           let col = UIColor(hexString: linked.backgroundHex) {
+            return col
+        }
         if theme == .custom, let custom = UIColor(hexString: customBackgroundHex) {
             return custom
         }
@@ -207,6 +228,11 @@ final class ReaderSettingsStore {
     }
 
     var effectiveTextUIColor: UIColor {
+        if followThemePaperColors,
+           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark),
+           let col = UIColor(hexString: linked.textHex) {
+            return col
+        }
         if theme == .custom, let custom = UIColor(hexString: customTextHex) {
             return custom
         }
@@ -215,7 +241,8 @@ final class ReaderSettingsStore {
 
     var effectiveIsDark: Bool {
         if theme == .custom {
-            return effectiveBackgroundUIColor.isPerceivedDark
+            let customBg = UIColor(hexString: customBackgroundHex) ?? theme.backgroundUIColor
+            return customBg.isPerceivedDark
         }
         return theme.isDark
     }
@@ -232,7 +259,8 @@ final class ReaderSettingsStore {
     }
 
     var typographyConfig: ReaderTypographyConfig {
-        let pack = ThemeManager.shared.activePack
+        let pack = readerActivePack
+        let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark) : nil
         return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
@@ -247,10 +275,14 @@ final class ReaderSettingsStore {
             theme: theme,
             customBackgroundHex: theme == .custom ? customBackgroundHex : nil,
             customTextHex: theme == .custom ? customTextHex : nil,
+            linkedBackgroundHex: linked?.backgroundHex,
+            linkedTextHex: linked?.textHex,
             chapterTitleStyle: pack.chapterTitle,
             commentStyle: pack.commentStyle,
             paperBackgroundImageFilename: pack.readerPaper.backgroundImageFilename,
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
+            paperTexture: pack.readerPaper.texture,
+            paperTextureIntensity: pack.readerPaper.textureIntensity,
             showFooterTimeAndBattery: showFooterTimeAndBattery
         )
     }

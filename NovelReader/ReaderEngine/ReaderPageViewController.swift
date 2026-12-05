@@ -357,6 +357,17 @@ private final class CoreTextPageView: UIView {
             ctx.restoreGState()
         }
 
+        // Optional built-in procedural paper texture (cached 256×256 pattern, 120Hz safe)
+        if config.paperTexture != .none {
+            PaperTextureRenderer.shared.drawTexture(
+                config.paperTexture,
+                intensity: config.paperTextureIntensity,
+                isDark: config.resolvedIsDark,
+                in: bounds,
+                context: ctx
+            )
+        }
+
         let safeTop = safeAreaInsets.top
         let safeBottom = safeAreaInsets.bottom
         let availableSize = CGSize(width: bounds.width, height: max(80, bounds.height - safeTop - safeBottom))

@@ -52,23 +52,82 @@ struct AppSkinPalette {
 
     static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
-        let customAccent: Color? = pack.chrome.accentHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
-        let customCanvas: Color? = pack.chrome.canvasTintHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let isDark = (colorScheme == .dark)
+
+        // Resolve accent with dual-mode override + automatic dark-mode luminance protection
+        let resolvedAccentUI: UIColor? = {
+            if isDark {
+                if let darkHex = pack.chrome.darkAccentHex, let ui = UIColor(hexString: darkHex) {
+                    return ui
+                }
+                if let lightHex = pack.chrome.accentHex, let ui = UIColor(hexString: lightHex) {
+                    return ThemeColorExtractor.harmonizeAccentForDarkMode(ui)
+                }
+                return nil
+            } else {
+                return pack.chrome.accentHex.flatMap { UIColor(hexString: $0) }
+            }
+        }()
+
+        // Resolve canvas with dual-mode override + automatic dark-mode contrast protection
+        // (prevents a bright custom light canvas from rendering behind near-white ink in Dark Mode)
+        let resolvedCanvasUI: UIColor? = {
+            if isDark {
+                if let darkHex = pack.chrome.darkCanvasTintHex, let ui = UIColor(hexString: darkHex) {
+                    return ui
+                }
+                if let lightHex = pack.chrome.canvasTintHex, let ui = UIColor(hexString: lightHex) {
+                    return ThemeColorExtractor.harmonizeCanvasForDarkMode(ui)
+                }
+                return nil
+            } else {
+                return pack.chrome.canvasTintHex.flatMap { UIColor(hexString: $0) }
+            }
+        }()
+
+        let resolvedAccent = resolvedAccentUI.map { Color(uiColor: $0) }
+        let resolvedCanvasTop = resolvedCanvasUI.map { Color(uiColor: $0) }
+        let resolvedCanvasBottom: Color? = resolvedCanvasUI.map { ui in
+            let shade = isDark ? UIColor.black : UIColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 1)
+            return Color(uiColor: ThemeColorExtractor.blend(ui, with: shade, ratio: isDark ? 0.22 : 0.08))
+        }
+
+        // Harmonize card surfaces subtly toward custom canvas so cards never clash
+        let resolvedCardSurface: Color = {
+            guard let canvasUI = resolvedCanvasUI else { return base.cardSurface }
+            let target = isDark ? UIColor.white : UIColor.white
+            let blended = ThemeColorExtractor.blend(canvasUI, with: target, ratio: isDark ? 0.06 : 0.58)
+            return Color(uiColor: blended)
+        }()
+        let resolvedCardElevated: Color = {
+            guard let canvasUI = resolvedCanvasUI else { return base.cardElevated }
+            let target = isDark ? UIColor.white : UIColor(red: 0.88, green: 0.85, blue: 0.80, alpha: 1)
+            let blended = ThemeColorExtractor.blend(canvasUI, with: target, ratio: isDark ? 0.11 : 0.18)
+            return Color(uiColor: blended)
+        }()
+
+        // Dynamically choose high-contrast foreground for primary buttons on custom accents
+        let resolvedButtonFg: Color = {
+            guard let accentUI = resolvedAccentUI else { return base.primaryButtonFg }
+            return accentUI.isPerceivedDark
+                ? Color(red: 0.98, green: 0.97, blue: 0.94)
+                : Color(red: 0.11, green: 0.09, blue: 0.08)
+        }()
 
         return AppSkinPalette(
-            canvasTop: customCanvas ?? base.canvasTop,
-            canvasBottom: customCanvas?.opacity(0.94) ?? base.canvasBottom,
-            cardSurface: base.cardSurface,
-            cardElevated: base.cardElevated,
+            canvasTop: resolvedCanvasTop ?? base.canvasTop,
+            canvasBottom: resolvedCanvasBottom ?? base.canvasBottom,
+            cardSurface: resolvedCardSurface,
+            cardElevated: resolvedCardElevated,
             cardBorder: base.cardBorder,
             cardBorderWidth: base.cardBorderWidth,
             usesHardShadow: base.usesHardShadow,
             inkPrimary: base.inkPrimary,
             inkSecondary: base.inkSecondary,
             inkMuted: base.inkMuted,
-            accent: customAccent ?? base.accent,
-            primaryButtonBg: customAccent ?? base.primaryButtonBg,
-            primaryButtonFg: customAccent != nil ? .white : base.primaryButtonFg,
+            accent: resolvedAccent ?? base.accent,
+            primaryButtonBg: resolvedAccent ?? base.primaryButtonBg,
+            primaryButtonFg: resolvedButtonFg,
             shelfTop: base.shelfTop,
             shelfBottom: base.shelfBottom,
             shelfShadow: base.shelfShadow,

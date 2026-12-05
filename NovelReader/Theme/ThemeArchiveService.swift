@@ -87,6 +87,8 @@ enum ThemeArchiveService {
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: extractDir) }
 
+        // Guard against ZIP bombs & path traversal before extracting untrusted `.qtheme` archives
+        try validateArchiveLimits(at: fileURL)
         try fm.unzipItem(at: fileURL, to: extractDir)
 
         // Support both root `theme.json` and single-nested folder `*/theme.json`
@@ -159,6 +161,28 @@ enum ThemeArchiveService {
             commentStyle: decoded.commentStyle,
             iconOverrides: remappedIcons
         )
+    }
+
+    private static func validateArchiveLimits(at fileURL: URL) throws {
+        let archive = try Archive(url: fileURL, accessMode: .read)
+        let maxEntries = 64
+        let maxTotalUncompressedBytes: UInt64 = 30 * 1024 * 1024 // 30 MB
+        var count = 0
+        var totalBytes: UInt64 = 0
+
+        for entry in archive {
+            count += 1
+            if count > maxEntries {
+                throw NSError(domain: "ThemeArchiveService", code: 2, userInfo: [NSLocalizedDescriptionKey: "主题包内文件数量超出安全上限"])
+            }
+            if entry.path.hasPrefix("/") || entry.path.contains("..") {
+                throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
+            }
+            totalBytes &+= entry.uncompressedSize
+            if totalBytes > maxTotalUncompressedBytes {
+                throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 30 MB 限制"])
+            }
+        }
     }
 
     private static func findThemeManifest(in root: URL) -> URL? {

@@ -308,12 +308,43 @@ struct ReaderSettingsSheet: View {
                 .buttonStyle(.plain)
             }
 
-            // Row 2: Paper Theme Cards with Live "Aa" Preview + Custom Color Entry
+            // Row 2: Paper Theme Cards with Live "Aa" Preview + Theme-Linked Option + Custom Color Entry
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 9) {
-                    ForEach(ReaderTheme.presetCases) { theme in
-                        let isSelected = (settings.theme == theme)
+                    let activePack = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                    if let linkedHex = activePack.readerPaper.resolvedPaperHexPair(isDark: settings.effectiveIsDark),
+                       let linkedBg = UIColor(hexString: linkedHex.backgroundHex),
+                       let linkedText = UIColor(hexString: linkedHex.textHex) {
+                        let isLinkedSelected = settings.isUsingThemeLinkedPaperColors
                         Button {
+                            settings.followThemePaperColors = true
+                            onTypographyChanged()
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text("Aa")
+                                    .font(.bookSerif(size: 15, weight: .bold))
+                                    .foregroundStyle(Color(uiColor: linkedText))
+                                Text("跟随主题")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color(uiColor: linkedText).opacity(0.86))
+                            }
+                            .frame(width: 62, height: 52)
+                            .background(Color(uiColor: linkedBg), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(
+                                        isLinkedSelected ? palette.accent : palette.cardBorder,
+                                        lineWidth: isLinkedSelected ? 2.2 : 0.9
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ForEach(ReaderTheme.presetCases) { theme in
+                        let isSelected = (!settings.isUsingThemeLinkedPaperColors && settings.theme == theme)
+                        Button {
+                            settings.followThemePaperColors = false
                             settings.theme = theme
                             onTypographyChanged()
                         } label: {
@@ -339,8 +370,9 @@ struct ReaderSettingsSheet: View {
                     }
 
                     // Custom Color Card
-                    let isCustom = (settings.theme == .custom)
+                    let isCustom = (!settings.isUsingThemeLinkedPaperColors && settings.theme == .custom)
                     Button {
+                        settings.followThemePaperColors = false
                         subpage = .customColor
                     } label: {
                         VStack(spacing: 2) {

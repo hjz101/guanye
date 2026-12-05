@@ -915,17 +915,38 @@ struct LegadoProvider: BookContentProvider, Sendable {
     ) -> String {
         let trimmedSource = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedSource.isEmpty else { return "" }
-        let raw = store.getSourceVariable(sourceKey: trimmedSource)
-        if let data = raw.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["find_tab", "discover_mode", "currentMode", "mode", "tab", "模式", "类型", "频道", "type"] {
-                if let val = dict[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return val.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = store.getSourceVariable(sourceKey: trimmedSource).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.isEmpty {
+            if let data = raw.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for key in ["find_tab", "discover_mode", "currentMode", "mode", "tab", "模式", "类型", "频道", "type"] {
+                    if let val = dict[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return val.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+            } else {
+                // Some sources persist the raw mode string directly, e.g. `source.setVariable("comic")`
+                let lower = raw.lowercased()
+                if lower == "novel" || lower == "audio" || lower == "comic" || lower == "manga"
+                    || lower == "video" || lower == "drama"
+                    || raw.contains("小说") || raw.contains("听书") || raw.contains("有声")
+                    || raw.contains("漫画") || raw.contains("短剧") || raw.contains("视频") {
+                    return raw
                 }
             }
         }
+        let loginHeader = store.getLoginHeader(sourceKey: trimmedSource).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !loginHeader.isEmpty {
+            let lower = loginHeader.lowercased()
+            if lower == "novel" || lower == "audio" || lower == "comic" || lower == "manga"
+                || lower == "video" || lower == "drama"
+                || loginHeader.contains("小说") || loginHeader.contains("听书") || loginHeader.contains("有声")
+                || loginHeader.contains("漫画") || loginHeader.contains("短剧") || loginHeader.contains("视频") {
+                return loginHeader
+            }
+        }
         let loginMap = store.getLoginInfoMap(sourceKey: trimmedSource)
-        for key in ["模式", "类型", "频道", "mode", "tab"] {
+        for key in ["模式", "类型", "频道", "mode", "tab", "find_tab"] {
             if let val = loginMap[key], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return val.trimmingCharacters(in: .whitespacesAndNewlines)
             }

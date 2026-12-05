@@ -74,13 +74,11 @@ struct HardcoverBookView: View {
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if book.isAudioBook {
-                        Image(systemName: "headphones")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(5)
-                            .background(.black.opacity(0.55), in: Circle())
-                            .padding(.leading, 10)
+                    if !book.isAudioBook && !book.isMangaBook && !book.isVideoBook {
+                        EmptyView()
+                    } else {
+                        MediaKindBadge(book: book)
+                            .padding(.leading, 9)
                             .padding(.bottom, 6)
                     }
                 }
@@ -251,6 +249,33 @@ private struct VerticalChineseTitle: View {
                 .lineLimit(3)
                 .padding(.horizontal, 6)
         }
+    }
+}
+
+/// Distinct media-type chip rendered on top of the book cover so users can distinguish
+/// 小说 / 听书 / 漫画 / 短剧 at a glance without opening each book.
+private struct MediaKindBadge: View {
+    let book: Book
+
+    private var kind: (icon: String, label: String, tint: Color) {
+        if book.isAudioBook { return ("headphones", "听书", Color(red: 0.85, green: 0.52, blue: 0.22)) }
+        if book.isMangaBook { return ("photo.on.rectangle.angled", "漫画", Color(red: 0.28, green: 0.58, blue: 0.78)) }
+        if book.isVideoBook { return ("play.rectangle.fill", "短剧", Color(red: 0.74, green: 0.26, blue: 0.44)) }
+        return ("book.pages.fill", "小说", Color(red: 0.36, green: 0.55, blue: 0.38))
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: kind.icon)
+                .font(.system(size: 8, weight: .bold))
+            Text(kind.label)
+                .font(.system(size: 8.5, weight: .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2.5)
+        .background(kind.tint.opacity(0.92), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5))
     }
 }
 

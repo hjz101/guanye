@@ -172,4 +172,48 @@ struct FeatureExtensionsTests {
         #expect(loaded.first?.title == "长安夜雨")
         #expect(loaded.first?.chapterTitle == "第五章")
     }
+
+    @Test func mediaKindFilterClassifiesAllBookSourceTypes() {
+        #expect(MediaKindFilter.allCases.count == 5)
+        #expect(MediaKindFilter.audio.systemIcon == "headphones")
+        #expect(MediaKindFilter.manga.displayName == "漫画")
+        #expect(MediaKindFilter.video.displayName == "短剧")
+        #expect(MediaKindFilter.novel.displayName == "小说")
+
+        // Verify BookSourceType flags drive the classification correctly
+        #expect(BookSourceType.legadoAudio.isAudio && !BookSourceType.legadoAudio.isManga)
+        #expect(BookSourceType.legadoManga.isManga && !BookSourceType.legadoManga.isAudio)
+        #expect(BookSourceType.legadoVideo.isVideo && !BookSourceType.legadoVideo.isManga)
+        #expect(BookSourceType.legadoSource.isLegadoBacked)
+        #expect(!BookSourceType.localTXT.isLegadoBacked)
+    }
+
+    @Test func httpTTSJSONResponseExtractsNestedAudioField() throws {
+        // Deeply nested JSON with an audio URL must be found by the recursive extractor
+        let nestedJSON = """
+        {"code":0,"data":{"task":{"result":{"audio_url":"https://cdn.tts.test/a.mp3"}}}}
+        """
+        let parsed = try JSONSerialization.jsonObject(with: Data(nestedJSON.utf8))
+        let found = TTSRemoteSynthesizer.findAudioFieldRecursively(
+            in: parsed,
+            preferredKeys: ["audio_url", "url", "data"],
+            depth: 0
+        )
+        #expect(found == "https://cdn.tts.test/a.mp3")
+
+        // A `.mp3` URL nested inside a plain string array should also be recovered
+        let arrayJSON = #"{"list":["请稍后","https://cdn.tts.test/b.mp3"]}"#
+        let arrParsed = try JSONSerialization.jsonObject(with: Data(arrayJSON.utf8))
+        #expect(
+            TTSRemoteSynthesizer.findAudioFieldRecursively(in: arrParsed, preferredKeys: ["url"], depth: 0)
+                == "https://cdn.tts.test/b.mp3"
+        )
+
+        // Error-only JSON (no audio) must yield nil so the caller surfaces a readable server error
+        let errJSON = #"{"code":401,"errmsg":"token 已过期，请重新获取 Cookie"}"#
+        let errParsed = try JSONSerialization.jsonObject(with: Data(errJSON.utf8))
+        #expect(
+            TTSRemoteSynthesizer.findAudioFieldRecursively(in: errParsed, preferredKeys: ["url", "audio"], depth: 0) == nil
+        )
+    }
 }

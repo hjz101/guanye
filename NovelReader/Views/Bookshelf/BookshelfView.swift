@@ -1,6 +1,40 @@
 import PhotosUI
 import SwiftData
 import SwiftUI
+import UIKit
+
+/// Media-kind segmented filter so 小说 / 听书 / 漫画 / 短剧 are distinguishable on the bookshelf.
+enum MediaKindFilter: String, CaseIterable, Identifiable {
+    case all
+    case novel
+    case audio
+    case manga
+    case video
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .all: return "全部"
+        case .novel: return "小说"
+        case .audio: return "听书"
+        case .manga: return "漫画"
+        case .video: return "短剧"
+        }
+    }
+
+    var systemIcon: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .novel: return "book.pages.fill"
+        case .audio: return "headphones"
+        case .manga: return "photo.on.rectangle.angled"
+        case .video: return "play.rectangle.fill"
+        }
+    }
+}
+import SwiftData
+import SwiftUI
 import UniformTypeIdentifiers
 
 struct BookshelfView: View {
@@ -27,6 +61,7 @@ struct BookshelfView: View {
     @State private var searchText = ""
     @State private var showSearchBar = false
     @State private var selectedGroup: String = "全部"
+    @State private var selectedMediaKind: MediaKindFilter = .all
     @State private var groupingBook: Book?
     @State private var groupInputText = ""
     @State private var updateBanner: String?
@@ -84,11 +119,69 @@ struct BookshelfView: View {
             byGroup = orderedBooks.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
         }
 
+        let byKind: [Book] = {
+            switch selectedMediaKind {
+            case .all: return byGroup
+            case .novel: return byGroup.filter { !$0.isAudioBook && !$0.isMangaBook && !$0.isVideoBook }
+            case .audio: return byGroup.filter(\.isAudioBook)
+            case .manga: return byGroup.filter(\.isMangaBook)
+            case .video: return byGroup.filter(\.isVideoBook)
+            }
+        }()
+
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return byGroup }
-        return byGroup.filter {
+        guard !query.isEmpty else { return byKind }
+        return byKind.filter {
             $0.title.localizedCaseInsensitiveContains(query) ||
             $0.author.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private func mediaKindCount(_ kind: MediaKindFilter) -> Int {
+        switch kind {
+        case .all: return books.count
+        case .novel: return books.filter { !$0.isAudioBook && !$0.isMangaBook && !$0.isVideoBook }.count
+        case .audio: return books.filter(\.isAudioBook).count
+        case .manga: return books.filter(\.isMangaBook).count
+        case .video: return books.filter(\.isVideoBook).count
+        }
+    }
+
+    private var mediaKindFilterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(MediaKindFilter.allCases) { kind in
+                    let count = mediaKindCount(kind)
+                    let isSelected = (selectedMediaKind == kind)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedMediaKind = kind
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: kind.systemIcon)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(kind.displayName)
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                            Text("\(count)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .opacity(count > 0 ? 0.75 : 0.35)
+                        }
+                        .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            isSelected ? palette.primaryButtonBg : palette.cardSurface,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(isSelected ? Color.clear : palette.cardBorder, lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 2)
         }
     }
 
@@ -141,6 +234,8 @@ struct BookshelfView: View {
                             if availableGroups.count > 1 {
                                 groupFilterStrip
                             }
+
+                            mediaKindFilterStrip
 
                             if isBatchEditing {
                                 batchEditToolbar
@@ -715,7 +810,9 @@ struct BookshelfView: View {
                                 BookCardView(book: book, palette: palette)
                                     .frame(maxWidth: .infinity)
                                     .overlay(alignment: .topTrailing) {
-                                        if isBatchEditing {
+                                        mediaKindFilterStrip
+
+                            if isBatchEditing {
                                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                                 .font(.system(size: 20, weight: .semibold))
                                                 .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
@@ -726,7 +823,9 @@ struct BookshelfView: View {
                                     .opacity(isBatchEditing && !isSelected ? 0.72 : 1)
                                     .matchedTransitionSource(id: "shelf-\(book.id)", in: shelfNamespace)
                                     .onTapGesture {
-                                        if isBatchEditing {
+                                        mediaKindFilterStrip
+
+                            if isBatchEditing {
                                             toggleBatchSelection(for: book)
                                         } else {
                                             openBook(book, zoomSourceID: "shelf-\(book.id)")

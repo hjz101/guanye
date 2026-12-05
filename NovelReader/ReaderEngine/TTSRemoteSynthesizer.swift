@@ -769,7 +769,14 @@ enum TTSRemoteSynthesizer {
         if let headers = option?.headers {
             for (k, v) in headers where !v.isEmpty {
                 request.setValue(v, forHTTPHeaderField: k)
+                if k.lowercased() == "cookie" {
+                    // Prevent iOS URLSession HTTPCookieStorage from overwriting an explicit JS-provided Cookie header
+                    request.httpShouldHandleCookies = false
+                }
             }
+        }
+        if request.value(forHTTPHeaderField: "Cookie") != nil {
+            request.httpShouldHandleCookies = false
         }
 
         if let body = option?.body, !body.isEmpty {
@@ -958,12 +965,34 @@ enum TTSRemoteSynthesizer {
                 return data
             }
             if looksLikeJSON,
-               let field = try? extractStringField(from: data, path: jsonFieldPath, fallbackKeys: ["audio_url", "audioUrl", "url", "audio", "base64", "data"]) {
+               let field = try? extractStringField(
+                   from: data,
+                   path: jsonFieldPath,
+                   fallbackKeys: [
+                       "audio_url", "audioUrl", "mp3", "mp3_url", "play_url", "playUrl",
+                       "tts_url", "voice_url", "audio_data", "audioContent", "audio",
+                       "base64", "url", "src", "link", "data"
+                   ]
+               ) {
                 let trimmed = field.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
                     return try await downloadAudioFromURL(trimmed, session: session)
                 }
                 if let decoded = try? decodeBase64Audio(trimmed) {
+                    return decoded
+                }
+            }
+            if looksLikeJSON,
+               let obj = try? JSONSerialization.jsonObject(with: data),
+               let found = findAudioFieldRecursively(
+                   in: obj,
+                   preferredKeys: ["audio_url", "audioUrl", "mp3_url", "play_url", "url", "audio", "base64", "src"],
+                   depth: 0
+               ) {
+                if found.hasPrefix("http://") || found.hasPrefix("https://") {
+                    return try await downloadAudioFromURL(found, session: session)
+                }
+                if let decoded = try? decodeBase64Audio(found) {
                     return decoded
                 }
             }
@@ -1018,17 +1047,63 @@ enum TTSRemoteSynthesizer {
             if let str = cursor as? String, !str.isEmpty { return str }
         }
 
-        if let dict = obj as? [String: Any] {
-            for key in fallbackKeys {
-                if let str = dict[key] as? String, !str.isEmpty { return str }
-            }
-            if let nested = dict["data"] as? [String: Any] {
-                for key in fallbackKeys {
-                    if let str = nested[key] as? String, !str.isEmpty { return str }
-                }
-            }
+        if let found = findAudioFieldRecursively(in: obj, preferredKeys: fallbackKeys, depth: 0) {
+            return found
         }
         throw TTSSynthesisError.protocolError("JSON 中未找到音频字段，请手动指定 JSON 字段路径")
+    }
+
+    static func findAudioFieldRecursively(in node: Any, preferredKeys: [String], depth: Int) -> String? {
+        guard depth <= 5 else { return nil }
+        if let dict = node as? [String: Any] {
+            for key in preferredKeys {
+                if let str = dict[key] as? String {
+                    let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if isLikelyAudioPayloadString(trimmed) {
+                        return trimmed
+                    }
+                }
+            }
+            for (_, val) in dict {
+                if let hit = findAudioFieldRecursively(in: val, preferredKeys: preferredKeys, depth: depth + 1) {
+                    return hit
+                }
+            }
+        } else if let arr = node as? [Any] {
+            for item in arr {
+                if let hit = findAudioFieldRecursively(in: item, preferredKeys: preferredKeys, depth: depth + 1) {
+                    return hit
+                }
+            }
+        } else if let str = node as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("data:audio/") || isDirectAudioURL(trimmed) {
+                return trimmed
+            }
+        }
+        return nil
+    }
+
+    private static func isLikelyAudioPayloadString(_ s: String) -> Bool {
+        guard !s.isEmpty else { return false }
+        if s.hasPrefix("http://") || s.hasPrefix("https://") || s.hasPrefix("data:audio/") {
+            return true
+        }
+        // Raw base64 audio blob is typically >= 120 chars and contains only base64 alphabet
+        if s.count >= 120 {
+            let sample = s.prefix(80)
+            return sample.unicodeScalars.allSatisfy {
+                ($0.value >= 48 && $0.value <= 57) || ($0.value >= 65 && $0.value <= 90)
+                || ($0.value >= 97 && $0.value <= 122) || $0 == "+" || $0 == "/" || $0 == "=" || $0 == "\n" || $0 == "\r"
+            }
+        }
+        return false
+    }
+
+    private static func isDirectAudioURL(_ s: String) -> Bool {
+        let lower = s.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { return false }
+        return [".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac"].contains(where: { lower.contains($0) })
     }
 
     // MARK: - Helpers
@@ -1038,8 +1113,17 @@ enum TTSRemoteSynthesizer {
             if let err = obj["error"] as? [String: Any], let msg = err["message"] as? String, !msg.isEmpty {
                 return msg
             }
-            if let msg = obj["message"] as? String, !msg.isEmpty { return msg }
-            if let msg = obj["detail"] as? String, !msg.isEmpty { return msg }
+            for key in ["errmsg", "err_msg", "error_msg", "msg", "message", "detail", "reason", "info"] {
+                if let msg = obj[key] as? String, !msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let codePrefix: String = {
+                        if let code = obj["errno"] ?? obj["code"] ?? obj["errcode"] {
+                            return "[\(code)] "
+                        }
+                        return ""
+                    }()
+                    return codePrefix + msg
+                }
+            }
         }
         if let str = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !str.isEmpty {

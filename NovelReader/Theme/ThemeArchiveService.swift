@@ -92,7 +92,7 @@ enum ThemeArchiveService {
         try validateArchiveLimits(at: fileURL)
         try fm.unzipItem(at: fileURL, to: extractDir)
 
-        // Support both root `theme.json` and single-nested folder `*/theme.json`
+        // Prefer a root `theme.json`; if absent, recursively locate a nested manifest.
         let manifestURL: URL
         let assetsBaseDir: URL
         let directManifest = extractDir.appendingPathComponent("theme.json")

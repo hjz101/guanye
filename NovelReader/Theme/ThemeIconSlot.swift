@@ -151,7 +151,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-/// One-tap icon style presets so users can restyle all 19 interactive icons instantly.
+/// One-tap icon style presets so users can restyle all 20 interactive icons instantly.
 enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
     case defaultOutline = "书房默认"
     case solidClassic = "典雅实心"

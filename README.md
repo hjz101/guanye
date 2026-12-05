@@ -25,7 +25,7 @@ NovelReaderTests/              # 单元测试
 
 ## 本地运行与测试
 
-1. 使用 Xcode 打开 `NovelReader.xcodeproj`（首次打开会自动拉取 SPM 依赖：`SwiftSoup`、`ZIPFoundation`）。
+1. 使用 Xcode 打开 `NovelReader.xcodeproj`（首次打开会自动拉取 SPM 依赖：`SwiftSoup`、`ZIPFoundation`、`KSPlayer`）。
 2. 命令行运行全部单元测试：
    ```bash
    xcodebuild test \
@@ -48,4 +48,4 @@ NovelReaderTests/              # 单元测试
 2. **合规红线**：本仓库**不预置**任何第三方网络书源或版权内容；小范围亲友分享优先使用 TestFlight **内部测试（Internal Testing）**；若提交外部测试，保持纯净本地阅读器与自定义接口定位。
 3. **隐私清单**：已内置 `PrivacyInfo.xcprivacy`（仅声明本地 `UserDefaults` 使用，无追踪与数据收集）。
 4. **应用图标**：上线前在 `NovelReader/Resources/Assets.xcassets/AppIcon.appiconset` 放入 1024×1024 PNG 图标。
-5. **系统版本**：当前 `IPHONEOS_DEPLOYMENT_TARGET = 26.0`；如测试朋友有旧系统设备，可在 Build Settings 中调低部署目标（代码本身兼容 iOS 18+）。
+5. **系统版本**：当前工程部署目标为 iOS 26.0。降低部署目标前，需要检查源码 API 可用性并验证所有依赖；当前文档不声明 iOS 18+ 兼容。

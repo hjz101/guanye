@@ -778,6 +778,7 @@ final class TTSPlayer: NSObject {
         statusNotice = nil
         currentExcerpt = ""
         cancelSleepTimer()
+        AudiobookLiveActivityController.endAll()
         teardownRemoteCommands()
         Self.audioSessionQueue.async {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -1771,6 +1772,37 @@ final class TTSPlayer: NSObject {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(currentParagraphIndex)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+
+        if let book = activeBook, isActive {
+            let progressValue: Double = {
+                if isAudioStreamMode && audioDuration > 0 {
+                    return min(max(audioCurrentTime / audioDuration, 0), 1)
+                }
+                if !paragraphs.isEmpty {
+                    return min(max(Double(currentParagraphIndex + 1) / Double(paragraphs.count), 0), 1)
+                }
+                return book.readingProgress
+            }()
+            let timerLabel: String = {
+                switch sleepTimerMode {
+                case .off: return ""
+                case .endOfChapter: return "本章停"
+                case .countdown(let secs):
+                    let m = max(0, secs) / 60
+                    let s = max(0, secs) % 60
+                    return String(format: "%d:%02d", m, s)
+                }
+            }()
+            AudiobookLiveActivityController.startOrUpdate(
+                bookID: book.id.uuidString,
+                bookTitle: currentBookTitle.isEmpty ? book.title : currentBookTitle,
+                author: book.author,
+                chapterTitle: currentChapterTitle,
+                isPlaying: isPlaying,
+                progress: progressValue,
+                sleepTimerLabel: timerLabel
+            )
+        }
     }
 
     private func setupRemoteCommands() {

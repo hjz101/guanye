@@ -70,6 +70,7 @@ struct MainTabView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
 
@@ -198,7 +199,43 @@ struct MainTabView: View {
             ReaderView(book: book)
         }
         .onOpenURL { url in
-            handleIncomingFileURL(url)
+            if url.scheme?.lowercased() == "guanye" {
+                handleDeepLinkURL(url)
+            } else {
+                handleIncomingFileURL(url)
+            }
+        }
+    }
+
+    /// Handles `guanye://audio` and `guanye://open?bookId=<uuid>` deep links from WidgetKit & Live Activities.
+    private func handleDeepLinkURL(_ url: URL) {
+        let host = url.host?.lowercased() ?? ""
+        if host == "audio" {
+            if ttsPlayer.isActive {
+                showAudioPlayer = true
+            }
+            return
+        }
+        if host == "open",
+           let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let bookIDStr = components.queryItems?.first(where: { $0.name == "bookId" })?.value,
+           let uuid = UUID(uuidString: bookIDStr) {
+            let descriptor = FetchDescriptor<Book>(predicate: #Predicate { $0.id == uuid })
+            if let book = try? modelContext.fetch(descriptor).first {
+                selectedTab = .bookshelf
+                isSearchExpanded = false
+                if book.isAudioBook {
+                    ttsPlayer.startAudioBook(
+                        book: book,
+                        modelContext: modelContext,
+                        settings: settings,
+                        apiConfig: apiConfig.snapshot
+                    )
+                    showAudioPlayer = true
+                } else {
+                    audioReaderBook = book
+                }
+            }
         }
     }
 

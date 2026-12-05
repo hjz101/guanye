@@ -141,4 +141,21 @@ struct FeatureExtensionsTests {
         let reloaded = WebDAVConfigStore(defaults: defaults)
         #expect(reloaded.autoSyncEnabled == true)
     }
+
+    @Test func widgetSnapshotRoundTripPreservesRecentBooks() {
+        let sample = WidgetBookSnapshot(
+            id: UUID().uuidString,
+            title: "长安夜雨",
+            author: "观页书房",
+            chapterTitle: "第五章",
+            progress: 0.65,
+            isAudio: false,
+            updatedAt: .now,
+            coverJPEGData: nil
+        )
+        ReadingWidgetSnapshotStore.save([sample])
+        let loaded = ReadingWidgetSnapshotStore.load()
+        #expect(loaded.first?.title == "长安夜雨")
+        #expect(loaded.first?.chapterTitle == "第五章")
+    }
 }

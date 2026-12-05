@@ -131,7 +131,13 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     }
 
     var parsedLoginUI: [LegadoLoginUIItem] {
-        guard let loginUi, let data = loginUi.data(using: .utf8) else { return [] }
+        guard let loginUi else { return [] }
+        return Self.decodeLoginUI(from: loginUi)
+    }
+
+    static func decodeLoginUI(from raw: String) -> [LegadoLoginUIItem] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("["), let data = trimmed.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([LegadoLoginUIItem].self, from: data)) ?? []
     }
 
@@ -174,13 +180,71 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
 struct LegadoLoginUIItem: Codable, Identifiable, Sendable, Hashable {
     var id: String { "\(type):\(name):\(action ?? "")" }
     let name: String
-    let type: String // "text", "password", "button"
+    let type: String // "text", "password", "button", "select"
     let action: String?
+    let chars: [String]?
+    let defaultValue: String?
     let style: Style?
+
+    var isSelect: Bool {
+        type.lowercased() == "select" && !(chars?.isEmpty ?? true)
+    }
 
     struct Style: Codable, Sendable, Hashable {
         let layout_flexGrow: Double?
         let layout_flexBasisPercent: Double?
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, type, action, chars, style
+        case defaultValue = "default"
+    }
+
+    init(
+        name: String,
+        type: String,
+        action: String? = nil,
+        chars: [String]? = nil,
+        defaultValue: String? = nil,
+        style: Style? = nil
+    ) {
+        self.name = name
+        self.type = type
+        self.action = action
+        self.chars = chars
+        self.defaultValue = defaultValue
+        self.style = style
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        self.type = ((try? c.decode(String.self, forKey: .type)) ?? "text").lowercased()
+        self.action = try? c.decodeIfPresent(String.self, forKey: .action)
+        self.style = try? c.decodeIfPresent(Style.self, forKey: .style)
+
+        if let arr = try? c.decodeIfPresent([String].self, forKey: .chars) {
+            self.chars = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        } else if let str = try? c.decodeIfPresent(String.self, forKey: .chars) {
+            self.chars = str
+                .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        } else {
+            self.chars = nil
+        }
+
+        if let s = try? c.decodeIfPresent(String.self, forKey: .defaultValue) {
+            self.defaultValue = s
+        } else if let i = try? c.decodeIfPresent(Int.self, forKey: .defaultValue) {
+            self.defaultValue = String(i)
+        } else if let d = try? c.decodeIfPresent(Double.self, forKey: .defaultValue) {
+            self.defaultValue = String(d)
+        } else if let b = try? c.decodeIfPresent(Bool.self, forKey: .defaultValue) {
+            self.defaultValue = b ? "true" : "false"
+        } else {
+            self.defaultValue = nil
+        }
     }
 }
 

@@ -310,13 +310,13 @@ enum LegadoJSSandbox {
                 }
                 return config.store.getCookie(for: url)
             }
-            let aesCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
+            let symmetricCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
                 let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
                 let encryptFn: @convention(block) (String) -> String = { plain in
-                    LegadoJSSandbox.aesCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
+                    LegadoJSSandbox.symmetricCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
                 }
                 let decryptFn: @convention(block) (String) -> String = { cipher in
-                    LegadoJSSandbox.aesCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                    LegadoJSSandbox.symmetricCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
                 }
                 return [
                     "encrypt": encryptFn,
@@ -325,10 +325,46 @@ enum LegadoJSSandbox {
                     "decryptStr": decryptFn
                 ]
             }
+            let tripleDESEncodeFn: @convention(block) (String, String, JSValue?, JSValue?, JSValue?) -> String = { plain, keyStr, modeVal, paddingVal, ivVal in
+                let mode = LegadoJSSandbox.jsValueToString(modeVal)
+                let padding = LegadoJSSandbox.jsValueToString(paddingVal)
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let m = mode.isEmpty ? "CBC" : mode
+                let p = padding.isEmpty ? "PKCS5Padding" : padding
+                return LegadoJSSandbox.symmetricCryptBase64(
+                    input: plain,
+                    key: keyStr,
+                    iv: ivStr,
+                    transformation: "DESede/\(m)/\(p)",
+                    decrypt: false
+                )
+            }
+            let tripleDESDecodeFn: @convention(block) (String, String, JSValue?, JSValue?, JSValue?) -> String = { cipher, keyStr, modeVal, paddingVal, ivVal in
+                let mode = LegadoJSSandbox.jsValueToString(modeVal)
+                let padding = LegadoJSSandbox.jsValueToString(paddingVal)
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let m = mode.isEmpty ? "CBC" : mode
+                let p = padding.isEmpty ? "PKCS5Padding" : padding
+                return LegadoJSSandbox.symmetricCryptBase64(
+                    input: cipher,
+                    key: keyStr,
+                    iv: ivStr,
+                    transformation: "DESede/\(m)/\(p)",
+                    decrypt: true
+                )
+            }
+            let getThemeModeFn: @convention(block) () -> String = { "6" }
             let startBrowserFn: @convention(block) (String, JSValue?) -> Void = { url, titleVal in
                 let title = LegadoJSSandbox.jsValueToString(titleVal)
-                Task { @MainActor in
-                    LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "内置浏览器" : title)
+                let resolvedTitle = title.isEmpty ? "内置浏览器" : title
+                if let html = LegadoJSSandbox.decodeDataHTMLURL(url) {
+                    Task { @MainActor in
+                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: resolvedTitle, htmlContent: html)
+                    }
+                } else {
+                    Task { @MainActor in
+                        LegadoUIBridge.shared.openBrowser(url: url, title: resolvedTitle)
+                    }
                 }
             }
             let showBrowserFn: @convention(block) (String, JSValue?) -> Void = { urlOrHTML, titleVal in
@@ -391,13 +427,17 @@ enum LegadoJSSandbox {
                 "androidId": deviceIDFn,
                 "getWebViewUA": getWebViewUAFn,
                 "getCookie": javaGetCookieFn,
-                "createSymmetricCrypto": aesCryptoFn,
+                "createSymmetricCrypto": symmetricCryptoFn,
+                "tripleDESEncodeBase64Str": tripleDESEncodeFn,
+                "tripleDESDecodeStr": tripleDESDecodeFn,
+                "getThemeMode": getThemeModeFn,
                 "startBrowser": startBrowserFn,
                 "startBrowserDp": startBrowserFn,
                 "showReadingBrowser": startBrowserFn,
                 "showBrowser": showBrowserFn,
                 "startBrowserAwait": startBrowserAwaitFn,
-                "refreshExplore": noopFn
+                "refreshExplore": noopFn,
+                "refreshContent": noopFn
             ]
             context.setObject(javaObj, forKeyedSubscript: "java" as NSString)
 
@@ -724,21 +764,68 @@ enum LegadoJSSandbox {
         return String(data: Data(bytes), encoding: .utf8) ?? ""
     }
 
-    static func aesCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
-        let rawKey = Data(key.utf8)
-        let keySize: Int
-        if rawKey.count <= kCCKeySizeAES128 {
-            keySize = kCCKeySizeAES128
-        } else if rawKey.count <= kCCKeySizeAES192 {
-            keySize = kCCKeySizeAES192
-        } else {
-            keySize = kCCKeySizeAES256
+    static func decodeDataHTMLURL(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("data:text/html"),
+              let commaIdx = trimmed.firstIndex(of: ",") else {
+            return nil
         }
+        let meta = trimmed[..<commaIdx].lowercased()
+        let payload = String(trimmed[trimmed.index(after: commaIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if meta.contains(";base64") {
+            let cleaned = payload
+                .replacingOccurrences(of: "\n", with: "")
+                .replacingOccurrences(of: "\r", with: "")
+                .replacingOccurrences(of: " ", with: "")
+            guard let data = Data(base64Encoded: cleaned),
+                  let html = String(data: data, encoding: .utf8) else {
+                return nil
+            }
+            return html
+        }
+        return payload.removingPercentEncoding ?? payload
+    }
+
+    static func aesCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        symmetricCryptBase64(input: input, key: key, iv: iv, transformation: transformation, decrypt: decrypt)
+    }
+
+    /// Supports both AES and 3DES/DESede (`DESede/CBC/PKCS5Padding`, `AES/CBC/PKCS7Padding`, `ECB`, `NoPadding`).
+    static func symmetricCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        let upper = transformation.uppercased()
+        let is3DES = upper.contains("DESEDE") || upper.contains("3DES") || upper.contains("TRIPLEDES")
+
+        let algorithm: CCAlgorithm
+        let keySize: Int
+        let blockSize: Int
+
+        let rawKey = Data(key.utf8)
         var paddedKey = rawKey
-        if paddedKey.count < keySize {
-            paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
-        } else if paddedKey.count > keySize {
-            paddedKey = paddedKey.prefix(keySize)
+
+        if is3DES {
+            algorithm = CCAlgorithm(kCCAlgorithm3DES)
+            keySize = kCCKeySize3DES
+            blockSize = kCCBlockSize3DES
+            if paddedKey.count < keySize {
+                paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
+            } else if paddedKey.count > keySize {
+                paddedKey = paddedKey.prefix(keySize)
+            }
+        } else {
+            algorithm = CCAlgorithm(kCCAlgorithmAES)
+            blockSize = kCCBlockSizeAES128
+            if rawKey.count <= kCCKeySizeAES128 {
+                keySize = kCCKeySizeAES128
+            } else if rawKey.count <= kCCKeySizeAES192 {
+                keySize = kCCKeySizeAES192
+            } else {
+                keySize = kCCKeySizeAES256
+            }
+            if paddedKey.count < keySize {
+                paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
+            } else if paddedKey.count > keySize {
+                paddedKey = paddedKey.prefix(keySize)
+            }
         }
 
         let inputData: Data
@@ -749,23 +836,24 @@ enum LegadoJSSandbox {
             inputData = Data(input.utf8)
         }
 
-        let upper = transformation.uppercased()
-        let isCBC = upper.contains("CBC") && !iv.isEmpty
-        var options = CCOptions(kCCOptionPKCS7Padding)
+        let isECB = upper.contains("ECB")
+        let isCBC = upper.contains("CBC") || (!isECB && !iv.isEmpty)
+        let noPadding = upper.contains("NOPADDING")
+        var options: CCOptions = noPadding ? 0 : CCOptions(kCCOptionPKCS7Padding)
         if !isCBC {
             options |= CCOptions(kCCOptionECBMode)
         }
 
         var ivData = Data(iv.utf8)
         if isCBC {
-            if ivData.count < kCCBlockSizeAES128 {
-                ivData.append(Data(repeating: 0, count: kCCBlockSizeAES128 - ivData.count))
-            } else if ivData.count > kCCBlockSizeAES128 {
-                ivData = ivData.prefix(kCCBlockSizeAES128)
+            if ivData.count < blockSize {
+                ivData.append(Data(repeating: 0, count: blockSize - ivData.count))
+            } else if ivData.count > blockSize {
+                ivData = ivData.prefix(blockSize)
             }
         }
 
-        let outCapacity = inputData.count + kCCBlockSizeAES128
+        let outCapacity = inputData.count + blockSize
         var outBytes = [UInt8](repeating: 0, count: outCapacity)
         var outLength: size_t = 0
 
@@ -774,7 +862,7 @@ enum LegadoJSSandbox {
                 ivData.withUnsafeBytes { ivPtr in
                     CCCrypt(
                         CCOperation(decrypt ? kCCDecrypt : kCCEncrypt),
-                        CCAlgorithm(kCCAlgorithmAES),
+                        algorithm,
                         options,
                         keyPtr.baseAddress,
                         keySize,

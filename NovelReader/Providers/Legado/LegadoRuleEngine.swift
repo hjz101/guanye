@@ -36,8 +36,9 @@ struct LegadoRuleEngine: Sendable {
             if !split.prefix.isEmpty {
                 intermediate = try evaluateRuleChainString(split.prefix, in: content)
             }
+            let effectiveScript = expandJSONPathPlaceholdersInScript(split.script, content: content)
             let jsOutput = try LegadoJSSandbox.evaluateSync(
-                script: split.script,
+                script: effectiveScript,
                 result: intermediate,
                 config: config,
                 parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
@@ -100,8 +101,9 @@ struct LegadoRuleEngine: Sendable {
             if !split.prefix.isEmpty {
                 intermediate = try evaluateRuleChainString(split.prefix, in: content)
             }
+            let effectiveScript = expandJSONPathPlaceholdersInScript(split.script, content: content)
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
-                script: split.script,
+                script: effectiveScript,
                 result: intermediate,
                 config: config,
                 parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
@@ -635,6 +637,29 @@ struct LegadoRuleEngine: Sendable {
         return nil
     }
 
+    private func expandJSONPathPlaceholdersInScript(_ script: String, content: String) -> String {
+        guard script.contains("{{$.") || script.contains("{{@json:") else { return script }
+        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedContent.hasPrefix("{") || trimmedContent.hasPrefix("[") else { return script }
+        guard let regex = try? NSRegularExpression(pattern: #"\{\{(\$\.[^}]+|@json:[^}]+)\}\}"#) else {
+            return script
+        }
+        let ns = script as NSString
+        let matches = regex.matches(in: script, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return script }
+        var out = script
+        for match in matches.reversed() {
+            guard match.numberOfRanges >= 2,
+                  let fullRange = Range(match.range, in: out),
+                  let exprRange = Range(match.range(at: 1), in: out) else { continue }
+            let expr = String(out[exprRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let path = stripPrefix(expr, prefixes: ["@json:", "json:"])
+            let val = evaluateJSONPathString(rule: path, in: content)
+            out.replaceSubrange(fullRange, with: val)
+        }
+        return out
+    }
+
     private func expandTemplates(
         in template: String,
         content: String,
@@ -647,6 +672,7 @@ struct LegadoRuleEngine: Sendable {
 
         let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let isJSONContent = trimmedContent.hasPrefix("{") || trimmedContent.hasPrefix("[")
+        var sharedSession: LegadoJSSandbox.LegadoJSSession?
 
         while i < count {
             if i + 1 < count && chars[i] == "{" && chars[i + 1] == "{" {
@@ -687,7 +713,8 @@ struct LegadoRuleEngine: Sendable {
                         expr,
                         in: content,
                         isJSONContent: isJSONContent,
-                        preserveNetworkPlaceholders: preserveNetworkPlaceholders
+                        preserveNetworkPlaceholders: preserveNetworkPlaceholders,
+                        sharedSession: &sharedSession
                     )
                     output.append(evaluated)
                     i = endIdx + 2
@@ -704,7 +731,8 @@ struct LegadoRuleEngine: Sendable {
         _ expr: String,
         in content: String,
         isJSONContent: Bool,
-        preserveNetworkPlaceholders: Bool
+        preserveNetworkPlaceholders: Bool,
+        sharedSession: inout LegadoJSSandbox.LegadoJSSession?
     ) throws -> String {
         if preserveNetworkPlaceholders && (expr == "key" || expr == "page") {
             return "{{\(expr)}}"
@@ -720,10 +748,17 @@ struct LegadoRuleEngine: Sendable {
             return try evaluateRuleChainString(expr, in: content)
         }
         if looksLikeJSExpression(expr) {
-            return try LegadoJSSandbox.evaluateSync(
+            let session: LegadoJSSandbox.LegadoJSSession
+            if let existing = sharedSession {
+                session = existing
+            } else {
+                let created = try LegadoJSSandbox.LegadoJSSession(config: config)
+                sharedSession = created
+                session = created
+            }
+            return try session.evaluate(
                 script: expr,
                 result: content,
-                config: config,
                 parseResultAsJSON: isJSONContent
             )
         }
@@ -731,10 +766,18 @@ struct LegadoRuleEngine: Sendable {
         if !chainVal.isEmpty {
             return chainVal
         }
-        return (try? LegadoJSSandbox.evaluateSync(
+        let session: LegadoJSSandbox.LegadoJSSession
+        if let existing = sharedSession {
+            session = existing
+        } else if let created = try? LegadoJSSandbox.LegadoJSSession(config: config) {
+            sharedSession = created
+            session = created
+        } else {
+            return ""
+        }
+        return (try? session.evaluate(
             script: expr,
             result: content,
-            config: config,
             parseResultAsJSON: isJSONContent
         )) ?? ""
     }
@@ -1050,12 +1093,15 @@ struct LegadoRuleEngine: Sendable {
 
             if path[cursor] == "[" {
                 cursor = path.index(after: cursor)
-                guard let close = path[cursor...].firstIndex(of: "]") else { break }
+                guard let close = findMatchingClosingBracket(in: path, from: cursor) else { break }
                 let token = String(path[cursor..<close]).trimmingCharacters(in: .whitespacesAndNewlines)
                 cursor = path.index(after: close)
 
                 if token == "*" {
                     current = current.flatMap { expandWildcard($0) }
+                } else if token.hasPrefix("?(") && token.hasSuffix(")") {
+                    let expr = String(token.dropFirst(2).dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                    current = current.flatMap { applyJSONFilter(expr, to: $0) }
                 } else if let idx = Int(token) {
                     current = current.compactMap { item -> Any? in
                         guard let arr = item as? [Any] else { return nil }
@@ -1075,6 +1121,125 @@ struct LegadoRuleEngine: Sendable {
         }
 
         return current
+    }
+
+    private func findMatchingClosingBracket(in text: String, from start: String.Index) -> String.Index? {
+        var idx = start
+        var depth = 0
+        var quote: Character?
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if let q = quote {
+                if ch == q { quote = nil }
+            } else {
+                if ch == "'" || ch == "\"" {
+                    quote = ch
+                } else if ch == "[" {
+                    depth += 1
+                } else if ch == "]" {
+                    if depth == 0 { return idx }
+                    depth -= 1
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return nil
+    }
+
+    private func applyJSONFilter(_ predicate: String, to node: Any) -> [Any] {
+        let candidates: [Any]
+        if let arr = node as? [Any] {
+            candidates = arr
+        } else if node is [String: Any] {
+            candidates = [node]
+        } else {
+            return []
+        }
+        return candidates.filter { matchesJSONPredicate(predicate, item: $0) }
+    }
+
+    private func matchesJSONPredicate(_ predicate: String, item: Any) -> Bool {
+        let trimmed = predicate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("||") {
+            return trimmed.components(separatedBy: "||").contains { matchesJSONPredicate($0, item: item) }
+        }
+        if trimmed.contains("&&") {
+            return trimmed.components(separatedBy: "&&").allSatisfy { matchesJSONPredicate($0, item: item) }
+        }
+
+        let operators = ["==", "!=", ">=", "<=", ">", "<"]
+        for op in operators {
+            if let range = trimmed.range(of: op) {
+                let lhs = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let rhs = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let lhsVal = resolveFilterOperand(lhs, item: item)
+                let rhsVal = resolveFilterOperand(rhs, item: item)
+                return compareFilterValues(lhsVal, rhsVal, op: op)
+            }
+        }
+
+        // Bare truthy check e.g. `@.isVip`
+        guard let val = resolveFilterOperand(trimmed, item: item) else { return false }
+        if let b = val as? Bool { return b }
+        if let n = val as? NSNumber { return n.doubleValue != 0 }
+        if let s = val as? String { return !s.isEmpty }
+        return true
+    }
+
+    private func resolveFilterOperand(_ token: String, item: Any) -> Any? {
+        let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("@.") {
+            let subPath = String(t.dropFirst(2))
+            return resolveJSONPath(subPath, in: item).first
+        }
+        if t == "@" { return item }
+        if (t.hasPrefix("'") && t.hasSuffix("'")) || (t.hasPrefix("\"") && t.hasSuffix("\"")) {
+            return String(t.dropFirst().dropLast())
+        }
+        if t == "true" { return true }
+        if t == "false" { return false }
+        if t == "null" { return nil }
+        if let num = Double(t) { return NSNumber(value: num) }
+        return t
+    }
+
+    private func compareFilterValues(_ lhs: Any?, _ rhs: Any?, op: String) -> Bool {
+        if lhs == nil && rhs == nil { return op == "==" }
+        guard let lhs, let rhs else { return op == "!=" }
+
+        if let ln = asNumericDouble(lhs), let rn = asNumericDouble(rhs) {
+            switch op {
+            case "==": return ln == rn
+            case "!=": return ln != rn
+            case ">": return ln > rn
+            case ">=": return ln >= rn
+            case "<": return ln < rn
+            case "<=": return ln <= rn
+            default: return false
+            }
+        }
+
+        let ls = stringifyJSONValue(lhs)
+        let rs = stringifyJSONValue(rhs)
+        switch op {
+        case "==": return ls == rs
+        case "!=": return ls != rs
+        case ">": return ls > rs
+        case ">=": return ls >= rs
+        case "<": return ls < rs
+        case "<=": return ls <= rs
+        default: return false
+        }
+    }
+
+    private func asNumericDouble(_ value: Any) -> Double? {
+        if let n = value as? NSNumber {
+            // Distinguish Bool from NSNumber cleanly
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? 1 : 0 }
+            return n.doubleValue
+        }
+        if let s = value as? String { return Double(s) }
+        return nil
     }
 
     private func readIdentifier(in text: String, from cursor: inout String.Index) -> String {

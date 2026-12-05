@@ -253,4 +253,128 @@ final class LegadoRuleEngineTests: XCTestCase {
         XCTAssertFalse(kinds[0].isHeader)
         XCTAssertTrue(kinds[1].isHeader)
     }
+
+    func testTripleDESCryptoAndJSBridge() throws {
+        // Direct 3DES CBC round-trip
+        let key24 = "1234567890abcdef12345678"
+        let iv8 = "\0\0\0\0\0\0\0\0"
+        let encrypted = LegadoJSSandbox.symmetricCryptBase64(
+            input: "hello-qidian-sign",
+            key: key24,
+            iv: iv8,
+            transformation: "DESede/CBC/PKCS5Padding",
+            decrypt: false
+        )
+        XCTAssertFalse(encrypted.isEmpty)
+        let decrypted = LegadoJSSandbox.symmetricCryptBase64(
+            input: encrypted,
+            key: key24,
+            iv: iv8,
+            transformation: "DESede/CBC/PKCS5Padding",
+            decrypt: true
+        )
+        XCTAssertEqual(decrypted, "hello-qidian-sign")
+
+        // Verify both `createSymmetricCrypto('DESede/CBC/PKCS5Padding', ...)` and `tripleDESEncodeBase64Str`
+        let config = LegadoJSContextConfig(baseUrl: "https://crypto.demo", store: isolatedStore)
+        let jsOut = try LegadoJSSandbox.evaluateSync(
+            script: """
+            var c = java.createSymmetricCrypto('DESede/CBC/PKCS5Padding', '1234567890abcdef12345678', '\\0\\0\\0\\0\\0\\0\\0\\0');
+            var a = c.encryptBase64('hello-qidian-sign');
+            var b = java.tripleDESEncodeBase64Str('hello-qidian-sign', '1234567890abcdef12345678', 'CBC', 'PKCS5Padding', '\\0\\0\\0\\0\\0\\0\\0\\0');
+            (a === b && a.length > 0 && java.getThemeMode() === '6') ? 'OK:' + a : 'FAIL:' + a + '|' + b;
+            """,
+            result: "",
+            config: config
+        )
+        XCTAssertTrue(jsOut.hasPrefix("OK:"), "Unexpected 3DES JS output: \(jsOut)")
+        XCTAssertEqual(jsOut, "OK:\(encrypted)")
+    }
+
+    func testJSONPathFilterPredicatesAndJSONPathInsideJS() throws {
+        let payload = """
+        {
+          "Data": {
+            "CategoryName": "玄幻",
+            "FreshManSimple": { "IsInBlackList": 0 },
+            "CardList": [
+              {
+                "Body": [
+                  { "ItemType": 1, "ItemData": { "BookId": 999, "BookName": "广告卡片" } },
+                  { "ItemType": 0, "ItemData": { "BookId": 1001, "BookName": "诡秘之主" } }
+                ]
+              },
+              {
+                "Body": [
+                  { "ItemType": 0, "ItemData": { "BookId": 1002, "BookName": "道诡异仙" } }
+                ]
+              }
+            ]
+          }
+        }
+        """
+
+        let engine = LegadoRuleEngine(baseUrl: "https://filter.demo")
+        let filtered = try engine.evaluateList(
+            rule: "$.Data.CardList[*].Body[?(@.ItemType==0)]",
+            in: payload
+        )
+        XCTAssertEqual(filtered.count, 2)
+        XCTAssertEqual(try engine.evaluateString(rule: "$.ItemData.BookName", in: filtered[0]), "诡秘之主")
+        XCTAssertEqual(try engine.evaluateString(rule: "$.ItemData.BookName", in: filtered[1]), "道诡异仙")
+
+        let kindRule = """
+        $.Data.CategoryName
+        @js:
+        let zt = "{{$.Data.FreshManSimple.IsInBlackList}}";
+        let tip = zt == 0 ? "限免" : "付费";
+        result + '•' + tip
+        """
+        let kindOut = try engine.evaluateString(rule: kindRule, in: payload)
+        XCTAssertEqual(kindOut, "玄幻•限免")
+    }
+
+    func testDynamicJSLoginUIAndSelectOptionPersistence() async throws {
+        let source = LegadoBookSource(
+            bookSourceUrl: "https://loginui-\(UUID().uuidString).demo",
+            bookSourceName: "动态登录界面源",
+            jsLib: """
+            function hqbl(key) {
+                const { source } = this;
+                try {
+                    let cfg = JSON.parse(source.getVariable() || '{}');
+                    return cfg[key] || '';
+                } catch (e) { return ''; }
+            }
+            """,
+            loginUi: """
+            @js:
+            let ui = [
+                { "name": "评论", "type": "select", "chars": ["已开", "已关"], "action": "hqbl('评论')" },
+                { "name": "Token", "type": "password" },
+                { "name": "圆角", "type": "text", "default": 20 },
+                { "name": "登录", "type": "button", "action": "login()" }
+            ];
+            JSON.stringify(ui);
+            """
+        )
+
+        let provider = LegadoProvider(source: source, store: isolatedStore)
+        let items = await provider.resolveLoginUI()
+        XCTAssertEqual(items.count, 4)
+        XCTAssertTrue(items[0].isSelect)
+        XCTAssertEqual(items[0].chars, ["已开", "已关"])
+        XCTAssertEqual(items[2].defaultValue, "20")
+
+        let initialVal = await provider.resolveLoginUISelectValue(for: items[0])
+        XCTAssertEqual(initialVal, "已开")
+
+        _ = try await provider.applyLoginUISelectChange(
+            item: items[0],
+            selectedValue: "已关",
+            formValues: [:]
+        )
+        let updatedVal = await provider.resolveLoginUISelectValue(for: items[0])
+        XCTAssertEqual(updatedVal, "已关")
+    }
 }

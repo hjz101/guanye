@@ -75,7 +75,13 @@ struct LegadoWebViewSheet: View {
             grouped[domain, default: []].append("\(c.name)=\(c.value)")
         }
         for (domain, pairs) in grouped {
-            LegadoRuntimeStore.shared.setCookie(pairs.joined(separator: "; "), for: "https://\(domain)")
+            let cookieStr = pairs.joined(separator: "; ")
+            LegadoRuntimeStore.shared.setCookie(cookieStr, for: "https://\(domain)")
+            let parts = domain.split(separator: ".")
+            if parts.count > 2 {
+                let rootDomain = parts.suffix(2).joined(separator: ".")
+                LegadoRuntimeStore.shared.setCookie(cookieStr, for: "https://\(rootDomain)")
+            }
         }
 
         let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""

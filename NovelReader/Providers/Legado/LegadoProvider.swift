@@ -738,7 +738,128 @@ struct LegadoProvider: BookContentProvider, Sendable {
         )
     }
 
-    // MARK: - Login UI Action Runner
+    // MARK: - Login UI Resolution & Action Runner
+
+    /// Resolves `source.loginUi` into structured items, evaluating dynamic `@js:` / `<js>` scripts
+    /// inside the source's `jsLib` + `loginUrl` sandbox when needed.
+    func resolveLoginUI() async -> [LegadoLoginUIItem] {
+        guard let raw = source.loginUi?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return []
+        }
+
+        let staticItems = LegadoBookSource.decodeLoginUI(from: raw)
+        if !staticItems.isEmpty {
+            return staticItems
+        }
+
+        var script = raw
+        if script.hasPrefix("@js:") {
+            script = String(script.dropFirst(4))
+        } else if let s = script.range(of: "<js>"), let e = script.range(of: "</js>") {
+            script = String(script[s.upperBound..<e.lowerBound])
+        } else {
+            return []
+        }
+
+        let config = LegadoJSContextConfig(
+            source: source,
+            baseUrl: source.bookSourceUrl,
+            store: store,
+            session: session
+        )
+        let prelude = strippedLoginURLPrelude()
+        guard let output = try? await LegadoJSSandbox.evaluateAsync(
+            script: script,
+            result: "",
+            config: config,
+            parseResultAsJSON: false,
+            extraPrelude: prelude
+        ) else {
+            return []
+        }
+        return LegadoBookSource.decodeLoginUI(from: output)
+    }
+
+    /// Reads the current persisted value of a `loginUi` `"type": "select"` item from source variables,
+    /// login info, or getter action (e.g. `hqbl('评论')`), falling back to its default/first option.
+    func resolveLoginUISelectValue(for item: LegadoLoginUIItem) async -> String {
+        let varRaw = store.getSourceVariable(sourceKey: source.bookSourceUrl)
+        if let data = varRaw.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let val = dict[item.name] {
+            let str = String(describing: val).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !str.isEmpty { return str }
+        }
+
+        let loginMap = store.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        if let saved = loginMap[item.name]?.trimmingCharacters(in: .whitespacesAndNewlines), !saved.isEmpty {
+            return saved
+        }
+
+        if let action = item.action?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !action.isEmpty,
+           !action.contains("show(") {
+            if let evaluated = try? await executeLoginAction(action: action, formValues: loginMap) {
+                let clean = evaluated.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty, item.chars?.contains(clean) == true {
+                    return clean
+                }
+            }
+        }
+
+        if let def = item.defaultValue, !def.isEmpty { return def }
+        return item.chars?.first ?? ""
+    }
+
+    /// Updates a `loginUi` `"type": "select"` item inside both `source.getVariable()` JSON and `loginInfoMap`,
+    /// and invokes any mutating JS handler if configured.
+    func applyLoginUISelectChange(
+        item: LegadoLoginUIItem,
+        selectedValue: String,
+        formValues: [String: String]
+    ) async throws -> String {
+        var varDict: [String: Any] = [:]
+        let existingVar = store.getSourceVariable(sourceKey: source.bookSourceUrl)
+        if let data = existingVar.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            varDict = parsed
+        }
+        varDict[item.name] = selectedValue
+        if let encoded = try? JSONSerialization.data(withJSONObject: varDict),
+           let str = String(data: encoded, encoding: .utf8) {
+            store.setSourceVariable(str, sourceKey: source.bookSourceUrl)
+        }
+
+        var mergedForm = formValues
+        mergedForm[item.name] = selectedValue
+        if let data = try? JSONSerialization.data(withJSONObject: mergedForm),
+           let jsonStr = String(data: data, encoding: .utf8) {
+            store.putLoginInfo(jsonStr, sourceKey: source.bookSourceUrl)
+        }
+
+        if let action = item.action?.trimmingCharacters(in: .whitespacesAndNewlines),
+           action.contains("show(") || action.contains("infoMap") {
+            let mapJSON = (try? JSONSerialization.data(withJSONObject: mergedForm))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let config = LegadoJSContextConfig(
+                source: source,
+                baseUrl: source.bookSourceUrl,
+                store: store,
+                session: session
+            )
+            let script = "var infoMap = result || {}; var info = infoMap;\n\(action)"
+            return try await LegadoJSSandbox.evaluateAsync(
+                script: script,
+                result: mapJSON,
+                config: config,
+                parseResultAsJSON: true,
+                extraPrelude: strippedLoginURLPrelude()
+            )
+        }
+
+        return "「\(item.name)」已切换为「\(selectedValue)」"
+    }
 
     func executeLoginAction(action: String, formValues: [String: String]) async throws -> String {
         let jsonData = try JSONSerialization.data(withJSONObject: formValues)
@@ -751,21 +872,23 @@ struct LegadoProvider: BookContentProvider, Sendable {
             session: session
         )
 
-        // Strip leading `@js:` or `<js>` wrapper from `loginUrl` if present
+        return try await LegadoJSSandbox.evaluateAsync(
+            script: action,
+            result: formJSON,
+            config: config,
+            parseResultAsJSON: true,
+            extraPrelude: strippedLoginURLPrelude()
+        )
+    }
+
+    private func strippedLoginURLPrelude() -> String {
         var prelude = source.loginUrl ?? ""
         if prelude.hasPrefix("@js:") {
             prelude = String(prelude.dropFirst(4))
         } else if let s = prelude.range(of: "<js>"), let e = prelude.range(of: "</js>") {
             prelude = String(prelude[s.upperBound..<e.lowerBound])
         }
-
-        return try await LegadoJSSandbox.evaluateAsync(
-            script: action,
-            result: formJSON,
-            config: config,
-            parseResultAsJSON: true,
-            extraPrelude: prelude
-        )
+        return prelude
     }
 
     // MARK: - 3-Stage Source Debugger

@@ -9,7 +9,10 @@ struct BookSourceLoginView: View {
     @Environment(ThemeManager.self) private var themeManager
     let source: LegadoBookSource
 
+    @State private var uiItems: [LegadoLoginUIItem] = []
+    @State private var isLoadingUI = false
     @State private var formValues: [String: String] = [:]
+    @State private var selectValues: [String: String] = [:]
     @State private var revealedPasswords: Set<String> = []
     @State private var showAdvancedInputs = false
     @State private var showLogs = false
@@ -23,8 +26,8 @@ struct BookSourceLoginView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private var uiItems: [LegadoLoginUIItem] {
-        source.parsedLoginUI
+    private var selectItems: [LegadoLoginUIItem] {
+        uiItems.filter(\.isSelect)
     }
 
     private var allInputItems: [LegadoLoginUIItem] {
@@ -64,6 +67,22 @@ struct BookSourceLoginView: View {
                     actionStatusBanner
                 }
 
+                if isLoadingUI && uiItems.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(palette.accent)
+                        Text("正在加载书源配置界面...")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                    }
+                    .padding(16)
+                    .studyCard(palette, cornerRadius: 18)
+                }
+
+                if !selectItems.isEmpty {
+                    selectOptionsSection
+                }
+
                 if !primaryInputItems.isEmpty {
                     accountInputCard(title: "账号登录", items: primaryInputItems, buttonTitle: "保存并登录")
                 }
@@ -90,8 +109,86 @@ struct BookSourceLoginView: View {
         .navigationTitle("书源登录与配置")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
-        .onAppear {
-            loadSavedFormValues()
+        .task {
+            await initializeLoginUI()
+        }
+    }
+
+    // MARK: - Dynamic Select Options Card (e.g. 评论 / 作家说)
+
+    private var selectOptionsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("功能开关与选项")
+
+            VStack(spacing: 12) {
+                ForEach(Array(selectItems.enumerated()), id: \.element.id) { idx, item in
+                    if idx > 0 {
+                        Divider().opacity(0.32)
+                    }
+                    let options = item.chars ?? []
+                    let currentVal = selectValues[item.name] ?? item.defaultValue ?? options.first ?? ""
+
+                    HStack(spacing: 10) {
+                        Text(item.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+
+                        Spacer(minLength: 8)
+
+                        if options.count <= 4 {
+                            HStack(spacing: 4) {
+                                ForEach(options, id: \.self) { opt in
+                                    let picked = (currentVal == opt)
+                                    Button {
+                                        guard !picked, !isRunningAction else { return }
+                                        Task { await applySelectOption(item: item, value: opt) }
+                                    } label: {
+                                        Text(opt)
+                                            .font(.caption.weight(picked ? .semibold : .medium))
+                                            .foregroundStyle(picked ? palette.primaryButtonFg : palette.inkSecondary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                picked ? palette.accent : palette.cardElevated,
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isRunningAction)
+                                }
+                            }
+                        } else {
+                            Menu {
+                                ForEach(options, id: \.self) { opt in
+                                    Button {
+                                        Task { await applySelectOption(item: item, value: opt) }
+                                    } label: {
+                                        HStack {
+                                            Text(opt)
+                                            if opt == currentVal { Image(systemName: "checkmark") }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(currentVal.isEmpty ? "请选择" : currentVal)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6.5)
+                                .background(palette.cardElevated, in: Capsule())
+                            }
+                            .disabled(isRunningAction)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 18)
         }
     }
 
@@ -495,13 +592,65 @@ struct BookSourceLoginView: View {
         )
     }
 
-    private func loadSavedFormValues() {
+    private func initializeLoginUI() async {
+        // Seed immediately with static JSON if available to avoid flicker
+        let staticItems = source.parsedLoginUI
+        if !staticItems.isEmpty {
+            uiItems = staticItems
+            loadSavedFormValues(for: staticItems)
+        } else {
+            isLoadingUI = true
+        }
+
+        let provider = LegadoProvider(source: source)
+        let resolved = await provider.resolveLoginUI()
+        uiItems = resolved
+        isLoadingUI = false
+        loadSavedFormValues(for: resolved)
+
+        var resolvedSelects: [String: String] = [:]
+        for item in resolved where item.isSelect {
+            resolvedSelects[item.name] = await provider.resolveLoginUISelectValue(for: item)
+        }
+        selectValues = resolvedSelects
+    }
+
+    private func loadSavedFormValues(for items: [LegadoLoginUIItem]) {
         let saved = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
         var merged = saved
-        for item in allInputItems where merged[item.name] == nil {
-            merged[item.name] = ""
+        for item in items where item.type == "text" || item.type == "password" {
+            if merged[item.name] == nil || merged[item.name]?.isEmpty == true {
+                merged[item.name] = item.defaultValue ?? ""
+            }
         }
         formValues = merged
+    }
+
+    private func applySelectOption(item: LegadoLoginUIItem, value: String) async {
+        selectValues[item.name] = value
+        formValues[item.name] = value
+        isRunningAction = true
+        activeActionLabel = item.name
+        lastActionOutput = nil
+        lastActionFailed = false
+        defer {
+            isRunningAction = false
+            activeActionLabel = nil
+            DiscoverExploreCache.shared.invalidate(sourceURL: source.bookSourceUrl)
+        }
+
+        let provider = LegadoProvider(source: source)
+        do {
+            let msg = try await provider.applyLoginUISelectChange(
+                item: item,
+                selectedValue: value,
+                formValues: formValues
+            )
+            lastActionOutput = msg
+        } catch {
+            lastActionFailed = true
+            lastActionOutput = "切换「\(item.name)」失败：\(error.localizedDescription)"
+        }
     }
 
     private func triggerButtonAction(_ item: LegadoLoginUIItem) {

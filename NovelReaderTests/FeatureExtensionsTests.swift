@@ -235,4 +235,116 @@ struct FeatureExtensionsTests {
         #expect(legacyDrama.resolvedMediaCategory == .video)
         #expect(legacyAudio.resolvedMediaCategory == .audio)
     }
+
+    @Test @MainActor func aiCompanionMultiProtocolEndpointsParsersAndMultiProfilesWork() {
+        // 1. All 4 protocols URL resolution (including Responses API relay like xingchiapi)
+        #expect(
+            AIReadingCompanionStore.resolveEndpointURL(
+                from: "https://api.xingchiapi.com",
+                protocol: .openAIResponses,
+                modelName: "gpt-6.1-sol"
+            )?.absoluteString == "https://api.xingchiapi.com/v1/responses"
+        )
+        #expect(
+            AIReadingCompanionStore.resolveEndpointURL(
+                from: "https://api.anthropic.com",
+                protocol: .anthropicMessages,
+                modelName: "claude-3-7-sonnet-latest"
+            )?.absoluteString == "https://api.anthropic.com/v1/messages"
+        )
+        #expect(
+            AIReadingCompanionStore.resolveEndpointURL(
+                from: "https://generativelanguage.googleapis.com",
+                protocol: .geminiNative,
+                modelName: "gemini-2.5-flash"
+            )?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        )
+
+        // 2. Response extraction across Responses / Anthropic / Gemini
+        let responsesData = Data(#"{"output":[{"type":"message","content":[{"type":"output_text","text":"连接正常（Responses）"}]}]}"#.utf8)
+        #expect(AIReadingCompanionStore.extractResponseText(from: responsesData, protocol: .openAIResponses) == "连接正常（Responses）")
+
+        let claudeData = Data(#"{"content":[{"type":"text","text":"连接正常（Claude）"}]}"#.utf8)
+        #expect(AIReadingCompanionStore.extractResponseText(from: claudeData, protocol: .anthropicMessages) == "连接正常（Claude）")
+
+        let geminiData = Data(#"{"candidates":[{"content":{"parts":[{"text":"连接正常（Gemini）"}]}}]}"#.utf8)
+        #expect(AIReadingCompanionStore.extractResponseText(from: geminiData, protocol: .geminiNative) == "连接正常（Gemini）")
+
+        // 3. Multi-profile save / switch / delete persistence
+        let suite = "test.ai.profiles.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AIReadingCompanionStore(defaults: defaults)
+        let p2 = store.addProfile(
+            name: "星驰 Responses",
+            apiProtocol: .openAIResponses,
+            baseURL: "https://api.xingchiapi.com",
+            modelName: "gpt-6.1-sol",
+            apiKey: "test-key-1"
+        )
+        let p3 = store.addProfile(
+            name: "Claude 伴读",
+            apiProtocol: .anthropicMessages,
+            baseURL: "https://api.anthropic.com/v1",
+            modelName: "claude-3-7-sonnet-latest",
+            apiKey: "test-key-2"
+        )
+        #expect(store.profiles.count == 3)
+        #expect(store.activeProfile.id == p3.id)
+
+        store.selectProfile(p2.id)
+        let reloaded = AIReadingCompanionStore(defaults: defaults)
+        #expect(reloaded.profiles.count == 3)
+        #expect(reloaded.activeProfile.name == "星驰 Responses")
+        #expect(reloaded.apiProtocol == .openAIResponses)
+
+        reloaded.deleteProfile(p2.id)
+        reloaded.deleteProfile(p3.id)
+        #expect(reloaded.profiles.count == 1)
+    }
+
+    @Test @MainActor func highlightRuleMatchingScopingAndCoreTextApplicationWork() {
+        let suite = "test.highlight.rules.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = HighlightRuleStore(defaults: defaults)
+        let kwRule = HighlightRule(
+            name: "核心人物",
+            pattern: "沈清秋、铜鱼符",
+            isRegex: false,
+            colorHex: "#B83D2B",
+            style: .textColor,
+            isEnabled: true,
+            scope: "长安夜雨"
+        )
+        let sysRule = HighlightRule(
+            name: "系统提示",
+            pattern: #"【[^】\n]+】"#,
+            isRegex: true,
+            colorHex: "#2D6A56",
+            style: .backgroundTint,
+            isEnabled: true,
+            scope: ""
+        )
+        store.add(kwRule)
+        store.add(sysRule)
+
+        #expect(store.enabledRules(forBookTitle: "长安夜雨").count == 2)
+        #expect(store.enabledRules(forBookTitle: "其他书籍").count == 1)
+
+        let sample = "沈清秋摸出半枚铜鱼符，眼前浮现【系统提示：触发奇遇】。"
+        #expect(kwRule.matchRanges(in: sample).count == 2)
+        #expect(sysRule.matchRanges(in: sample).count == 1)
+
+        let attr = NSMutableAttributedString(string: sample)
+        TextPaginator.applyHighlightRules([kwRule, sysRule], to: attr, text: sample)
+        let bgAttr = attr.attribute(.novelRuleHighlightBackgroundColor, at: (sample as NSString).range(of: "【系统提示").location, effectiveRange: nil)
+        #expect(bgAttr != nil)
+
+        store.toggle(sysRule.id)
+        let reloaded = HighlightRuleStore(defaults: defaults)
+        #expect(reloaded.enabledCount == 1)
+    }
 }

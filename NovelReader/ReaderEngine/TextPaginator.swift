@@ -31,6 +31,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let dialogueColorHex: String?
     let ttsHighlightStyle: TTSHighlightStyle
     let ttsHighlightHex: String?
+    let highlightRules: [HighlightRule]
     let showFooterTimeAndBattery: Bool
 
     init(
@@ -62,6 +63,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         dialogueColorHex: String? = nil,
         ttsHighlightStyle: TTSHighlightStyle = .tintPill,
         ttsHighlightHex: String? = nil,
+        highlightRules: [HighlightRule] = [],
         showFooterTimeAndBattery: Bool = true
     ) {
         self.fontFamily = fontFamily
@@ -92,6 +94,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.dialogueColorHex = dialogueColorHex
         self.ttsHighlightStyle = ttsHighlightStyle
         self.ttsHighlightHex = ttsHighlightHex
+        self.highlightRules = highlightRules
         self.showFooterTimeAndBattery = showFooterTimeAndBattery
     }
 
@@ -152,6 +155,8 @@ extension NSAttributedString.Key {
     static let novelChapterTitleLine = NSAttributedString.Key("novelChapterTitleLine")
     /// Marks 0-based body paragraph index so CoreText long-press can highlight and act on exact paragraphs.
     static let novelParagraphIndex = NSAttributedString.Key("novelParagraphIndex")
+    /// Marks custom HighlightRule background pill color (`UIColor`) for rounded CoreText rendering.
+    static let novelRuleHighlightBackgroundColor = NSAttributedString.Key("novelRuleHighlightBackgroundColor")
 }
 
 /// CoreText-based paginator that slices a single chapter into exact page ranges
@@ -294,6 +299,9 @@ enum TextPaginator {
             let attributed = NSMutableAttributedString(string: text, attributes: attrs)
             if let dialogueColor {
                 applyDialogueHighlight(to: attributed, text: text, color: dialogueColor)
+            }
+            if !config.highlightRules.isEmpty {
+                applyHighlightRules(config.highlightRules, to: attributed, text: text)
             }
             if useDropCap, let firstChar = text.first,
                !CharacterSet.punctuationCharacters.contains(firstChar.unicodeScalars.first!) {
@@ -534,6 +542,25 @@ enum TextPaginator {
         let fullRange = NSRange(text.startIndex..., in: text)
         return regex.matches(in: text, options: [], range: fullRange).compactMap {
             Range($0.range, in: text)
+        }
+    }
+
+    static func applyHighlightRules(_ rules: [HighlightRule], to attributed: NSMutableAttributedString, text: String) {
+        for rule in rules where rule.isEnabled {
+            guard let color = UIColor(hexString: rule.colorHex) else { continue }
+            for range in rule.matchRanges(in: text) {
+                switch rule.style {
+                case .textColor:
+                    attributed.addAttribute(.foregroundColor, value: color, range: range)
+                case .backgroundTint:
+                    attributed.addAttribute(.novelRuleHighlightBackgroundColor, value: color, range: range)
+                case .underline:
+                    attributed.addAttributes([
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                        .underlineColor: color
+                    ], range: range)
+                }
+            }
         }
     }
 }

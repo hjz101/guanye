@@ -259,6 +259,10 @@ final class ReaderSettingsStore {
     }
 
     var typographyConfig: ReaderTypographyConfig {
+        typographyConfig(forBookTitle: "")
+    }
+
+    func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
         let pack = readerActivePack
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark) : nil
         return ReaderTypographyConfig(
@@ -290,6 +294,7 @@ final class ReaderSettingsStore {
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
+            highlightRules: HighlightRuleStore.shared.enabledRules(forBookTitle: bookTitle),
             showFooterTimeAndBattery: showFooterTimeAndBattery
         )
     }

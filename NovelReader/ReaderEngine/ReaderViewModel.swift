@@ -301,7 +301,7 @@ final class ReaderViewModel {
         let cleaned = applyActiveReplaceRules(to: stripped)
         let displayTitle = settings.chineseScriptMode.convert(chapter.title)
         let displayText = settings.chineseScriptMode.convert(cleaned)
-        let config = settings.typographyConfig
+        let config = settings.typographyConfig(forBookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: displayTitle,
             content: displayText,
@@ -551,7 +551,7 @@ final class ReaderViewModel {
     }
 
     func repaginate(preservingOffset: Bool) {
-        let config = settings.typographyConfig
+        let config = settings.typographyConfig(forBookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
             content: currentChapterText,

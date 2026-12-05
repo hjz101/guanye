@@ -10,6 +10,7 @@ struct ReaderSettingsSheet: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     var bookID: UUID? = nil
+    var bookTitle: String = ""
     var showHeaderPreview: Bool = false
     var isAutoPaging: Bool = false
     var onToggleAutoPaging: (() -> Void)? = nil
@@ -26,6 +27,8 @@ struct ReaderSettingsSheet: View {
     @State private var fontImportMessage: String?
     @State private var screenBrightness: Double = 0.5
     @State private var editingThemePack: ThemePack?
+    @State private var showHighlightRules = false
+    @State private var highlightRuleStore = HighlightRuleStore.shared
 
     private enum SettingsSubpage: Equatable {
         case main
@@ -173,6 +176,11 @@ struct ReaderSettingsSheet: View {
             NavigationStack {
                 ThemeEditorView(pack: pack, initialSection: .paper)
             }
+        }
+        .sheet(isPresented: $showHighlightRules, onDismiss: {
+            onTypographyChanged()
+        }) {
+            HighlightRulesView(currentBookTitle: bookTitle, isSheet: true)
         }
     }
 
@@ -462,6 +470,31 @@ struct ReaderSettingsSheet: View {
                             )
                         }
                     }
+
+                    // Direct shortcut to Highlight Rules (关键词/人名/对话/正则自动高亮)
+                    Button {
+                        showHighlightRules = true
+                    } label: {
+                        let activeCount = highlightRuleStore.enabledRules(forBookTitle: bookTitle).count
+                        VStack(spacing: 2) {
+                            Image(systemName: "highlighter")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(activeCount > 0 ? palette.accent : palette.inkSecondary)
+                            Text(activeCount > 0 ? "高亮(\(activeCount))" : "高亮规则")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(activeCount > 0 ? palette.accent : palette.inkSecondary)
+                        }
+                        .frame(width: 62, height: 52)
+                        .background(
+                            activeCount > 0 ? palette.accent.opacity(0.14) : palette.cardElevated,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(activeCount > 0 ? palette.accent : palette.cardBorder, lineWidth: activeCount > 0 ? 1.5 : 0.9)
+                        )
+                    }
+                    .buttonStyle(.plain)
 
                     // Direct shortcut to customize reader wallpaper, chapter title, bubbles & header/footer
                     Button {

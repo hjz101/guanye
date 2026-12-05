@@ -731,6 +731,35 @@ private final class CoreTextPageView: UIView {
                 }
             }
 
+            // 2b. Custom HighlightRule soft rounded background tint runs
+            if !config.highlightRules.isEmpty {
+                let runs = CTLineGetGlyphRuns(line) as NSArray
+                for r in 0..<runs.count {
+                    let run = runs[r] as! CTRun
+                    let attrs = CTRunGetAttributes(run) as NSDictionary
+                    guard let hiColor = attrs[NSAttributedString.Key.novelRuleHighlightBackgroundColor] as? UIColor else {
+                        continue
+                    }
+                    let runRange = CTRunGetStringRange(run)
+                    guard runRange.length > 0 else { continue }
+                    let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
+                    let endX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location + runRange.length, nil)
+                    var rAscent: CGFloat = 0
+                    var rDescent: CGFloat = 0
+                    var rLeading: CGFloat = 0
+                    _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &rAscent, &rDescent, &rLeading)
+                    let pill = CGRect(
+                        x: startX - 1.5,
+                        y: origin.y - rDescent - 1.0,
+                        width: max(4, (endX - startX) + 3.0),
+                        height: rAscent + rDescent + 2.5
+                    )
+                    ctx.setFillColor(hiColor.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.20).cgColor)
+                    ctx.addPath(UIBezierPath(roundedRect: pill, cornerRadius: 4).cgPath)
+                    ctx.fillPath()
+                }
+            }
+
             // 3. Paragraph comment bubble framing (capsule / stamp)
             if cStyle.bubbleStyle == .capsule || cStyle.bubbleStyle == .stamp {
                 let runs = CTLineGetGlyphRuns(line) as NSArray

@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
     @State private var aiCompanion = AIReadingCompanionStore.shared
+    @State private var highlightRuleStore = HighlightRuleStore.shared
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -318,6 +319,48 @@ struct SettingsView: View {
                             Divider().opacity(0.35).padding(.leading, 44)
 
                             NavigationLink {
+                                HighlightRulesView()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "highlighter")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("正文高亮规则")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text("关键词、人名、对话与正则自动高亮")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    Text("\(highlightRuleStore.enabledCount) 启用")
+                                        .font(.caption2.monospacedDigit().weight(.medium))
+                                        .foregroundStyle(highlightRuleStore.enabledCount > 0 ? palette.accent : palette.inkSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            highlightRuleStore.enabledCount > 0 ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            in: Capsule()
+                                        )
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
                                 TTSEngineConfigView()
                             } label: {
                                 settingsRow(
@@ -355,7 +398,7 @@ struct SettingsView: View {
                                     Spacer(minLength: 8)
 
                                     let modelBadge = aiCompanion.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    Text(aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "未配置")
+                                    Text(aiCompanion.isConfigured ? "\(aiCompanion.apiProtocol.shortBadge) · \(modelBadge.isEmpty ? "已配置" : modelBadge)" : "未配置")
                                         .font(.caption2.weight(.medium))
                                         .foregroundStyle(aiCompanion.isConfigured ? palette.accent : palette.inkSecondary)
                                         .padding(.horizontal, 8)

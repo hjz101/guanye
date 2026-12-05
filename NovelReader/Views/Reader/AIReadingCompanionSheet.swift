@@ -67,9 +67,50 @@ struct AIReadingCompanionSheet: View {
                             .studyCard(palette, cornerRadius: 12)
                     }
 
-                    // Collapsible OpenAI-Compatible API Config
+                    // Quick Saved-AI Switcher Strip (when user has 2+ saved AI profiles)
+                    if store.profiles.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(store.profiles) { profile in
+                                    let selected = (profile.id == store.activeProfile.id)
+                                    Button {
+                                        store.selectProfile(profile.id)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(profile.name)
+                                                .font(.caption.weight(selected ? .semibold : .regular))
+                                            Text(profile.apiProtocol.shortBadge)
+                                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                                .opacity(0.8)
+                                        }
+                                        .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selected ? palette.primaryButtonBg : palette.cardSurface,
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(palette.cardBorder, lineWidth: selected ? 0 : 0.7)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    // Collapsible AI API Config
                     DisclosureGroup(isExpanded: $showConfig) {
                         VStack(alignment: .leading, spacing: 10) {
+                            Picker("接口协议", selection: $store.apiProtocol) {
+                                ForEach(AICompanionProtocol.allCases) { proto in
+                                    Text(proto.displayName).tag(proto)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(palette.accent)
+
                             TextField("API Base URL（如 https://api.deepseek.com/v1）", text: $store.baseURL)
                                 .font(.caption)
                                 .textInputAutocapitalization(.never)
@@ -108,9 +149,14 @@ struct AIReadingCompanionSheet: View {
                         HStack(spacing: 6) {
                             Image(systemName: store.isConfigured ? "checkmark.seal.fill" : "key.fill")
                                 .foregroundStyle(palette.accent)
-                            Text(store.isConfigured ? "AI 接口已配置（\(store.modelName)）" : "配置 OpenAI 兼容 AI 接口")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
+                            Text(
+                                store.isConfigured
+                                    ? "\(store.activeProfile.name)（\(store.apiProtocol.shortBadge) · \(store.modelName)）"
+                                    : "配置 AI 接口（支持 Chat / Responses / Claude / Gemini）"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
                         }
                     }
                     .tint(palette.accent)

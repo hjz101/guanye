@@ -29,6 +29,7 @@ struct ReaderView: View {
     @State private var showMangaReader = false
     @State private var showVideoPlayer = false
     @State private var showAICompanion = false
+    @State private var showHighlightRules = false
     @State private var aiCompanionInitialQuery: String = ""
     @State private var activeCommentAnchor: CommentAnchor?
     @State private var selectedParagraph: SelectedParagraph? = nil
@@ -394,6 +395,7 @@ struct ReaderView: View {
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(
                 bookID: book.id,
+                bookTitle: book.title,
                 isAutoPaging: isAutoPaging,
                 onToggleAutoPaging: {
                     showSettings = false
@@ -470,6 +472,13 @@ struct ReaderView: View {
                 .presentationDragIndicator(.visible)
             }
         }
+        .sheet(isPresented: $showHighlightRules, onDismiss: {
+            viewModel?.applyTypographyChange()
+        }) {
+            HighlightRulesView(currentBookTitle: book.title, isSheet: true)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
             if viewModel?.detectedAudioStream != nil {
                 dismiss()
@@ -513,7 +522,7 @@ struct ReaderView: View {
                     fullAttributedText: vm.fullAttributedText,
                     slices: vm.pageSlices,
                     currentPageIndex: vm.currentPageIndex,
-                    config: settings.typographyConfig,
+                    config: settings.typographyConfig(forBookTitle: book.title),
                     renderToken: vm.renderToken,
                     hasPreviousChapter: vm.hasPreviousChapter,
                     hasNextChapter: vm.hasNextChapter,
@@ -610,7 +619,7 @@ struct ReaderView: View {
     }
 
     private func verticalScrollReader(vm: ReaderViewModel) -> some View {
-        let cfg = settings.typographyConfig
+        let cfg = settings.typographyConfig(forBookTitle: book.title)
         let titleStyle = cfg.chapterTitleStyle
         let cStyle = cfg.commentStyle
         let bodyFont = Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular))
@@ -824,6 +833,25 @@ struct ReaderView: View {
                     if let attrStart = AttributedString.Index(r.lowerBound, within: attr),
                        let attrEnd = AttributedString.Index(r.upperBound, within: attr) {
                         attr[attrStart..<attrEnd].foregroundColor = dialogueColor
+                    }
+                }
+            }
+            for rule in cfg.highlightRules where rule.isEnabled {
+                guard let uiCol = UIColor(hexString: rule.colorHex) else { continue }
+                let col = Color(uiColor: uiCol)
+                for ns in rule.matchRanges(in: displayRaw) {
+                    if let r = Range(ns, in: displayRaw),
+                       let s = AttributedString.Index(r.lowerBound, within: attr),
+                       let e = AttributedString.Index(r.upperBound, within: attr) {
+                        switch rule.style {
+                        case .textColor:
+                            attr[s..<e].foregroundColor = col
+                        case .backgroundTint:
+                            attr[s..<e].backgroundColor = col.opacity(settings.effectiveIsDark ? 0.28 : 0.20)
+                        case .underline:
+                            attr[s..<e].underlineStyle = .single
+                            attr[s..<e].underlineColor = uiCol
+                        }
                     }
                 }
             }
@@ -1106,6 +1134,19 @@ struct ReaderView: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                Button {
+                    showHUD = false
+                    showHighlightRules = true
+                } label: {
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(palette.cardElevated.opacity(0.82), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("正文高亮规则")
 
                 Button {
                     aiCompanionInitialQuery = ""

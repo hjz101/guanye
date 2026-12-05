@@ -133,7 +133,8 @@ enum CustomHTTPResponseMode: String, CaseIterable, Identifiable, Codable, Sendab
     }
 }
 
-struct CustomHTTPTTSConfig: Codable, Equatable, Sendable {
+struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID = UUID()
     var name: String = "自定义语音接口"
     var method: String = "POST"
     var urlTemplate: String = ""
@@ -143,28 +144,89 @@ struct CustomHTTPTTSConfig: Codable, Equatable, Sendable {
     var responseMode: CustomHTTPResponseMode = .auto
     var jsonFieldPath: String = ""
 
-    /// Parses standard Legado `httpTTS` JSON (single object or array of objects) into `CustomHTTPTTSConfig`.
-    static func parseLegadoHttpTTSJSON(_ raw: String) -> CustomHTTPTTSConfig? {
+    init(
+        id: UUID = UUID(),
+        name: String = "自定义语音接口",
+        method: String = "POST",
+        urlTemplate: String = "",
+        headersJSON: String = #"{"Content-Type":"application/json"}"#,
+        bodyTemplate: String = #"{"text":"{{speakText}}","voice":"{{voice}}","speed":{{speakSpeed}}}"#,
+        voiceName: String = "default",
+        responseMode: CustomHTTPResponseMode = .auto,
+        jsonFieldPath: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.method = method
+        self.urlTemplate = urlTemplate
+        self.headersJSON = headersJSON
+        self.bodyTemplate = bodyTemplate
+        self.voiceName = voiceName
+        self.responseMode = responseMode
+        self.jsonFieldPath = jsonFieldPath
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, method, urlTemplate, headersJSON, bodyTemplate, voiceName, responseMode, jsonFieldPath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "自定义语音接口"
+        self.method = try c.decodeIfPresent(String.self, forKey: .method) ?? "POST"
+        self.urlTemplate = try c.decodeIfPresent(String.self, forKey: .urlTemplate) ?? ""
+        self.headersJSON = try c.decodeIfPresent(String.self, forKey: .headersJSON) ?? #"{"Content-Type":"application/json"}"#
+        self.bodyTemplate = try c.decodeIfPresent(String.self, forKey: .bodyTemplate) ?? #"{"text":"{{speakText}}","voice":"{{voice}}","speed":{{speakSpeed}}}"#
+        self.voiceName = try c.decodeIfPresent(String.self, forKey: .voiceName) ?? "default"
+        self.responseMode = try c.decodeIfPresent(CustomHTTPResponseMode.self, forKey: .responseMode) ?? .auto
+        self.jsonFieldPath = try c.decodeIfPresent(String.self, forKey: .jsonFieldPath) ?? ""
+    }
+
+    /// Compares all endpoint parameters ignoring `id`.
+    func hasSameParameters(as other: CustomHTTPTTSConfig) -> Bool {
+        name == other.name
+            && method == other.method
+            && urlTemplate == other.urlTemplate
+            && headersJSON == other.headersJSON
+            && bodyTemplate == other.bodyTemplate
+            && voiceName == other.voiceName
+            && responseMode == other.responseMode
+            && jsonFieldPath == other.jsonFieldPath
+    }
+
+    /// Parses standard Legado `httpTTS` JSON (single object or array of objects) into one or more configs.
+    static func parseLegadoHttpTTSList(_ raw: String) -> [CustomHTTPTTSConfig] {
         guard let data = raw.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
               let parsed = try? JSONSerialization.jsonObject(with: data) else {
-            return nil
+            return []
         }
 
-        let dict: [String: Any]?
+        let dicts: [[String: Any]]
         if let obj = parsed as? [String: Any] {
-            dict = obj
+            dicts = [obj]
         } else if let arr = parsed as? [[String: Any]] {
-            dict = arr.first
+            dicts = arr
         } else {
-            dict = nil
+            return []
         }
-        guard let dict, let rawURL = dict["url"] as? String, !rawURL.isEmpty else {
+
+        return dicts.compactMap(parseLegadoHttpTTSDict(_:))
+    }
+
+    /// Parses the first valid entry from Legado `httpTTS` JSON.
+    static func parseLegadoHttpTTSJSON(_ raw: String) -> CustomHTTPTTSConfig? {
+        parseLegadoHttpTTSList(raw).first
+    }
+
+    private static func parseLegadoHttpTTSDict(_ dict: [String: Any]) -> CustomHTTPTTSConfig? {
+        guard let rawURL = dict["url"] as? String, !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
 
         var config = CustomHTTPTTSConfig()
-        if let name = dict["name"] as? String, !name.isEmpty {
-            config.name = name
+        if let name = dict["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            config.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         // Legado `url` often appends `,{method: "POST", body: "...", headers: {...}}`
@@ -227,6 +289,8 @@ final class TTSEngineConfigStore {
         static let openAIVoice = "tts.engine.openai.voice"
         static let openAIFormat = "tts.engine.openai.format"
         static let customHTTPJSON = "tts.engine.customHTTP"
+        static let customHTTPProfilesJSON = "tts.engine.customHTTP.profiles"
+        static let customHTTPSelectedID = "tts.engine.customHTTP.selectedID"
         static let autoFallback = "tts.engine.autoFallback"
         static let apiKeyAccount = "ai.tts.openai.apiKey"
     }
@@ -269,6 +333,25 @@ final class TTSEngineConfigStore {
         }
     }
 
+    /// Multiple saved custom HTTP audio endpoints that can coexist and be switched freely.
+    var savedCustomHTTPProfiles: [CustomHTTPTTSConfig] {
+        didSet {
+            if let data = try? JSONEncoder().encode(savedCustomHTTPProfiles) {
+                defaults.set(data, forKey: Keys.customHTTPProfilesJSON)
+            }
+        }
+    }
+
+    var selectedCustomHTTPProfileID: UUID? {
+        didSet {
+            if let id = selectedCustomHTTPProfileID {
+                defaults.set(id.uuidString, forKey: Keys.customHTTPSelectedID)
+            } else {
+                defaults.removeObject(forKey: Keys.customHTTPSelectedID)
+            }
+        }
+    }
+
     var autoFallbackToSystem: Bool {
         didSet { defaults.set(autoFallbackToSystem, forKey: Keys.autoFallback) }
     }
@@ -285,11 +368,36 @@ final class TTSEngineConfigStore {
         self.openAIModel = defaults.string(forKey: Keys.openAIModel) ?? "gpt-4o-mini-tts"
         self.openAIVoice = defaults.string(forKey: Keys.openAIVoice) ?? "nova"
         self.openAIResponseFormat = defaults.string(forKey: Keys.openAIFormat) ?? "mp3"
+        let loadedCustom: CustomHTTPTTSConfig
         if let data = defaults.data(forKey: Keys.customHTTPJSON),
            let decoded = try? JSONDecoder().decode(CustomHTTPTTSConfig.self, from: data) {
-            self.customHTTP = decoded
+            loadedCustom = decoded
         } else {
-            self.customHTTP = CustomHTTPTTSConfig()
+            loadedCustom = CustomHTTPTTSConfig()
+        }
+        self.customHTTP = loadedCustom
+
+        if let profilesData = defaults.data(forKey: Keys.customHTTPProfilesJSON),
+           let decodedProfiles = try? JSONDecoder().decode([CustomHTTPTTSConfig].self, from: profilesData) {
+            self.savedCustomHTTPProfiles = decodedProfiles
+            if let rawSel = defaults.string(forKey: Keys.customHTTPSelectedID),
+               let selID = UUID(uuidString: rawSel),
+               decodedProfiles.contains(where: { $0.id == selID }) {
+                self.selectedCustomHTTPProfileID = selID
+            } else {
+                self.selectedCustomHTTPProfileID = nil
+            }
+        } else if !loadedCustom.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Migrate legacy single custom HTTP config into the first saved profile seamlessly
+            self.savedCustomHTTPProfiles = [loadedCustom]
+            self.selectedCustomHTTPProfileID = loadedCustom.id
+            if let data = try? JSONEncoder().encode([loadedCustom]) {
+                defaults.set(data, forKey: Keys.customHTTPProfilesJSON)
+            }
+            defaults.set(loadedCustom.id.uuidString, forKey: Keys.customHTTPSelectedID)
+        } else {
+            self.savedCustomHTTPProfiles = []
+            self.selectedCustomHTTPProfileID = nil
         }
         if defaults.object(forKey: Keys.autoFallback) == nil {
             self.autoFallbackToSystem = true
@@ -335,5 +443,134 @@ final class TTSEngineConfigStore {
         openAIBaseURL = preset.baseURL
         openAIModel = preset.model
         openAIVoice = preset.voice
+    }
+
+    // MARK: - Multi-Profile Custom HTTP Audio Endpoints
+
+    var selectedCustomHTTPProfile: CustomHTTPTTSConfig? {
+        guard let id = selectedCustomHTTPProfileID else { return nil }
+        return savedCustomHTTPProfiles.first(where: { $0.id == id })
+    }
+
+    var hasUnsavedCustomHTTPChanges: Bool {
+        let trimmedURL = customHTTP.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else { return false }
+        guard let selected = selectedCustomHTTPProfile else { return true }
+        return !selected.hasSameParameters(as: customHTTP)
+    }
+
+    /// Saves the active custom HTTP editor config: updates the selected saved profile in place,
+    /// or appends a new saved profile when editing a new draft.
+    @discardableResult
+    func saveCurrentCustomHTTPProfile() -> (profile: CustomHTTPTTSConfig, isNew: Bool)? {
+        let normalized = normalizedCustomHTTP(customHTTP)
+        guard !normalized.urlTemplate.isEmpty else { return nil }
+
+        if let selID = selectedCustomHTTPProfileID,
+           let idx = savedCustomHTTPProfiles.firstIndex(where: { $0.id == selID }) {
+            var updated = normalized
+            updated.id = selID
+            savedCustomHTTPProfiles[idx] = updated
+            customHTTP = updated
+            return (updated, false)
+        }
+
+        var created = normalized
+        created.id = UUID()
+        savedCustomHTTPProfiles.append(created)
+        selectedCustomHTTPProfileID = created.id
+        customHTTP = created
+        return (created, true)
+    }
+
+    /// Saves a duplicate copy of the current custom HTTP config as an independent new profile.
+    @discardableResult
+    func saveCurrentCustomHTTPAsNewProfile() -> CustomHTTPTTSConfig? {
+        var created = normalizedCustomHTTP(customHTTP)
+        guard !created.urlTemplate.isEmpty else { return nil }
+
+        created.id = UUID()
+        created.name = uniqueProfileName(basedOn: created.name)
+        savedCustomHTTPProfiles.append(created)
+        selectedCustomHTTPProfileID = created.id
+        customHTTP = created
+        return created
+    }
+
+    func selectCustomHTTPProfile(_ profile: CustomHTTPTTSConfig) {
+        selectedCustomHTTPProfileID = profile.id
+        customHTTP = profile
+    }
+
+    func createNewCustomHTTPDraft() {
+        selectedCustomHTTPProfileID = nil
+        customHTTP = CustomHTTPTTSConfig()
+    }
+
+    func deleteCustomHTTPProfile(id: UUID) {
+        guard let idx = savedCustomHTTPProfiles.firstIndex(where: { $0.id == id }) else { return }
+        savedCustomHTTPProfiles.remove(at: idx)
+        if selectedCustomHTTPProfileID == id {
+            if let fallback = savedCustomHTTPProfiles.first {
+                selectCustomHTTPProfile(fallback)
+            } else {
+                selectedCustomHTTPProfileID = nil
+            }
+        }
+    }
+
+    /// Imports one or multiple Legado `httpTTS` JSON entries into `savedCustomHTTPProfiles`
+    /// without overwriting unrelated existing profiles, and activates the first imported profile.
+    @discardableResult
+    func importLegadoHttpTTSProfiles(_ raw: String) -> [CustomHTTPTTSConfig] {
+        let parsedList = CustomHTTPTTSConfig.parseLegadoHttpTTSList(raw).map(normalizedCustomHTTP(_:))
+        guard !parsedList.isEmpty else { return [] }
+
+        var imported: [CustomHTTPTTSConfig] = []
+        for item in parsedList {
+            if let existingIdx = savedCustomHTTPProfiles.firstIndex(where: {
+                $0.name == item.name && $0.urlTemplate == item.urlTemplate
+            }) {
+                var updated = item
+                updated.id = savedCustomHTTPProfiles[existingIdx].id
+                savedCustomHTTPProfiles[existingIdx] = updated
+                imported.append(updated)
+            } else {
+                var fresh = item
+                fresh.id = UUID()
+                savedCustomHTTPProfiles.append(fresh)
+                imported.append(fresh)
+            }
+        }
+
+        if let first = imported.first {
+            selectCustomHTTPProfile(first)
+        }
+        return imported
+    }
+
+    private func normalizedCustomHTTP(_ raw: CustomHTTPTTSConfig) -> CustomHTTPTTSConfig {
+        var out = raw
+        out.urlTemplate = raw.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = raw.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty {
+            let host = URL(string: out.urlTemplate)?.host ?? ""
+            out.name = host.isEmpty ? "自定义语音接口" : host
+        } else {
+            out.name = trimmedName
+        }
+        let m = raw.method.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        out.method = m.isEmpty ? "POST" : m
+        return out
+    }
+
+    private func uniqueProfileName(basedOn base: String) -> String {
+        let existingNames = Set(savedCustomHTTPProfiles.map(\.name))
+        if !existingNames.contains(base) { return base }
+        var n = 2
+        while existingNames.contains("\(base) (\(n))") {
+            n += 1
+        }
+        return "\(base) (\(n))"
     }
 }

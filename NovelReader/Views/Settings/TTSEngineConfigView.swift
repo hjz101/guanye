@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Unified Voice Engine & Audio API configuration view used both:
 /// - In-place as a sheet from `AudiobookPlayerView` ("音色 / 引擎")
@@ -19,6 +20,8 @@ struct TTSEngineConfigView: View {
     @State private var showLegadoImport = false
     @State private var legadoImportText = ""
     @State private var legadoImportFeedback: String?
+    @State private var customSaveFeedback: String?
+    @State private var customSaveIsError = false
 
     @Namespace private var engineNamespace
 
@@ -472,64 +475,200 @@ struct TTSEngineConfigView: View {
         }
     }
 
-    // MARK: - 4. Custom HTTP Audio API (Legado httpTTS Compatible)
+    // MARK: - 4. Custom HTTP Audio API (Legado httpTTS Compatible, Multi-Profile)
 
     private var customHTTPSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                sectionTitle("自定义音频接口配置")
-                Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showLegadoImport.toggle()
+        VStack(alignment: .leading, spacing: 14) {
+            // Saved Custom Profiles List
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    sectionTitle("已保存接口（\(config.savedCustomHTTPProfiles.count)）")
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            config.createNewCustomHTTPDraft()
+                            customSaveFeedback = nil
+                            testStatusMessage = nil
+                        }
+                    } label: {
+                        Label("新建", systemImage: "plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
                     }
-                } label: {
-                    Label(showLegadoImport ? "收起导入" : "导入 Legado httpTTS", systemImage: "square.and.arrow.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showLegadoImport.toggle()
+                        }
+                    } label: {
+                        Label(showLegadoImport ? "收起导入" : "导入", systemImage: "square.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+
+                if showLegadoImport {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("粘贴阅读 Legado 的 httpTTS JSON（支持单条或数组批量导入），将直接存入上方已保存接口列表，不会覆盖已有配置：")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+
+                        TextEditor(text: $legadoImportText)
+                            .font(.caption.monospaced())
+                            .frame(height: 92)
+                            .scrollContentBackground(.hidden)
+                            .padding(8)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        HStack(spacing: 8) {
+                            if let fb = legadoImportFeedback {
+                                Text(fb)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.accent)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            Button {
+                                importCustomHTTPFromFile()
+                            } label: {
+                                Label("从文件", systemImage: "doc")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(palette.cardElevated, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button("解析并保存") {
+                                let imported = config.importLegadoHttpTTSProfiles(legadoImportText)
+                                if imported.isEmpty {
+                                    legadoImportFeedback = "JSON 格式无效或缺少 url 字段"
+                                } else if imported.count == 1 {
+                                    legadoImportFeedback = "已保存并切换至「\(imported[0].name)」"
+                                    customSaveFeedback = nil
+                                    player.applyEngineSettingsChange()
+                                } else {
+                                    legadoImportFeedback = "已批量保存 \(imported.count) 个自定义音频接口"
+                                    customSaveFeedback = nil
+                                    player.applyEngineSettingsChange()
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(palette.accent, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(12)
+                    .studyCard(palette, cornerRadius: 16)
+                }
+
+                if config.savedCustomHTTPProfiles.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "waveform.badge.plus")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkMuted)
+                        Text("尚未保存自定义接口。在下方填好参数后点击「保存当前接口」，可保存多个并随时切换。")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .studyCard(palette, cornerRadius: 16)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(config.savedCustomHTTPProfiles.enumerated()), id: \.element.id) { idx, profile in
+                            if idx > 0 {
+                                Divider().opacity(0.3).padding(.leading, 14)
+                            }
+                            let isSelected = (config.selectedCustomHTTPProfileID == profile.id)
+                            HStack(spacing: 10) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        config.selectCustomHTTPProfile(profile)
+                                        customSaveFeedback = nil
+                                        testStatusMessage = nil
+                                    }
+                                    player.applyEngineSettingsChange()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(profile.name)
+                                                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                                    .foregroundStyle(palette.inkPrimary)
+                                                    .lineLimit(1)
+
+                                                Text(profile.method.uppercased())
+                                                    .font(.system(size: 9.5, weight: .semibold).monospaced())
+                                                    .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 1.5)
+                                                    .background(
+                                                        isSelected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                                        in: Capsule()
+                                                    )
+                                            }
+                                            Text(profile.urlTemplate)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(palette.inkMuted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                        if isSelected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(palette.accent)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        config.deleteCustomHTTPProfile(id: profile.id)
+                                        customSaveFeedback = nil
+                                    }
+                                    player.applyEngineSettingsChange()
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.inkMuted)
+                                        .frame(width: 28, height: 28)
+                                        .background(palette.cardElevated, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("删除接口 \(profile.name)")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                        }
+                    }
+                    .studyCard(palette, cornerRadius: 18)
+                }
             }
 
-            if showLegadoImport {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("粘贴阅读 Legado 的 httpTTS JSON（支持单条对象或数组），将自动解析 URL、Method、Headers 与 Body 模板：")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-
-                    TextEditor(text: $legadoImportText)
-                        .font(.caption.monospaced())
-                        .frame(height: 92)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    HStack {
-                        if let fb = legadoImportFeedback {
-                            Text(fb)
-                                .font(.caption2)
-                                .foregroundStyle(palette.accent)
-                        }
-                        Spacer()
-                        Button("解析并填入") {
-                            if let parsed = CustomHTTPTTSConfig.parseLegadoHttpTTSJSON(legadoImportText) {
-                                config.customHTTP = parsed
-                                legadoImportFeedback = "已导入「\(parsed.name)」"
-                                player.applyEngineSettingsChange()
-                            } else {
-                                legadoImportFeedback = "JSON 格式无效或缺少 url 字段"
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.primaryButtonFg)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(palette.accent, in: Capsule())
-                        .buttonStyle(.plain)
-                    }
+            // Active Endpoint Editor
+            HStack(spacing: 8) {
+                sectionTitle(config.selectedCustomHTTPProfile == nil ? "新建接口配置" : "编辑当前接口")
+                if config.hasUnsavedCustomHTTPChanges {
+                    Text("有未保存修改")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
                 }
-                .padding(12)
-                .studyCard(palette, cornerRadius: 16)
+                Spacer()
             }
 
             VStack(spacing: 12) {
@@ -618,6 +757,72 @@ struct TTSEngineConfigView: View {
                         set: { config.customHTTP.jsonFieldPath = $0 }
                     ), isMonospaced: true)
                 }
+
+                Divider().opacity(0.35)
+
+                // Explicit Save / Save As New Bar
+                HStack(spacing: 10) {
+                    Button {
+                        if let res = config.saveCurrentCustomHTTPProfile() {
+                            customSaveIsError = false
+                            customSaveFeedback = res.isNew
+                                ? "已保存新接口「\(res.profile.name)」"
+                                : "已更新接口「\(res.profile.name)」"
+                            player.applyEngineSettingsChange()
+                        } else {
+                            customSaveIsError = true
+                            customSaveFeedback = "请先填写 URL 模板后再保存"
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold))
+                            Text(config.selectedCustomHTTPProfile == nil ? "保存为接口" : "保存当前接口")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.primaryButtonBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if config.selectedCustomHTTPProfile != nil {
+                        Button {
+                            if let created = config.saveCurrentCustomHTTPAsNewProfile() {
+                                customSaveIsError = false
+                                customSaveFeedback = "已另存为「\(created.name)」"
+                                player.applyEngineSettingsChange()
+                            } else {
+                                customSaveIsError = true
+                                customSaveFeedback = "请先填写 URL 模板后再另存"
+                            }
+                        } label: {
+                            Text("另存为新接口")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let saveMsg = customSaveFeedback {
+                    HStack(spacing: 6) {
+                        Image(systemName: customSaveIsError ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                            .font(.caption)
+                            .foregroundStyle(customSaveIsError ? palette.inkSecondary : palette.accent)
+                        Text(saveMsg)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
             }
             .padding(14)
             .studyCard(palette, cornerRadius: 18)
@@ -678,6 +883,26 @@ struct TTSEngineConfigView: View {
                 testStatusMessage = error.localizedDescription
             }
             isTesting = false
+        }
+    }
+
+    private func importCustomHTTPFromFile() {
+        SystemFilePicker.present(contentTypes: [.json, .plainText, .data], allowsMultipleSelection: false) { urls in
+            guard let url = urls.first else { return }
+            guard let data = try? Data(contentsOf: url),
+                  let raw = String(data: data, encoding: .utf8) else {
+                legadoImportFeedback = "无法读取所选 JSON 文件"
+                return
+            }
+            legadoImportText = raw
+            let imported = config.importLegadoHttpTTSProfiles(raw)
+            if imported.isEmpty {
+                legadoImportFeedback = "文件内未发现有效的 httpTTS 配置"
+            } else {
+                legadoImportFeedback = "已从文件导入并保存 \(imported.count) 个接口"
+                customSaveFeedback = nil
+                player.applyEngineSettingsChange()
+            }
         }
     }
 

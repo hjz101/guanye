@@ -160,4 +160,94 @@ struct TTSPlayerTests {
         }.value
         #expect(renderedSize.width > 0 && renderedSize.height > 0)
     }
+
+    @Test func customHTTPMultiProfileSaveSwitchPersistAndBatchImport() {
+        let suiteName = "com.novelreader.tests.customhttp.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = TTSEngineConfigStore(defaults: defaults)
+        #expect(store.savedCustomHTTPProfiles.isEmpty)
+
+        // Blank URL cannot be saved
+        #expect(store.saveCurrentCustomHTTPProfile() == nil)
+
+        // 1. Save first custom profile
+        store.customHTTP.name = "本地 GPT-SoVITS"
+        store.customHTTP.method = "POST"
+        store.customHTTP.urlTemplate = "http://127.0.0.1:9880/tts"
+        let first = store.saveCurrentCustomHTTPProfile()
+        #expect(first?.isNew == true)
+        #expect(store.savedCustomHTTPProfiles.count == 1)
+        #expect(store.hasUnsavedCustomHTTPChanges == false)
+
+        // 2. Edit in place marks unsaved, then save updates without duplicating
+        store.customHTTP.voiceName = "narrator_cn"
+        #expect(store.hasUnsavedCustomHTTPChanges == true)
+        let updated = store.saveCurrentCustomHTTPProfile()
+        #expect(updated?.isNew == false)
+        #expect(store.savedCustomHTTPProfiles.count == 1)
+        #expect(store.savedCustomHTTPProfiles[0].voiceName == "narrator_cn")
+
+        // 3. Create new draft and save second profile simultaneously
+        store.createNewCustomHTTPDraft()
+        store.customHTTP.name = "豆包中转"
+        store.customHTTP.method = "GET"
+        store.customHTTP.urlTemplate = "https://tts.example.com/doubao?text={{urlEncode(speakText)}}"
+        let second = store.saveCurrentCustomHTTPProfile()
+        #expect(second?.isNew == true)
+        #expect(store.savedCustomHTTPProfiles.count == 2)
+
+        // 4. Save As New duplicates cleanly with distinct name
+        let copy = store.saveCurrentCustomHTTPAsNewProfile()
+        #expect(copy != nil)
+        #expect(copy?.name == "豆包中转 (2)")
+        #expect(store.savedCustomHTTPProfiles.count == 3)
+
+        // 5. Batch import Legado httpTTS JSON array appends all entries without overwriting existing ones
+        let batchJSON = """
+        [
+          {"name": "微软自建A", "url": "https://a.example.com/tts?text={{speakText}}"},
+          {"name": "微软自建B", "url": "https://b.example.com/tts,{\\"method\\":\\"POST\\",\\"body\\":\\"{\\\\\\"text\\\\\\":\\\\\\"{{speakText}}\\\\\\"}\\"}"}
+        ]
+        """
+        let imported = store.importLegadoHttpTTSProfiles(batchJSON)
+        #expect(imported.count == 2)
+        #expect(store.savedCustomHTTPProfiles.count == 5)
+        #expect(store.customHTTP.name == "微软自建A")
+
+        // Re-importing same JSON deduplicates instead of duplicating
+        let reimported = store.importLegadoHttpTTSProfiles(batchJSON)
+        #expect(reimported.count == 2)
+        #expect(store.savedCustomHTTPProfiles.count == 5)
+
+        // 6. Persistence across fresh store instance
+        let reloaded = TTSEngineConfigStore(defaults: defaults)
+        #expect(reloaded.savedCustomHTTPProfiles.count == 5)
+        #expect(reloaded.selectedCustomHTTPProfileID == store.selectedCustomHTTPProfileID)
+        #expect(reloaded.customHTTP.name == "微软自建A")
+
+        // 7. Switching & deleting
+        let target = reloaded.savedCustomHTTPProfiles[0]
+        reloaded.selectCustomHTTPProfile(target)
+        #expect(reloaded.customHTTP.name == "本地 GPT-SoVITS")
+        reloaded.deleteCustomHTTPProfile(id: target.id)
+        #expect(reloaded.savedCustomHTTPProfiles.count == 4)
+        #expect(reloaded.selectedCustomHTTPProfileID != target.id)
+    }
+
+    @Test func legacySingleCustomHTTPMigratesAutomaticallyIntoSavedList() throws {
+        let suiteName = "com.novelreader.tests.customhttp.legacy.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Legacy JSON without an `id` field
+        let legacyPayload = #"{"name":"旧版接口","method":"GET","urlTemplate":"https://legacy.example.com/speak?t={{speakText}}","headersJSON":"{}","bodyTemplate":"","voiceName":"v1","responseMode":"rawAudio","jsonFieldPath":""}"#
+        defaults.set(Data(legacyPayload.utf8), forKey: "tts.engine.customHTTP")
+
+        let store = TTSEngineConfigStore(defaults: defaults)
+        #expect(store.savedCustomHTTPProfiles.count == 1)
+        #expect(store.savedCustomHTTPProfiles[0].name == "旧版接口")
+        #expect(store.selectedCustomHTTPProfileID == store.savedCustomHTTPProfiles[0].id)
+    }
 }

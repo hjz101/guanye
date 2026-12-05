@@ -102,17 +102,46 @@ struct ParsedStructuredChapter: Sendable {
     let comments: ChapterCommentsBundle
 }
 
-/// Persists user's own local paragraph notes & chapter reviews for any book (local TXT/EPUB or online).
+/// 4 curated Bookcraft highlight ink colors for paragraph underlining & excerpt cards.
+enum HighlightInkColor: String, CaseIterable, Identifiable, Codable, Sendable {
+    case cinnabar = "#B83D2B"
+    case amber = "#C68A2E"
+    case celadon = "#2F7A5F"
+    case indigo = "#365C7D"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .cinnabar: return "朱砂"
+        case .amber: return "琥珀"
+        case .celadon: return "青瓷"
+        case .indigo: return "松烟"
+        }
+    }
+
+    var hex: String { rawValue }
+}
+
+/// Persists user's own local paragraph highlights, notes & chapter reviews for any book (local TXT/EPUB or online).
 @Model
 final class LocalReaderNote {
     @Attribute(.unique) var id: UUID
     var bookID: UUID
     var chapterIndex: Int
-    /// `-1` means chapter review (章评); `>= 0` means paragraph note (段评).
+    /// `-1` means chapter review (章评); `>= 0` means paragraph note / highlight (段评/划线).
     var paragraphIndex: Int
     var paragraphExcerpt: String
     var content: String
+    /// Non-empty hex string (e.g. `#B83D2B`) when this note carries a visible highlight underline.
+    var highlightColorHex: String = ""
+    var bookTitle: String = ""
+    var chapterTitle: String = ""
     var createdAt: Date
+
+    var highlightColor: HighlightInkColor? {
+        HighlightInkColor(rawValue: highlightColorHex)
+    }
 
     init(
         id: UUID = UUID(),
@@ -121,6 +150,9 @@ final class LocalReaderNote {
         paragraphIndex: Int,
         paragraphExcerpt: String = "",
         content: String,
+        highlightColorHex: String = "",
+        bookTitle: String = "",
+        chapterTitle: String = "",
         createdAt: Date = .now
     ) {
         self.id = id
@@ -129,6 +161,9 @@ final class LocalReaderNote {
         self.paragraphIndex = paragraphIndex
         self.paragraphExcerpt = paragraphExcerpt
         self.content = content
+        self.highlightColorHex = highlightColorHex
+        self.bookTitle = bookTitle
+        self.chapterTitle = chapterTitle
         self.createdAt = createdAt
     }
 }

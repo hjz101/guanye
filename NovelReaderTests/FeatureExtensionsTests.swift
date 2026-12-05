@@ -34,4 +34,21 @@ struct FeatureExtensionsTests {
         let hls = "https://cdn.drama.test/ep02/index.m3u8"
         #expect(LegadoProvider.detectVideoStreamContent(hls, forceVideo: true)?.url.absoluteString == hls)
     }
+
+    @Test func highlightInkColorsAndLocalNoteMetadataWorkCleanly() {
+        #expect(HighlightInkColor.allCases.count == 4)
+        let note = LocalReaderNote(
+            bookID: UUID(),
+            chapterIndex: 2,
+            paragraphIndex: 5,
+            paragraphExcerpt: "立秋后的长安城，暮色比往日来得更早些。",
+            content: "意境绝佳",
+            highlightColorHex: HighlightInkColor.cinnabar.hex,
+            bookTitle: "长安夜雨",
+            chapterTitle: "第三章"
+        )
+        #expect(note.highlightColor == .cinnabar)
+        #expect(note.bookTitle == "长安夜雨")
+        #expect(note.chapterTitle == "第三章")
+    }
 }

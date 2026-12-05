@@ -32,6 +32,8 @@ final class ReaderViewModel {
     private var baseChapterComments: ChapterCommentsBundle = .empty
     var chapterComments: ChapterCommentsBundle = .empty
     var currentChapterLocalNotes: [LocalReaderNote] = []
+    /// Permanent user highlight ink hex keyed by 0-based body paragraph index.
+    var paragraphHighlights: [Int: String] = [:]
     var fullAttributedText: NSAttributedString = NSAttributedString()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
@@ -706,12 +708,72 @@ final class ReaderViewModel {
             chapterIndex: currentChapterIndex,
             paragraphIndex: paragraphIndex,
             paragraphExcerpt: excerpt,
-            content: trimmed
+            content: trimmed,
+            bookTitle: book.title,
+            chapterTitle: currentChapterTitle
         )
         modelContext.insert(note)
         try? modelContext.save()
         reloadLocalNotesAndMergeComments()
         repaginate(preservingOffset: true)
+    }
+
+    /// Adds, recolors, or clears a multi-color highlight underline on a paragraph.
+    func toggleHighlight(paragraphIndex: Int, paragraphText: String, color: HighlightInkColor) {
+        let existing = currentChapterLocalNotes.first {
+            $0.paragraphIndex == paragraphIndex && !$0.highlightColorHex.isEmpty
+        }
+        if let existing {
+            if existing.highlightColorHex == color.hex {
+                if existing.content.isEmpty {
+                    modelContext.delete(existing)
+                } else {
+                    existing.highlightColorHex = ""
+                }
+            } else {
+                existing.highlightColorHex = color.hex
+            }
+        } else {
+            let note = LocalReaderNote(
+                bookID: book.id,
+                chapterIndex: currentChapterIndex,
+                paragraphIndex: paragraphIndex,
+                paragraphExcerpt: paragraphText.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: "",
+                highlightColorHex: color.hex,
+                bookTitle: book.title,
+                chapterTitle: currentChapterTitle
+            )
+            modelContext.insert(note)
+        }
+        try? modelContext.save()
+        reloadLocalNotesAndMergeComments()
+    }
+
+    /// Finds which 0-based paginated page contains the given 0-based body paragraph index (for TTS auto-follow).
+    func pageIndex(containingParagraph targetParagraphIndex: Int) -> Int? {
+        guard targetParagraphIndex >= 0, !pageSlices.isEmpty else { return nil }
+        let fullLen = fullAttributedText.length
+        for (idx, slice) in pageSlices.enumerated() {
+            let clamped = NSIntersectionRange(slice.range, NSRange(location: 0, length: fullLen))
+            guard clamped.length > 0 else { continue }
+            var found = false
+            fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: clamped) { value, _, stop in
+                if let pIdx = value as? Int, pIdx == targetParagraphIndex {
+                    found = true
+                    stop.pointee = true
+                }
+            }
+            if found { return idx }
+        }
+        return nil
+    }
+
+    func jumpToPage(_ targetPageIndex: Int) {
+        guard pageSlices.indices.contains(targetPageIndex) else { return }
+        currentPageIndex = targetPageIndex
+        currentCharOffset = pageSlices[targetPageIndex].range.location
+        saveProgress()
     }
 
     func deleteLocalNote(_ note: LocalReaderNote) {
@@ -752,6 +814,13 @@ final class ReaderViewModel {
         )
         let notes = (try? modelContext.fetch(descriptor)) ?? []
         currentChapterLocalNotes = notes
+        var hiMap: [Int: String] = [:]
+        for n in notes where n.paragraphIndex >= 0 && !n.highlightColorHex.isEmpty {
+            if hiMap[n.paragraphIndex] == nil {
+                hiMap[n.paragraphIndex] = n.highlightColorHex
+            }
+        }
+        paragraphHighlights = hiMap
 
         var mergedAnchors = baseChapterComments.anchors
         let notesByPara = Dictionary(grouping: notes, by: \.paragraphIndex)

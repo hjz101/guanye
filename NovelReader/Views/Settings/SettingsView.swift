@@ -331,7 +331,35 @@ struct SettingsView: View {
                         }
 
                         // 4. Transfer & Cloud Sync
-                        settingsGroup(title: "传书与云同步") {
+                        settingsGroup(title: "书房笔记与云同步") {
+                            NavigationLink {
+                                ReadingNotesLibraryView()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "highlighter")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("书房摘录与划线本")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text("汇总全部高亮划线、批注与金句书签卡片")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
                             NavigationLink {
                                 WiFiTransferView()
                             } label: {

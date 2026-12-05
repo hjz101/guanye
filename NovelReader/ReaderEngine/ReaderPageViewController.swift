@@ -208,6 +208,14 @@ final class ReaderPageContentViewController: UIViewController {
         renderView?.highlightedParagraphIndex = index
     }
 
+    func setParagraphHighlights(_ map: [Int: String]) {
+        renderView?.paragraphHighlights = map
+    }
+
+    func setTTSSpokenParagraphIndex(_ index: Int?) {
+        renderView?.ttsSpokenParagraphIndex = index
+    }
+
     /// Hit-tests whether a tap in this view controller's coordinate space landed on an inline comment anchor.
     func commentAnchorID(at pointInView: CGPoint) -> String? {
         guard let renderView else { return nil }
@@ -304,6 +312,20 @@ private final class CoreTextPageView: UIView {
     var highlightedParagraphIndex: Int? = nil {
         didSet {
             if oldValue != highlightedParagraphIndex {
+                setNeedsDisplay()
+            }
+        }
+    }
+    var paragraphHighlights: [Int: String] = [:] {
+        didSet {
+            if oldValue != paragraphHighlights {
+                setNeedsDisplay()
+            }
+        }
+    }
+    var ttsSpokenParagraphIndex: Int? = nil {
+        didSet {
+            if oldValue != ttsSpokenParagraphIndex {
                 setNeedsDisplay()
             }
         }
@@ -442,8 +464,43 @@ private final class CoreTextPageView: UIView {
             var leading: CGFloat = 0
             let lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
 
-            // 0. Active long-pressed paragraph warm highlight
-            if let targetPara = highlightedParagraphIndex, lineParagraphIndex(line) == targetPara {
+            let pIdx = lineParagraphIndex(line)
+
+            // 0a. Permanent user multi-color highlights (soft ink tint + classic underline)
+            if let pIdx, let hex = paragraphHighlights[pIdx], let hiColor = UIColor(hexString: hex) {
+                let hiRect = CGRect(
+                    x: origin.x - 2,
+                    y: origin.y - descent - 1.5,
+                    width: min(drawWidth - origin.x + 4, lineWidth + 4),
+                    height: ascent + descent + 3
+                )
+                ctx.setFillColor(hiColor.withAlphaComponent(config.resolvedIsDark ? 0.22 : 0.14).cgColor)
+                ctx.addPath(UIBezierPath(roundedRect: hiRect, cornerRadius: 4).cgPath)
+                ctx.fillPath()
+
+                ctx.setStrokeColor(hiColor.withAlphaComponent(config.resolvedIsDark ? 0.78 : 0.65).cgColor)
+                ctx.setLineWidth(1.4)
+                let ulY = origin.y - descent - 1.0
+                ctx.move(to: CGPoint(x: origin.x, y: ulY))
+                ctx.addLine(to: CGPoint(x: min(drawWidth, origin.x + lineWidth), y: ulY))
+                ctx.strokePath()
+            }
+
+            // 0b. Live TTS spoken paragraph highlight (auto-follow reading cursor)
+            if let ttsIdx = ttsSpokenParagraphIndex, pIdx == ttsIdx {
+                let ttsRect = CGRect(
+                    x: origin.x - 4,
+                    y: origin.y - descent - 2,
+                    width: min(drawWidth - origin.x + 8, lineWidth + 8),
+                    height: ascent + descent + 4
+                )
+                ctx.setFillColor(defaultAccent.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.18).cgColor)
+                ctx.addPath(UIBezierPath(roundedRect: ttsRect, cornerRadius: 5).cgPath)
+                ctx.fillPath()
+            }
+
+            // 0c. Active long-pressed paragraph warm highlight
+            if let targetPara = highlightedParagraphIndex, pIdx == targetPara {
                 let hiRect = CGRect(
                     x: origin.x - 4,
                     y: origin.y - descent - 2,
@@ -659,6 +716,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var nextChapterFirstPage: AdjacentPagePreview? = nil
     var tapPagingLayout: TapPagingLayout = .standard
     var highlightedParagraphIndex: Int? = nil
+    var paragraphHighlights: [Int: String] = [:]
+    var ttsSpokenParagraphIndex: Int? = nil
 
     let onPageChanged: (Int) -> Void
     let onRequestNextChapter: () -> Void
@@ -715,6 +774,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         context.coordinator.pageViewController = pvc
         let initialVC = context.coordinator.makePageVC(at: currentPageIndex)
         initialVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
+        initialVC.setParagraphHighlights(paragraphHighlights)
+        initialVC.setTTSSpokenParagraphIndex(ttsSpokenParagraphIndex)
         pvc.setViewControllers([initialVC], direction: .forward, animated: false)
         context.coordinator.lastRenderToken = renderToken
         context.coordinator.lastDisplayedPage = currentPageIndex
@@ -732,6 +793,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
 
         if let currentVC = uiViewController.viewControllers?.first as? ReaderPageContentViewController {
             currentVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
+            currentVC.setParagraphHighlights(paragraphHighlights)
+            currentVC.setTTSSpokenParagraphIndex(ttsSpokenParagraphIndex)
         }
 
         let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
@@ -776,6 +839,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 boundaryRole: .current
             )
             vc.setHighlightedParagraphIndex(parent.highlightedParagraphIndex)
+            vc.setParagraphHighlights(parent.paragraphHighlights)
+            vc.setTTSSpokenParagraphIndex(parent.ttsSpokenParagraphIndex)
             preLayoutIfPossible(vc)
             return vc
         }

@@ -2,9 +2,10 @@ import SwiftData
 import SwiftUI
 
 struct ReaderView: View {
-    private struct SelectedParagraph: Equatable {
+    private struct SelectedParagraph: Equatable, Identifiable {
         let index: Int
         let text: String
+        var id: Int { index }
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -29,6 +30,7 @@ struct ReaderView: View {
     @State private var showVideoPlayer = false
     @State private var activeCommentAnchor: CommentAnchor?
     @State private var selectedParagraph: SelectedParagraph? = nil
+    @State private var quoteCardParagraph: SelectedParagraph? = nil
     @State private var quickToast: String? = nil
     @State private var toastTask: Task<Void, Never>? = nil
 
@@ -44,64 +46,105 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        readerRootStage
+            .onAppear {
+                sessionStartDate = .now
+                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
+            }
+            .onChange(of: settings.keepScreenAwake) { _, awake in
+                UIApplication.shared.isIdleTimerDisabled = awake
+            }
+            .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
+                if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+            }
+            .onChange(of: themeManager.activePack) { _, _ in
+                viewModel?.applyTypographyChange()
+            }
+            .onChange(of: themeManager.autoSwitchDayNightPacks) { _, _ in
+                viewModel?.applyTypographyChange()
+            }
+            .onChange(of: themeManager.dayPackID) { _, _ in
+                viewModel?.applyTypographyChange()
+            }
+            .onChange(of: themeManager.nightPackID) { _, _ in
+                viewModel?.applyTypographyChange()
+            }
+            .onChange(of: settings.followThemePaperColors) { _, _ in
+                viewModel?.applyTypographyChange()
+            }
+    }
+
+    private var readerCoreCanvas: some View {
         ZStack {
             readerPaperBackground.ignoresSafeArea()
-
             if let vm = viewModel {
-                Group {
-                    if let audioStream = vm.detectedAudioStream {
-                        VStack(spacing: 16) {
-                            Image(systemName: "headphones.circle.fill")
-                                .font(.system(size: 52))
-                                .foregroundStyle(palette.accent)
-                            Text("已识别为有声书章节")
-                                .font(.bookSerif(size: 19, weight: .bold))
-                                .foregroundStyle(palette.inkPrimary)
-                            Text(vm.currentChapterTitle.isEmpty ? book.title : vm.currentChapterTitle)
-                                .font(.subheadline)
-                                .foregroundStyle(palette.inkSecondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.center)
-                            Button {
-                                launchDetectedAudioStream(audioStream, vm: vm)
-                            } label: {
-                                Label("打开有声播放器", systemImage: "play.fill")
-                            }
-                            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                        }
-                        .padding(28)
-                    } else {
-                        readerContent(vm: vm)
+                readerMainContent(vm: vm)
+                readerOverlayStack(vm: vm)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readerMainContent(vm: ReaderViewModel) -> some View {
+        Group {
+            if let audioStream = vm.detectedAudioStream {
+                VStack(spacing: 16) {
+                    Image(systemName: "headphones.circle.fill")
+                        .font(.system(size: 52))
+                        .foregroundStyle(palette.accent)
+                    Text("已识别为有声书章节")
+                        .font(.bookSerif(size: 19, weight: .bold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(vm.currentChapterTitle.isEmpty ? book.title : vm.currentChapterTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        launchDetectedAudioStream(audioStream, vm: vm)
+                    } label: {
+                        Label("打开有声播放器", systemImage: "play.fill")
                     }
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
-                .overlay {
-                        if vm.isLoading {
-                            ProgressView()
-                                .padding(18)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                    }
-                    .overlay {
-                        if let error = vm.errorMessage {
-                            VStack(spacing: 12) {
-                                Text(error)
-                                    .font(.subheadline)
-                                    .foregroundStyle(settings.effectiveTextColor)
-                                    .multilineTextAlignment(.center)
-                                Button("重试") {
-                                    Task {
-                                        if vm.chapters.isEmpty {
-                                            await vm.loadInitialChapter()
-                                        } else {
-                                            await vm.loadChapter(at: vm.currentChapterIndex)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
+                .padding(28)
+            } else {
+                readerContent(vm: vm)
+            }
+        }
+        .overlay {
+            if vm.isLoading {
+                ProgressView()
+                    .padding(18)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .overlay {
+            if let error = vm.errorMessage {
+                VStack(spacing: 12) {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(settings.effectiveTextColor)
+                        .multilineTextAlignment(.center)
+                    Button("重试") {
+                        Task {
+                            if vm.chapters.isEmpty {
+                                await vm.loadInitialChapter()
+                            } else {
+                                await vm.loadChapter(at: vm.currentChapterIndex)
                             }
-                            .padding(24)
                         }
                     }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readerOverlayStack(vm: ReaderViewModel) -> some View {
+        Group {
 
                 if (showSettings && !showHUD) || selectedParagraph != nil {
                     Color.black.opacity(0.001)
@@ -224,35 +267,13 @@ struct ReaderView: View {
                         Spacer()
                     }
                     .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
+                .transition(.opacity)
             }
         }
-        .onAppear {
-            sessionStartDate = .now
-            UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
-        }
-        .onChange(of: settings.keepScreenAwake) { _, awake in
-            UIApplication.shared.isIdleTimerDisabled = awake
-        }
-        .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
-            if let vm = viewModel { syncVolumeMonitor(vm: vm) }
-        }
-        .onChange(of: themeManager.activePack) { _, _ in
-            viewModel?.applyTypographyChange()
-        }
-        .onChange(of: themeManager.autoSwitchDayNightPacks) { _, _ in
-            viewModel?.applyTypographyChange()
-        }
-        .onChange(of: themeManager.dayPackID) { _, _ in
-            viewModel?.applyTypographyChange()
-        }
-        .onChange(of: themeManager.nightPackID) { _, _ in
-            viewModel?.applyTypographyChange()
-        }
-        .onChange(of: settings.followThemePaperColors) { _, _ in
-            viewModel?.applyTypographyChange()
-        }
+    }
+
+    private var readerLifecycleStage: some View {
+        readerCoreCanvas
         .onDisappear {
             recordReadingSession()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -299,29 +320,23 @@ struct ReaderView: View {
                 showVideoPlayer = true
             }
         }
-        .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
-            if viewModel?.detectedAudioStream != nil {
-                dismiss()
-            }
-        }) {
-            AudiobookPlayerView {
-                showAudioPlayer = false
+        .onChange(of: ttsPlayer.currentParagraphIndex) { _, newChunkIdx in
+            guard let vm = viewModel,
+                  ttsPlayer.isActive,
+                  !ttsPlayer.isAudioStreamMode,
+                  ttsPlayer.activeBook?.id == book.id,
+                  ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
+            let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
+            if settings.pageTurnMode != .vertical,
+               let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
+               targetPage != vm.currentPageIndex {
+                vm.jumpToPage(targetPage)
             }
         }
-        .fullScreenCover(isPresented: $showMangaReader, onDismiss: {
-            if viewModel?.detectedMangaImages != nil {
-                dismiss()
-            }
-        }) {
-            MangaReaderView(book: book, initialImages: viewModel?.detectedMangaImages)
-        }
-        .fullScreenCover(isPresented: $showVideoPlayer, onDismiss: {
-            if viewModel?.detectedVideoStream != nil {
-                dismiss()
-            }
-        }) {
-            VideoPlayerView(book: book, initialStream: viewModel?.detectedVideoStream)
-        }
+    }
+
+    private var readerRootStage: some View {
+        readerMediaCoversStage
         .sheet(isPresented: $showTOC) {
             if let vm = viewModel {
                 ReaderTOCView(
@@ -416,6 +431,43 @@ struct ReaderView: View {
     }
 
     @ViewBuilder
+    private var readerMediaCoversStage: some View {
+        readerLifecycleStage
+        .sheet(item: $quoteCardParagraph) { para in
+            QuoteCardSheet(
+                excerpt: para.text,
+                noteText: viewModel?.localNotes(for: para.index).first(where: { !$0.content.isEmpty })?.content ?? "",
+                bookTitle: book.title,
+                author: book.author,
+                chapterTitle: viewModel?.currentChapterTitle ?? ""
+            )
+        }
+        .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
+            if viewModel?.detectedAudioStream != nil {
+                dismiss()
+            }
+        }) {
+            AudiobookPlayerView {
+                showAudioPlayer = false
+            }
+        }
+        .fullScreenCover(isPresented: $showMangaReader, onDismiss: {
+            if viewModel?.detectedMangaImages != nil {
+                dismiss()
+            }
+        }) {
+            MangaReaderView(book: book, initialImages: viewModel?.detectedMangaImages)
+        }
+        .fullScreenCover(isPresented: $showVideoPlayer, onDismiss: {
+            if viewModel?.detectedVideoStream != nil {
+                dismiss()
+            }
+        }) {
+            VideoPlayerView(book: book, initialStream: viewModel?.detectedVideoStream)
+        }
+    }
+
+    @ViewBuilder
     private func readerContent(vm: ReaderViewModel) -> some View {
         if settings.pageTurnMode == .vertical {
             verticalScrollReader(vm: vm)
@@ -440,6 +492,8 @@ struct ReaderView: View {
                     nextChapterFirstPage: vm.nextChapterFirstPage,
                     tapPagingLayout: settings.tapPagingLayout,
                     highlightedParagraphIndex: selectedParagraph?.index,
+                    paragraphHighlights: vm.paragraphHighlights,
+                    ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
                     onPageChanged: { index in
                         selectedParagraph = nil
                         vm.handlePageChanged(to: index)
@@ -562,69 +616,21 @@ struct ReaderView: View {
                 .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - settings.paragraphSpacing))
 
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .bottom, spacing: 6) {
-                            Text(indentPrefix + para)
-                                .font(bodyFont)
-                                .lineSpacing(settings.lineSpacing)
-                                .foregroundStyle(settings.effectiveTextColor)
-                                .contextMenu {
-                                    Button {
-                                        startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                                        showAudioPlayer = true
-                                    } label: {
-                                        Label("从此段开始听书", systemImage: "headphones")
-                                    }
-                                    Button {
-                                        activeCommentAnchor = vm.paragraphCommentAnchor(for: idx, paragraphText: para)
-                                    } label: {
-                                        Label("写段评 / 查看批注", systemImage: "text.bubble")
-                                    }
-                                    Button {
-                                        UIPasteboard.general.string = para
-                                        showQuickToast("已复制该段正文")
-                                    } label: {
-                                        Label("复制本段", systemImage: "doc.on.doc")
-                                    }
-                                    Button {
-                                        vm.addQuickReplaceRule(for: para)
-                                        showQuickToast("已加入正文净化规则")
-                                    } label: {
-                                        Label("一键净化此句", systemImage: "wand.and.stars")
-                                    }
-                                }
-
-                            if let anchor = paraAnchors[idx], anchor.count > 0 {
-                                Button {
-                                    activeCommentAnchor = anchor
-                                } label: {
-                                    verticalCommentBubble(
-                                        count: anchor.count,
-                                        style: cStyle,
-                                        textColor: accentColor,
-                                        fillColor: bubbleFill,
-                                        borderColor: bubbleBorder
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        if let gods = godAnchors[idx], !gods.isEmpty {
-                            ForEach(gods) { god in
-                                Button {
-                                    activeCommentAnchor = god
-                                } label: {
-                                    verticalGodCommentCard(
-                                        text: god.previewText,
-                                        style: cStyle.godCommentStyle,
-                                        accentColor: accentColor
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    verticalParagraphRow(
+                        idx: idx,
+                        para: para,
+                        vm: vm,
+                        bodyFont: bodyFont,
+                        indentPrefix: indentPrefix,
+                        defaultAccent: defaultAccent,
+                        accentColor: accentColor,
+                        bubbleFill: bubbleFill,
+                        bubbleBorder: bubbleBorder,
+                        cStyle: cStyle,
+                        anchor: paraAnchors[idx],
+                        gods: godAnchors[idx] ?? []
+                    )
+                    .id("para-\(idx)")
                 }
 
                 // Chapter-level 本章说 card
@@ -689,10 +695,142 @@ struct ReaderView: View {
                 proxy.scrollTo("vertical-chapter-top", anchor: .top)
             }
         }
+        .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
+            if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
+                }
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture {
             toggleOrDismissHUD()
         }
+        }
+    }
+
+    @ViewBuilder
+    private func verticalParagraphRow(
+        idx: Int,
+        para: String,
+        vm: ReaderViewModel,
+        bodyFont: Font,
+        indentPrefix: String,
+        defaultAccent: Color,
+        accentColor: Color,
+        bubbleFill: Color,
+        bubbleBorder: Color,
+        cStyle: CommentStyleThemeConfig,
+        anchor: CommentAnchor?,
+        gods: [CommentAnchor]
+    ) -> some View {
+        let isTTSSpoken = (activeTTSSpokenParagraphIndex(for: vm) == idx)
+        let userHiColor: Color? = vm.paragraphHighlights[idx]
+            .flatMap { UIColor(hexString: $0) }
+            .map { Color(uiColor: $0) }
+        let hasTint = isTTSSpoken || userHiColor != nil
+        let bgFill: Color = {
+            if isTTSSpoken {
+                return defaultAccent.opacity(settings.effectiveIsDark ? 0.28 : 0.16)
+            }
+            if let userHiColor {
+                return userHiColor.opacity(settings.effectiveIsDark ? 0.22 : 0.14)
+            }
+            return .clear
+        }()
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 6) {
+                Text(indentPrefix + para)
+                    .font(bodyFont)
+                    .lineSpacing(settings.lineSpacing)
+                    .foregroundStyle(settings.effectiveTextColor)
+                    .padding(.horizontal, hasTint ? 6 : 0)
+                    .padding(.vertical, hasTint ? 3 : 0)
+                    .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(alignment: .bottom) {
+                        if let userHiColor {
+                            Rectangle()
+                                .fill(userHiColor.opacity(0.68))
+                                .frame(height: 1.4)
+                                .padding(.horizontal, 4)
+                        }
+                    }
+                    .contextMenu {
+                        Button {
+                            startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
+                            showQuickToast("已开始本页高亮跟读")
+                        } label: {
+                            Label("本页高亮跟读", systemImage: "waveform")
+                        }
+                        Button {
+                            startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
+                            showAudioPlayer = true
+                        } label: {
+                            Label("打开听书播放器", systemImage: "headphones")
+                        }
+                        Menu("多色划线高亮") {
+                            ForEach(HighlightInkColor.allCases) { ink in
+                                Button(ink.displayName) {
+                                    vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
+                                    showQuickToast("已更新「\(ink.displayName)」划线")
+                                }
+                            }
+                        }
+                        Button {
+                            quoteCardParagraph = SelectedParagraph(index: idx, text: para)
+                        } label: {
+                            Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                        }
+                        Button {
+                            activeCommentAnchor = vm.paragraphCommentAnchor(for: idx, paragraphText: para)
+                        } label: {
+                            Label("写段评 / 查看批注", systemImage: "text.bubble")
+                        }
+                        Button {
+                            UIPasteboard.general.string = para
+                            showQuickToast("已复制该段正文")
+                        } label: {
+                            Label("复制本段", systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            vm.addQuickReplaceRule(for: para)
+                            showQuickToast("已加入正文净化规则")
+                        } label: {
+                            Label("一键净化此句", systemImage: "wand.and.stars")
+                        }
+                    }
+
+                if let anchor, anchor.count > 0 {
+                    Button {
+                        activeCommentAnchor = anchor
+                    } label: {
+                        verticalCommentBubble(
+                            count: anchor.count,
+                            style: cStyle,
+                            textColor: accentColor,
+                            fillColor: bubbleFill,
+                            borderColor: bubbleBorder
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !gods.isEmpty {
+                ForEach(gods) { god in
+                    Button {
+                        activeCommentAnchor = god
+                    } label: {
+                        verticalGodCommentCard(
+                            text: god.previewText,
+                            style: cStyle.godCommentStyle,
+                            accentColor: accentColor
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 
@@ -1022,8 +1160,63 @@ struct ReaderView: View {
 
                 Divider().opacity(0.32)
 
+                // 4-Color Quick Highlight Bar + Quote Card Entry
+                HStack(spacing: 10) {
+                    Text("划线")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+
+                    ForEach(HighlightInkColor.allCases) { ink in
+                        let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
+                        let swatch = Color(uiColor: UIColor(hexString: ink.hex) ?? .red)
+                        Button {
+                            vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
+                            showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")
+                        } label: {
+                            Circle()
+                                .fill(swatch)
+                                .frame(width: 22, height: 22)
+                                .overlay {
+                                    if isActive {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .overlay(
+                                    Circle().strokeBorder(palette.cardBorder, lineWidth: isActive ? 1.5 : 0.6)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(ink.displayName)划线")
+                    }
+
+                    Spacer()
+
+                    Button {
+                        let target = para
+                        selectedParagraph = nil
+                        quoteCardParagraph = target
+                    } label: {
+                        Label("金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.accent.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 HStack(spacing: 8) {
-                    paragraphActionPill(title: "从此段听书", icon: "headphones", accent: true) {
+                    paragraphActionPill(title: "高亮跟读", icon: "waveform", accent: true) {
+                        selectedParagraph = nil
+                        let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
+                        startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
+                        showQuickToast("已开始本页高亮跟读")
+                    }
+
+                    paragraphActionPill(title: "听书面板", icon: "headphones") {
                         selectedParagraph = nil
                         let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
                         startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
@@ -1041,7 +1234,7 @@ struct ReaderView: View {
                         showQuickToast("已复制该段正文")
                     }
 
-                    paragraphActionPill(title: "净化此句", icon: "wand.and.stars") {
+                    paragraphActionPill(title: "净化", icon: "wand.and.stars") {
                         vm.addQuickReplaceRule(for: para.text)
                         selectedParagraph = nil
                         showQuickToast("已加入正文净化规则")
@@ -1163,6 +1356,17 @@ struct ReaderView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func activeTTSSpokenParagraphIndex(for vm: ReaderViewModel) -> Int? {
+        guard ttsPlayer.isActive,
+              !ttsPlayer.isAudioStreamMode,
+              ttsPlayer.activeBook?.id == book.id,
+              ttsPlayer.currentChapterIndex == vm.currentChapterIndex else {
+            return nil
+        }
+        let bodyIdx = ttsPlayer.currentParagraphIndex - (vm.currentChapterTitle.isEmpty ? 0 : 1)
+        return bodyIdx >= 0 ? bodyIdx : nil
     }
 
     private func bindTTSChapterSync(vm: ReaderViewModel) {

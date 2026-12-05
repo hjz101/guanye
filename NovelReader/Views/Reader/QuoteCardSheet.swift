@@ -1,0 +1,263 @@
+import SwiftUI
+import UIKit
+
+/// Editorial vertical Bookcraft quote-card generator (`ImageRenderer` 3× Retina PNG) for sharing book excerpts.
+struct QuoteCardSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+
+    let excerpt: String
+    let noteText: String
+    let bookTitle: String
+    let author: String
+    let chapterTitle: String
+    var date: Date = .now
+
+    private enum CardStyle: String, CaseIterable, Identifiable {
+        case warmLinen = "暖麻宣纸"
+        case parchment = "羊皮古卷"
+        case celadon = "青瓷竹纸"
+        case walnutNight = "深夜胡桃"
+
+        var id: String { rawValue }
+
+        var bg: Color {
+            switch self {
+            case .warmLinen: return Color(red: 0.965, green: 0.945, blue: 0.90)
+            case .parchment: return Color(red: 0.945, green: 0.895, blue: 0.805)
+            case .celadon: return Color(red: 0.92, green: 0.95, blue: 0.925)
+            case .walnutNight: return Color(red: 0.115, green: 0.10, blue: 0.09)
+            }
+        }
+
+        var ink: Color {
+            switch self {
+            case .warmLinen: return Color(red: 0.17, green: 0.135, blue: 0.10)
+            case .parchment: return Color(red: 0.21, green: 0.145, blue: 0.095)
+            case .celadon: return Color(red: 0.12, green: 0.18, blue: 0.15)
+            case .walnutNight: return Color(red: 0.93, green: 0.90, blue: 0.85)
+            }
+        }
+
+        var muted: Color {
+            ink.opacity(0.56)
+        }
+
+        var accent: Color {
+            switch self {
+            case .warmLinen, .parchment: return Color(red: 0.72, green: 0.24, blue: 0.17)
+            case .celadon: return Color(red: 0.18, green: 0.42, blue: 0.34)
+            case .walnutNight: return Color(red: 0.85, green: 0.46, blue: 0.32)
+            }
+        }
+
+        var texture: ReaderPaperTexture {
+            switch self {
+            case .warmLinen: return .xuanPaper
+            case .parchment: return .parchment
+            case .celadon: return .xuanPaper
+            case .walnutNight: return .kraft
+            }
+        }
+
+        var isDark: Bool { self == .walnutNight }
+    }
+
+    @State private var selectedStyle: CardStyle = .warmLinen
+    @State private var shareImage: UIImage?
+    @State private var showShareSheet = false
+    @State private var feedbackText: String?
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    // Style switcher pills
+                    HStack(spacing: 8) {
+                        ForEach(CardStyle.allCases) { style in
+                            let selected = (selectedStyle == style)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    selectedStyle = style
+                                }
+                            } label: {
+                                Text(style.rawValue)
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        selected ? palette.primaryButtonBg : palette.cardElevated,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Live Editorial Bookmark Card
+                    cardCanvas(style: selectedStyle)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .shadow(color: palette.shelfShadow.opacity(0.8), radius: 16, y: 8)
+
+                    if let feedbackText {
+                        Text(feedbackText)
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                    }
+
+                    // Share & Copy Buttons
+                    HStack(spacing: 12) {
+                        Button {
+                            var plain = "「\(excerpt)」\n—— 《\(bookTitle)》"
+                            if !author.isEmpty { plain += " · \(author)" }
+                            if !noteText.isEmpty { plain += "\n批注：\(noteText)" }
+                            UIPasteboard.general.string = plain
+                            feedbackText = "已复制金句文字到剪贴板"
+                        } label: {
+                            Label("复制文字", systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .studyCard(palette, cornerRadius: 999)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            if let rendered = renderCardImage() {
+                                shareImage = rendered
+                                showShareSheet = true
+                            }
+                        } label: {
+                            Label("生成并分享卡片", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                    }
+                }
+                .padding(18)
+            }
+            .studyCanvas(palette)
+            .navigationTitle("书房金句卡片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .sheet(isPresented: $showShareSheet) {
+                if let shareImage {
+                    QuoteShareSheet(items: [shareImage])
+                }
+            }
+        }
+    }
+
+    private func cardCanvas(style: CardStyle) -> some View {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy · MM · dd"
+        let dateStr = formatter.string(from: date)
+
+        return ZStack {
+            style.bg
+            ProceduralPaperTextureView(texture: style.texture, intensity: 0.55, isDark: style.isDark)
+
+            // Double classic bookcraft inner border
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(style.ink.opacity(0.18), lineWidth: 1.0)
+                .padding(12)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(style.ink.opacity(0.09), lineWidth: 0.6)
+                .padding(16)
+
+            VStack(alignment: .leading, spacing: 18) {
+                // Header mark + seal
+                HStack {
+                    Text("「摘录」")
+                        .font(.bookSerif(size: 13, weight: .semibold))
+                        .foregroundStyle(style.accent)
+                    Spacer()
+                    Text(dateStr)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(style.muted)
+                }
+
+                // Main Quote Excerpt
+                Text(excerpt)
+                    .font(.bookSerif(size: 18, weight: .regular))
+                    .lineSpacing(9)
+                    .foregroundStyle(style.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(style.accent.opacity(0.75))
+                            .frame(width: 2.5)
+                        Text(noteText)
+                            .font(.caption)
+                            .lineSpacing(5)
+                            .foregroundStyle(style.muted)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Rectangle()
+                    .fill(style.ink.opacity(0.14))
+                    .frame(height: 0.7)
+
+                // Footer book attribution + Cinnabar Stamp
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("《\(bookTitle)》")
+                            .font(.bookSerif(size: 15, weight: .bold))
+                            .foregroundStyle(style.ink)
+                        let sub = [author, chapterTitle].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !sub.isEmpty {
+                            Text(sub)
+                                .font(.caption2)
+                                .foregroundStyle(style.muted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer()
+
+                    // Classic Cinnabar Square Seal ("观页")
+                    Text("观页")
+                        .font(.bookSerif(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(style.accent, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+            }
+            .padding(28)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @MainActor
+    private func renderCardImage() -> UIImage? {
+        let renderer = ImageRenderer(content: cardCanvas(style: selectedStyle).frame(width: 390))
+        renderer.scale = 3.0
+        return renderer.uiImage
+    }
+}
+
+private struct QuoteShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

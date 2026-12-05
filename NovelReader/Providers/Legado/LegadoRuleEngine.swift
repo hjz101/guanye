@@ -465,16 +465,84 @@ struct LegadoRuleEngine: Sendable {
     ) async throws -> [ChapterMeta] {
         let engineCopy = self
         return try await Task.detached(priority: .userInitiated) {
+            var sharedJSSession: LegadoJSSandbox.LegadoJSSession?
+            func getSession() throws -> LegadoJSSandbox.LegadoJSSession {
+                if let existing = sharedJSSession { return existing }
+                let created = try LegadoJSSandbox.LegadoJSSession(config: engineCopy.config)
+                sharedJSSession = created
+                return created
+            }
+
+            let nameJS = engineCopy.extractJSSection(from: nameRule)
+            let urlJS = engineCopy.extractJSSection(from: urlRule)
+            let isSimpleName = engineCopy.isSimpleStaticJSONFieldRule(nameRule)
+            let isSimpleURL = !urlRule.isEmpty && engineCopy.isSimpleStaticJSONFieldRule(urlRule)
+            let namePath = engineCopy.stripPrefix(nameRule, prefixes: ["@json:", "json:"])
+            let urlPath = engineCopy.stripPrefix(urlRule, prefixes: ["@json:", "json:"])
+
+            func evalFast(_ rawRule: String, jsSplit: JSSectionSplit?, isSimpleJSON: Bool, jsonPath: String, item: String, parsedJSON: Any?, isURL: Bool) throws -> String {
+                if rawRule.isEmpty { return "" }
+                if let parsedJSON, isSimpleJSON {
+                    let val: String
+                    if !jsonPath.contains(".") && !jsonPath.contains("[") && !jsonPath.hasPrefix("$"),
+                       let dict = parsedJSON as? [String: Any],
+                       let direct = dict[jsonPath] {
+                        val = engineCopy.stringifyJSONValue(direct).trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else {
+                        val = engineCopy.resolveJSONPath(jsonPath, in: parsedJSON)
+                            .map { engineCopy.stringifyJSONValue($0) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: "\n")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    return isURL ? engineCopy.resolveURL(val) : val
+                }
+                if let split = jsSplit {
+                    let session = try getSession()
+                    let jsOut: String
+                    if split.prefix.isEmpty, let parsedJSON {
+                        jsOut = try session.evaluate(script: split.script, jsonObject: parsedJSON)
+                    } else {
+                        var intermediate = item
+                        if !split.prefix.isEmpty {
+                            intermediate = try engineCopy.evaluateRuleChainString(split.prefix, in: item)
+                        }
+                        jsOut = try session.evaluate(
+                            script: split.script,
+                            result: intermediate,
+                            parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
+                        )
+                    }
+                    let finalOut = split.suffix.isEmpty
+                        ? jsOut
+                        : (try engineCopy.evaluateString(rule: split.suffix, in: jsOut, isURL: false))
+                    let cleaned = finalOut.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return isURL ? engineCopy.resolveURL(cleaned) : cleaned
+                }
+                return try engineCopy.evaluateString(rule: rawRule, in: item, isURL: isURL, parseJSResultAsJSON: parsedJSON != nil)
+            }
+
             var chapters: [ChapterMeta] = []
             chapters.reserveCapacity(items.count)
             for item in items {
                 try Task.checkCancellation()
-                let isJSONItem = item.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
-                let name = try engineCopy.evaluateString(rule: nameRule, in: item, isURL: false, parseJSResultAsJSON: isJSONItem)
+                let trimmedItem = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                let parsedJSON: Any? = (trimmedItem.hasPrefix("{") || trimmedItem.hasPrefix("["))
+                    ? trimmedItem.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+                    : nil
+
+                let name = try evalFast(nameRule, jsSplit: nameJS, isSimpleJSON: isSimpleName, jsonPath: namePath, item: item, parsedJSON: parsedJSON, isURL: false)
                 guard !name.isEmpty else { continue }
-                let url = urlRule.isEmpty
-                    ? ""
-                    : (try engineCopy.evaluateString(rule: urlRule, in: item, isURL: true, parseJSResultAsJSON: isJSONItem))
+                let url = try evalFast(urlRule, jsSplit: urlJS, isSimpleJSON: isSimpleURL, jsonPath: urlPath, item: item, parsedJSON: parsedJSON, isURL: true)
+
+                // Skip volume separator entries whose JS/rule intentionally returned an empty chapter URL
+                if url.isEmpty && !urlRule.isEmpty {
+                    if let dict = parsedJSON as? [String: Any],
+                       let isVol = dict["is_volume"] as? Bool, isVol {
+                        continue
+                    }
+                }
+
                 chapters.append(ChapterMeta(
                     index: chapters.count,
                     title: name,
@@ -844,6 +912,12 @@ struct LegadoRuleEngine: Sendable {
             for el in elements {
                 let v = try el.attr(targetAttr).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !v.isEmpty { return v }
+                // When evaluating bare attributes (`href` / `src`) on an HTML fragment like `<a href="...">`,
+                // SwiftSoup wraps it inside `<body>`, so check the first child element as well.
+                if parts.isEmpty, let firstChild = el.children().first() {
+                    let childVal = try firstChild.attr(targetAttr).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !childVal.isEmpty { return childVal }
+                }
             }
             return ""
         }

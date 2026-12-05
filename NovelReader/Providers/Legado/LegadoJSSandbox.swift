@@ -231,6 +231,55 @@ enum LegadoJSSandbox {
                 }
             }
 
+            let postFn: @convention(block) (String, JSValue?, JSValue?) -> [String: Any] = { url, bodyVal, headersVal in
+                let bodyStr = LegadoJSSandbox.jsValueToString(bodyVal)
+                var optDict: [String: Any] = ["method": "POST", "body": bodyStr]
+                if let hObj = headersVal?.toObject() as? [String: Any], !hObj.isEmpty {
+                    optDict["headers"] = hObj
+                } else if let hStr = headersVal?.toString(),
+                          hStr.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{"),
+                          let hData = hStr.data(using: .utf8),
+                          let parsedH = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+                    optDict["headers"] = parsedH
+                }
+                let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                let spec = "\(url),\(optJSON)"
+                do {
+                    let resp = try LegadoNetwork.fetchSync(
+                        urlSpec: spec,
+                        baseUrl: config.baseUrl,
+                        sourceHeaderJSON: sourceHeader,
+                        keyword: config.keyword,
+                        page: config.page,
+                        store: config.store,
+                        session: config.session
+                    )
+                    let bodyFn: @convention(block) () -> String = { resp.body }
+                    let urlFn: @convention(block) () -> String = { resp.finalURL }
+                    let codeFn: @convention(block) () -> Int = { resp.statusCode }
+                    let headerFn: @convention(block) (String) -> String = { k in resp.headers[k.lowercased()] ?? "" }
+                    return ["body": bodyFn, "url": urlFn, "code": codeFn, "header": headerFn]
+                } catch {
+                    Task { @MainActor in LegadoUIBridge.shared.appendLog("[post error] \(error.localizedDescription)") }
+                    let emptyFn: @convention(block) () -> String = { "" }
+                    let zeroFn: @convention(block) () -> Int = { 0 }
+                    let hFn: @convention(block) (String) -> String = { _ in "" }
+                    return ["body": emptyFn, "url": emptyFn, "code": zeroFn, "header": hFn]
+                }
+            }
+            let base64DecodeToBytesFn: @convention(block) (String) -> [Int] = { b64 in
+                let cleaned = b64.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let data = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) else { return [] }
+                return data.map { Int($0) }
+            }
+            let s2tFn: @convention(block) (JSValue?) -> String = { val in
+                LegadoJSSandbox.convertChineseScript(LegadoJSSandbox.jsValueToString(val), toTraditional: true)
+            }
+            let t2sFn: @convention(block) (JSValue?) -> String = { val in
+                LegadoJSSandbox.convertChineseScript(LegadoJSSandbox.jsValueToString(val), toTraditional: false)
+            }
+
             let putFn: @convention(block) (String, JSValue?) -> String = { k, v in
                 let str = LegadoJSSandbox.jsValueToString(v)
                 config.varBag.put(k, str)
@@ -410,6 +459,7 @@ enum LegadoJSSandbox {
             let javaObj: [String: Any] = [
                 "ajax": ajaxFn,
                 "connect": connectFn,
+                "post": postFn,
                 "put": putFn,
                 "get": getFn,
                 "log": logFn,
@@ -417,12 +467,15 @@ enum LegadoJSSandbox {
                 "longToast": longToastFn,
                 "base64Encode": base64EncodeFn,
                 "base64Decode": base64DecodeFn,
+                "base64DecodeToByteArray": base64DecodeToBytesFn,
                 "hexDecodeToString": hexDecodeFn,
                 "hexEncodeToString": hexEncodeFn,
                 "md5Encode": md5Fn,
                 "md5Encode16": md516Fn,
                 "encodeURI": encodeURIFn,
                 "timeFormat": timeFormatFn,
+                "s2t": s2tFn,
+                "t2s": t2sFn,
                 "deviceID": deviceIDFn,
                 "androidId": deviceIDFn,
                 "getWebViewUA": getWebViewUAFn,
@@ -437,7 +490,9 @@ enum LegadoJSSandbox {
                 "showBrowser": showBrowserFn,
                 "startBrowserAwait": startBrowserAwaitFn,
                 "refreshExplore": noopFn,
-                "refreshContent": noopFn
+                "refreshContent": noopFn,
+                "searchBook": noopFn,
+                "open": noopFn
             ]
             context.setObject(javaObj, forKeyedSubscript: "java" as NSString)
 
@@ -462,6 +517,18 @@ enum LegadoJSSandbox {
                 config.store.putLoginInfo(str, sourceKey: sourceKey)
                 return true
             }
+            let removeLoginInfoFn: @convention(block) () -> Void = {
+                config.store.removeLoginInfo(sourceKey: sourceKey)
+            }
+            let getLoginHeaderFn: @convention(block) () -> String = {
+                config.store.getLoginHeader(sourceKey: sourceKey)
+            }
+            let putLoginHeaderFn: @convention(block) (JSValue?) -> Void = { val in
+                config.store.putLoginHeader(LegadoJSSandbox.jsValueToString(val), sourceKey: sourceKey)
+            }
+            let removeLoginHeaderFn: @convention(block) () -> Void = {
+                config.store.removeLoginHeader(sourceKey: sourceKey)
+            }
             let getSourceKeyFn: @convention(block) () -> String = { sourceKey }
 
             let sourceObj: [String: Any] = [
@@ -470,6 +537,10 @@ enum LegadoJSSandbox {
                 "getLoginInfo": getLoginInfoFn,
                 "getLoginInfoMap": getLoginInfoMapFn,
                 "putLoginInfo": putLoginInfoFn,
+                "removeLoginInfo": removeLoginInfoFn,
+                "getLoginHeader": getLoginHeaderFn,
+                "putLoginHeader": putLoginHeaderFn,
+                "removeLoginHeader": removeLoginHeaderFn,
                 "getKey": getSourceKeyFn,
                 "bookSourceUrl": sourceKey,
                 "bookSourceName": config.source?.bookSourceName ?? ""
@@ -562,12 +633,29 @@ enum LegadoJSSandbox {
             context.setObject(bookObj, forKeyedSubscript: "book" as NSString)
             context.setObject(["index": config.chapterIndex], forKeyedSubscript: "chapter" as NSString)
 
-            // 7. Inject Rhino / Android `Packages` compatibility shim
+            // 7. Inject Rhino / Android `Packages` compatibility shim (including native AES-GCM & UTF-8 bytes)
             let sleepFn: @convention(block) (Double) -> Void = { ms in
                 let bounded = min(max(0, ms), 5000)
                 Thread.sleep(forTimeInterval: bounded / 1000.0)
             }
+            let strToUtf8BytesFn: @convention(block) (String) -> [Int] = { s in
+                Data(s.utf8).map { Int($0) }
+            }
+            let utf8BytesToStrFn: @convention(block) ([NSNumber]) -> String = { arr in
+                let bytes = arr.map { UInt8(truncatingIfNeeded: $0.intValue) }
+                return String(data: Data(bytes), encoding: .utf8) ?? ""
+            }
+            let aesGcmOpenFn: @convention(block) ([NSNumber], [NSNumber], [NSNumber], Int) -> [Int] = { keyNums, ivNums, combinedNums, tagBits in
+                let keyData = Data(keyNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                let ivData = Data(ivNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                let combinedData = Data(combinedNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                let decrypted = LegadoJSSandbox.aesGcmDecryptBytes(key: keyData, iv: ivData, combinedCipherAndTag: combinedData, tagBitLength: tagBits)
+                return decrypted.map { Int($0) }
+            }
             context.setObject(sleepFn, forKeyedSubscript: "__legadoSleep" as NSString)
+            context.setObject(strToUtf8BytesFn, forKeyedSubscript: "__legadoStrToUtf8" as NSString)
+            context.setObject(utf8BytesToStrFn, forKeyedSubscript: "__legadoUtf8ToStr" as NSString)
+            context.setObject(aesGcmOpenFn, forKeyedSubscript: "__legadoAesGcmOpen" as NSString)
             context.evaluateScript(LegadoJSSandbox.rhinoCompatibilityShim)
 
             // 8. Inject `jsLib` ONCE
@@ -592,12 +680,14 @@ enum LegadoJSSandbox {
         }
 
         func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+            context.setObject(result, forKeyedSubscript: "src" as NSString)
             if parseResultAsJSON,
                let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
                (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),
                let jsonData = trimmed.data(using: .utf8),
                let jsonObject = try? JSONSerialization.jsonObject(with: jsonData) {
                 context.setObject(jsonObject, forKeyedSubscript: "result" as NSString)
+                context.evaluateScript("__legadoAttachMapGet(result);")
             } else {
                 context.setObject(result, forKeyedSubscript: "result" as NSString)
             }
@@ -606,6 +696,8 @@ enum LegadoJSSandbox {
 
         func evaluate(script: String, jsonObject: Any) throws -> String {
             context.setObject(jsonObject, forKeyedSubscript: "result" as NSString)
+            context.setObject(jsonObject, forKeyedSubscript: "src" as NSString)
+            context.evaluateScript("__legadoAttachMapGet(result);")
             return try runScriptBody(script)
         }
 
@@ -691,22 +783,28 @@ enum LegadoJSSandbox {
     // MARK: - Rhino Compatibility Shim
 
     private static let rhinoCompatibilityShim = """
+    function __legadoAttachMapGet(obj) {
+      if (obj && typeof obj === 'object' && !Array.isArray(obj) && typeof obj.get !== 'function') {
+        try {
+          Object.defineProperty(obj, 'get', {
+            enumerable: false,
+            configurable: true,
+            value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k) ? obj[k] : null; }
+          });
+          Object.defineProperty(obj, 'containsKey', {
+            enumerable: false,
+            configurable: true,
+            value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+          });
+        } catch (e) {}
+      }
+      return obj;
+    }
     (function() {
       if (typeof source !== 'undefined' && typeof source.getLoginInfoMap === 'function') {
         var __origGetLoginInfoMap = source.getLoginInfoMap;
         source.getLoginInfoMap = function() {
-          var obj = __origGetLoginInfoMap() || {};
-          if (typeof obj.get !== 'function') {
-            Object.defineProperty(obj, 'get', {
-              enumerable: false,
-              value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k) ? obj[k] : null; }
-            });
-            Object.defineProperty(obj, 'containsKey', {
-              enumerable: false,
-              value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k); }
-            });
-          }
-          return obj;
+          return __legadoAttachMapGet(__origGetLoginInfoMap() || {});
         };
       }
     })();
@@ -726,7 +824,32 @@ enum LegadoJSSandbox {
           Thread: {
             sleep: function(ms) { __legadoSleep(Number(ms) || 0); }
           },
-          String: function(v) { return String(v == null ? '' : v); }
+          System: {
+            arraycopy: function(src, srcPos, dest, destPos, length) {
+              for (var i = 0; i < length; i++) {
+                dest[destPos + i] = src[srcPos + i];
+              }
+            }
+          },
+          String: function(v, charset) {
+            var str = Array.isArray(v) ? __legadoUtf8ToStr(v) : String(v == null ? '' : v);
+            if (!(this instanceof Packages.java.lang.String)) return str;
+            this._str = str;
+            this.getBytes = function(cs) { return __legadoStrToUtf8(this._str); };
+            this.toString = function() { return this._str; };
+            this.valueOf = function() { return this._str; };
+          }
+        },
+        util: {
+          Arrays: {
+            copyOf: function(arr, newLen) {
+              var out = new Array(newLen);
+              for (var i = 0; i < newLen; i++) {
+                out[i] = (i < arr.length) ? arr[i] : 0;
+              }
+              return out;
+            }
+          }
         },
         net: {
           URL: function(u) {
@@ -742,12 +865,81 @@ enum LegadoJSSandbox {
             this.toString = function() { return this._raw; };
           }
         }
+      },
+      javax: {
+        crypto: {
+          spec: {
+            SecretKeySpec: function(keyBytes, algo) {
+              this.keyBytes = keyBytes;
+              this.algo = algo;
+            },
+            GCMParameterSpec: function(tLen, ivBytes) {
+              this.tLen = tLen;
+              this.ivBytes = ivBytes;
+            }
+          },
+          Cipher: {
+            ENCRYPT_MODE: 1,
+            DECRYPT_MODE: 2,
+            getInstance: function(transformation) {
+              return {
+                _transformation: String(transformation || ''),
+                _mode: 2,
+                _keySpec: null,
+                _paramSpec: null,
+                init: function(mode, keySpec, paramSpec) {
+                  this._mode = mode;
+                  this._keySpec = keySpec;
+                  this._paramSpec = paramSpec;
+                },
+                doFinal: function(inputBytes) {
+                  if (this._transformation.toUpperCase().indexOf('GCM') >= 0 && this._mode === 2) {
+                    var res = __legadoAesGcmOpen(
+                      this._keySpec.keyBytes,
+                      this._paramSpec.ivBytes,
+                      inputBytes,
+                      this._paramSpec.tLen || 128
+                    );
+                    if (!res || res.length === 0) throw new Error('AES-GCM decrypt failed');
+                    return res;
+                  }
+                  throw new Error('Unsupported Cipher: ' + this._transformation);
+                }
+              };
+            }
+          }
+        }
       }
     };
     var javaImporter = function() { return {}; };
+    var JavaImporter = javaImporter;
     """
 
     // MARK: - Binary / Crypto Helpers
+
+    static func convertChineseScript(_ text: String, toTraditional: Bool) -> String {
+        guard !text.isEmpty else { return text }
+        let mutable = NSMutableString(string: text)
+        let transform = (toTraditional ? "Hans-Hant" : "Hant-Hans") as CFString
+        CFStringTransform(mutable, nil, transform, false)
+        return mutable as String
+    }
+
+    static func aesGcmDecryptBytes(key: Data, iv: Data, combinedCipherAndTag: Data, tagBitLength: Int = 128) -> Data {
+        let tagLen = max(12, tagBitLength / 8)
+        guard combinedCipherAndTag.count >= tagLen else { return Data() }
+        let cipherCount = combinedCipherAndTag.count - tagLen
+        let ciphertext = combinedCipherAndTag.prefix(cipherCount)
+        let tag = combinedCipherAndTag.suffix(tagLen)
+        do {
+            let symKey = SymmetricKey(data: key)
+            let nonce = try AES.GCM.Nonce(data: iv)
+            let sealedBox = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+            return try AES.GCM.open(sealedBox, using: symKey)
+        } catch {
+            return Data()
+        }
+    }
 
     static func hexDecodeToString(_ hex: String) -> String {
         let clean = hex.trimmingCharacters(in: .whitespacesAndNewlines)

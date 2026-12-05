@@ -635,11 +635,17 @@ struct LegadoProvider: BookContentProvider, Sendable {
             "\"tab\": \"听书\"",
             "\"tab\":\"有声\"",
             "\"tab\": \"有声\"",
+            "\"tab\":\"audio\"",
+            "\"tab\": \"audio\"",
             "\"type\":\"audio\"",
             "tab=听书",
             "tab=%e5%90%ac%e4%b9%a6",
+            "tab=audio",
             "融合4听书",
-            "mode=audio"
+            "mode=audio",
+            "?uxt=3",
+            "&uxt=3",
+            "/type/3/"
         ]
         if audioMarkers.contains(where: { lower.contains($0) }) {
             return true
@@ -666,11 +672,10 @@ struct LegadoProvider: BookContentProvider, Sendable {
             return false
         }
         let activeTab: String = {
-            if let ft = dict["find_tab"] as? String, !ft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return ft.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if let t = dict["tab"] as? String, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return t.trimmingCharacters(in: .whitespacesAndNewlines)
+            for key in ["find_tab", "discover_mode", "mode", "tab"] {
+                if let val = dict[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return val.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
             return ""
         }()

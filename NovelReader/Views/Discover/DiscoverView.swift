@@ -119,17 +119,22 @@ struct DiscoverView: View {
         return exploreSources.first(where: { $0.bookSourceUrl == url })
     }
 
-    /// Primary source providing quick select filters (`模式`、`线路`、`频道`、`平台` etc.) on the current screen.
-    private var activeFilterContext: (source: LegadoBookSource, filters: [LegadoExploreKind])? {
+    /// Primary source providing quick select filters or mode-switch buttons (`模式`、`线路`、`频道`、`平台` etc.).
+    private var activeFilterContext: (source: LegadoBookSource, filters: [LegadoExploreKind], modeButtons: [LegadoExploreKind])? {
+        func extract(from kinds: [LegadoExploreKind]) -> ([LegadoExploreKind], [LegadoExploreKind]) {
+            let selects = kinds.filter(\.isSelectFilter)
+            let modeButtons = kinds.filter { Self.isModeSwitchButton($0) }
+            return (selects, modeButtons)
+        }
         if let single = activeSingleSource {
-            let filters = singleSourceKinds.filter(\.isSelectFilter)
-            return filters.isEmpty ? nil : (single, filters)
+            let (selects, modeButtons) = extract(from: singleSourceKinds)
+            return (selects.isEmpty && modeButtons.isEmpty) ? nil : (single, selects, modeButtons)
         }
         if selection == .allAggregated {
             for src in exploreSources {
-                let filters = (exploreCache.kindsBySource[src.bookSourceUrl] ?? []).filter(\.isSelectFilter)
-                if !filters.isEmpty {
-                    return (src, filters)
+                let (selects, modeButtons) = extract(from: exploreCache.kindsBySource[src.bookSourceUrl] ?? [])
+                if !selects.isEmpty || !modeButtons.isEmpty {
+                    return (src, selects, modeButtons)
                 }
             }
         }
@@ -157,8 +162,12 @@ struct DiscoverView: View {
                             sourceSelectorStrip
 
                             if let ctx = activeFilterContext {
-                                quickExploreFilterPanel(source: ctx.source, filters: ctx.filters)
-                                    .padding(.horizontal, 18)
+                                quickExploreFilterPanel(
+                                    source: ctx.source,
+                                    filters: ctx.filters,
+                                    modeButtons: ctx.modeButtons
+                                )
+                                .padding(.horizontal, 18)
                             }
 
                             switch selection {
@@ -347,15 +356,19 @@ struct DiscoverView: View {
 
     // MARK: - Quick Explore Mode & Server Filter Bar (小说/听书/漫画/短剧 · 线路 · 平台)
 
-    private func quickExploreFilterPanel(source: LegadoBookSource, filters: [LegadoExploreKind]) -> some View {
+    private func quickExploreFilterPanel(
+        source: LegadoBookSource,
+        filters: [LegadoExploreKind],
+        modeButtons: [LegadoExploreKind] = []
+    ) -> some View {
         let primaryModeFilter = filters.first { f in
-            (f.title.contains("模式") || f.options.contains("听书") || f.options.contains("小说"))
+            (f.title.contains("模式") || f.options.contains(where: { $0.contains("听书") || $0.contains("小说") }))
                 && f.options.count >= 2 && f.options.count <= 6
         }
         let secondaryFilters = filters.filter { $0.id != primaryModeFilter?.id }
 
         return VStack(alignment: .leading, spacing: 10) {
-            // Row 1: Direct 1-tap mode switcher (e.g. 小说 / 听书 / 短剧 / 漫画)
+            // Row 1A: Direct 1-tap mode switcher from `select` filter (e.g. 小说 / 听书 / 短剧 / 漫画)
             if let modeFilter = primaryModeFilter {
                 HStack(spacing: 6) {
                     ForEach(modeFilter.options, id: \.self) { option in
@@ -371,16 +384,20 @@ struct DiscoverView: View {
                                 )
                             }
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: Self.modeSymbol(for: option))
-                                    .font(.system(size: 11, weight: .semibold))
+                            HStack(spacing: 3.5) {
+                                if !Self.startsWithEmoji(option) {
+                                    Image(systemName: Self.modeSymbol(for: option))
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
                                 Text(option)
                                     .font(.caption.weight(isSelected ? .bold : .medium))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                             }
                             .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7.5)
+                            .padding(.horizontal, 4)
                             .background(
                                 isSelected ? palette.accent : palette.cardElevated,
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -390,87 +407,126 @@ struct DiscoverView: View {
                         .disabled(isApplyingFilter)
                     }
                 }
+            } else if !modeButtons.isEmpty {
+                // Row 1B: Direct 1-tap mode switcher from `type: "button"` items (e.g. UXX 📖小说 / 🎧有声 / 🖼漫画 / 🎬视频)
+                HStack(spacing: 6) {
+                    ForEach(modeButtons) { btn in
+                        let isSelected = btn.title.contains("✅") || btn.title.contains("✓")
+                        let cleanLabel = btn.title
+                            .replacingOccurrences(of: "✅", with: "")
+                            .replacingOccurrences(of: "✓", with: "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        Button {
+                            guard !isSelected, !isApplyingFilter else { return }
+                            Task {
+                                await applyExploreFilter(
+                                    source: source,
+                                    filter: btn,
+                                    option: cleanLabel,
+                                    allFilters: filters
+                                )
+                            }
+                        } label: {
+                            Text(cleanLabel)
+                                .font(.caption.weight(isSelected ? .bold : .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7.5)
+                                .padding(.horizontal, 4)
+                                .background(
+                                    isSelected ? palette.accent : palette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isApplyingFilter)
+                    }
+                }
             }
 
             // Row 2: Compact horizontal Menus for Server (线路), Platform (平台), Channel (频道), etc. + Login shortcut
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if isApplyingFilter {
-                        HStack(spacing: 5) {
-                            ProgressView()
-                                .tint(palette.accent)
-                                .scaleEffect(0.7)
-                            Text("切换中")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(palette.inkSecondary)
+            if !secondaryFilters.isEmpty || source.hasLoginConfig || isApplyingFilter {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if isApplyingFilter {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .tint(palette.accent)
+                                    .scaleEffect(0.7)
+                                Text("切换中")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.cardElevated, in: Capsule())
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.cardElevated, in: Capsule())
-                    }
 
-                    ForEach(secondaryFilters) { filter in
-                        Menu {
-                            ForEach(filter.options, id: \.self) { option in
-                                Button {
-                                    guard option != filter.selectedValue else { return }
-                                    Task {
-                                        await applyExploreFilter(
-                                            source: source,
-                                            filter: filter,
-                                            option: option,
-                                            allFilters: filters
-                                        )
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text(Self.menuOptionLabel(for: option, filterTitle: filter.title))
-                                        if option == filter.selectedValue {
-                                            Image(systemName: "checkmark")
+                        ForEach(secondaryFilters) { filter in
+                            Menu {
+                                ForEach(filter.options, id: \.self) { option in
+                                    Button {
+                                        guard option != filter.selectedValue else { return }
+                                        Task {
+                                            await applyExploreFilter(
+                                                source: source,
+                                                filter: filter,
+                                                option: option,
+                                                allFilters: filters
+                                            )
+                                        }
+                                    } label: {
+                                        HStack {
+                                            Text(Self.menuOptionLabel(for: option, filterTitle: filter.title))
+                                            if option == filter.selectedValue {
+                                                Image(systemName: "checkmark")
+                                            }
                                         }
                                     }
                                 }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: Self.filterSymbol(for: filter.title))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                    Text(filter.title)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(palette.inkMuted)
+                                    Text(Self.compactFilterValue(filter.selectedValue, filterTitle: filter.title))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6.5)
+                                .background(palette.cardElevated, in: Capsule())
+                                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: Self.filterSymbol(for: filter.title))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(palette.accent)
-                                Text(filter.title)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(palette.inkMuted)
-                                Text(Self.compactFilterValue(filter.selectedValue, filterTitle: filter.title))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(palette.inkMuted)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(palette.cardElevated, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                            .disabled(isApplyingFilter)
                         }
-                        .disabled(isApplyingFilter)
-                    }
 
-                    if source.hasLoginConfig {
-                        NavigationLink {
-                            BookSourceLoginView(source: source)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "person.badge.key")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text("登录/配置")
-                                    .font(.caption2.weight(.semibold))
+                        if source.hasLoginConfig {
+                            NavigationLink {
+                                BookSourceLoginView(source: source)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "person.badge.key")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text("登录/配置")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6.5)
+                                .background(palette.accent.opacity(0.11), in: Capsule())
                             }
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(palette.accent.opacity(0.11), in: Capsule())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -509,6 +565,21 @@ struct DiscoverView: View {
         } catch {
             filterStatusNotice = "切换「\(filter.title)」失败：\(error.localizedDescription)"
         }
+    }
+
+    private static func isModeSwitchButton(_ kind: LegadoExploreKind) -> Bool {
+        guard kind.kindType == "button", let action = kind.action, !action.isEmpty else { return false }
+        let act = action.lowercased()
+        guard act.contains("setvariable") || act.contains("refreshexplore") else { return false }
+        let t = kind.title
+        return t.contains("小说") || t.contains("有声") || t.contains("听书") || t.contains("漫画") || t.contains("视频") || t.contains("短剧")
+    }
+
+    private static func startsWithEmoji(_ text: String) -> Bool {
+        guard let first = text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.first else {
+            return false
+        }
+        return first.properties.isEmojiPresentation || first.properties.isEmoji && first.value > 0x2300
     }
 
     private static func modeSymbol(for option: String) -> String {

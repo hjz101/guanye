@@ -18,6 +18,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         static let diskCache = "legado.diskCache."
         static let deviceID = "legado.deviceID"
         static let loginKeychain = "legado.loginInfo."
+        static let loginHeaderKeychain = "legado.loginHeader."
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -88,6 +89,30 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         KeychainHelper.save(json, account: Prefix.loginKeychain + normalizedKey(sourceKey))
+    }
+
+    func removeLoginInfo(sourceKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        KeychainHelper.save("", account: Prefix.loginKeychain + normalizedKey(sourceKey))
+    }
+
+    func getLoginHeader(sourceKey: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return KeychainHelper.read(account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
+    }
+
+    func putLoginHeader(_ header: String, sourceKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        KeychainHelper.save(header, account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
+    }
+
+    func removeLoginHeader(sourceKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        KeychainHelper.save("", account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
     }
 
     // MARK: - Book Variable

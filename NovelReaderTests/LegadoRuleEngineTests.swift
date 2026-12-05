@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import XCTest
 @testable import NovelReader
 
@@ -376,5 +377,74 @@ final class LegadoRuleEngineTests: XCTestCase {
         )
         let updatedVal = await provider.resolveLoginUISelectValue(for: items[0])
         XCTAssertEqual(updatedVal, "已关")
+    }
+
+    func testAESGCMShimS2TLoginHeaderMapGetAndHTMLFragmentHref() throws {
+        // 1. Encrypt a payload with CryptoKit AES-256-GCM and verify Rhino Packages.javax.crypto.Cipher decrypts it in JS
+        let keyStr = "0123456789abcdef0123456789abcdef" // 32 bytes
+        let symKey = SymmetricKey(data: Data(keyStr.utf8))
+        let ivData = Data([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+        let nonce = try AES.GCM.Nonce(data: ivData)
+        let plain = #"{"ok":true,"title":"测试书籍"}"#
+        let sealed = try AES.GCM.seal(Data(plain.utf8), using: symKey, nonce: nonce)
+
+        let payloadJSON = """
+        {
+          "iv": "\(ivData.base64EncodedString())",
+          "data": "\(sealed.ciphertext.base64EncodedString())",
+          "tag": "\(sealed.tag.base64EncodedString())"
+        }
+        """
+
+        let source = LegadoBookSource(
+            bookSourceUrl: "https://gcm-\(UUID().uuidString).demo",
+            bookSourceName: "GCM与繁简测试"
+        )
+        let config = LegadoJSContextConfig(source: source, baseUrl: source.bookSourceUrl, store: isolatedStore)
+        let decryptedOut = try LegadoJSSandbox.evaluateSync(
+            script: """
+            var C = Packages.javax.crypto.Cipher;
+            var K = Packages.javax.crypto.spec.SecretKeySpec;
+            var G = Packages.javax.crypto.spec.GCMParameterSpec;
+            var S = Packages.java.lang.String;
+            var A = Packages.java.util.Arrays;
+            var Sys = Packages.java.lang.System;
+            var keyBytes = new S("\(keyStr)").getBytes("UTF-8");
+            var ivBytes = java.base64DecodeToByteArray(result.get("iv"));
+            var tagBytes = java.base64DecodeToByteArray(result.get("tag"));
+            var dataBytes = java.base64DecodeToByteArray(result.get("data"));
+            var combined = A.copyOf(dataBytes, dataBytes.length + tagBytes.length);
+            Sys.arraycopy(tagBytes, 0, combined, dataBytes.length, tagBytes.length);
+            var cipher = C.getInstance("AES/GCM/NoPadding");
+            cipher.init(C.DECRYPT_MODE, new K(keyBytes, "AES"), new G(128, ivBytes));
+            var text = new S(cipher.doFinal(combined), "UTF-8").toString();
+            source.putLoginHeader("Bearer xyz");
+            var hdr = source.getLoginHeader();
+            var trad = java.s2t("简体中文");
+            var simp = java.t2s(trad);
+            text + "|" + hdr + "|" + simp + "|" + (String(src).length > 0);
+            """,
+            result: payloadJSON,
+            config: config,
+            parseResultAsJSON: true
+        )
+        XCTAssertEqual(decryptedOut, "\(plain)|Bearer xyz|简体中文|true")
+
+        // 2. Bare `href` attribute on HTML fragment `<a href="...">`
+        let engine = LegadoRuleEngine(baseUrl: "https://uxx.demo")
+        let href = try engine.evaluateString(
+            rule: "href",
+            in: #"<a href="/read/987.html">第一章</a>"#,
+            isURL: true
+        )
+        XCTAssertEqual(href, "https://uxx.demo/read/987.html")
+
+        // 3. Audio URL & mode markers for UXX (`?uxt=3`, `{mode:'有声'}`) and Shushan (`"tab":"audio"`, `{discover_mode:'audio'}`)
+        XCTAssertTrue(LegadoProvider.isAudioBookURL("https://uxx.demo/show/123.html?uxt=3"))
+        XCTAssertFalse(LegadoProvider.isAudioBookURL("https://uxx.demo/show/123.html?uxt=2"))
+        let encodedShushanAudio = Data(#"{"tab":"audio","book_id":"42"}"#.utf8).base64EncodedString()
+        XCTAssertTrue(LegadoProvider.isAudioBookURL("data:detailsUrl;base64,\(encodedShushanAudio),{\"type\":\"susan\"}"))
+        isolatedStore.setSourceVariable(#"{"discover_mode":"audio"}"#, sourceKey: source.bookSourceUrl)
+        XCTAssertTrue(LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl, store: isolatedStore))
     }
 }

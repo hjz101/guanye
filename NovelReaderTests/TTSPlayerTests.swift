@@ -250,4 +250,106 @@ struct TTSPlayerTests {
         #expect(store.savedCustomHTTPProfiles[0].name == "旧版接口")
         #expect(store.selectedCustomHTTPProfileID == store.savedCustomHTTPProfiles[0].id)
     }
+
+    @Test func aggregateSourceAudioContentDetectionHandlesStreamsWithoutFalsePositives() {
+        // 1. Bare audio URL with query params
+        let direct = LegadoProvider.detectAudioStreamContent("https://cdn.example.com/audio/ep01.m4a?token=abc")
+        #expect(direct?.url.absoluteString == "https://cdn.example.com/audio/ep01.m4a?token=abc")
+
+        // 2. Legado inline header options
+        let withHeaders = LegadoProvider.detectAudioStreamContent(
+            #"https://stream.example.com/play?id=42,{"headers":{"Referer":"https://origin.example.com/"}}"#
+        )
+        #expect(withHeaders?.url.absoluteString == "https://stream.example.com/play?id=42")
+        #expect(withHeaders?.headers["Referer"] == "https://origin.example.com/")
+
+        // 3. Embedded <audio> tag
+        let htmlAudio = LegadoProvider.detectAudioStreamContent(#"<audio controls src="https://cdn.example.com/ch1.mp3"></audio>"#)
+        #expect(htmlAudio?.url.absoluteString == "https://cdn.example.com/ch1.mp3")
+
+        // 4. Normal novel prose (even mentioning a URL) must NOT trigger audio player
+        let prose = "第一章 初遇\n他打开了浏览器，输入了 https://example.com 查看公告。\n夜色渐深，窗外微风拂过。"
+        #expect(LegadoProvider.detectAudioStreamContent(prose) == nil)
+
+        // 5. Manga image URLs / <img> tags must NOT trigger audio player
+        #expect(LegadoProvider.detectAudioStreamContent("https://img.example.com/page01.jpg") == nil)
+        #expect(LegadoProvider.detectAudioStreamContent(#"<img src="https://img.example.com/1.webp">"#) == nil)
+    }
+
+    @Test func modernLegadoExploreSelectFiltersParseAndExecuteModeAndServerSwitch() async throws {
+        let exploreJSON = """
+        [
+          {
+            "title": "线路",
+            "type": "select",
+            "chars": ["https://node1.example.com", "https://node2.example.com"],
+            "default": "https://node1.example.com",
+            "action": "show(infoMap['线路'],'server')",
+            "style": {"layout_flexBasisPercent": 1}
+          },
+          {
+            "title": "模式",
+            "type": "select",
+            "chars": ["小说", "听书", "短剧", "漫画"],
+            "default": "小说",
+            "action": "show(infoMap['模式'],'find_tab')",
+            "style": {"layout_flexBasisPercent": 0.33}
+          },
+          {
+            "title": "热榜",
+            "url": "https://node1.example.com/rank?page={{page}}"
+          }
+        ]
+        """
+
+        let kinds = LegadoProvider.parseExploreKinds(from: exploreJSON)
+        #expect(kinds.count == 3)
+        let serverFilter = kinds[0]
+        let modeFilter = kinds[1]
+        let rankKind = kinds[2]
+
+        #expect(serverFilter.isSelectFilter == true)
+        #expect(serverFilter.isHeader == false)
+        #expect(serverFilter.options == ["https://node1.example.com", "https://node2.example.com"])
+        #expect(modeFilter.isSelectFilter == true)
+        #expect(modeFilter.options == ["小说", "听书", "短剧", "漫画"])
+        #expect(rankKind.isSelectFilter == false)
+        #expect(rankKind.url == "https://node1.example.com/rank?page={{page}}")
+
+        // Execute real JS filter action against isolated LegadoRuntimeStore
+        let suiteName = "com.novelreader.tests.explorefilter.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let runtimeStore = LegadoRuntimeStore(defaults: defaults)
+
+        let source = LegadoBookSource(
+            bookSourceUrl: "https://agg.example.com",
+            bookSourceName: "测试聚合源",
+            jsLib: """
+            function show(m, t) {
+                const { source } = this;
+                var raw = source.getVariable() || '{}';
+                var data = JSON.parse(raw);
+                data[t] = m;
+                source.setVariable(JSON.stringify(data));
+            }
+            """
+        )
+
+        let provider = LegadoProvider(source: source, store: runtimeStore)
+        _ = try await provider.executeExploreFilterAction(
+            kind: modeFilter,
+            selectedOption: "听书",
+            allFilters: [serverFilter, modeFilter]
+        )
+        _ = try await provider.executeExploreFilterAction(
+            kind: serverFilter,
+            selectedOption: "https://node2.example.com",
+            allFilters: [serverFilter, modeFilter]
+        )
+
+        let savedVar = runtimeStore.getSourceVariable(sourceKey: source.bookSourceUrl)
+        #expect(savedVar.contains(#""find_tab":"听书""#))
+        #expect(savedVar.contains(#""server":"https://node2.example.com""#))
+    }
 }

@@ -49,9 +49,11 @@ struct BookDetailView: View {
 
     private var existingBook: Book? {
         shelfBooks.first {
-            $0.sourceType == activeResult.sourceType &&
-            $0.sourceIdentifier == activeResult.sourceIdentifier &&
-            $0.bookURL == activeResult.bookURL
+            let compatibleType = $0.sourceType == activeResult.sourceType
+                || ($0.sourceType == .legadoAudio && activeResult.sourceType == .legadoSource)
+            return compatibleType
+                && $0.sourceIdentifier == activeResult.sourceIdentifier
+                && $0.bookURL == activeResult.bookURL
         }
     }
 

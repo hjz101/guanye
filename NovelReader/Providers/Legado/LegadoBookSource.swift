@@ -33,6 +33,12 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         !(exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
+    /// True when the source defines a `loginUi` form/panel or `loginUrl`.
+    var hasLoginConfig: Bool {
+        !(loginUi?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(loginUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
     enum CodingKeys: String, CodingKey {
         case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType
         case enabled, enabledCookieJar, header, jsLib, loginUrl, loginUi

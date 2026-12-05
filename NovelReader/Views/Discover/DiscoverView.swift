@@ -3,15 +3,31 @@ import SwiftUI
 
 /// Lightweight in-memory session cache so returning to Discover or toggling between
 /// "全部聚合" and individual sources renders instantaneously (0ms) without re-running heavy JS.
+@Observable
 @MainActor
-private final class DiscoverExploreCache {
+final class DiscoverExploreCache {
     static let shared = DiscoverExploreCache()
 
     var kindsBySource: [String: [LegadoExploreKind]] = [:]
     var booksByKey: [String: [SearchBookResult]] = [:]
+    var revision: Int = 0
 
     func cacheKey(sourceURL: String, kindID: String) -> String {
         "\(sourceURL)::\(kindID)"
+    }
+
+    func invalidate(sourceURL: String? = nil, notify: Bool = true) {
+        if let sourceURL {
+            kindsBySource.removeValue(forKey: sourceURL)
+            let prefix = "\(sourceURL)::"
+            booksByKey = booksByKey.filter { !$0.key.hasPrefix(prefix) }
+        } else {
+            kindsBySource.removeAll()
+            booksByKey.removeAll()
+        }
+        if notify {
+            revision &+= 1
+        }
     }
 }
 
@@ -64,7 +80,10 @@ struct DiscoverView: View {
 
     @State private var spotlightIndex = 0
     @State private var showCategorySheet = false
+    @State private var isApplyingFilter = false
+    @State private var filterStatusNotice: String?
     @State private var loadGeneration = UUID()
+    @State private var exploreCache = DiscoverExploreCache.shared
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -83,8 +102,16 @@ struct DiscoverView: View {
             .count
     }
 
+    /// Only include Custom API when the user explicitly configured a real non-mock backend URL
+    /// (never show the built-in mock/sample book source in Discover).
+    private var hasRealCustomAPI: Bool {
+        apiConfig.isEnabled
+            && !apiConfig.useMockMode
+            && !apiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var totalActiveDiscoverSources: Int {
-        exploreSources.count + (apiConfig.isEnabled ? 1 : 0)
+        exploreSources.count + (hasRealCustomAPI ? 1 : 0)
     }
 
     private var activeSingleSource: LegadoBookSource? {
@@ -92,9 +119,26 @@ struct DiscoverView: View {
         return exploreSources.first(where: { $0.bookSourceUrl == url })
     }
 
+    /// Primary source providing quick select filters (`模式`、`线路`、`频道`、`平台` etc.) on the current screen.
+    private var activeFilterContext: (source: LegadoBookSource, filters: [LegadoExploreKind])? {
+        if let single = activeSingleSource {
+            let filters = singleSourceKinds.filter(\.isSelectFilter)
+            return filters.isEmpty ? nil : (single, filters)
+        }
+        if selection == .allAggregated {
+            for src in exploreSources {
+                let filters = (exploreCache.kindsBySource[src.bookSourceUrl] ?? []).filter(\.isSelectFilter)
+                if !filters.isEmpty {
+                    return (src, filters)
+                }
+            }
+        }
+        return nil
+    }
+
     private var loadTaskSignature: String {
         let srcSig = exploreSources.map(\.bookSourceUrl).joined(separator: "|")
-        return "\(selection.hashValue)::\(srcSig)::\(apiConfig.isEnabled)::\(apiConfig.useMockMode)"
+        return "\(selection.hashValue)::\(srcSig)::\(hasRealCustomAPI)::\(exploreCache.revision)"
     }
 
     var body: some View {
@@ -111,6 +155,11 @@ struct DiscoverView: View {
                                 .padding(.horizontal, 18)
                         } else {
                             sourceSelectorStrip
+
+                            if let ctx = activeFilterContext {
+                                quickExploreFilterPanel(source: ctx.source, filters: ctx.filters)
+                                    .padding(.horizontal, 18)
+                            }
 
                             switch selection {
                             case .allAggregated:
@@ -139,6 +188,10 @@ struct DiscoverView: View {
                 // if a previously selected single source was disabled/deleted, fall back cleanly to `.allAggregated`.
                 if case .singleSource(let url) = selection,
                    !exploreSources.contains(where: { $0.bookSourceUrl == url }) {
+                    selection = .allAggregated
+                    focusedKind = nil
+                }
+                if case .customAPI = selection, !hasRealCustomAPI {
                     selection = .allAggregated
                     focusedKind = nil
                 }
@@ -231,7 +284,7 @@ struct DiscoverView: View {
             }
             return "书源多榜展柜"
         case .customAPI:
-            return apiConfig.useMockMode ? "内置示例书库" : "自有后端书库"
+            return "自有后端书库"
         }
     }
 
@@ -275,9 +328,9 @@ struct DiscoverView: View {
                     }
                 }
 
-                if apiConfig.isEnabled {
+                if hasRealCustomAPI {
                     sourcePill(
-                        title: apiConfig.useMockMode ? "示例书库" : "自有书库",
+                        title: "自有书库",
                         icon: nil,
                         isSelected: selection == .customAPI
                     ) {
@@ -290,6 +343,209 @@ struct DiscoverView: View {
             }
             .padding(.horizontal, 18)
         }
+    }
+
+    // MARK: - Quick Explore Mode & Server Filter Bar (小说/听书/漫画/短剧 · 线路 · 平台)
+
+    private func quickExploreFilterPanel(source: LegadoBookSource, filters: [LegadoExploreKind]) -> some View {
+        let primaryModeFilter = filters.first { f in
+            (f.title.contains("模式") || f.options.contains("听书") || f.options.contains("小说"))
+                && f.options.count >= 2 && f.options.count <= 6
+        }
+        let secondaryFilters = filters.filter { $0.id != primaryModeFilter?.id }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Row 1: Direct 1-tap mode switcher (e.g. 小说 / 听书 / 短剧 / 漫画)
+            if let modeFilter = primaryModeFilter {
+                HStack(spacing: 6) {
+                    ForEach(modeFilter.options, id: \.self) { option in
+                        let isSelected = (modeFilter.selectedValue == option)
+                        Button {
+                            guard !isSelected, !isApplyingFilter else { return }
+                            Task {
+                                await applyExploreFilter(
+                                    source: source,
+                                    filter: modeFilter,
+                                    option: option,
+                                    allFilters: filters
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: Self.modeSymbol(for: option))
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(option)
+                                    .font(.caption.weight(isSelected ? .bold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7.5)
+                            .background(
+                                isSelected ? palette.accent : palette.cardElevated,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isApplyingFilter)
+                    }
+                }
+            }
+
+            // Row 2: Compact horizontal Menus for Server (线路), Platform (平台), Channel (频道), etc. + Login shortcut
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if isApplyingFilter {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .tint(palette.accent)
+                                .scaleEffect(0.7)
+                            Text("切换中")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(palette.cardElevated, in: Capsule())
+                    }
+
+                    ForEach(secondaryFilters) { filter in
+                        Menu {
+                            ForEach(filter.options, id: \.self) { option in
+                                Button {
+                                    guard option != filter.selectedValue else { return }
+                                    Task {
+                                        await applyExploreFilter(
+                                            source: source,
+                                            filter: filter,
+                                            option: option,
+                                            allFilters: filters
+                                        )
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(Self.menuOptionLabel(for: option, filterTitle: filter.title))
+                                        if option == filter.selectedValue {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: Self.filterSymbol(for: filter.title))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                Text(filter.title)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(palette.inkMuted)
+                                Text(Self.compactFilterValue(filter.selectedValue, filterTitle: filter.title))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
+                            .background(palette.cardElevated, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                        }
+                        .disabled(isApplyingFilter)
+                    }
+
+                    if source.hasLoginConfig {
+                        NavigationLink {
+                            BookSourceLoginView(source: source)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "person.badge.key")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("登录/配置")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
+                            .background(palette.accent.opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if let notice = filterStatusNotice {
+                Text(notice)
+                    .font(.caption2)
+                    .foregroundStyle(palette.accent)
+                    .lineLimit(2)
+            }
+        }
+        .padding(12)
+        .studyCard(palette, cornerRadius: 16)
+    }
+
+    private func applyExploreFilter(
+        source: LegadoBookSource,
+        filter: LegadoExploreKind,
+        option: String,
+        allFilters: [LegadoExploreKind]
+    ) async {
+        isApplyingFilter = true
+        filterStatusNotice = nil
+        defer { isApplyingFilter = false }
+
+        do {
+            _ = try await LegadoProvider(source: source).executeExploreFilterAction(
+                kind: filter,
+                selectedOption: option,
+                allFilters: allFilters
+            )
+            focusedKind = nil
+            spotlightIndex = 0
+            exploreCache.invalidate(sourceURL: source.bookSourceUrl, notify: false)
+            await triggerReload(forceRefresh: true)
+        } catch {
+            filterStatusNotice = "切换「\(filter.title)」失败：\(error.localizedDescription)"
+        }
+    }
+
+    private static func modeSymbol(for option: String) -> String {
+        if option.contains("听书") || option.contains("有声") { return "headphones" }
+        if option.contains("漫画") { return "photo.on.rectangle" }
+        if option.contains("短剧") || option.contains("视频") || option.contains("影视") { return "play.rectangle" }
+        return "book.closed"
+    }
+
+    private static func filterSymbol(for title: String) -> String {
+        if title.contains("线路") || title.contains("服务器") || title.contains("节点") { return "server.rack" }
+        if title.contains("平台") || title.contains("来源") { return "square.stack.3d.up" }
+        if title.contains("频道") { return "person.2" }
+        if title.contains("排序") { return "arrow.up.arrow.down" }
+        return "line.3.horizontal.decrease"
+    }
+
+    private static func compactFilterValue(_ value: String, filterTitle: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "默认" }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"),
+           let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+            return host.count > 16 ? String(host.prefix(16)) + "…" : host
+        }
+        return trimmed.count > 10 ? String(trimmed.prefix(10)) + "…" : trimmed
+    }
+
+    private static func menuOptionLabel(for option: String, filterTitle: String) -> String {
+        let trimmed = option.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"),
+           let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+            if let port = url.port {
+                return "\(host):\(port)"
+            }
+            return host
+        }
+        return trimmed
     }
 
     private func sourcePill(
@@ -1036,7 +1292,7 @@ struct DiscoverView: View {
 
     private func categoryPickerSheet(for source: LegadoBookSource) -> some View {
         let rankingList = Self.rankingKinds(in: singleSourceKinds)
-        let actionList = singleSourceKinds.filter { !$0.isHeader && Self.isSettingsActionKind($0) }
+        let actionList = singleSourceKinds.filter { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty && Self.isSettingsActionKind($0) }
 
         return NavigationStack {
             ScrollView {
@@ -1171,15 +1427,15 @@ struct DiscoverView: View {
             )
         }
 
-        if apiConfig.isEnabled {
+        if hasRealCustomAPI {
             let cachedAPI = !forceRefresh ? customAPIBooks : []
             initialShelves.append(
                 DiscoverShelfState(
                     id: "__custom_api__",
                     sourceURL: "__custom_api__",
-                    sourceName: apiConfig.useMockMode ? "示例书库" : "自有书库",
+                    sourceName: "自有书库",
                     kind: nil,
-                    title: apiConfig.useMockMode ? "示例书库 · 案头精选" : "自有书库 · 站长精选",
+                    title: "自有书库 · 站长精选",
                     books: cachedAPI,
                     isLoading: cachedAPI.isEmpty,
                     errorMessage: nil
@@ -1196,7 +1452,7 @@ struct DiscoverView: View {
                     await self.fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
                 }
             }
-            if apiConfig.isEnabled {
+            if hasRealCustomAPI {
                 group.addTask {
                     await self.fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
                 }
@@ -1456,7 +1712,7 @@ struct DiscoverView: View {
     }
 
     private func loadCustomAPIBooks(forceRefresh: Bool) async {
-        guard apiConfig.isEnabled else {
+        guard hasRealCustomAPI else {
             customAPIBooks = []
             return
         }
@@ -1470,6 +1726,7 @@ struct DiscoverView: View {
     // MARK: - Helpers
 
     private static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
+        if kind.isSelectFilter || kind.kindType == "button" { return true }
         let u = kind.url
         let t = kind.title
         return u.contains("setVariable")
@@ -1482,13 +1739,13 @@ struct DiscoverView: View {
     }
 
     private static func rankingKinds(in loaded: [LegadoExploreKind]) -> [LegadoExploreKind] {
-        let primary = loaded.filter { !$0.isHeader && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
+        let primary = loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
         if !primary.isEmpty { return primary }
-        return loaded.filter { !$0.isHeader && !isSettingsActionKind($0) }
+        return loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) }
     }
 
     private static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
-        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader })
+        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty })
     }
 
     /// Trims noisy emoji/version suffixes from long Legado source names for crisp pills and shelf titles.

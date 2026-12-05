@@ -46,8 +46,33 @@ struct ReaderView: View {
             readerPaperBackground.ignoresSafeArea()
 
             if let vm = viewModel {
-                readerContent(vm: vm)
-                    .overlay {
+                Group {
+                    if let audioStream = vm.detectedAudioStream {
+                        VStack(spacing: 16) {
+                            Image(systemName: "headphones.circle.fill")
+                                .font(.system(size: 52))
+                                .foregroundStyle(palette.accent)
+                            Text("已识别为有声书章节")
+                                .font(.bookSerif(size: 19, weight: .bold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(vm.currentChapterTitle.isEmpty ? book.title : vm.currentChapterTitle)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                            Button {
+                                launchDetectedAudioStream(audioStream, vm: vm)
+                            } label: {
+                                Label("打开有声播放器", systemImage: "play.fill")
+                            }
+                            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                        }
+                        .padding(28)
+                    } else {
+                        readerContent(vm: vm)
+                    }
+                }
+                .overlay {
                         if vm.isLoading {
                             ProgressView()
                                 .padding(18)
@@ -233,11 +258,24 @@ struct ReaderView: View {
                 )
                 viewModel = vm
                 await vm.loadInitialChapter()
-                bindTTSChapterSync(vm: vm)
-                syncVolumeMonitor(vm: vm)
+                if let audioStream = vm.detectedAudioStream {
+                    launchDetectedAudioStream(audioStream, vm: vm)
+                } else {
+                    bindTTSChapterSync(vm: vm)
+                    syncVolumeMonitor(vm: vm)
+                }
             }
         }
-        .fullScreenCover(isPresented: $showAudioPlayer) {
+        .onChange(of: viewModel?.detectedAudioStream) { _, newStream in
+            if let newStream, let vm = viewModel {
+                launchDetectedAudioStream(newStream, vm: vm)
+            }
+        }
+        .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
+            if viewModel?.detectedAudioStream != nil {
+                dismiss()
+            }
+        }) {
             AudiobookPlayerView {
                 showAudioPlayer = false
             }
@@ -1085,6 +1123,21 @@ struct ReaderView: View {
                 await vm.loadChapter(at: chapterIdx, targetCharOffset: 0, jumpToLastPage: false)
             }
         }
+    }
+
+    private func launchDetectedAudioStream(_ stream: LegadoProvider.ResolvedAudioStream, vm: ReaderViewModel) {
+        guard !showAudioPlayer else { return }
+        volumeMonitor.stop()
+        ttsPlayer.startAudioBook(
+            book: book,
+            chapterIndex: vm.currentChapterIndex,
+            resumeSeconds: 0,
+            preResolvedStream: stream,
+            modelContext: modelContext,
+            settings: settings,
+            apiConfig: apiConfig.snapshot
+        )
+        showAudioPlayer = true
     }
 
     private func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {

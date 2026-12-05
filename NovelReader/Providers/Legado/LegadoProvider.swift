@@ -15,6 +15,15 @@ struct LegadoExploreKind: Identifiable, Sendable, Hashable {
     let title: String
     let url: String
     let isHeader: Bool
+    var kindType: String = "url"       // "url", "select", "button", "header"
+    var options: [String] = []         // from `chars` (modern Legado/源阅 select filter)
+    var selectedValue: String = ""     // from `default`
+    var action: String? = nil          // JS action, e.g. `show(infoMap['模式'],'find_tab')`
+    var flexBasisPercent: Double? = nil
+
+    var isSelectFilter: Bool {
+        kindType == "select" && !options.isEmpty
+    }
 }
 
 /// Executes Legado 3.0 book source rules (including `jsLib`, JS `searchUrl`, `data:;base64`,
@@ -134,7 +143,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
-        // 1. JSON array format: [{"title":"热榜","url":"https://..."}]
+        // 1. JSON array format: [{"title":"热榜","url":"https://..."}] or modern select filters
+        //    [{"title":"模式","type":"select","chars":["小说","听书"],"default":"小说","action":"show(...)"}]
         if trimmed.hasPrefix("["),
            let data = trimmed.data(using: .utf8),
            let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
@@ -142,12 +152,51 @@ struct LegadoProvider: BookContentProvider, Sendable {
             for (idx, item) in arr.enumerated() {
                 let title = (item["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let url = (item["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawType = (item["type"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let action = (item["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let styleDict = item["style"] as? [String: Any]
+                let flexBasis: Double? = {
+                    if let d = styleDict?["layout_flexBasisPercent"] as? Double { return d }
+                    if let n = styleDict?["layout_flexBasisPercent"] as? NSNumber { return n.doubleValue }
+                    return nil
+                }()
+
+                var options: [String] = []
+                if let strArr = item["chars"] as? [String] {
+                    options = strArr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                } else if let anyArr = item["chars"] as? [Any] {
+                    options = anyArr.map { String(describing: $0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                } else if let charsStr = item["chars"] as? String, !charsStr.isEmpty {
+                    options = charsStr
+                        .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                }
+
+                let defaultVal: String = {
+                    if let s = item["default"] as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    if let v = item["default"] { return String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    return options.first ?? ""
+                }()
+
                 guard !title.isEmpty else { continue }
+                let resolvedType: String = {
+                    if !rawType.isEmpty { return rawType }
+                    return url.isEmpty ? "header" : "url"
+                }()
+                let isSelect = (resolvedType == "select" && !options.isEmpty)
+                let isButton = (resolvedType == "button" && !(action?.isEmpty ?? true))
+
                 kinds.append(LegadoExploreKind(
-                    id: "\(idx):\(title):\(url)",
+                    id: "\(idx):\(resolvedType):\(title):\(url)",
                     title: title,
                     url: url,
-                    isHeader: url.isEmpty
+                    isHeader: !isSelect && !isButton && url.isEmpty,
+                    kindType: resolvedType,
+                    options: options,
+                    selectedValue: defaultVal,
+                    action: action,
+                    flexBasisPercent: flexBasis
                 ))
             }
             return kinds
@@ -559,6 +608,134 @@ struct LegadoProvider: BookContentProvider, Sendable {
             out[k] = String(describing: v)
         }
         return out
+    }
+
+    /// Detects whether a chapter's extracted text content from a multi-type / aggregate source
+    /// (`bookSourceType == 0`) is actually a playable audio stream URL rather than readable prose.
+    /// Carefully excludes normal novel prose and image/manga URLs to prevent false positives.
+    static func detectAudioStreamContent(
+        _ raw: String,
+        baseUrl: String = "",
+        fallbackHeaders: [String: String] = [:]
+    ) -> ResolvedAudioStream? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2048 else { return nil }
+
+        // Never misclassify manga/image chapters as audio
+        let lower = trimmed.lowercased()
+        if lower.contains("<img") { return nil }
+
+        let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "svg", "bmp", "avif", "heic"]
+        let audioExts: Set<String> = ["mp3", "m4a", "m4b", "aac", "m3u8", "wav", "flac", "ogg", "opus"]
+        let webPageExts: Set<String> = ["html", "htm", "php", "jsp", "asp", "aspx"]
+
+        // Case 1: Explicit `<audio src="...">` / `<source src="...">` tag
+        if lower.contains("<audio") || lower.contains("<source") {
+            if let stream = parseAudioStreamSpec(trimmed, baseUrl: baseUrl, fallbackHeaders: fallbackHeaders) {
+                let ext = stream.url.pathExtension.lowercased()
+                if !imageExts.contains(ext) {
+                    return stream
+                }
+            }
+            return nil
+        }
+
+        // Case 2: Standalone single-line URL (with optional Legado `,{headers}` suffix)
+        let lines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        if lines.count == 1 {
+            let line = lines[0]
+            if line.hasPrefix("http://") || line.hasPrefix("https://") || line.hasPrefix("//") {
+                // Ensure there is no trailing prose separated by spaces outside a `,{"..."}` suffix
+                let urlPart: String
+                if let commaBrace = line.range(of: ",{") {
+                    urlPart = String(line[..<commaBrace.lowerBound]).trimmingCharacters(in: .whitespaces)
+                } else {
+                    urlPart = line
+                }
+                if !urlPart.contains(" "),
+                   let stream = parseAudioStreamSpec(line, baseUrl: baseUrl, fallbackHeaders: fallbackHeaders) {
+                    let ext = stream.url.pathExtension.lowercased()
+                    if !imageExts.contains(ext) && !webPageExts.contains(ext) {
+                        return stream
+                    }
+                }
+            }
+        }
+
+        // Case 3: Short wrapper (<= 3 lines, <= 500 chars) explicitly pointing to a known audio stream URL
+        // (e.g. "音频地址：\nhttps://.../ep1.mp3") — avoid hijacking video/短剧 wrappers unless audio ext.
+        if lines.count <= 3, trimmed.count <= 500, !lower.contains("短剧"), !lower.contains("视频") {
+            let audioPattern = #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus)(?:\?[^\s"'<>\\]*)?)"#
+            if let regex = try? NSRegularExpression(pattern: audioPattern, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+               match.numberOfRanges >= 2,
+               let range = Range(match.range(at: 1), in: trimmed) {
+                let matchedURL = String(trimmed[range])
+                if let stream = parseAudioStreamSpec(matchedURL, baseUrl: baseUrl, fallbackHeaders: fallbackHeaders) {
+                    let ext = stream.url.pathExtension.lowercased()
+                    if audioExts.contains(ext) {
+                        return stream
+                    }
+                }
+            }
+        }
+
+        return nil
+    }
+
+    // MARK: - Explore Filter Action Runner (`type: "select"` / `"button"`)
+
+    /// Executes a modern Legado `exploreUrl` filter action (e.g. `show(infoMap['模式'],'find_tab')`),
+    /// injecting `infoMap` with all current filter values and the newly selected option.
+    func executeExploreFilterAction(
+        kind: LegadoExploreKind,
+        selectedOption: String,
+        allFilters: [LegadoExploreKind]
+    ) async throws -> String {
+        guard let action = kind.action?.trimmingCharacters(in: .whitespacesAndNewlines), !action.isEmpty else {
+            return ""
+        }
+
+        var infoMap: [String: String] = [:]
+        for f in allFilters where f.isSelectFilter {
+            infoMap[f.title] = f.selectedValue
+        }
+        infoMap[kind.title] = selectedOption
+
+        let jsonData = try JSONSerialization.data(withJSONObject: infoMap)
+        let mapJSON = String(data: jsonData, encoding: .utf8) ?? "{}"
+
+        let config = LegadoJSContextConfig(
+            source: source,
+            baseUrl: source.bookSourceUrl,
+            store: store,
+            session: session
+        )
+
+        var prelude = source.loginUrl ?? ""
+        if prelude.hasPrefix("@js:") {
+            prelude = String(prelude.dropFirst(4))
+        } else if let s = prelude.range(of: "<js>"), let e = prelude.range(of: "</js>") {
+            prelude = String(prelude[s.upperBound..<e.lowerBound])
+        }
+
+        let script = """
+        var infoMap = result || {};
+        var info = infoMap;
+        \(action)
+        """
+
+        return try await LegadoJSSandbox.evaluateAsync(
+            script: script,
+            result: mapJSON,
+            config: config,
+            parseResultAsJSON: true,
+            extraPrelude: prelude
+        )
     }
 
     // MARK: - Login UI Action Runner

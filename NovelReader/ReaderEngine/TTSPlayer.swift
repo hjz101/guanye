@@ -438,6 +438,7 @@ final class TTSPlayer: NSObject {
         book: Book,
         chapterIndex: Int? = nil,
         resumeSeconds: Double? = nil,
+        preResolvedStream: LegadoProvider.ResolvedAudioStream? = nil,
         modelContext: ModelContext,
         settings: ReaderSettingsStore,
         apiConfig: CustomAPISettingsSnapshot
@@ -535,7 +536,7 @@ final class TTSPlayer: NSObject {
         }
 
         let safeIdx = min(max(0, targetIdx), sorted.count - 1)
-        loadAndPlayAudioChapter(at: safeIdx, resumeSeconds: startSec)
+        loadAndPlayAudioChapter(at: safeIdx, resumeSeconds: startSec, preResolvedStream: preResolvedStream)
     }
 
     func seekAudio(to seconds: Double) {
@@ -1117,7 +1118,11 @@ final class TTSPlayer: NSObject {
 
     // MARK: - AVPlayer Real Audio Stream Pipeline
 
-    private func loadAndPlayAudioChapter(at targetIndex: Int, resumeSeconds: Double) {
+    private func loadAndPlayAudioChapter(
+        at targetIndex: Int,
+        resumeSeconds: Double,
+        preResolvedStream: LegadoProvider.ResolvedAudioStream? = nil
+    ) {
         guard let book = activeBook, chapters.indices.contains(targetIndex) else { return }
 
         chapterLoadTask?.cancel()
@@ -1179,6 +1184,11 @@ final class TTSPlayer: NSObject {
                 case .legadoAudio, .legadoSource:
                     if let cachedURL = localCachedURL {
                         asset = AVURLAsset(url: cachedURL)
+                    } else if let preResolvedStream {
+                        asset = AVURLAsset(
+                            url: preResolvedStream.url,
+                            options: ["AVURLAssetHTTPHeaderFieldsKey": preResolvedStream.headers]
+                        )
                     } else {
                         let sourceURL = book.sourceIdentifier
                         let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })

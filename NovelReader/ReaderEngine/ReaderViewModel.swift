@@ -45,6 +45,10 @@ final class ReaderViewModel {
     var errorMessage: String?
     var viewportSize: CGSize = .zero
 
+    /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
+    /// multi-mode sources switched to 听书) so `ReaderView` immediately hands off to `AudiobookPlayerView`.
+    var detectedAudioStream: LegadoProvider.ResolvedAudioStream? = nil
+
     /// Batch offline caching progress for online books.
     var isBatchCaching: Bool = false
     var batchCacheCompleted: Int = 0
@@ -174,6 +178,24 @@ final class ReaderViewModel {
         do {
             let structured = try await resolveStructuredContent(for: chapter)
             guard generation == chapterLoadGeneration else { return }
+
+            // Aggregate sources (`bookSourceType == 0`) often return raw audio stream URLs for 听书 books:
+            // detect and hand off directly to AudiobookPlayerView instead of rendering the URL as text.
+            if (book.sourceType == .legadoSource || book.sourceType == .legadoAudio),
+               let audioStream = LegadoProvider.detectAudioStreamContent(
+                   structured.plainText,
+                   baseUrl: book.sourceIdentifier
+               ) {
+                chapter.cachedContent = nil
+                book.sourceType = .legadoAudio
+                book.currentChapterIndex = index
+                book.lastReadAt = .now
+                try? modelContext.save()
+                detectedAudioStream = audioStream
+                isLoading = false
+                return
+            }
+
             let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
             let cleaned = applyActiveReplaceRules(to: stripped)
             rawChapterText = cleaned

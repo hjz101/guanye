@@ -5,6 +5,38 @@ import UIKit
 @testable import NovelReader
 
 struct ThemePackTests {
+    @Test func importedChapterTitleSizeDeltaIsClampedToEditorRange() throws {
+        let imported = try JSONDecoder().decode(
+            ChapterTitleThemeConfig.self,
+            from: Data(#"{"sizeDelta":1000}"#.utf8)
+        )
+
+        #expect(imported.sizeDelta == 12)
+        #expect(ChapterTitleThemeConfig(sizeDelta: -100).sizeDelta == 2)
+
+        let config = ReaderTypographyConfig(
+            fontFamily: .system,
+            fontSize: 18,
+            lineSpacing: 8,
+            paragraphSpacing: 12,
+            horizontalMargin: 20,
+            verticalInsetTop: 40,
+            verticalInsetBottom: 40,
+            theme: .paper,
+            chapterTitleStyle: imported
+        )
+        let attr = TextPaginator.buildAttributedChapter(
+            title: "第一章 标题测试",
+            content: String(repeating: "正文不会被超大标题挤出页面。\n", count: 20),
+            config: config
+        )
+        let pages = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 240), config: config)
+
+        #expect(!pages.isEmpty)
+        #expect(pages.allSatisfy { $0.range.length > 0 })
+        #expect(NSMaxRange(pages.last!.range) == attr.length)
+    }
+
     @Test @MainActor func themeManagerDuplicatePersistExportAndImportRoundTrip() throws {
         let suiteName = "test.theme.manager.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

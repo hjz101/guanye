@@ -551,7 +551,7 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
         dropCapEnabled: Bool = false
     ) {
         self.alignment = alignment
-        self.sizeDelta = sizeDelta
+        self.sizeDelta = Self.normalizedSizeDelta(sizeDelta)
         self.colorHex = colorHex
         self.decoration = decoration
         self.topSpacing = topSpacing
@@ -565,7 +565,7 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         alignment = try c.decodeIfPresent(ChapterTitleAlignment.self, forKey: .alignment) ?? .left
-        sizeDelta = try c.decodeIfPresent(Double.self, forKey: .sizeDelta) ?? 4
+        sizeDelta = Self.normalizedSizeDelta(try c.decodeIfPresent(Double.self, forKey: .sizeDelta) ?? 4)
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
         decoration = try c.decodeIfPresent(ChapterTitleDecoration.self, forKey: .decoration) ?? .none
         topSpacing = try c.decodeIfPresent(Double.self, forKey: .topSpacing) ?? 4
@@ -595,6 +595,11 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
     }
 
     static let `default` = ChapterTitleThemeConfig()
+
+    private static func normalizedSizeDelta(_ value: Double) -> Double {
+        guard value.isFinite else { return 4 }
+        return min(max(value, 2), 12)
+    }
 }
 
 struct CommentStyleThemeConfig: Codable, Hashable, Sendable {

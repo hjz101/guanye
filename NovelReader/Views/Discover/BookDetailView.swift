@@ -51,10 +51,17 @@ struct BookDetailView: View {
         shelfBooks.first {
             let compatibleType = $0.sourceType == activeResult.sourceType
                 || ($0.sourceType == .legadoAudio && activeResult.sourceType == .legadoSource)
+                || ($0.sourceType == .legadoSource && activeResult.sourceType == .legadoAudio)
             return compatibleType
                 && $0.sourceIdentifier == activeResult.sourceIdentifier
                 && $0.bookURL == activeResult.bookURL
         }
+    }
+
+    private var isAudioTarget: Bool {
+        activeResult.sourceType.isAudio
+            || existingBook?.isAudioBook == true
+            || LegadoProvider.isAudioBookResult(activeResult, chapters: chapters)
     }
 
     private var displayedChapters: [ChapterMeta] {
@@ -175,8 +182,8 @@ struct BookDetailView: View {
                                 }
                             } label: {
                                 Label(
-                                    activeResult.sourceType.isAudio ? "立即听书" : "立即阅读",
-                                    systemImage: activeResult.sourceType.isAudio ? "headphones" : "book.pages.fill"
+                                    isAudioTarget ? "立即听书" : "立即阅读",
+                                    systemImage: isAudioTarget ? "headphones" : "book.pages.fill"
                                 )
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.primaryButtonFg)
@@ -496,6 +503,10 @@ struct BookDetailView: View {
 
     private func ensureBookInShelf() -> Book? {
         if let existing = existingBook {
+            if isAudioTarget && !existing.isAudioBook {
+                existing.sourceType = .legadoAudio
+                try? modelContext.save()
+            }
             if existing.chapters.isEmpty && !chapters.isEmpty {
                 attachChapters(chapters, to: existing)
             }
@@ -506,7 +517,7 @@ struct BookDetailView: View {
             title: activeResult.title,
             author: activeResult.author,
             intro: activeResult.intro,
-            sourceType: activeResult.sourceType,
+            sourceType: isAudioTarget ? .legadoAudio : activeResult.sourceType,
             sourceIdentifier: activeResult.sourceIdentifier,
             bookURL: activeResult.bookURL,
             tocURL: activeResult.tocURL,

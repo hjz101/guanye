@@ -799,7 +799,14 @@ struct BookshelfView: View {
     }
 
     private func openBook(_ book: Book, zoomSourceID: String) {
-        if book.isAudioBook {
+        let isAudio = book.isAudioBook
+            || LegadoProvider.isAudioBookURL(book.bookURL)
+            || (book.sortedChapters.first.map { LegadoProvider.isAudioBookURL($0.url) } ?? false)
+        if isAudio {
+            if !book.isAudioBook {
+                book.sourceType = .legadoAudio
+                try? modelContext.save()
+            }
             if book.unreadUpdateCount > 0 {
                 book.unreadUpdateCount = 0
                 try? modelContext.save()

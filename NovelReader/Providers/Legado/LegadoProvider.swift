@@ -610,6 +610,90 @@ struct LegadoProvider: BookContentProvider, Sendable {
         return out
     }
 
+    // MARK: - Audio Book / Mode Detection (for Multi-Mode Aggregate Sources)
+
+    /// Inspects a raw `bookURL` / `tocURL` / `chapterURL` (including `data:;base64,...` payloads)
+    /// to detect audiobooks emitted by multi-mode aggregate sources (`bookSourceType == 0`).
+    static func isAudioBookURL(_ rawURL: String) -> Bool {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        var candidateText = trimmed
+        let (parsedURL, _) = LegadoNetwork.parseURLSpec(trimmed)
+        if parsedURL.lowercased().hasPrefix("data:") {
+            let hex = LegadoNetwork.decodeDataURLToHex(parsedURL)
+            let decoded = LegadoJSSandbox.hexDecodeToString(hex)
+            if !decoded.isEmpty {
+                candidateText = decoded
+            }
+        }
+
+        let lower = candidateText.lowercased()
+        // Explicit JSON / query / aggregate delimiter audio-tab markers
+        let audioMarkers = [
+            "\"tab\":\"听书\"",
+            "\"tab\": \"听书\"",
+            "\"tab\":\"有声\"",
+            "\"tab\": \"有声\"",
+            "\"type\":\"audio\"",
+            "tab=听书",
+            "tab=%e5%90%ac%e4%b9%a6",
+            "融合4听书",
+            "mode=audio"
+        ]
+        if audioMarkers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+
+        // Direct audio stream extension in URL
+        let urlPart = candidateText.components(separatedBy: ",{").first ?? candidateText
+        if let url = URL(string: urlPart) {
+            let ext = url.pathExtension.lowercased()
+            if ["mp3", "m4a", "m4b", "aac", "m3u8", "wav", "flac", "ogg", "opus"].contains(ext) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Checks whether a multi-mode aggregate source is currently switched to `听书` / audio mode
+    /// in its persisted `source.getVariable()` JSON (`find_tab` or `tab`).
+    static func isSourceInAudioMode(sourceURL: String, store: LegadoRuntimeStore = .shared) -> Bool {
+        guard !sourceURL.isEmpty else { return false }
+        let raw = store.getSourceVariable(sourceKey: sourceURL)
+        guard let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        let activeTab: String = {
+            if let ft = dict["find_tab"] as? String, !ft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return ft.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let t = dict["tab"] as? String, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return t.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return ""
+        }()
+        let lower = activeTab.lowercased()
+        return activeTab == "听书" || activeTab == "有声" || activeTab == "有声书" || lower == "audio"
+    }
+
+    /// Determines whether a discovered/searched book result should launch `AudiobookPlayerView`
+    /// directly without ever opening the text `ReaderView`.
+    static func isAudioBookResult(
+        _ result: SearchBookResult,
+        chapters: [ChapterMeta] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
+        if result.sourceType.isAudio { return true }
+        if isAudioBookURL(result.bookURL) || isAudioBookURL(result.tocURL) { return true }
+        if let firstChapterURL = chapters.first?.url, isAudioBookURL(firstChapterURL) { return true }
+        if result.sourceType == .legadoSource && isSourceInAudioMode(sourceURL: result.sourceIdentifier, store: store) {
+            return true
+        }
+        return false
+    }
+
     /// Detects whether a chapter's extracted text content from a multi-type / aggregate source
     /// (`bookSourceType == 0`) is actually a playable audio stream URL rather than readable prose.
     /// Carefully excludes normal novel prose and image/manga URLs to prevent false positives.

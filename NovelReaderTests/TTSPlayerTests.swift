@@ -351,5 +351,13 @@ struct TTSPlayerTests {
         let savedVar = runtimeStore.getSourceVariable(sourceKey: source.bookSourceUrl)
         #expect(savedVar.contains(#""find_tab":"听书""#))
         #expect(savedVar.contains(#""server":"https://node2.example.com""#))
+        #expect(LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl, store: runtimeStore) == true)
+
+        // Encoded data:;base64 aggregate URL with 听书 tab marker -> directly routed to player
+        let encodedAudioPayload = Data(#"{"item_id":"123","tab":"听书","sources":"番茄"}"#.utf8).base64EncodedString()
+        #expect(LegadoProvider.isAudioBookURL("data:;base64,\(encodedAudioPayload),{\"type\":\"test\"}") == true)
+
+        let encodedNovelPayload = Data(#"{"item_id":"123","tab":"小说","sources":"番茄"}"#.utf8).base64EncodedString()
+        #expect(LegadoProvider.isAudioBookURL("data:;base64,\(encodedNovelPayload)") == false)
     }
 }

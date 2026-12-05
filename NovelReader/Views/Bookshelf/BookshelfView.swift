@@ -38,6 +38,8 @@ struct BookshelfView: View {
     @State private var showBatchGroupAlert = false
     @State private var batchGroupInput = ""
     @State private var showBatchDeleteConfirm = false
+    @State private var exportedFileURL: URL?
+    @State private var isExportingBook = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -199,6 +201,9 @@ struct BookshelfView: View {
             }
             .fullScreenCover(item: $activeVideoBook) { book in
                 VideoPlayerView(book: book)
+            }
+            .sheet(item: $exportedFileURL) { url in
+                BookExportShareSheet(url: url)
             }
             .overlay {
                 if isProcessingImport {
@@ -498,6 +503,23 @@ struct BookshelfView: View {
                 try? modelContext.save()
             } label: {
                 Label("恢复默认精装书封", systemImage: "arrow.uturn.backward")
+            }
+        }
+
+        if !book.isAudioBook && !book.isMangaBook && !book.isVideoBook {
+            Menu {
+                Button {
+                    Task { await exportBook(book, asEPUB: false) }
+                } label: {
+                    Label("导出为标准 TXT", systemImage: "doc.plaintext")
+                }
+                Button {
+                    Task { await exportBook(book, asEPUB: true) }
+                } label: {
+                    Label("导出为标准 EPUB 电子书", systemImage: "book.closed")
+                }
+            } label: {
+                Label("导出离线书籍", systemImage: "square.and.arrow.up")
             }
         }
 
@@ -917,6 +939,42 @@ struct BookshelfView: View {
         try? modelContext.save()
     }
 
+    private func exportBook(_ book: Book, asEPUB: Bool) async {
+        guard !isExportingBook else { return }
+        isExportingBook = true
+        defer { isExportingBook = false }
+        let chapters = await BookExportService.collectChapters(for: book)
+        do {
+            if asEPUB {
+                var coverData: Data? = nil
+                if let relPath = book.coverLocalPath {
+                    let coverURL = LocalFileStorage.booksRootDirectory
+                        .appendingPathComponent(book.id.uuidString, isDirectory: true)
+                        .appendingPathComponent(relPath)
+                    coverData = try? Data(contentsOf: coverURL)
+                }
+                let url = try BookExportService.exportEPUB(
+                    title: book.title,
+                    author: book.author,
+                    intro: book.intro,
+                    chapters: chapters,
+                    coverJPEGData: coverData
+                )
+                exportedFileURL = url
+            } else {
+                let url = try BookExportService.exportTXT(
+                    title: book.title,
+                    author: book.author,
+                    intro: book.intro,
+                    chapters: chapters
+                )
+                exportedFileURL = url
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func deleteBook(_ book: Book) {
         if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.sourceType == .localAudio || book.coverLocalPath != nil {
             LocalFileStorage.deleteBookFiles(for: book.id)
@@ -1023,4 +1081,14 @@ struct BookshelfView: View {
             updateBanner = "已检查 \(onlineBooks.count) 本在线书籍，均已是最新章节"
         }
     }
+}
+
+private struct BookExportShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

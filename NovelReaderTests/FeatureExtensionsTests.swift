@@ -51,4 +51,58 @@ struct FeatureExtensionsTests {
         #expect(note.bookTitle == "长安夜雨")
         #expect(note.chapterTitle == "第三章")
     }
+
+    @Test func bookExportGeneratesValidTXTAndEPUB3Archive() throws {
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("BookExportTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outDir) }
+
+        let chapters = [
+            BookExportService.ExportChapter(index: 0, title: "第一章 朱雀灯火", content: "立秋后的长安城。\n灯笼一盏盏亮起。"),
+            BookExportService.ExportChapter(index: 1, title: "第二章 铜鱼密令", content: "半枚铜鱼符落入掌心 & 暗潮涌动。")
+        ]
+
+        let txtURL = try BookExportService.exportTXT(
+            title: "长安夜雨",
+            author: "观页测试",
+            intro: "古风悬疑短篇",
+            chapters: chapters,
+            outputDirectory: outDir
+        )
+        let txtContent = try String(contentsOf: txtURL, encoding: .utf8)
+        #expect(txtContent.contains("《长安夜雨》"))
+        #expect(txtContent.contains("第一章 朱雀灯火"))
+        #expect(txtContent.contains("半枚铜鱼符"))
+
+        let epubURL = try BookExportService.exportEPUB(
+            title: "长安夜雨",
+            author: "观页测试",
+            intro: "古风悬疑短篇",
+            chapters: chapters,
+            outputDirectory: outDir
+        )
+        #expect(epubURL.pathExtension == "epub")
+        #expect(FileManager.default.fileExists(atPath: epubURL.path))
+        let zipBytes = try Data(contentsOf: epubURL)
+        #expect(zipBytes.count > 400)
+        // ZIP magic header `PK`
+        #expect(zipBytes[0] == 0x50 && zipBytes[1] == 0x4B)
+    }
+
+    @Test @MainActor func aiCompanionURLResolutionAndSpoilerSafePromptWork() {
+        #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://api.openai.com/v1")?.absoluteString == "https://api.openai.com/v1/chat/completions")
+        #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://api.deepseek.com")?.absoluteString == "https://api.deepseek.com/v1/chat/completions")
+        #expect(AIReadingCompanionStore.resolveChatCompletionsURL(from: "https://proxy.test/v1/chat/completions")?.absoluteString == "https://proxy.test/v1/chat/completions")
+
+        let prompt = AIReadingCompanionStore.buildPrompt(
+            mode: .characterLookup,
+            bookTitle: "长安夜雨",
+            author: "测试作者",
+            currentChapterTitle: "第十二章",
+            contextExcerpt: "沈清秋手执折扇步入茶楼。",
+            userQuery: "沈清秋"
+        )
+        #expect(prompt.system.contains("绝不可编造或剧透"))
+        #expect(prompt.user.contains("沈清秋"))
+    }
 }

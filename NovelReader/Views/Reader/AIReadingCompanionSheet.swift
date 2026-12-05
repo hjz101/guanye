@@ -1,0 +1,240 @@
+import SwiftUI
+
+/// In-reader AI Reading Companion sheet for spoiler-free recaps, character lookups, and chapter summaries.
+struct AIReadingCompanionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
+
+    let book: Book
+    let currentChapterIndex: Int
+    let currentChapterTitle: String
+    let currentChapterText: String
+    var initialQuery: String = ""
+
+    @State private var store = AIReadingCompanionStore.shared
+    @State private var selectedMode: AICompanionMode = .recap
+    @State private var queryText: String = ""
+    @State private var resultText: String = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var showConfig = false
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Mode Selector Pills
+                    HStack(spacing: 8) {
+                        ForEach(AICompanionMode.allCases) { mode in
+                            let selected = (selectedMode == mode)
+                            Button {
+                                selectedMode = mode
+                            } label: {
+                                Label(mode.rawValue, systemImage: mode.systemIcon)
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        selected ? palette.primaryButtonBg : palette.cardSurface,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(palette.cardBorder, lineWidth: selected ? 0 : 0.7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Text(selectedMode.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .padding(.horizontal, 4)
+
+                    if selectedMode == .characterLookup {
+                        TextField("输入想查询的人物名/门派/法宝（留空则汇总近期核心人物）", text: $queryText)
+                            .font(.subheadline)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .studyCard(palette, cornerRadius: 12)
+                    }
+
+                    // Collapsible OpenAI-Compatible API Config
+                    DisclosureGroup(isExpanded: $showConfig) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("API Base URL（如 https://api.deepseek.com/v1）", text: $store.baseURL)
+                                .font(.caption)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(10)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            SecureField("API Key（安全保存在 Keychain）", text: $store.apiKey)
+                                .font(.caption)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(10)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            TextField("模型名（如 gpt-4o-mini / deepseek-chat）", text: $store.modelName)
+                                .font(.caption)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(10)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            if !ttsPlayer.engineConfig.openAIAPIKey.isEmpty {
+                                Button("复用听书配置里的 OpenAI Key") {
+                                    store.apiKey = ttsPlayer.engineConfig.openAIAPIKey
+                                    if !ttsPlayer.engineConfig.openAIBaseURL.isEmpty {
+                                        store.baseURL = ttsPlayer.engineConfig.openAIBaseURL
+                                    }
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.accent)
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: store.isConfigured ? "checkmark.seal.fill" : "key.fill")
+                                .foregroundStyle(palette.accent)
+                            Text(store.isConfigured ? "AI 接口已配置（\(store.modelName)）" : "配置 OpenAI 兼容 AI 接口")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .padding(14)
+                    .studyCard(palette)
+
+                    // Trigger Button
+                    Button {
+                        Task { await runCompanion() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isLoading {
+                                ProgressView().tint(palette.primaryButtonFg)
+                            } else {
+                                Image(systemName: "sparkles")
+                            }
+                            Text(isLoading ? "正在梳理已读内容…" : "开始「\(selectedMode.rawValue)」")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .disabled(isLoading)
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 12, elevated: true)
+                    }
+
+                    if !resultText.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("伴读结果（仅基于前 \(currentChapterIndex + 1) 章）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                Spacer()
+                                Button {
+                                    UIPasteboard.general.string = resultText
+                                } label: {
+                                    Label("复制", systemImage: "doc.on.doc")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Text(resultText)
+                                .font(.bookSerif(size: 15, weight: .regular))
+                                .lineSpacing(6)
+                                .foregroundStyle(palette.inkPrimary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(16)
+                        .studyCard(palette)
+                    }
+                }
+                .padding(16)
+            }
+            .studyCanvas(palette)
+            .navigationTitle("AI 伴读助手")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .onAppear {
+                if !initialQuery.isEmpty {
+                    selectedMode = .characterLookup
+                    queryText = initialQuery
+                }
+                if !store.isConfigured {
+                    showConfig = true
+                }
+            }
+        }
+    }
+
+    private func buildContextExcerpt() -> String {
+        if selectedMode == .chapterSummary {
+            return "【\(currentChapterTitle)】\n\(currentChapterText)"
+        }
+        // Gather up to the last 4 read/cached chapters (strictly <= currentChapterIndex to guarantee zero spoilers!)
+        let sorted = book.sortedChapters
+        let startIdx = max(0, currentChapterIndex - 3)
+        var chunks: [String] = []
+        for idx in startIdx...min(currentChapterIndex, max(0, sorted.count - 1)) {
+            if idx == currentChapterIndex {
+                chunks.append("【\(currentChapterTitle)】\n\(String(currentChapterText.prefix(2600)))")
+            } else if sorted.indices.contains(idx), let cached = sorted[idx].cachedContent, !cached.isEmpty {
+                chunks.append("【\(sorted[idx].title)】\n\(String(cached.prefix(2200)))")
+            }
+        }
+        if chunks.isEmpty {
+            chunks.append("【\(currentChapterTitle)】\n\(String(currentChapterText.prefix(4000)))")
+        }
+        return chunks.joined(separator: "\n\n")
+    }
+
+    private func runCompanion() async {
+        guard store.isConfigured else {
+            showConfig = true
+            errorMessage = "请先展开上方配置填写 API Key 与接口地址"
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let excerpt = buildContextExcerpt()
+            resultText = try await store.ask(
+                mode: selectedMode,
+                bookTitle: book.title,
+                author: book.author,
+                currentChapterTitle: currentChapterTitle,
+                contextExcerpt: excerpt,
+                userQuery: queryText
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+}

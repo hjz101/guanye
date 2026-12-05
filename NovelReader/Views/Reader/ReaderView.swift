@@ -28,6 +28,8 @@ struct ReaderView: View {
     @State private var showAudioPlayer = false
     @State private var showMangaReader = false
     @State private var showVideoPlayer = false
+    @State private var showAICompanion = false
+    @State private var aiCompanionInitialQuery: String = ""
     @State private var activeCommentAnchor: CommentAnchor?
     @State private var selectedParagraph: SelectedParagraph? = nil
     @State private var quoteCardParagraph: SelectedParagraph? = nil
@@ -441,6 +443,19 @@ struct ReaderView: View {
                 author: book.author,
                 chapterTitle: viewModel?.currentChapterTitle ?? ""
             )
+        }
+        .sheet(isPresented: $showAICompanion) {
+            if let vm = viewModel {
+                AIReadingCompanionSheet(
+                    book: book,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterTitle: vm.currentChapterTitle,
+                    currentChapterText: vm.currentChapterText,
+                    initialQuery: aiCompanionInitialQuery
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
         }
         .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
             if viewModel?.detectedAudioStream != nil {
@@ -972,6 +987,20 @@ struct ReaderView: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                Button {
+                    aiCompanionInitialQuery = ""
+                    showHUD = false
+                    showAICompanion = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 34, height: 34)
+                        .background(palette.accent.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("AI 伴读助手")
 
                 Button {
                     showSourceSwitch = true

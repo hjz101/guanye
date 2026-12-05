@@ -1455,6 +1455,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
     // MARK: - Chapter HTML/Tag Sanitization
 
     /// Strips inline comment/SVG/HTML markup emitted by advanced JS sources into clean paragraphs for CoreText.
+    /// Walks the DOM in document order so text living directly in a container (or separated by `<br>`)
+    /// is never dropped — only leaf `<p>`/`<div>` text was collected before, which lost whole sentences.
     static func sanitizeChapterProse(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.contains("<") && trimmed.contains(">") else {
@@ -1467,28 +1469,53 @@ struct LegadoProvider: BookContentProvider, Sendable {
             return trimmed
         }
 
-        if let doc = try? SwiftSoup.parseBodyFragment(trimmed), let body = doc.body() {
-            _ = try? body.select("script, style, comment, img").remove()
-            if let brs = try? body.select("br") {
-                for br in brs { _ = try? br.after("\n") }
-            }
-            if let blocks = try? body.select("p, div"), blocks.size() > 0 {
-                var lines: [String] = []
-                for block in blocks {
-                    let hasChildBlocks = ((try? block.select("p, div").size()) ?? 0) > 1
-                    if !hasChildBlocks, let t = try? block.text().trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
-                        lines.append(t)
-                    }
-                }
-                if !lines.isEmpty {
-                    return lines.joined(separator: "\n")
-                }
-            }
-            if let plain = try? body.text().trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
-                return plain
+        guard let doc = try? SwiftSoup.parseBodyFragment(trimmed), let body = doc.body() else {
+            return trimmed
+        }
+
+        func isBlockTag(_ tag: String) -> Bool {
+            switch tag {
+            case "div", "p", "li", "blockquote", "section", "article", "tr", "td", "ul", "ol", "table", "figure":
+                return true
+            default:
+                return tag.count == 2 && tag.hasPrefix("h")
             }
         }
 
+        var buffer = ""
+        func appendLineBreak() {
+            if !buffer.hasSuffix("\n") { buffer.append("\n") }
+        }
+        func walk(_ node: Node) {
+            if let text = node as? TextNode {
+                buffer.append(text.text())
+                return
+            }
+            guard let element = node as? Element else { return }
+            let tag = element.tagName().lowercased()
+            if tag == "script" || tag == "style" || tag == "comment" || tag == "img" { return }
+            if tag == "br" {
+                appendLineBreak()
+                return
+            }
+            let isBlock = isBlockTag(tag)
+            if isBlock { appendLineBreak() }
+            for child in element.getChildNodes() { walk(child) }
+            if isBlock { appendLineBreak() }
+        }
+        for child in body.getChildNodes() { walk(child) }
+
+        let lines = buffer
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if !lines.isEmpty {
+            return lines.joined(separator: "\n")
+        }
+
+        if let plain = try? body.text().trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
+            return plain
+        }
         return trimmed
     }
 }

@@ -53,6 +53,37 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertTrue(anchorOffset >= mappedRange.location && anchorOffset < NSMaxRange(mappedRange))
     }
 
+    /// Regression: when no glyph fits the frame at all, pagination used to `break` and silently drop the chapter tail.
+    func testPaginationNeverDropsTailWhenNothingFits() {
+        let config = ReaderTypographyConfig(
+            fontFamily: .system,
+            fontSize: 300,
+            lineSpacing: 8,
+            paragraphSpacing: 12,
+            horizontalMargin: 20,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 40,
+            theme: .paper
+        )
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章 夜雨", content: "夜色如水，灯火阑珊。", config: config)
+        let pages = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 200), config: config)
+
+        XCTAssertFalse(pages.isEmpty)
+        XCTAssertEqual(pages.first?.range.location, 0)
+        XCTAssertEqual(NSMaxRange(pages[pages.count - 1].range), attr.length)
+    }
+
+    /// Regression: a short real first sentence that happened to be a substring of the chapter title was deleted as a duplicate heading.
+    func testDuplicateTitleStrippingKeepsRealFirstSentence() {
+        let body = "风雪夜归人。\n他推门走进屋，炉火还亮着。"
+        let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第一章 风雪夜归人", content: body)
+        XCTAssertTrue(stripped.contains("风雪夜归人。"))
+
+        let duplicated = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第一章 风雪夜归人", content: "第一章 风雪夜归人\n他推门走进屋。")
+        XCTAssertFalse(duplicated.contains("第一章 风雪夜归人"))
+        XCTAssertTrue(duplicated.contains("他推门走进屋。"))
+    }
+
     func testCustomThemeColorsIndentAndAlignment() throws {
         let darkHex = UIColor(hexString: "#121316")
         let lightHex = UIColor(hexString: "#F5ECD7")

@@ -229,6 +229,13 @@ final class LegadoRuleEngineTests: XCTestCase {
         XCTAssertFalse(clean.contains("svg+xml"))
     }
 
+    /// Regression: text outside leaf <p>/<div> blocks (container text, <br> lines, trailing text) was silently dropped.
+    func testSanitizeChapterProseKeepsTextOutsideLeafBlocks() {
+        let raw = "<div id=\"content\">　　开篇第一句。<br>　　第二句紧随其后。<p>第三段独立成段。</p>结尾的散句。</div>"
+        let clean = LegadoProvider.sanitizeChapterProse(raw)
+        XCTAssertEqual(clean.components(separatedBy: "\n"), ["开篇第一句。", "第二句紧随其后。", "第三段独立成段。", "结尾的散句。"])
+    }
+
     func testExploreUrlParsingStaticJSONAndJS() async throws {
         let textKinds = LegadoProvider.parseExploreKinds(from: "男频热榜::/rank/male&&女频热榜::/rank/female\n分组标题::")
         XCTAssertEqual(textKinds.count, 3)

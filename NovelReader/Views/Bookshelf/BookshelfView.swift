@@ -27,6 +27,8 @@ struct BookshelfView: View {
     @State private var searchText = ""
     @State private var showSearchBar = false
     @State private var selectedGroup: String = "全部"
+    @State private var selectedMediaFilter: BookMediaCategory? = nil
+    @State private var isMediaFilterExpanded = false
     @State private var groupingBook: Book?
     @State private var groupInputText = ""
     @State private var updateBanner: String?
@@ -79,7 +81,7 @@ struct BookshelfView: View {
         }
     }
 
-    private var filteredBooks: [Book] {
+    private var baseFilteredBooks: [Book] {
         let byGroup: [Book]
         if selectedGroup == "全部" {
             byGroup = orderedBooks
@@ -95,6 +97,16 @@ struct BookshelfView: View {
             $0.title.localizedCaseInsensitiveContains(query) ||
             $0.author.localizedCaseInsensitiveContains(query)
         }
+    }
+
+    private var filteredBooks: [Book] {
+        guard let selectedMediaFilter else { return baseFilteredBooks }
+        return baseFilteredBooks.filter { $0.resolvedMediaCategory == selectedMediaFilter }
+    }
+
+    private func mediaCount(for category: BookMediaCategory?) -> Int {
+        guard let category else { return baseFilteredBooks.count }
+        return baseFilteredBooks.filter { $0.resolvedMediaCategory == category }.count
     }
 
     private var supportedImportTypes: [UTType] {
@@ -608,60 +620,167 @@ struct BookshelfView: View {
     }
 
     private var shelfSectionHeader: some View {
-        HStack(spacing: 8) {
-            Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
-                .font(.bookSerif(size: 17, weight: .semibold))
-                .foregroundStyle(palette.inkSecondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
+                    .font(.bookSerif(size: 17, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
 
-            Spacer()
-
-            Menu {
-                ForEach(ShelfSortOrder.allCases) { order in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            settings.shelfSortOrder = order
-                        }
-                    } label: {
-                        HStack {
-                            Text(order.displayName)
-                            if settings.shelfSortOrder == order {
-                                Image(systemName: "checkmark")
-                            }
-                        }
+                // Compact media filter trigger capsule ("全部 ▾" / "小说 ▾" / "漫画 ▾" / "听书 ▾" / "短剧 ▾")
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        isMediaFilterExpanded.toggle()
                     }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(settings.shelfSortOrder.displayName)
-                        .font(.caption2.weight(.medium))
-                }
-                .foregroundStyle(palette.inkSecondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(palette.cardSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
-            }
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    isBatchEditing.toggle()
-                    selectedBookIDs.removeAll()
-                }
-            } label: {
-                Text(isBatchEditing ? "完成" : "整理")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isBatchEditing ? palette.primaryButtonFg : palette.accent)
+                } label: {
+                    let isFiltered = selectedMediaFilter != nil
+                    HStack(spacing: 4) {
+                        Text(selectedMediaFilter?.label ?? "全部")
+                            .font(.caption2.weight(.semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .rotationEffect(.degrees(isMediaFilterExpanded ? 180 : 0))
+                    }
+                    .foregroundStyle(isFiltered ? palette.accent : palette.inkPrimary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
-                        isBatchEditing ? palette.primaryButtonBg : palette.accent.opacity(0.12),
+                        isFiltered ? palette.accent.opacity(0.14) : palette.cardSurface,
                         in: Capsule()
                     )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            (isMediaFilterExpanded || isFiltered) ? palette.accent.opacity(0.55) : palette.cardBorder,
+                            lineWidth: isMediaFilterExpanded ? 1.1 : 0.75
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("筛选藏书类型")
+
+                Spacer(minLength: 4)
+
+                Menu {
+                    ForEach(ShelfSortOrder.allCases) { order in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.shelfSortOrder = order
+                            }
+                        } label: {
+                            HStack {
+                                Text(order.displayName)
+                                if settings.shelfSortOrder == order {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(settings.shelfSortOrder.displayName)
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(palette.cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isBatchEditing.toggle()
+                        selectedBookIDs.removeAll()
+                    }
+                } label: {
+                    Text(isBatchEditing ? "完成" : "整理")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isBatchEditing ? palette.primaryButtonFg : palette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            isBatchEditing ? palette.primaryButtonBg : palette.accent.opacity(0.12),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+
+            if isMediaFilterExpanded {
+                let choices = BookMediaCategory.popoutChoices(selected: selectedMediaFilter)
+                HStack(spacing: 8) {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
+                        let isAllChoice = (choice == nil)
+                        let count = mediaCount(for: choice)
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                selectedMediaFilter = choice
+                                isMediaFilterExpanded = false
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: choice?.systemImage ?? "square.grid.2x2")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(choice?.label ?? "全部")
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                Text("\(count)")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(isAllChoice ? palette.accent.opacity(0.85) : palette.inkMuted)
+                            }
+                            .foregroundStyle(isAllChoice ? palette.accent : palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .background(
+                                isAllChoice ? palette.accent.opacity(0.12) : palette.cardSurface,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isAllChoice ? palette.accent.opacity(0.35) : palette.cardBorder,
+                                    lineWidth: 0.8
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .move(edge: .top)),
+                    removal: .opacity.combined(with: .move(edge: .top))
+                ))
+            }
         }
+        .clipped()
+    }
+
+    private var emptyFilteredShelfView: some View {
+        VStack(spacing: 12) {
+            Text(selectedMediaFilter.map { "书架暂无「\($0.label)」藏品" } ?? "没有找到匹配的藏书")
+                .font(.subheadline)
+                .foregroundStyle(palette.inkMuted)
+
+            if selectedMediaFilter != nil {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        selectedMediaFilter = nil
+                        isMediaFilterExpanded = false
+                    }
+                } label: {
+                    Text("返回全部藏书")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.vertical, 32)
     }
 
     private func toggleBatchSelection(for book: Book) {
@@ -706,11 +825,7 @@ struct BookshelfView: View {
             shelfSectionHeader
 
             if chunked.isEmpty {
-                Text("没有找到匹配的藏书")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.inkMuted)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 32)
+                emptyFilteredShelfView
             } else {
                 ForEach(Array(chunked.enumerated()), id: \.offset) { _, rowBooks in
                     VStack(spacing: 0) {
@@ -773,27 +888,31 @@ struct BookshelfView: View {
         VStack(alignment: .leading, spacing: 12) {
             shelfSectionHeader
 
-            ForEach(filteredBooks) { book in
-                let isSelected = selectedBookIDs.contains(book.id)
-                Button {
-                    if isBatchEditing {
-                        toggleBatchSelection(for: book)
-                    } else {
-                        openBook(book, zoomSourceID: "hero-\(book.id)")
-                    }
-                } label: {
-                    HStack(spacing: 10) {
+            if filteredBooks.isEmpty {
+                emptyFilteredShelfView
+            } else {
+                ForEach(filteredBooks) { book in
+                    let isSelected = selectedBookIDs.contains(book.id)
+                    Button {
                         if isBatchEditing {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                            toggleBatchSelection(for: book)
+                        } else {
+                            openBook(book, zoomSourceID: "hero-\(book.id)")
                         }
-                        BookListRowView(book: book, palette: palette)
+                    } label: {
+                        HStack(spacing: 10) {
+                            if isBatchEditing {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                            }
+                            BookListRowView(book: book, palette: palette)
+                        }
                     }
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    bookContextMenu(for: book)
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        bookContextMenu(for: book)
+                    }
                 }
             }
         }

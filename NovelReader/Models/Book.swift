@@ -41,6 +41,51 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
     }
 }
 
+enum BookMediaCategory: String, CaseIterable, Identifiable, Sendable {
+    case novel
+    case manga
+    case audio
+    case video
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .novel: return "小说"
+        case .manga: return "漫画"
+        case .audio: return "听书"
+        case .video: return "短剧"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .novel: return "book.closed"
+        case .manga: return "photo.on.rectangle.angled"
+        case .audio: return "headphones"
+        case .video: return "play.rectangle"
+        }
+    }
+
+    var unitLabel: String {
+        switch self {
+        case .novel, .audio: return "章"
+        case .manga: return "话"
+        case .video: return "集"
+        }
+    }
+
+    /// Always returns exactly 4 compact filter choices for the Bookshelf pop-out capsule bar:
+    /// when `selected == nil` ("全部"), shows `[小说, 漫画, 听书, 短剧]`;
+    /// when a specific category is active, replaces it with `nil` ("全部") at the front so returning to all is one tap.
+    static func popoutChoices(selected: BookMediaCategory?) -> [BookMediaCategory?] {
+        guard let selected else {
+            return allCases.map { Optional($0) }
+        }
+        return [nil] + allCases.filter { $0 != selected }.map { Optional($0) }
+    }
+}
+
 @Model
 final class Book {
     @Attribute(.unique) var id: UUID
@@ -89,6 +134,27 @@ final class Book {
 
     var isVideoBook: Bool {
         sourceType.isVideo
+    }
+
+    /// Unified media classification for bookshelf filtering & badges, including legacy books
+    /// whose `sourceType` was stored as `.legadoSource` before dedicated media types existed.
+    var resolvedMediaCategory: BookMediaCategory {
+        if isAudioBook
+            || LegadoProvider.isAudioBookURL(bookURL)
+            || LegadoProvider.isAudioBookURL(tocURL) {
+            return .audio
+        }
+        if isMangaBook
+            || LegadoProvider.isMangaBookURL(bookURL)
+            || LegadoProvider.isMangaBookURL(tocURL) {
+            return .manga
+        }
+        if isVideoBook
+            || LegadoProvider.isVideoBookURL(bookURL)
+            || LegadoProvider.isVideoBookURL(tocURL) {
+            return .video
+        }
+        return .novel
     }
 
     var sortedChapters: [Chapter] {

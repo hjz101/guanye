@@ -74,8 +74,8 @@ struct HardcoverBookView: View {
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if book.isAudioBook {
-                        Image(systemName: "headphones")
+                    if let badgeIcon = mediaOverlayIcon {
+                        Image(systemName: badgeIcon)
                             .font(.system(size: 9.5, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(5)
@@ -187,16 +187,27 @@ struct HardcoverBookView: View {
         }
     }
 
+    private var mediaOverlayIcon: String? {
+        switch book.resolvedMediaCategory {
+        case .novel: return nil
+        case .audio: return "headphones"
+        case .manga: return "photo.on.rectangle.angled"
+        case .video: return "play.fill"
+        }
+    }
+
     private var shortSourceBadge: String {
-        switch book.sourceType {
-        case .localTXT: return "TXT"
-        case .localEPUB: return "EPUB"
-        case .localAudio: return "有声"
-        case .customAPI: return "API"
-        case .legadoSource: return "书源"
-        case .legadoAudio: return "有声"
-        case .legadoManga: return "漫画"
-        case .legadoVideo: return "短剧"
+        switch book.resolvedMediaCategory {
+        case .audio: return "听书"
+        case .manga: return "漫画"
+        case .video: return "短剧"
+        case .novel:
+            switch book.sourceType {
+            case .localTXT: return "TXT"
+            case .localEPUB: return "EPUB"
+            case .customAPI: return "API"
+            default: return "书源"
+            }
         }
     }
 
@@ -311,7 +322,8 @@ struct BookListRowView: View {
                     .lineLimit(1)
 
                 HStack(spacing: 8) {
-                    Text(book.sourceType.displayName)
+                    let category = book.resolvedMediaCategory
+                    Text(category == .novel ? book.sourceType.displayName : category.label)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 7)
@@ -319,7 +331,7 @@ struct BookListRowView: View {
                         .background(palette.accent.opacity(0.12), in: Capsule())
 
                     if book.totalChapters > 0 {
-                        Text("第 \(book.currentChapterIndex + 1)/\(book.totalChapters) 章 · \(Int(book.readingProgress * 100))%")
+                        Text("第 \(book.currentChapterIndex + 1)/\(book.totalChapters) \(category.unitLabel) · \(Int(book.readingProgress * 100))%")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(palette.inkMuted)
                     }

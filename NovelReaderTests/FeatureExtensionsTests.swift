@@ -181,4 +181,39 @@ struct FeatureExtensionsTests {
         #expect(opt?.headers?["zm-token"] == "abc123")
         #expect(opt?.body?.contains("你好") == true)
     }
+
+    @Test func bookshelfMediaPopoutAlwaysHasFourChoicesAndReplacesActiveWithAll() {
+        let allChoices = BookMediaCategory.popoutChoices(selected: nil)
+        #expect(allChoices == [.novel, .manga, .audio, .video])
+
+        let dramaChoices = BookMediaCategory.popoutChoices(selected: .video)
+        #expect(dramaChoices.count == 4)
+        #expect(dramaChoices == [nil, .novel, .manga, .audio])
+    }
+
+    @Test func bookResolvedMediaCategoryClassifiesExplicitAndLegacyURLs() {
+        let novel = Book(title: "诡秘之主", sourceType: .localTXT)
+        let drama = Book(title: "短剧测试", sourceType: .legadoVideo)
+        let legacyManga = Book(
+            title: "旧漫画",
+            sourceType: .legadoSource,
+            bookURL: "https://example.com/item/1?uxt=4"
+        )
+        let legacyDrama = Book(
+            title: "旧短剧",
+            sourceType: .legadoSource,
+            bookURL: "https://example.com/item/2?uxt=1"
+        )
+        let legacyAudio = Book(
+            title: "旧听书",
+            sourceType: .legadoSource,
+            bookURL: "https://example.com/item/3?uxt=3"
+        )
+
+        #expect(novel.resolvedMediaCategory == .novel)
+        #expect(drama.resolvedMediaCategory == .video)
+        #expect(legacyManga.resolvedMediaCategory == .manga)
+        #expect(legacyDrama.resolvedMediaCategory == .video)
+        #expect(legacyAudio.resolvedMediaCategory == .audio)
+    }
 }

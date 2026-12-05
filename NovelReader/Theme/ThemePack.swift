@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import SwiftUI
 import UIKit
@@ -91,6 +92,8 @@ enum ChapterTitleDecoration: String, CaseIterable, Identifiable, Codable, Sendab
     case thinLine
     case doubleBookLine
     case cinnabarStamp
+    case bannerTint
+    case diamondOrnament
 
     var id: String { rawValue }
 
@@ -100,7 +103,173 @@ enum ChapterTitleDecoration: String, CaseIterable, Identifiable, Codable, Sendab
         case .thinLine: return "极简细线"
         case .doubleBookLine: return "古籍双线"
         case .cinnabarStamp: return "朱砂印记"
+        case .bannerTint: return "淡底色带"
+        case .diamondOrnament: return "居中菱纹"
         }
+    }
+}
+
+enum TTSHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case tintPill
+    case underline
+    case leftBar
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .tintPill: return "柔光底块"
+        case .underline: return "底部细线"
+        case .leftBar: return "左侧墨条"
+        }
+    }
+}
+
+enum ShelfPlankStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case warmWood
+    case darkWalnut
+    case minimalLine
+    case frostedGlass
+    case none
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .warmWood: return "暖木书板"
+        case .darkWalnut: return "深胡桃木"
+        case .minimalLine: return "极简细线"
+        case .frostedGlass: return "磨砂托板"
+        case .none: return "宣纸留白"
+        }
+    }
+}
+
+enum DockChromeStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case frostedCapsule
+    case solidPaper
+    case compactIcons
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .frostedCapsule: return "磨砂胶囊"
+        case .solidPaper: return "纸卡实色"
+        case .compactIcons: return "极简纯图标"
+        }
+    }
+}
+
+enum ReaderMarginSlot: String, CaseIterable, Identifiable, Codable, Sendable {
+    case none
+    case bookTitle
+    case chapterTitle
+    case progressPercent
+    case pageNumber
+    case time
+    case battery
+    case timeAndBattery
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "留空"
+        case .bookTitle: return "书名"
+        case .chapterTitle: return "章节名"
+        case .progressPercent: return "进度 %"
+        case .pageNumber: return "页码"
+        case .time: return "时间"
+        case .battery: return "电量"
+        case .timeAndBattery: return "时间+电量"
+        }
+    }
+}
+
+struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
+    var headerLeft: ReaderMarginSlot
+    var headerCenter: ReaderMarginSlot
+    var headerRight: ReaderMarginSlot
+    var footerLeft: ReaderMarginSlot
+    var footerCenter: ReaderMarginSlot
+    var footerRight: ReaderMarginSlot
+    var fontSize: Double
+    var opacity: Double
+    var showHeaderDivider: Bool
+
+    init(
+        headerLeft: ReaderMarginSlot = .chapterTitle,
+        headerCenter: ReaderMarginSlot = .none,
+        headerRight: ReaderMarginSlot = .none,
+        footerLeft: ReaderMarginSlot = .progressPercent,
+        footerCenter: ReaderMarginSlot = .timeAndBattery,
+        footerRight: ReaderMarginSlot = .pageNumber,
+        fontSize: Double = 11.5,
+        opacity: Double = 0.55,
+        showHeaderDivider: Bool = false
+    ) {
+        self.headerLeft = headerLeft
+        self.headerCenter = headerCenter
+        self.headerRight = headerRight
+        self.footerLeft = footerLeft
+        self.footerCenter = footerCenter
+        self.footerRight = footerRight
+        self.fontSize = fontSize
+        self.opacity = opacity
+        self.showHeaderDivider = showHeaderDivider
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        headerLeft = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .headerLeft) ?? .chapterTitle
+        headerCenter = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .headerCenter) ?? .none
+        headerRight = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .headerRight) ?? .none
+        footerLeft = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .footerLeft) ?? .progressPercent
+        footerCenter = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .footerCenter) ?? .timeAndBattery
+        footerRight = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .footerRight) ?? .pageNumber
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 11.5
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.55
+        showHeaderDivider = try c.decodeIfPresent(Bool.self, forKey: .showHeaderDivider) ?? false
+    }
+
+    static let `default` = ReaderHeaderFooterConfig()
+}
+
+/// Optional reader typography bundle stored inside a `ThemePack` so switching or sharing a theme
+/// can also replicate font, size, spacing, margins, and indentation in one tap.
+struct ThemeTypographyPreset: Codable, Hashable, Sendable {
+    var fontFamily: ReaderFontFamily
+    var fontSize: Double
+    var lineSpacing: Double
+    var paragraphSpacing: Double
+    var horizontalMargin: Double
+    var firstLineIndentEnabled: Bool
+
+    init(
+        fontFamily: ReaderFontFamily = .songti,
+        fontSize: Double = 19,
+        lineSpacing: Double = 10,
+        paragraphSpacing: Double = 14,
+        horizontalMargin: Double = 22,
+        firstLineIndentEnabled: Bool = true
+    ) {
+        self.fontFamily = fontFamily
+        self.fontSize = fontSize
+        self.lineSpacing = lineSpacing
+        self.paragraphSpacing = paragraphSpacing
+        self.horizontalMargin = horizontalMargin
+        self.firstLineIndentEnabled = firstLineIndentEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily) ?? .songti
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 19
+        lineSpacing = try c.decodeIfPresent(Double.self, forKey: .lineSpacing) ?? 10
+        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? 14
+        horizontalMargin = try c.decodeIfPresent(Double.self, forKey: .horizontalMargin) ?? 22
+        firstLineIndentEnabled = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndentEnabled) ?? true
     }
 }
 
@@ -148,6 +317,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var backgroundOverlayOpacity: Double
     var cardCornerRadius: Double
     var cardOpacity: Double
+    var shelfPlankStyle: ShelfPlankStyle
+    var dockStyle: DockChromeStyle
 
     init(
         accentHex: String? = nil,
@@ -158,7 +329,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         backgroundBlur: Double = 0,
         backgroundOverlayOpacity: Double = 0.65,
         cardCornerRadius: Double = 18,
-        cardOpacity: Double = 1.0
+        cardOpacity: Double = 1.0,
+        shelfPlankStyle: ShelfPlankStyle = .warmWood,
+        dockStyle: DockChromeStyle = .frostedCapsule
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
@@ -169,6 +342,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.cardCornerRadius = cardCornerRadius
         self.cardOpacity = cardOpacity
+        self.shelfPlankStyle = shelfPlankStyle
+        self.dockStyle = dockStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -182,6 +357,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
         cardCornerRadius = try c.decodeIfPresent(Double.self, forKey: .cardCornerRadius) ?? 18
         cardOpacity = try c.decodeIfPresent(Double.self, forKey: .cardOpacity) ?? 1.0
+        shelfPlankStyle = try c.decodeIfPresent(ShelfPlankStyle.self, forKey: .shelfPlankStyle) ?? .warmWood
+        dockStyle = try c.decodeIfPresent(DockChromeStyle.self, forKey: .dockStyle) ?? .frostedCapsule
     }
 
     static let `default` = ChromeThemeConfig()
@@ -189,6 +366,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
 
 struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var backgroundImageFilename: String?
+    var darkBackgroundImageFilename: String?
+    var backgroundBlur: Double
+    var backgroundTileMode: Bool
     var backgroundOverlayOpacity: Double
     var texture: ReaderPaperTexture
     var textureIntensity: Double
@@ -197,9 +377,15 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var lightTextHex: String?
     var darkBackgroundHex: String?
     var darkTextHex: String?
+    var dialogueColorHex: String?
+    var ttsHighlightStyle: TTSHighlightStyle
+    var ttsHighlightHex: String?
 
     init(
         backgroundImageFilename: String? = nil,
+        darkBackgroundImageFilename: String? = nil,
+        backgroundBlur: Double = 0,
+        backgroundTileMode: Bool = false,
         backgroundOverlayOpacity: Double = 0.65,
         texture: ReaderPaperTexture = .none,
         textureIntensity: Double = 0.45,
@@ -207,9 +393,15 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         lightBackgroundHex: String? = nil,
         lightTextHex: String? = nil,
         darkBackgroundHex: String? = nil,
-        darkTextHex: String? = nil
+        darkTextHex: String? = nil,
+        dialogueColorHex: String? = nil,
+        ttsHighlightStyle: TTSHighlightStyle = .tintPill,
+        ttsHighlightHex: String? = nil
     ) {
         self.backgroundImageFilename = backgroundImageFilename
+        self.darkBackgroundImageFilename = darkBackgroundImageFilename
+        self.backgroundBlur = backgroundBlur
+        self.backgroundTileMode = backgroundTileMode
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.texture = texture
         self.textureIntensity = textureIntensity
@@ -218,11 +410,17 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         self.lightTextHex = lightTextHex
         self.darkBackgroundHex = darkBackgroundHex
         self.darkTextHex = darkTextHex
+        self.dialogueColorHex = dialogueColorHex
+        self.ttsHighlightStyle = ttsHighlightStyle
+        self.ttsHighlightHex = ttsHighlightHex
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
+        darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
+        backgroundBlur = try c.decodeIfPresent(Double.self, forKey: .backgroundBlur) ?? 0
+        backgroundTileMode = try c.decodeIfPresent(Bool.self, forKey: .backgroundTileMode) ?? false
         backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
         texture = try c.decodeIfPresent(ReaderPaperTexture.self, forKey: .texture) ?? .none
         textureIntensity = try c.decodeIfPresent(Double.self, forKey: .textureIntensity) ?? 0.45
@@ -231,6 +429,19 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         lightTextHex = try c.decodeIfPresent(String.self, forKey: .lightTextHex)
         darkBackgroundHex = try c.decodeIfPresent(String.self, forKey: .darkBackgroundHex)
         darkTextHex = try c.decodeIfPresent(String.self, forKey: .darkTextHex)
+        dialogueColorHex = try c.decodeIfPresent(String.self, forKey: .dialogueColorHex)
+        ttsHighlightStyle = try c.decodeIfPresent(TTSHighlightStyle.self, forKey: .ttsHighlightStyle) ?? .tintPill
+        ttsHighlightHex = try c.decodeIfPresent(String.self, forKey: .ttsHighlightHex)
+    }
+
+    func resolvedBackgroundImageFilename(isDark: Bool) -> String? {
+        if isDark, let darkImg = darkBackgroundImageFilename, !darkImg.isEmpty {
+            return darkImg
+        }
+        if let lightImg = backgroundImageFilename, !lightImg.isEmpty {
+            return lightImg
+        }
+        return nil
     }
 
     func resolvedPaperHexPair(isDark: Bool) -> (backgroundHex: String, textHex: String)? {
@@ -254,15 +465,70 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
     var sizeDelta: Double
     var colorHex: String?
     var decoration: ChapterTitleDecoration
+    var topSpacing: Double
     var bottomSpacing: Double
+    var splitChapterNumber: Bool
+    var fontFamily: ReaderFontFamily?
+    var isBold: Bool
+    var dropCapEnabled: Bool
 
-    static let `default` = ChapterTitleThemeConfig(
-        alignment: .left,
-        sizeDelta: 4,
-        colorHex: nil,
-        decoration: .none,
-        bottomSpacing: 18
-    )
+    init(
+        alignment: ChapterTitleAlignment = .left,
+        sizeDelta: Double = 4,
+        colorHex: String? = nil,
+        decoration: ChapterTitleDecoration = .none,
+        topSpacing: Double = 4,
+        bottomSpacing: Double = 18,
+        splitChapterNumber: Bool = false,
+        fontFamily: ReaderFontFamily? = nil,
+        isBold: Bool = true,
+        dropCapEnabled: Bool = false
+    ) {
+        self.alignment = alignment
+        self.sizeDelta = sizeDelta
+        self.colorHex = colorHex
+        self.decoration = decoration
+        self.topSpacing = topSpacing
+        self.bottomSpacing = bottomSpacing
+        self.splitChapterNumber = splitChapterNumber
+        self.fontFamily = fontFamily
+        self.isBold = isBold
+        self.dropCapEnabled = dropCapEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        alignment = try c.decodeIfPresent(ChapterTitleAlignment.self, forKey: .alignment) ?? .left
+        sizeDelta = try c.decodeIfPresent(Double.self, forKey: .sizeDelta) ?? 4
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+        decoration = try c.decodeIfPresent(ChapterTitleDecoration.self, forKey: .decoration) ?? .none
+        topSpacing = try c.decodeIfPresent(Double.self, forKey: .topSpacing) ?? 4
+        bottomSpacing = try c.decodeIfPresent(Double.self, forKey: .bottomSpacing) ?? 18
+        splitChapterNumber = try c.decodeIfPresent(Bool.self, forKey: .splitChapterNumber) ?? false
+        fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily)
+        isBold = try c.decodeIfPresent(Bool.self, forKey: .isBold) ?? true
+        dropCapEnabled = try c.decodeIfPresent(Bool.self, forKey: .dropCapEnabled) ?? false
+    }
+
+    /// Splits `"第十二章 灰雾之上"` / `"第12回：山雨欲来"` into `(kicker: "第十二章", mainTitle: "灰雾之上")`.
+    static func splitHeading(_ rawTitle: String) -> (kicker: String?, mainTitle: String) {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (nil, "") }
+        let pattern = #"^(第\s*[0-9一二三四五六七八九十百千万零两〇]+\s*[章节回卷集部话篇]|Chapter\s*\d+|卷[0-9一二三四五六七八九十]+)\s*[:：\-—·\s]+\s*(.+)$"#
+        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let r1 = Range(match.range(at: 1), in: trimmed),
+           let r2 = Range(match.range(at: 2), in: trimmed) {
+            let kicker = String(trimmed[r1]).trimmingCharacters(in: .whitespaces)
+            let main = String(trimmed[r2]).trimmingCharacters(in: .whitespaces)
+            if !kicker.isEmpty && !main.isEmpty {
+                return (kicker, main)
+            }
+        }
+        return (nil, trimmed)
+    }
+
+    static let `default` = ChapterTitleThemeConfig()
 }
 
 struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
@@ -271,16 +537,51 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
     var bubbleTextHex: String?
     var bubbleBorderHex: String?
     var bubbleCornerRadius: Double
+    var bubbleFontScale: Double
+    var bubbleOpacity: Double
+    var bubbleShowIcon: Bool
+    var minHotCommentCount: Int
     var godCommentStyle: GodCommentCardStyle
 
-    static let `default` = CommentStyleThemeConfig(
-        bubbleStyle: .brackets,
-        bubbleFillHex: nil,
-        bubbleTextHex: nil,
-        bubbleBorderHex: nil,
-        bubbleCornerRadius: 7,
-        godCommentStyle: .accentBar
-    )
+    init(
+        bubbleStyle: CommentBubbleStyle = .brackets,
+        bubbleFillHex: String? = nil,
+        bubbleTextHex: String? = nil,
+        bubbleBorderHex: String? = nil,
+        bubbleCornerRadius: Double = 7,
+        bubbleFontScale: Double = 0.72,
+        bubbleOpacity: Double = 1.0,
+        bubbleShowIcon: Bool = false,
+        minHotCommentCount: Int = 1,
+        godCommentStyle: GodCommentCardStyle = .accentBar
+    ) {
+        self.bubbleStyle = bubbleStyle
+        self.bubbleFillHex = bubbleFillHex
+        self.bubbleTextHex = bubbleTextHex
+        self.bubbleBorderHex = bubbleBorderHex
+        self.bubbleCornerRadius = bubbleCornerRadius
+        self.bubbleFontScale = bubbleFontScale
+        self.bubbleOpacity = bubbleOpacity
+        self.bubbleShowIcon = bubbleShowIcon
+        self.minHotCommentCount = minHotCommentCount
+        self.godCommentStyle = godCommentStyle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bubbleStyle = try c.decodeIfPresent(CommentBubbleStyle.self, forKey: .bubbleStyle) ?? .brackets
+        bubbleFillHex = try c.decodeIfPresent(String.self, forKey: .bubbleFillHex)
+        bubbleTextHex = try c.decodeIfPresent(String.self, forKey: .bubbleTextHex)
+        bubbleBorderHex = try c.decodeIfPresent(String.self, forKey: .bubbleBorderHex)
+        bubbleCornerRadius = try c.decodeIfPresent(Double.self, forKey: .bubbleCornerRadius) ?? 7
+        bubbleFontScale = try c.decodeIfPresent(Double.self, forKey: .bubbleFontScale) ?? 0.72
+        bubbleOpacity = try c.decodeIfPresent(Double.self, forKey: .bubbleOpacity) ?? 1.0
+        bubbleShowIcon = try c.decodeIfPresent(Bool.self, forKey: .bubbleShowIcon) ?? false
+        minHotCommentCount = try c.decodeIfPresent(Int.self, forKey: .minHotCommentCount) ?? 1
+        godCommentStyle = try c.decodeIfPresent(GodCommentCardStyle.self, forKey: .godCommentStyle) ?? .accentBar
+    }
+
+    static let `default` = CommentStyleThemeConfig()
 }
 
 /// Forward-compatible icon slot override schema (activated in Phase 2 Icon Slot Engine).
@@ -313,6 +614,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     var readerPaper: ReaderPaperThemeConfig
     var chapterTitle: ChapterTitleThemeConfig
     var commentStyle: CommentStyleThemeConfig
+    var headerFooter: ReaderHeaderFooterConfig
+    var typographyPreset: ThemeTypographyPreset?
     var iconOverrides: [String: ThemeIconOverride]
 
     init(
@@ -326,6 +629,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         readerPaper: ReaderPaperThemeConfig = .default,
         chapterTitle: ChapterTitleThemeConfig = .default,
         commentStyle: CommentStyleThemeConfig = .default,
+        headerFooter: ReaderHeaderFooterConfig = .default,
+        typographyPreset: ThemeTypographyPreset? = nil,
         iconOverrides: [String: ThemeIconOverride] = [:]
     ) {
         self.id = id
@@ -338,7 +643,26 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         self.readerPaper = readerPaper
         self.chapterTitle = chapterTitle
         self.commentStyle = commentStyle
+        self.headerFooter = headerFooter
+        self.typographyPreset = typographyPreset
         self.iconOverrides = iconOverrides
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? ThemePack.schemaVersion
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "自定义主题"
+        tagline = try c.decodeIfPresent(String.self, forKey: .tagline) ?? "自定义书房主题"
+        isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+        baseSkin = try c.decodeIfPresent(AppSkinKind.self, forKey: .baseSkin) ?? .tactileBookcraft
+        chrome = try c.decodeIfPresent(ChromeThemeConfig.self, forKey: .chrome) ?? .default
+        readerPaper = try c.decodeIfPresent(ReaderPaperThemeConfig.self, forKey: .readerPaper) ?? .default
+        chapterTitle = try c.decodeIfPresent(ChapterTitleThemeConfig.self, forKey: .chapterTitle) ?? .default
+        commentStyle = try c.decodeIfPresent(CommentStyleThemeConfig.self, forKey: .commentStyle) ?? .default
+        headerFooter = try c.decodeIfPresent(ReaderHeaderFooterConfig.self, forKey: .headerFooter) ?? .default
+        typographyPreset = try c.decodeIfPresent(ThemeTypographyPreset.self, forKey: .typographyPreset)
+        iconOverrides = try c.decodeIfPresent([String: ThemeIconOverride].self, forKey: .iconOverrides) ?? [:]
     }
 
     /// Returns all asset filenames referenced by this pack (wallpapers + custom icon PNGs).
@@ -346,6 +670,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         var names: Set<String> = []
         if let bg = chrome.backgroundImageFilename, !bg.isEmpty { names.insert(bg) }
         if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty { names.insert(pbg) }
+        if let dpbg = readerPaper.darkBackgroundImageFilename, !dpbg.isEmpty { names.insert(dpbg) }
         for ov in iconOverrides.values {
             if let img = ov.imageFilename, !img.isEmpty { names.insert(img) }
         }
@@ -634,6 +959,33 @@ final class ThemeAssetStore: @unchecked Sendable {
         cache.setObject(img, forKey: filename as NSString)
         return img
     }
+
+    /// Returns a cached Gaussian-blurred wallpaper for 120Hz CoreText & SwiftUI rendering without per-frame filter cost.
+    func blurredImage(named filename: String?, radius: Double) -> UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        guard radius >= 0.5 else { return image(named: filename) }
+        let rounded = Int(radius.rounded())
+        let cacheKey = "\(filename)_blur_\(rounded)" as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached
+        }
+        guard let raw = image(named: filename), let ciInput = CIImage(image: raw) else {
+            return image(named: filename)
+        }
+        let clamped = ciInput.clampedToExtent()
+        guard let filter = CIFilter(name: "CIGaussianBlur") else { return raw }
+        filter.setValue(clamped, forKey: kCIInputImageKey)
+        filter.setValue(Double(rounded), forKey: kCIInputRadiusKey)
+        guard let output = filter.outputImage?.cropped(to: ciInput.extent),
+              let cg = Self.ciContext.createCGImage(output, from: ciInput.extent) else {
+            return raw
+        }
+        let blurred = UIImage(cgImage: cg, scale: raw.scale, orientation: raw.imageOrientation)
+        cache.setObject(blurred, forKey: cacheKey)
+        return blurred
+    }
+
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     func deleteImage(named filename: String?) {
         guard let filename, !filename.isEmpty else { return }

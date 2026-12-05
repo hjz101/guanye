@@ -241,6 +241,56 @@ struct ThemeStudioView: View {
                         .pickerStyle(.menu)
                         .tint(palette.accent)
                     }
+
+                    Divider().opacity(0.25)
+
+                    Toggle(isOn: $tm.useScheduledDayNight) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("按时间段定时切换")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("在设定夜间时段自动切换夜间主题，无需依赖系统外观")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .onChange(of: themeManager.useScheduledDayNight) { _, _ in
+                        themeManager.refreshScheduleTick()
+                    }
+
+                    if themeManager.useScheduledDayNight {
+                        HStack(spacing: 12) {
+                            DatePicker(
+                                "夜间开始",
+                                selection: minutesBinding(
+                                    get: { themeManager.nightStartMinutes },
+                                    set: {
+                                        themeManager.nightStartMinutes = $0
+                                        themeManager.refreshScheduleTick()
+                                    }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+
+                            DatePicker(
+                                "日间恢复",
+                                selection: minutesBinding(
+                                    get: { themeManager.nightEndMinutes },
+                                    set: {
+                                        themeManager.nightEndMinutes = $0
+                                        themeManager.refreshScheduleTick()
+                                    }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                        }
+                        .tint(palette.accent)
+                    }
                 }
                 .padding(10)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -248,6 +298,23 @@ struct ThemeStudioView: View {
         }
         .padding(14)
         .studyCard(palette)
+    }
+
+    private func minutesBinding(get: @escaping () -> Int, set: @escaping (Int) -> Void) -> Binding<Date> {
+        Binding<Date>(
+            get: {
+                let mins = get()
+                var comps = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+                comps.hour = mins / 60
+                comps.minute = mins % 60
+                return Calendar.current.date(from: comps) ?? .now
+            },
+            set: { newDate in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                let total = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                set(total)
+            }
+        )
     }
 
     // MARK: - Alternate App Icon Switcher
@@ -370,6 +437,9 @@ struct ThemeStudioView: View {
                     if pack.readerPaper.linkPaperColors {
                         settings.followThemePaperColors = true
                     }
+                    if let preset = pack.typographyPreset {
+                        settings.applyTypographyPreset(preset)
+                    }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 10) {
@@ -426,8 +496,13 @@ struct ThemeStudioView: View {
                             if !pack.iconOverrides.isEmpty {
                                 miniTag("\(pack.iconOverrides.count) 图标", palette: preview)
                             }
-                            if pack.chrome.backgroundImageFilename != nil || pack.readerPaper.backgroundImageFilename != nil {
+                            if pack.chrome.backgroundImageFilename != nil
+                                || pack.readerPaper.backgroundImageFilename != nil
+                                || pack.readerPaper.darkBackgroundImageFilename != nil {
                                 miniTag("壁纸", palette: preview)
+                            }
+                            if pack.typographyPreset != nil {
+                                miniTag("绑定排版", palette: preview)
                             }
                         }
                     }

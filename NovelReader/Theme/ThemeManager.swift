@@ -15,6 +15,9 @@ final class ThemeManager {
         static let autoSwitchDayNightPacks = "theme.autoSwitchDayNightPacks"
         static let dayPackID = "theme.dayPackID"
         static let nightPackID = "theme.nightPackID"
+        static let useScheduledDayNight = "theme.useScheduledDayNight"
+        static let nightStartMinutes = "theme.nightStartMinutes"
+        static let nightEndMinutes = "theme.nightEndMinutes"
     }
 
     static let shareCodePrefix = "GUANYE-THEME:v2:"
@@ -49,6 +52,29 @@ final class ThemeManager {
             defaults.set(nightPackID, forKey: Keys.nightPackID)
         }
     }
+    var useScheduledDayNight: Bool {
+        didSet {
+            defaults.set(useScheduledDayNight, forKey: Keys.useScheduledDayNight)
+        }
+    }
+    /// Minutes from midnight (0...1439), default 22:00 (1320).
+    var nightStartMinutes: Int {
+        didSet {
+            let clamped = min(max(nightStartMinutes, 0), 1439)
+            if clamped != nightStartMinutes { nightStartMinutes = clamped; return }
+            defaults.set(clamped, forKey: Keys.nightStartMinutes)
+        }
+    }
+    /// Minutes from midnight (0...1439), default 07:00 (420).
+    var nightEndMinutes: Int {
+        didSet {
+            let clamped = min(max(nightEndMinutes, 0), 1439)
+            if clamped != nightEndMinutes { nightEndMinutes = clamped; return }
+            defaults.set(clamped, forKey: Keys.nightEndMinutes)
+        }
+    }
+    /// Incremented periodically when scheduled Day/Night switching is active so SwiftUI views refresh automatically.
+    var scheduleTick: Int = 0
 
     init(
         defaults: UserDefaults = .standard,
@@ -77,6 +103,9 @@ final class ThemeManager {
             ?? ThemePack.builtInID(for: .tactileBookcraft)
         self.nightPackID = defaults.string(forKey: Keys.nightPackID)
             ?? "builtin.pineSmokeNight"
+        self.useScheduledDayNight = defaults.object(forKey: Keys.useScheduledDayNight) as? Bool ?? false
+        self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
+        self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
 
         loadCustomPacks()
         validatePackReferences()
@@ -106,10 +135,37 @@ final class ThemeManager {
             ?? ThemePack.builtInPacks[0]
     }
 
-    /// Returns the active pack for a given Light/Dark color scheme, honoring Day/Night auto-switching when enabled.
-    func effectivePack(for colorScheme: ColorScheme) -> ThemePack {
+    /// Evaluates whether the given wall-clock date falls inside `[nightStartMinutes, nightEndMinutes)` (supports overnight wrap).
+    func isScheduledNight(at date: Date = .now, calendar: Calendar = .current) -> Bool {
+        let comps = calendar.dateComponents([.hour, .minute], from: date)
+        let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        if nightStartMinutes == nightEndMinutes { return false }
+        if nightStartMinutes < nightEndMinutes {
+            return nowMin >= nightStartMinutes && nowMin < nightEndMinutes
+        } else {
+            return nowMin >= nightStartMinutes || nowMin < nightEndMinutes
+        }
+    }
+
+    /// Preferred ColorScheme for the root WindowGroup, honoring scheduled night window when active.
+    var effectivePreferredColorScheme: ColorScheme? {
+        _ = scheduleTick
+        if autoSwitchDayNightPacks && useScheduledDayNight {
+            return isScheduledNight() ? .dark : .light
+        }
+        return appearanceMode.preferredColorScheme
+    }
+
+    func refreshScheduleTick() {
+        scheduleTick &+= 1
+    }
+
+    /// Returns the active pack for a given Light/Dark color scheme, honoring Day/Night auto-switching (system or scheduled).
+    func effectivePack(for colorScheme: ColorScheme, at date: Date = .now) -> ThemePack {
+        _ = scheduleTick
         guard autoSwitchDayNightPacks else { return activePack }
-        let targetID = (colorScheme == .dark) ? nightPackID : dayPackID
+        let useNight = useScheduledDayNight ? isScheduledNight(at: date) : (colorScheme == .dark)
+        let targetID = useNight ? nightPackID : dayPackID
         return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }
 
@@ -142,6 +198,7 @@ final class ThemeManager {
 
         var paperCopy = source.readerPaper
         paperCopy.backgroundImageFilename = cloneAsset(source.readerPaper.backgroundImageFilename)
+        paperCopy.darkBackgroundImageFilename = cloneAsset(source.readerPaper.darkBackgroundImageFilename)
 
         var iconOverridesCopy: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in source.iconOverrides {
@@ -161,6 +218,8 @@ final class ThemeManager {
             readerPaper: paperCopy,
             chapterTitle: source.chapterTitle,
             commentStyle: source.commentStyle,
+            headerFooter: source.headerFooter,
+            typographyPreset: source.typographyPreset,
             iconOverrides: iconOverridesCopy
         )
         customPacks.insert(copy, at: 0)
@@ -220,6 +279,7 @@ final class ThemeManager {
         stripped.isBuiltIn = false
         stripped.chrome.backgroundImageFilename = nil
         stripped.readerPaper.backgroundImageFilename = nil
+        stripped.readerPaper.darkBackgroundImageFilename = nil
         var strippedIcons: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in pack.iconOverrides {
             if let sym = ov.symbolName, !sym.isEmpty {
@@ -262,6 +322,7 @@ final class ThemeManager {
         sanitizedChrome.backgroundImageFilename = nil
         var sanitizedPaper = decoded.readerPaper
         sanitizedPaper.backgroundImageFilename = nil
+        sanitizedPaper.darkBackgroundImageFilename = nil
         var sanitizedIcons: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in decoded.iconOverrides {
             if let sym = ov.symbolName, !sym.isEmpty {
@@ -281,6 +342,8 @@ final class ThemeManager {
             readerPaper: sanitizedPaper,
             chapterTitle: decoded.chapterTitle,
             commentStyle: decoded.commentStyle,
+            headerFooter: decoded.headerFooter,
+            typographyPreset: decoded.typographyPreset,
             iconOverrides: sanitizedIcons
         )
         customPacks.insert(imported, at: 0)
@@ -305,6 +368,7 @@ final class ThemeManager {
         chrome.backgroundImageFilename = nil
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = nil
+        paper.darkBackgroundImageFilename = nil
         let imported = ThemePack(
             id: UUID().uuidString,
             version: ThemePack.schemaVersion,
@@ -316,6 +380,8 @@ final class ThemeManager {
             readerPaper: paper,
             chapterTitle: decoded.chapterTitle,
             commentStyle: decoded.commentStyle,
+            headerFooter: decoded.headerFooter,
+            typographyPreset: decoded.typographyPreset,
             iconOverrides: decoded.iconOverrides.compactMapValues { ov in
                 guard let sym = ov.symbolName, !sym.isEmpty else { return nil }
                 return ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)

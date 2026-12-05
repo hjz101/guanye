@@ -865,22 +865,72 @@ struct BookshelfView: View {
                         .padding(.horizontal, 6)
                         .padding(.bottom, 8)
 
-                        // Warm beveled wooden shelf plank
-                        ZStack(alignment: .top) {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(palette.shelfGradient)
-                                .frame(height: 13)
-                                .shadow(color: palette.shelfShadow, radius: 8, y: 6)
-
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.38))
-                                .frame(height: 1.5)
-                                .padding(.horizontal, 2)
-                        }
+                        // Customizable shelf plank (honors ThemePack `shelfPlankStyle`)
+                        shelfPlankView
                     }
                     .padding(.bottom, 10)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var shelfPlankView: some View {
+        switch palette.shelfPlankStyle {
+        case .warmWood:
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.shelfGradient)
+                    .frame(height: 13)
+                    .shadow(color: palette.shelfShadow, radius: 8, y: 6)
+
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.38))
+                    .frame(height: 1.5)
+                    .padding(.horizontal, 2)
+            }
+        case .darkWalnut:
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.32, green: 0.23, blue: 0.17),
+                                Color(red: 0.20, green: 0.14, blue: 0.10)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(height: 13)
+                    .shadow(color: palette.shelfShadow, radius: 9, y: 6)
+
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.white.opacity(0.12))
+                    .frame(height: 1.2)
+                    .padding(.horizontal, 2)
+            }
+        case .minimalLine:
+            Rectangle()
+                .fill(palette.cardBorder)
+                .frame(height: 1)
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+        case .frostedGlass:
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(palette.cardSurface.opacity(0.35))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(palette.cardBorder, lineWidth: 0.7)
+                )
+                .frame(height: 10)
+                .shadow(color: palette.shelfShadow.opacity(0.45), radius: 6, y: 4)
+        case .none:
+            Color.clear.frame(height: 4)
         }
     }
 

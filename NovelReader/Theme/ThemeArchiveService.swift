@@ -34,6 +34,7 @@ enum ThemeArchiveService {
 
         exportPack.chrome.backgroundImageFilename = copyAssetIfPresent(pack.chrome.backgroundImageFilename)
         exportPack.readerPaper.backgroundImageFilename = copyAssetIfPresent(pack.readerPaper.backgroundImageFilename)
+        exportPack.readerPaper.darkBackgroundImageFilename = copyAssetIfPresent(pack.readerPaper.darkBackgroundImageFilename)
 
         var remappedIcons: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in pack.iconOverrides {
@@ -137,6 +138,7 @@ enum ThemeArchiveService {
 
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename)
+        paper.darkBackgroundImageFilename = remapAsset(paper.darkBackgroundImageFilename)
 
         var remappedIcons: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in decoded.iconOverrides {
@@ -159,6 +161,8 @@ enum ThemeArchiveService {
             readerPaper: paper,
             chapterTitle: decoded.chapterTitle,
             commentStyle: decoded.commentStyle,
+            headerFooter: decoded.headerFooter,
+            typographyPreset: decoded.typographyPreset,
             iconOverrides: remappedIcons
         )
     }

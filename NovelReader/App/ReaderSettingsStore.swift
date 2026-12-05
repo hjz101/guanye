@@ -279,11 +279,38 @@ final class ReaderSettingsStore {
             linkedTextHex: linked?.textHex,
             chapterTitleStyle: pack.chapterTitle,
             commentStyle: pack.commentStyle,
-            paperBackgroundImageFilename: pack.readerPaper.backgroundImageFilename,
+            headerFooterStyle: pack.headerFooter,
+            paperBackgroundImageFilename: pack.readerPaper.resolvedBackgroundImageFilename(isDark: effectiveIsDark),
+            paperBackgroundBlur: pack.readerPaper.backgroundBlur,
+            paperBackgroundTileMode: pack.readerPaper.backgroundTileMode,
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
             paperTexture: pack.readerPaper.texture,
             paperTextureIntensity: pack.readerPaper.textureIntensity,
+            dialogueColorHex: pack.readerPaper.dialogueColorHex,
+            ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
+            ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
             showFooterTimeAndBattery: showFooterTimeAndBattery
         )
+    }
+
+    func currentTypographyPreset() -> ThemeTypographyPreset {
+        ThemeTypographyPreset(
+            fontFamily: fontFamily,
+            fontSize: fontSize,
+            lineSpacing: lineSpacing,
+            paragraphSpacing: paragraphSpacing,
+            horizontalMargin: horizontalMargin,
+            firstLineIndentEnabled: firstLineIndentEnabled
+        )
+    }
+
+    func applyTypographyPreset(_ preset: ThemeTypographyPreset) {
+        fontFamily = preset.fontFamily
+        customFontPostScriptName = ""
+        fontSize = min(max(preset.fontSize, 13), 32)
+        lineSpacing = min(max(preset.lineSpacing, 4), 24)
+        paragraphSpacing = min(max(preset.paragraphSpacing, 6), 32)
+        horizontalMargin = min(max(preset.horizontalMargin, 12), 40)
+        firstLineIndentEnabled = preset.firstLineIndentEnabled
     }
 }

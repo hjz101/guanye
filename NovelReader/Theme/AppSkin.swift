@@ -49,6 +49,8 @@ struct AppSkinPalette {
     var backgroundImageFilename: String? = nil
     var backgroundBlur: CGFloat = 0
     var backgroundOverlayOpacity: Double = 0.65
+    var shelfPlankStyle: ShelfPlankStyle = .warmWood
+    var dockStyle: DockChromeStyle = .frostedCapsule
 
     static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
@@ -135,7 +137,9 @@ struct AppSkinPalette {
             cardOpacity: min(max(pack.chrome.cardOpacity, 0.55), 1.0),
             backgroundImageFilename: pack.chrome.backgroundImageFilename,
             backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
-            backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92)
+            backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92),
+            shelfPlankStyle: pack.chrome.shelfPlankStyle,
+            dockStyle: pack.chrome.dockStyle
         )
     }
 

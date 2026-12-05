@@ -20,10 +20,16 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let linkedTextHex: String?
     let chapterTitleStyle: ChapterTitleThemeConfig
     let commentStyle: CommentStyleThemeConfig
+    let headerFooterStyle: ReaderHeaderFooterConfig
     let paperBackgroundImageFilename: String?
+    let paperBackgroundBlur: Double
+    let paperBackgroundTileMode: Bool
     let paperBackgroundOverlayOpacity: Double
     let paperTexture: ReaderPaperTexture
     let paperTextureIntensity: Double
+    let dialogueColorHex: String?
+    let ttsHighlightStyle: TTSHighlightStyle
+    let ttsHighlightHex: String?
     let showFooterTimeAndBattery: Bool
 
     init(
@@ -44,10 +50,16 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         linkedTextHex: String? = nil,
         chapterTitleStyle: ChapterTitleThemeConfig = .default,
         commentStyle: CommentStyleThemeConfig = .default,
+        headerFooterStyle: ReaderHeaderFooterConfig = .default,
         paperBackgroundImageFilename: String? = nil,
+        paperBackgroundBlur: Double = 0,
+        paperBackgroundTileMode: Bool = false,
         paperBackgroundOverlayOpacity: Double = 0.65,
         paperTexture: ReaderPaperTexture = .none,
         paperTextureIntensity: Double = 0.45,
+        dialogueColorHex: String? = nil,
+        ttsHighlightStyle: TTSHighlightStyle = .tintPill,
+        ttsHighlightHex: String? = nil,
         showFooterTimeAndBattery: Bool = true
     ) {
         self.fontFamily = fontFamily
@@ -67,10 +79,16 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.linkedTextHex = linkedTextHex
         self.chapterTitleStyle = chapterTitleStyle
         self.commentStyle = commentStyle
+        self.headerFooterStyle = headerFooterStyle
         self.paperBackgroundImageFilename = paperBackgroundImageFilename
+        self.paperBackgroundBlur = paperBackgroundBlur
+        self.paperBackgroundTileMode = paperBackgroundTileMode
         self.paperBackgroundOverlayOpacity = paperBackgroundOverlayOpacity
         self.paperTexture = paperTexture
         self.paperTextureIntensity = paperTextureIntensity
+        self.dialogueColorHex = dialogueColorHex
+        self.ttsHighlightStyle = ttsHighlightStyle
+        self.ttsHighlightHex = ttsHighlightHex
         self.showFooterTimeAndBattery = showFooterTimeAndBattery
     }
 
@@ -183,18 +201,44 @@ enum TextPaginator {
 
         // Chapter Title (honoring custom ThemePack `chapterTitleStyle`)
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleStyle = config.chapterTitleStyle
+        let resolvedTitleColor: UIColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }
+            ?? config.resolvedTextUIColor
+        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
+        func resolveTitleFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+            if let family = titleStyle.fontFamily {
+                return family.uiFont(size: size, weight: weight)
+            }
+            return config.resolvedUIFont(size: size, weight: weight)
+        }
+
         if !cleanTitle.isEmpty {
-            let titleStyle = config.chapterTitleStyle
+            let split = titleStyle.splitChapterNumber
+                ? ChapterTitleThemeConfig.splitHeading(cleanTitle)
+                : (kicker: nil as String?, mainTitle: cleanTitle)
+
+            if let kicker = split.kicker {
+                let kickerParagraph = NSMutableParagraphStyle()
+                kickerParagraph.paragraphSpacingBefore = CGFloat(titleStyle.topSpacing)
+                kickerParagraph.paragraphSpacing = 4
+                kickerParagraph.alignment = titleStyle.alignment.nsTextAlignment
+                let kickerAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: max(11, config.fontSize * 0.76), weight: .medium),
+                    .foregroundColor: resolvedTitleColor.withAlphaComponent(0.66),
+                    .paragraphStyle: kickerParagraph,
+                    .novelChapterTitleLine: true
+                ]
+                result.append(NSAttributedString(string: kicker + "\n", attributes: kickerAttrs))
+            }
+
             let titleParagraph = NSMutableParagraphStyle()
             titleParagraph.lineSpacing = 6
+            titleParagraph.paragraphSpacingBefore = split.kicker == nil ? CGFloat(titleStyle.topSpacing) : 0
             titleParagraph.paragraphSpacing = CGFloat(titleStyle.bottomSpacing)
             titleParagraph.alignment = titleStyle.alignment.nsTextAlignment
 
-            let resolvedTitleColor: UIColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }
-                ?? config.resolvedTextUIColor
-
             let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: config.resolvedUIFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: .semibold),
+                .font: resolveTitleFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight),
                 .foregroundColor: resolvedTitleColor,
                 .paragraphStyle: titleParagraph,
                 .novelChapterTitleLine: true
@@ -202,14 +246,14 @@ enum TextPaginator {
 
             if titleStyle.decoration == .cinnabarStamp {
                 let stampAttrs: [NSAttributedString.Key: Any] = [
-                    .font: config.resolvedUIFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: .bold),
+                    .font: resolveTitleFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: .bold),
                     .foregroundColor: defaultAccentColor,
                     .paragraphStyle: titleParagraph,
                     .novelChapterTitleLine: true
                 ]
                 result.append(NSAttributedString(string: "▍ ", attributes: stampAttrs))
             }
-            result.append(NSAttributedString(string: cleanTitle + "\n", attributes: titleAttrs))
+            result.append(NSAttributedString(string: split.mainTitle + "\n", attributes: titleAttrs))
         }
 
         // Body Paragraphs
@@ -225,6 +269,39 @@ enum TextPaginator {
             .foregroundColor: config.resolvedTextUIColor,
             .paragraphStyle: bodyParagraph
         ]
+
+        let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }
+        let dropCapColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
+
+        func makeStyledBodyParagraph(_ text: String, index: Int, style: NSMutableParagraphStyle) -> NSAttributedString {
+            let useDropCap = (index == 0 && titleStyle.dropCapEnabled && !text.isEmpty)
+            let effectiveStyle: NSMutableParagraphStyle
+            if useDropCap {
+                effectiveStyle = style.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                effectiveStyle.firstLineHeadIndent = 0
+            } else {
+                effectiveStyle = style
+            }
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+                .foregroundColor: config.resolvedTextUIColor,
+                .paragraphStyle: effectiveStyle,
+                .novelParagraphIndex: index
+            ]
+            let attributed = NSMutableAttributedString(string: text, attributes: attrs)
+            if let dialogueColor {
+                applyDialogueHighlight(to: attributed, text: text, color: dialogueColor)
+            }
+            if useDropCap, let firstChar = text.first,
+               !CharacterSet.punctuationCharacters.contains(firstChar.unicodeScalars.first!) {
+                let firstLen = String(firstChar).utf16.count
+                attributed.addAttributes([
+                    .font: resolveTitleFont(size: config.fontSize * 1.52, weight: .bold),
+                    .foregroundColor: dropCapColor
+                ], range: NSRange(location: 0, length: firstLen))
+            }
+            return attributed
+        }
 
         let paragraphs = content
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -244,17 +321,21 @@ enum TextPaginator {
 
         if paraAnchors.isEmpty && godAnchors.isEmpty && chapterAnchor == nil {
             for (idx, para) in paragraphs.enumerated() {
-                var attrs = bodyAttrs
-                attrs[.novelParagraphIndex] = idx
                 let line = idx == paragraphs.count - 1 ? para : (para + "\n")
-                result.append(NSAttributedString(string: line, attributes: attrs))
+                result.append(makeStyledBodyParagraph(line, index: idx, style: bodyParagraph))
             }
             return result
         }
 
         let cStyle = config.commentStyle
-        let accentColor = cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
-        let badgeFont = UIFont.monospacedDigitSystemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
+        let bubbleAlpha = CGFloat(min(max(cStyle.bubbleOpacity, 0.35), 1.0))
+        let accentColor = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor)
+            .withAlphaComponent(bubbleAlpha)
+        let badgeFont = UIFont.monospacedDigitSystemFont(
+            ofSize: max(10, config.fontSize * CGFloat(min(max(cStyle.bubbleFontScale, 0.58), 0.92))),
+            weight: .semibold
+        )
+        let minHot = max(1, cStyle.minHotCommentCount)
         let godTagFont = UIFont.systemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
         let godBodyFont = config.resolvedUIFont(size: max(12, config.fontSize * 0.80), weight: .regular)
 
@@ -287,19 +368,20 @@ enum TextPaginator {
                 .paragraphStyle: paraStyle,
                 .novelParagraphIndex: idx
             ]
-            result.append(NSAttributedString(string: para, attributes: paraAttrs))
+            result.append(makeStyledBodyParagraph(para, index: idx, style: paraStyle))
 
-            if let anchor = paraAnchors[idx], anchor.count > 0 {
+            if let anchor = paraAnchors[idx], anchor.count >= minHot {
+                let countText = cStyle.bubbleShowIcon ? "✦\(anchor.count)" : "\(anchor.count)"
                 let badgeText: String
                 switch cStyle.bubbleStyle {
                 case .brackets:
-                    badgeText = " 〔\(anchor.count)〕"
+                    badgeText = " 〔\(countText)〕"
                 case .capsule:
-                    badgeText = "  \(anchor.count)  "
+                    badgeText = "  \(countText)  "
                 case .stamp:
-                    badgeText = " \(anchor.count) "
+                    badgeText = " \(countText) "
                 case .minimal:
-                    badgeText = " \(anchor.count)"
+                    badgeText = " \(countText)"
                 }
 
                 let badgeAttrs: [NSAttributedString.Key: Any] = [
@@ -429,5 +511,26 @@ enum TextPaginator {
             }
         }
         return slices.count - 1
+    }
+
+    private static let dialogueRegex = try? NSRegularExpression(
+        pattern: #"[“「『][^”」』\n]+[”」』]"#,
+        options: []
+    )
+
+    static func applyDialogueHighlight(to attributed: NSMutableAttributedString, text: String, color: UIColor) {
+        guard let regex = dialogueRegex else { return }
+        let fullRange = NSRange(location: 0, length: (text as NSString).length)
+        for match in regex.matches(in: text, options: [], range: fullRange) {
+            attributed.addAttribute(.foregroundColor, value: color, range: match.range)
+        }
+    }
+
+    static func dialogueRanges(in text: String) -> [Range<String.Index>] {
+        guard let regex = dialogueRegex else { return [] }
+        let fullRange = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, options: [], range: fullRange).compactMap {
+            Range($0.range, in: text)
+        }
     }
 }

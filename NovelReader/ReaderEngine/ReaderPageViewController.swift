@@ -67,19 +67,21 @@ private final class ReaderBatteryIconView: UIView {
 final class ReaderPageContentViewController: UIViewController {
     let pageIndex: Int
     let boundaryRole: ReaderPageBoundaryRole
+    private let bookTitle: String
     private let chapterTitle: String
     private let pageAttributedText: NSAttributedString
     private let pageCount: Int
     private let chapterProgressText: String
     private let config: ReaderTypographyConfig
     private var renderView: CoreTextPageView?
-    private var timeLabel: UILabel?
-    private var batteryIcon: ReaderBatteryIconView?
+    private var timeLabels: [UILabel] = []
+    private var batteryIcons: [ReaderBatteryIconView] = []
     nonisolated(unsafe) private var statusTimer: Timer?
 
     init(
         pageIndex: Int,
         pageCount: Int,
+        bookTitle: String = "",
         chapterTitle: String,
         chapterProgressText: String,
         pageAttributedText: NSAttributedString,
@@ -88,6 +90,7 @@ final class ReaderPageContentViewController: UIViewController {
     ) {
         self.pageIndex = pageIndex
         self.pageCount = pageCount
+        self.bookTitle = bookTitle
         self.chapterTitle = chapterTitle
         self.chapterProgressText = chapterProgressText
         self.pageAttributedText = pageAttributedText
@@ -120,51 +123,86 @@ final class ReaderPageContentViewController: UIViewController {
         view.addSubview(renderView)
         self.renderView = renderView
 
-        let headerLabel = UILabel()
-        headerLabel.text = chapterTitle
-        headerLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        headerLabel.textColor = config.resolvedSecondaryUIColor
-        headerLabel.lineBreakMode = .byTruncatingTail
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(headerLabel)
+        let hf = config.headerFooterStyle
+        let marginColor = config.resolvedTextUIColor.withAlphaComponent(CGFloat(min(max(hf.opacity, 0.2), 0.95)))
+        let marginFontSize = CGFloat(min(max(hf.fontSize, 9), 15))
 
-        let footerStack = UIStackView()
-        footerStack.axis = .horizontal
-        footerStack.alignment = .center
-        footerStack.spacing = 6
-        footerStack.translatesAutoresizingMaskIntoConstraints = false
+        // 3-slot Header Bar (left / center / right)
+        let headerLeft = makeMarginSlotView(hf.headerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
+        let headerCenter = makeMarginSlotView(hf.headerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
+        let headerRight = makeMarginSlotView(hf.headerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
 
-        let footerProgress = UILabel()
-        footerProgress.text = chapterProgressText
-        footerProgress.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        footerProgress.textColor = config.resolvedSecondaryUIColor
-        footerStack.addArrangedSubview(footerProgress)
+        for v in [headerLeft, headerCenter, headerRight].compactMap({ $0 }) {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
 
-        if config.showFooterTimeAndBattery {
-            UIDevice.current.isBatteryMonitoringEnabled = true
-
-            let dot = UILabel()
-            dot.text = "·"
-            dot.font = .systemFont(ofSize: 11.5, weight: .regular)
-            dot.textColor = config.resolvedSecondaryUIColor.withAlphaComponent(0.6)
-            footerStack.addArrangedSubview(dot)
-
-            let clock = UILabel()
-            clock.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-            clock.textColor = config.resolvedSecondaryUIColor
-            footerStack.addArrangedSubview(clock)
-            self.timeLabel = clock
-
-            let battery = ReaderBatteryIconView()
-            battery.inkColor = config.resolvedSecondaryUIColor
-            battery.translatesAutoresizingMaskIntoConstraints = false
+        if let v = headerLeft {
             NSLayoutConstraint.activate([
-                battery.widthAnchor.constraint(equalToConstant: 21),
-                battery.heightAnchor.constraint(equalToConstant: 10)
+                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+                v.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
+                v.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -config.horizontalMargin)
             ])
-            footerStack.addArrangedSubview(battery)
-            self.batteryIcon = battery
+        }
+        if let v = headerCenter {
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+                v.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                v.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.52)
+            ])
+        }
+        if let v = headerRight {
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+                v.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
+                v.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: config.horizontalMargin)
+            ])
+        }
 
+        if hf.showHeaderDivider {
+            let divider = UIView()
+            divider.backgroundColor = marginColor.withAlphaComponent(0.28)
+            divider.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(divider)
+            NSLayoutConstraint.activate([
+                divider.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: marginFontSize + 15),
+                divider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
+                divider.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
+                divider.heightAnchor.constraint(equalToConstant: 0.6)
+            ])
+        }
+
+        // 3-slot Footer Bar (left / center / right)
+        let footerLeft = makeMarginSlotView(hf.footerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
+        let footerCenter = makeMarginSlotView(hf.footerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
+        let footerRight = makeMarginSlotView(hf.footerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
+
+        for v in [footerLeft, footerCenter, footerRight].compactMap({ $0 }) {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+
+        if let v = footerLeft {
+            NSLayoutConstraint.activate([
+                v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+                v.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin)
+            ])
+        }
+        if let v = footerCenter {
+            NSLayoutConstraint.activate([
+                v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+                v.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+            ])
+        }
+        if let v = footerRight {
+            NSLayoutConstraint.activate([
+                v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+                v.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin)
+            ])
+        }
+
+        if !timeLabels.isEmpty || !batteryIcons.isEmpty {
+            UIDevice.current.isBatteryMonitoringEnabled = true
             refreshFooterClockAndBattery()
             statusTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -172,36 +210,91 @@ final class ReaderPageContentViewController: UIViewController {
                 }
             }
         }
-        view.addSubview(footerStack)
+    }
 
-        let footerRight = UILabel()
-        footerRight.text = "\(pageIndex + 1) / \(max(1, pageCount))"
-        footerRight.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        footerRight.textColor = config.resolvedSecondaryUIColor
-        footerRight.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(footerRight)
+    private func makeMarginSlotView(
+        _ slot: ReaderMarginSlot,
+        alignment: NSTextAlignment,
+        fontSize: CGFloat,
+        color: UIColor
+    ) -> UIView? {
+        func makeLabel(_ text: String, monospaced: Bool = false) -> UILabel {
+            let label = UILabel()
+            label.text = text
+            label.font = monospaced
+                ? .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
+                : .systemFont(ofSize: fontSize, weight: .regular)
+            label.textColor = color
+            label.textAlignment = alignment
+            label.lineBreakMode = .byTruncatingTail
+            return label
+        }
 
-        NSLayoutConstraint.activate([
-            headerLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            headerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
-            headerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
-
-            footerStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            footerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
-
-            footerRight.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            footerRight.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin)
-        ])
+        switch slot {
+        case .none:
+            return nil
+        case .bookTitle:
+            let text = bookTitle.isEmpty ? chapterTitle : bookTitle
+            return text.isEmpty ? nil : makeLabel(text)
+        case .chapterTitle:
+            return chapterTitle.isEmpty ? nil : makeLabel(chapterTitle)
+        case .progressPercent:
+            return makeLabel(chapterProgressText, monospaced: true)
+        case .pageNumber:
+            return makeLabel("\(pageIndex + 1) / \(max(1, pageCount))", monospaced: true)
+        case .time:
+            guard config.showFooterTimeAndBattery else { return nil }
+            let clock = makeLabel("", monospaced: true)
+            timeLabels.append(clock)
+            return clock
+        case .battery:
+            guard config.showFooterTimeAndBattery else { return nil }
+            let battery = ReaderBatteryIconView()
+            battery.inkColor = color
+            battery.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                battery.widthAnchor.constraint(equalToConstant: 21),
+                battery.heightAnchor.constraint(equalToConstant: 10)
+            ])
+            batteryIcons.append(battery)
+            return battery
+        case .timeAndBattery:
+            guard config.showFooterTimeAndBattery else { return nil }
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.alignment = .center
+            stack.spacing = 6
+            let clock = makeLabel("", monospaced: true)
+            timeLabels.append(clock)
+            let battery = ReaderBatteryIconView()
+            battery.inkColor = color
+            battery.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                battery.widthAnchor.constraint(equalToConstant: 21),
+                battery.heightAnchor.constraint(equalToConstant: 10)
+            ])
+            batteryIcons.append(battery)
+            stack.addArrangedSubview(clock)
+            stack.addArrangedSubview(battery)
+            return stack
+        }
     }
 
     private func refreshFooterClockAndBattery() {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
-        timeLabel?.text = formatter.string(from: Date())
+        let nowStr = formatter.string(from: Date())
+        for label in timeLabels {
+            label.text = nowStr
+        }
         let level = UIDevice.current.batteryLevel
-        batteryIcon?.level = level >= 0 ? level : 1.0
+        let resolvedLevel = level >= 0 ? level : 1.0
         let bState = UIDevice.current.batteryState
-        batteryIcon?.isCharging = (bState == .charging || bState == .full)
+        let charging = (bState == .charging || bState == .full)
+        for icon in batteryIcons {
+            icon.level = resolvedLevel
+            icon.isCharging = charging
+        }
     }
 
     func setHighlightedParagraphIndex(_ index: Int?) {
@@ -355,22 +448,39 @@ private final class CoreTextPageView: UIView {
         config.resolvedBackgroundUIColor.setFill()
         ctx.fill(rect)
 
-        // Optional custom reading wallpaper (cached & downsampled for 120Hz scrolling/curling)
-        if let wallpaper = ThemeAssetStore.shared.image(named: config.paperBackgroundImageFilename) {
+        // Optional custom reading wallpaper (cached & blurred/tiled for 120Hz scrolling/curling)
+        if let wallpaper = ThemeAssetStore.shared.blurredImage(
+            named: config.paperBackgroundImageFilename,
+            radius: config.paperBackgroundBlur
+        ) {
             ctx.saveGState()
             ctx.clip(to: bounds)
             let imgSize = wallpaper.size
             if imgSize.width > 0 && imgSize.height > 0 {
-                let scale = max(bounds.width / imgSize.width, bounds.height / imgSize.height)
-                let drawW = imgSize.width * scale
-                let drawH = imgSize.height * scale
-                let imgRect = CGRect(
-                    x: (bounds.width - drawW) * 0.5,
-                    y: (bounds.height - drawH) * 0.5,
-                    width: drawW,
-                    height: drawH
-                )
-                wallpaper.draw(in: imgRect)
+                if config.paperBackgroundTileMode {
+                    let tileSide: CGFloat = min(280, max(120, imgSize.width))
+                    let tileH = tileSide * (imgSize.height / imgSize.width)
+                    var y: CGFloat = 0
+                    while y < bounds.height {
+                        var x: CGFloat = 0
+                        while x < bounds.width {
+                            wallpaper.draw(in: CGRect(x: x, y: y, width: tileSide, height: tileH))
+                            x += tileSide
+                        }
+                        y += tileH
+                    }
+                } else {
+                    let scale = max(bounds.width / imgSize.width, bounds.height / imgSize.height)
+                    let drawW = imgSize.width * scale
+                    let drawH = imgSize.height * scale
+                    let imgRect = CGRect(
+                        x: (bounds.width - drawW) * 0.5,
+                        y: (bounds.height - drawH) * 0.5,
+                        width: drawW,
+                        height: drawH
+                    )
+                    wallpaper.draw(in: imgRect)
+                }
             }
             config.resolvedBackgroundUIColor
                 .withAlphaComponent(CGFloat(min(max(config.paperBackgroundOverlayOpacity, 0.15), 0.92)))
@@ -424,9 +534,14 @@ private final class CoreTextPageView: UIView {
             ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
             : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
         let cStyle = config.commentStyle
-        let accentText = cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent
-        let bubbleFill = cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.14)
-        let bubbleBorder = cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.55)
+        let bubbleAlpha = CGFloat(min(max(cStyle.bubbleOpacity, 0.35), 1.0))
+        let accentText = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent)
+            .withAlphaComponent(bubbleAlpha)
+        let bubbleFill = (cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.14))
+            .withAlphaComponent(cStyle.bubbleFillHex != nil ? bubbleAlpha : 0.14 * bubbleAlpha)
+        let bubbleBorder = (cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.55))
+            .withAlphaComponent(0.55 * bubbleAlpha)
+        let ttsAccent = config.ttsHighlightHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent
 
         func lineHasAttribute(_ line: CTLine, key: NSAttributedString.Key, equals expected: String? = nil) -> Bool {
             let runs = CTLineGetGlyphRuns(line) as NSArray
@@ -486,17 +601,32 @@ private final class CoreTextPageView: UIView {
                 ctx.strokePath()
             }
 
-            // 0b. Live TTS spoken paragraph highlight (auto-follow reading cursor)
+            // 0b. Live TTS spoken paragraph highlight (auto-follow reading cursor with configurable style & color)
             if let ttsIdx = ttsSpokenParagraphIndex, pIdx == ttsIdx {
-                let ttsRect = CGRect(
-                    x: origin.x - 4,
-                    y: origin.y - descent - 2,
-                    width: min(drawWidth - origin.x + 8, lineWidth + 8),
-                    height: ascent + descent + 4
-                )
-                ctx.setFillColor(defaultAccent.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.18).cgColor)
-                ctx.addPath(UIBezierPath(roundedRect: ttsRect, cornerRadius: 5).cgPath)
-                ctx.fillPath()
+                switch config.ttsHighlightStyle {
+                case .tintPill:
+                    let ttsRect = CGRect(
+                        x: origin.x - 4,
+                        y: origin.y - descent - 2,
+                        width: min(drawWidth - origin.x + 8, lineWidth + 8),
+                        height: ascent + descent + 4
+                    )
+                    ctx.setFillColor(ttsAccent.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.18).cgColor)
+                    ctx.addPath(UIBezierPath(roundedRect: ttsRect, cornerRadius: 5).cgPath)
+                    ctx.fillPath()
+                case .underline:
+                    let ulY = origin.y - descent - 1.5
+                    ctx.setStrokeColor(ttsAccent.withAlphaComponent(config.resolvedIsDark ? 0.85 : 0.72).cgColor)
+                    ctx.setLineWidth(1.8)
+                    ctx.move(to: CGPoint(x: origin.x, y: ulY))
+                    ctx.addLine(to: CGPoint(x: min(drawWidth, origin.x + lineWidth), y: ulY))
+                    ctx.strokePath()
+                case .leftBar:
+                    let barRect = CGRect(x: -7, y: origin.y - descent - 1, width: 3.0, height: ascent + descent + 2)
+                    ctx.setFillColor(ttsAccent.withAlphaComponent(0.88).cgColor)
+                    ctx.addPath(UIBezierPath(roundedRect: barRect, cornerRadius: 1.5).cgPath)
+                    ctx.fillPath()
+                }
             }
 
             // 0c. Active long-pressed paragraph warm highlight
@@ -513,9 +643,20 @@ private final class CoreTextPageView: UIView {
                 ctx.fillPath()
             }
 
-            // 1. Chapter title decorative rules
+            // 1. Chapter title decorative rules & banners
             let isTitleLine = lineHasAttribute(line, key: .novelChapterTitleLine)
             let nextIsTitleLine = (i + 1 < lineCount) && lineHasAttribute(lines[i + 1] as! CTLine, key: .novelChapterTitleLine)
+            if isTitleLine && config.chapterTitleStyle.decoration == .bannerTint {
+                let band = CGRect(
+                    x: -6,
+                    y: origin.y - descent - 4,
+                    width: drawWidth + 12,
+                    height: ascent + descent + 8
+                )
+                ctx.setFillColor(defaultAccent.withAlphaComponent(config.resolvedIsDark ? 0.16 : 0.09).cgColor)
+                ctx.addPath(UIBezierPath(roundedRect: band, cornerRadius: 8).cgPath)
+                ctx.fillPath()
+            }
             if isTitleLine && !nextIsTitleLine {
                 let ruleY = origin.y - descent - 7
                 switch config.chapterTitleStyle.decoration {
@@ -529,7 +670,22 @@ private final class CoreTextPageView: UIView {
                     ctx.fill(CGRect(x: 0, y: ruleY, width: drawWidth, height: 1.2))
                     ctx.setFillColor(defaultAccent.withAlphaComponent(0.28).cgColor)
                     ctx.fill(CGRect(x: 0, y: ruleY - 3.2, width: drawWidth, height: 0.7))
-                case .none, .cinnabarStamp:
+                case .diamondOrnament:
+                    let cx = config.chapterTitleStyle.alignment == .center ? drawWidth * 0.5 : min(drawWidth * 0.28, 64)
+                    let arm: CGFloat = min(drawWidth * 0.22, 54)
+                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.42).cgColor)
+                    ctx.fill(CGRect(x: max(0, cx - arm - 8), y: ruleY, width: arm, height: 0.9))
+                    ctx.fill(CGRect(x: cx + 8, y: ruleY, width: min(arm, drawWidth - cx - 8), height: 0.9))
+                    let d = UIBezierPath()
+                    d.move(to: CGPoint(x: cx, y: ruleY + 3.6))
+                    d.addLine(to: CGPoint(x: cx + 3.6, y: ruleY + 0.4))
+                    d.addLine(to: CGPoint(x: cx, y: ruleY - 2.8))
+                    d.addLine(to: CGPoint(x: cx - 3.6, y: ruleY + 0.4))
+                    d.close()
+                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.75).cgColor)
+                    ctx.addPath(d.cgPath)
+                    ctx.fillPath()
+                case .none, .cinnabarStamp, .bannerTint:
                     break
                 }
             }
@@ -702,6 +858,7 @@ private final class CoreTextPageView: UIView {
 /// and CoreText long-press paragraph selection.
 struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     let transitionStyle: UIPageViewController.TransitionStyle
+    var bookTitle: String = ""
     let chapterTitle: String
     let chapterProgressText: String
     let fullAttributedText: NSAttributedString
@@ -832,6 +989,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             let vc = ReaderPageContentViewController(
                 pageIndex: safeIndex,
                 pageCount: max(1, parent.slices.count),
+                bookTitle: parent.bookTitle,
                 chapterTitle: parent.chapterTitle,
                 chapterProgressText: parent.chapterProgressText,
                 pageAttributedText: sliceText,
@@ -862,6 +1020,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     vc = ReaderPageContentViewController(
                         pageIndex: preview.pageIndex,
                         pageCount: preview.pageCount,
+                        bookTitle: parent.bookTitle,
                         chapterTitle: preview.chapterTitle,
                         chapterProgressText: preview.chapterProgressText,
                         pageAttributedText: preview.pageAttributedText,
@@ -893,6 +1052,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     vc = ReaderPageContentViewController(
                         pageIndex: preview.pageIndex,
                         pageCount: preview.pageCount,
+                        bookTitle: parent.bookTitle,
                         chapterTitle: preview.chapterTitle,
                         chapterProgressText: preview.chapterProgressText,
                         pageAttributedText: preview.pageAttributedText,

@@ -151,6 +151,7 @@ struct MainTabView: View {
             }
         }
         .onAppear {
+            themeManager.refreshScheduleTick()
             if settings.appLockEnabled {
                 lockManager.lockIfNeeded(enabled: true)
                 Task { await lockManager.authenticate() }
@@ -162,8 +163,11 @@ struct MainTabView: View {
                     lockManager.lockIfNeeded(enabled: true)
                 }
                 WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "切入后台")
-            } else if newPhase == .active && lockManager.isLocked {
-                Task { await lockManager.authenticate() }
+            } else if newPhase == .active {
+                themeManager.refreshScheduleTick()
+                if lockManager.isLocked {
+                    Task { await lockManager.authenticate() }
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -369,15 +373,17 @@ struct MainTabView: View {
                                 selectedTab = tab
                             }
                         } label: {
-                            VStack(spacing: 3) {
+                            VStack(spacing: palette.dockStyle == .compactIcons ? 0 : 3) {
                                 ThemeSlotIconView(
                                     slot: tab.iconSlot,
-                                    size: 17,
+                                    size: palette.dockStyle == .compactIcons ? 20 : 17,
                                     weight: isSelected ? .semibold : .regular
                                 )
-                                Text(tab.title)
-                                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
+                                if palette.dockStyle != .compactIcons {
+                                    Text(tab.title)
+                                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                }
                             }
                             .foregroundStyle(isSelected ? palette.accent : palette.inkSecondary)
                             .frame(maxWidth: .infinity)
@@ -498,6 +504,10 @@ struct MainTabView: View {
                 shape
                     .fill(palette.cardSurface)
                     .shadow(color: palette.shelfShadow, radius: 0, x: 2.5, y: 2.5)
+            } else if palette.dockStyle == .solidPaper {
+                shape
+                    .fill(palette.cardSurface)
+                    .shadow(color: palette.shelfShadow.opacity(0.72), radius: 12, y: 5)
             } else {
                 shape
                     .fill(.ultraThinMaterial)

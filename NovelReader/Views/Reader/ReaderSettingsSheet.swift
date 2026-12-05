@@ -24,6 +24,7 @@ struct ReaderSettingsSheet: View {
     @State private var subpage: SettingsSubpage = .main
     @State private var fontImportMessage: String?
     @State private var screenBrightness: Double = 0.5
+    @State private var editingThemePack: ThemePack?
 
     private enum SettingsSubpage: Equatable {
         case main
@@ -163,6 +164,13 @@ struct ReaderSettingsSheet: View {
         .onAppear {
             if let screen = activeScreen {
                 screenBrightness = Double(screen.brightness)
+            }
+        }
+        .sheet(item: $editingThemePack, onDismiss: {
+            onTypographyChanged()
+        }) { pack in
+            NavigationStack {
+                ThemeEditorView(pack: pack, initialSection: .paper)
             }
         }
     }
@@ -394,6 +402,34 @@ struct ReaderSettingsSheet: View {
                                     isCustom ? palette.accent : palette.cardBorder,
                                     lineWidth: isCustom ? 2.2 : 0.9
                                 )
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    // Direct shortcut to customize reader wallpaper, chapter title, bubbles & header/footer
+                    Button {
+                        let current = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                        if current.isBuiltIn {
+                            let cloned = themeManager.duplicatePack(current, name: "\(current.name) · 定制")
+                            settings.appSkin = cloned.baseSkin
+                            editingThemePack = cloned
+                        } else {
+                            editingThemePack = current
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                            Text("壁纸/主题")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        .frame(width: 62, height: 52)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(palette.cardBorder, lineWidth: 0.9)
                         )
                     }
                     .buttonStyle(.plain)

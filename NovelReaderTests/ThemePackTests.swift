@@ -307,5 +307,121 @@ struct ThemePackTests {
         #expect(decoded.readerPaper.texture == .none)
         #expect(decoded.readerPaper.linkPaperColors == false)
         #expect(decoded.chrome.darkAccentHex == nil)
+        #expect(decoded.chrome.shelfPlankStyle == .warmWood)
+        #expect(decoded.chrome.dockStyle == .frostedCapsule)
+        #expect(decoded.headerFooter.headerLeft == .chapterTitle)
+        #expect(decoded.commentStyle.minHotCommentCount == 1)
+    }
+
+    @Test @MainActor func advancedThemePackFeaturesScheduleTitleSplitDialogueAndHotThreshold() throws {
+        // 1. Chapter heading splitting
+        let s1 = ChapterTitleThemeConfig.splitHeading("第十二章 灰雾之上")
+        #expect(s1.kicker == "第十二章")
+        #expect(s1.mainTitle == "灰雾之上")
+
+        let s2 = ChapterTitleThemeConfig.splitHeading("第3回：风起长安")
+        #expect(s2.kicker == "第3回")
+        #expect(s2.mainTitle == "风起长安")
+
+        let s3 = ChapterTitleThemeConfig.splitHeading("序章")
+        #expect(s3.kicker == nil)
+        #expect(s3.mainTitle == "序章")
+
+        // 2. Dual day/night reader wallpaper resolution
+        let paper = ReaderPaperThemeConfig(
+            backgroundImageFilename: "day.jpg",
+            darkBackgroundImageFilename: "night.jpg",
+            backgroundBlur: 8,
+            backgroundTileMode: true
+        )
+        #expect(paper.resolvedBackgroundImageFilename(isDark: false) == "day.jpg")
+        #expect(paper.resolvedBackgroundImageFilename(isDark: true) == "night.jpg")
+
+        // 3. Scheduled overnight Day/Night window (22:00 -> 07:00)
+        let suiteName = "test.theme.schedule.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let packDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeSched-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: packDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: packDir)
+        manager.autoSwitchDayNightPacks = true
+        manager.useScheduledDayNight = true
+        manager.dayPackID = "builtin.celadonBamboo"
+        manager.nightPackID = "builtin.pineSmokeNight"
+        manager.nightStartMinutes = 22 * 60
+        manager.nightEndMinutes = 7 * 60
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let lateNight = cal.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 23, minute: 30))!
+        let earlyMorning = cal.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 6, minute: 15))!
+        let noon = cal.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 12, minute: 0))!
+        #expect(manager.isScheduledNight(at: lateNight, calendar: cal) == true)
+        #expect(manager.isScheduledNight(at: earlyMorning, calendar: cal) == true)
+        #expect(manager.isScheduledNight(at: noon, calendar: cal) == false)
+
+        // 4. Dialogue regex & hot-comment threshold in TextPaginator
+        let dialogueText = "他低声说：“长安夜雨来了。”随后「轻轻推开门」。"
+        #expect(TextPaginator.dialogueRanges(in: dialogueText).count == 2)
+
+        let cfg = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 20,
+            verticalInsetTop: 52,
+            verticalInsetBottom: 44,
+            theme: .paper,
+            chapterTitleStyle: ChapterTitleThemeConfig(splitChapterNumber: true, dropCapEnabled: true),
+            commentStyle: CommentStyleThemeConfig(bubbleShowIcon: true, minHotCommentCount: 10),
+            dialogueColorHex: "#B85D34"
+        )
+        let bundle = ChapterCommentsBundle(
+            anchors: [
+                CommentAnchor(id: "p0", paragraphIndex: 0, kind: .paragraph, count: 3),
+                CommentAnchor(id: "p1", paragraphIndex: 1, kind: .paragraph, count: 15)
+            ]
+        )
+        let rendered = TextPaginator.buildAttributedChapter(
+            title: "第十二章 灰雾之上",
+            content: "第一段正文内容。\n第二段正文内容。",
+            config: cfg,
+            comments: bundle,
+            showComments: true
+        ).string
+        #expect(rendered.contains("第十二章\n灰雾之上"))
+        #expect(!rendered.contains("✦3"))
+        #expect(rendered.contains("✦15"))
+
+        // 5. Round-trip share code with new headerFooter, shelfPlankStyle, dockStyle, typographyPreset
+        var custom = manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精装")
+        custom.chrome.shelfPlankStyle = .frostedGlass
+        custom.chrome.dockStyle = .compactIcons
+        custom.headerFooter = ReaderHeaderFooterConfig(
+            headerLeft: .bookTitle,
+            headerCenter: .none,
+            headerRight: .chapterTitle,
+            footerLeft: .progressPercent,
+            footerCenter: .time,
+            footerRight: .pageNumber,
+            fontSize: 12.5,
+            opacity: 0.7,
+            showHeaderDivider: true
+        )
+        custom.typographyPreset = ThemeTypographyPreset(fontFamily: .kaiti, fontSize: 21, lineSpacing: 12, paragraphSpacing: 16, horizontalMargin: 24, firstLineIndentEnabled: true)
+        manager.updatePack(custom)
+
+        let code = try manager.exportShareCode(custom)
+        let imported = try manager.importShareCode(code)
+        #expect(imported.chrome.shelfPlankStyle == .frostedGlass)
+        #expect(imported.chrome.dockStyle == .compactIcons)
+        #expect(imported.headerFooter.headerLeft == .bookTitle)
+        #expect(imported.headerFooter.showHeaderDivider == true)
+        #expect(imported.typographyPreset?.fontFamily == .kaiti)
+        #expect(imported.typographyPreset?.fontSize == 21)
     }
 }

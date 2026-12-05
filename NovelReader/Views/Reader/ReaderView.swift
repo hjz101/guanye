@@ -495,6 +495,7 @@ struct ReaderView: View {
                 )
                 ReaderPageViewControllerRepresentable(
                     transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
+                    bookTitle: book.title,
                     chapterTitle: vm.currentChapterTitle,
                     chapterProgressText: vm.chapterProgressText,
                     fullAttributedText: vm.fullAttributedText,
@@ -558,15 +559,23 @@ struct ReaderView: View {
 
     private var readerPaperBackground: some View {
         let pack = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+        let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark)
         return ZStack {
             settings.effectiveBackgroundColor
-            if let img = ThemeAssetStore.shared.image(named: pack.readerPaper.backgroundImageFilename) {
+            if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
                 GeometryReader { geo in
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
+                    if pack.readerPaper.backgroundTileMode {
+                        Image(uiImage: img)
+                            .resizable(resizingMode: .tile)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    }
                 }
                 settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
             }
@@ -585,18 +594,30 @@ struct ReaderView: View {
         let titleStyle = cfg.chapterTitleStyle
         let cStyle = cfg.commentStyle
         let bodyFont = Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular))
-        let titleFont = Font(cfg.resolvedUIFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: .semibold))
+        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
+        let titleUIFont: UIFont = titleStyle.fontFamily?.uiFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
+            ?? cfg.resolvedUIFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
+        let titleFont = Font(titleUIFont)
         let indentPrefix = settings.firstLineIndentEnabled ? "　　" : ""
         let defaultAccent = settings.effectiveIsDark
             ? Color(red: 0.88, green: 0.44, blue: 0.36)
             : Color(red: 0.72, green: 0.24, blue: 0.17)
-        let accentColor = cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
+        let bubbleAlpha = min(max(cStyle.bubbleOpacity, 0.35), 1.0)
+        let accentColor = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent)
+            .opacity(bubbleAlpha)
         let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? settings.effectiveTextColor
-        let bubbleFill = cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.12)
-        let bubbleBorder = cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.55)
+        let dialogueColor = cfg.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let ttsAccent = cfg.ttsHighlightHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
+        let bubbleFill = (cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.12))
+            .opacity(bubbleAlpha)
+        let bubbleBorder = (cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.55))
+            .opacity(bubbleAlpha)
         let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
         let paragraphs = vm.cleanedParagraphs
+        let splitHeading = titleStyle.splitChapterNumber
+            ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
+            : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -604,42 +625,69 @@ struct ReaderView: View {
                     Color.clear.frame(height: 1).id("vertical-chapter-top")
 
                     // Custom Chapter Title Header
-                VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        if titleStyle.decoration == .cinnabarStamp {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(defaultAccent)
-                                .frame(width: 4, height: cfg.fontSize + CGFloat(titleStyle.sizeDelta))
+                    VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 6) {
+                        if let kicker = splitHeading.kicker {
+                            Text(kicker)
+                                .font(.system(size: max(11, cfg.fontSize * 0.76), weight: .medium, design: .monospaced))
+                                .foregroundStyle(titleColor.opacity(0.66))
                         }
-                        Text(vm.currentChapterTitle)
-                            .font(titleFont)
-                            .foregroundStyle(titleColor)
-                            .multilineTextAlignment(titleStyle.alignment == .center ? .center : .leading)
-                    }
-                    if titleStyle.decoration == .thinLine {
-                        Rectangle()
-                            .fill(defaultAccent.opacity(0.55))
-                            .frame(width: 110, height: 1.2)
-                    } else if titleStyle.decoration == .doubleBookLine {
-                        VStack(spacing: 3) {
-                            Rectangle().fill(defaultAccent.opacity(0.55)).frame(height: 1.2)
-                            Rectangle().fill(defaultAccent.opacity(0.28)).frame(height: 0.7)
+
+                        HStack(spacing: 6) {
+                            if titleStyle.decoration == .cinnabarStamp {
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .fill(defaultAccent)
+                                    .frame(width: 4, height: cfg.fontSize + CGFloat(titleStyle.sizeDelta))
+                            }
+                            Text(splitHeading.mainTitle)
+                                .font(titleFont)
+                                .foregroundStyle(titleColor)
+                                .multilineTextAlignment(titleStyle.alignment == .center ? .center : .leading)
+                        }
+
+                        if titleStyle.decoration == .thinLine {
+                            Rectangle()
+                                .fill(defaultAccent.opacity(0.55))
+                                .frame(width: 110, height: 1.2)
+                        } else if titleStyle.decoration == .doubleBookLine {
+                            VStack(spacing: 3) {
+                                Rectangle().fill(defaultAccent.opacity(0.55)).frame(height: 1.2)
+                                Rectangle().fill(defaultAccent.opacity(0.28)).frame(height: 0.7)
+                            }
+                        } else if titleStyle.decoration == .diamondOrnament {
+                            HStack(spacing: 8) {
+                                Rectangle().fill(defaultAccent.opacity(0.42)).frame(width: 48, height: 0.9)
+                                Rectangle()
+                                    .fill(defaultAccent.opacity(0.78))
+                                    .frame(width: 5.5, height: 5.5)
+                                    .rotationEffect(.degrees(45))
+                                Rectangle().fill(defaultAccent.opacity(0.42)).frame(width: 48, height: 0.9)
+                            }
                         }
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: titleStyle.alignment == .center ? .center : .leading)
-                .padding(.top, 20)
-                .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - settings.paragraphSpacing))
+                    .frame(maxWidth: .infinity, alignment: titleStyle.alignment == .center ? .center : .leading)
+                    .padding(.horizontal, titleStyle.decoration == .bannerTint ? 12 : 0)
+                    .padding(.vertical, titleStyle.decoration == .bannerTint ? 10 : 0)
+                    .background(
+                        titleStyle.decoration == .bannerTint
+                            ? defaultAccent.opacity(settings.effectiveIsDark ? 0.16 : 0.09)
+                            : .clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .padding(.top, max(12, 16 + CGFloat(titleStyle.topSpacing)))
+                    .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - settings.paragraphSpacing))
 
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
                     verticalParagraphRow(
                         idx: idx,
                         para: para,
                         vm: vm,
+                        cfg: cfg,
                         bodyFont: bodyFont,
                         indentPrefix: indentPrefix,
                         defaultAccent: defaultAccent,
                         accentColor: accentColor,
+                        dialogueColor: dialogueColor,
+                        ttsAccent: ttsAccent,
                         bubbleFill: bubbleFill,
                         bubbleBorder: bubbleBorder,
                         cStyle: cStyle,
@@ -730,10 +778,13 @@ struct ReaderView: View {
         idx: Int,
         para: String,
         vm: ReaderViewModel,
+        cfg: ReaderTypographyConfig,
         bodyFont: Font,
         indentPrefix: String,
         defaultAccent: Color,
         accentColor: Color,
+        dialogueColor: Color?,
+        ttsAccent: Color,
         bubbleFill: Color,
         bubbleBorder: Color,
         cStyle: CommentStyleThemeConfig,
@@ -744,10 +795,39 @@ struct ReaderView: View {
         let userHiColor: Color? = vm.paragraphHighlights[idx]
             .flatMap { UIColor(hexString: $0) }
             .map { Color(uiColor: $0) }
-        let hasTint = isTTSSpoken || userHiColor != nil
+        let useDropCap = (idx == 0 && cfg.chapterTitleStyle.dropCapEnabled && !para.isEmpty)
+        let displayRaw = (useDropCap ? "" : indentPrefix) + para
+        let styledParagraph: AttributedString = {
+            var attr = AttributedString(displayRaw)
+            if let dialogueColor {
+                for r in TextPaginator.dialogueRanges(in: displayRaw) {
+                    if let attrStart = AttributedString.Index(r.lowerBound, within: attr),
+                       let attrEnd = AttributedString.Index(r.upperBound, within: attr) {
+                        attr[attrStart..<attrEnd].foregroundColor = dialogueColor
+                    }
+                }
+            }
+            if useDropCap, let firstChar = displayRaw.first,
+               !CharacterSet.punctuationCharacters.contains(firstChar.unicodeScalars.first!),
+               let secondIdx = displayRaw.index(displayRaw.startIndex, offsetBy: 1, limitedBy: displayRaw.endIndex),
+               let aStart = AttributedString.Index(displayRaw.startIndex, within: attr),
+               let aEnd = AttributedString.Index(secondIdx, within: attr) {
+                let capUIFont = cfg.chapterTitleStyle.fontFamily?.uiFont(size: cfg.fontSize * 1.52, weight: .bold)
+                    ?? cfg.resolvedUIFont(size: cfg.fontSize * 1.52, weight: .bold)
+                let capColor = cfg.chapterTitleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
+                attr[aStart..<aEnd].font = Font(capUIFont)
+                attr[aStart..<aEnd].foregroundColor = capColor
+            }
+            return attr
+        }()
+
+        let showTTSPill = isTTSSpoken && cfg.ttsHighlightStyle == .tintPill
+        let showTTSUnderline = isTTSSpoken && cfg.ttsHighlightStyle == .underline
+        let showTTSLeftBar = isTTSSpoken && cfg.ttsHighlightStyle == .leftBar
+        let hasTint = showTTSPill || userHiColor != nil
         let bgFill: Color = {
-            if isTTSSpoken {
-                return defaultAccent.opacity(settings.effectiveIsDark ? 0.28 : 0.16)
+            if showTTSPill {
+                return ttsAccent.opacity(settings.effectiveIsDark ? 0.28 : 0.16)
             }
             if let userHiColor {
                 return userHiColor.opacity(settings.effectiveIsDark ? 0.22 : 0.14)
@@ -757,15 +837,29 @@ struct ReaderView: View {
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 6) {
-                Text(indentPrefix + para)
+                Text(styledParagraph)
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)
                     .foregroundStyle(settings.effectiveTextColor)
-                    .padding(.horizontal, hasTint ? 6 : 0)
+                    .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
+                    .padding(.trailing, hasTint ? 6 : 0)
                     .padding(.vertical, hasTint ? 3 : 0)
                     .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(alignment: .leading) {
+                        if showTTSLeftBar {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(ttsAccent.opacity(0.88))
+                                .frame(width: 3)
+                                .padding(.vertical, 2)
+                        }
+                    }
                     .overlay(alignment: .bottom) {
-                        if let userHiColor {
+                        if showTTSUnderline {
+                            Rectangle()
+                                .fill(ttsAccent.opacity(0.82))
+                                .frame(height: 1.8)
+                                .padding(.horizontal, 2)
+                        } else if let userHiColor {
                             Rectangle()
                                 .fill(userHiColor.opacity(0.68))
                                 .frame(height: 1.4)
@@ -817,12 +911,13 @@ struct ReaderView: View {
                         }
                     }
 
-                if let anchor, anchor.count > 0 {
+                if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
                     Button {
                         activeCommentAnchor = anchor
                     } label: {
                         verticalCommentBubble(
                             count: anchor.count,
+                            baseFontSize: cfg.fontSize,
                             style: cStyle,
                             textColor: accentColor,
                             fillColor: bubbleFill,
@@ -853,20 +948,23 @@ struct ReaderView: View {
     @ViewBuilder
     private func verticalCommentBubble(
         count: Int,
+        baseFontSize: CGFloat,
         style: CommentStyleThemeConfig,
         textColor: Color,
         fillColor: Color,
         borderColor: Color
     ) -> some View {
         let radius = CGFloat(min(max(style.bubbleCornerRadius, 3), 12))
+        let bubbleFontSize = max(10, baseFontSize * CGFloat(min(max(style.bubbleFontScale, 0.58), 0.92)))
+        let countLabel = style.bubbleShowIcon ? "✦\(count)" : "\(count)"
         switch style.bubbleStyle {
         case .brackets:
-            Text("〔\(count)〕")
-                .font(.caption.monospacedDigit().weight(.semibold))
+            Text("〔\(countLabel)〕")
+                .font(.system(size: bubbleFontSize, weight: .semibold, design: .monospaced))
                 .foregroundStyle(textColor)
         case .capsule:
-            Text("\(count)")
-                .font(.caption2.monospacedDigit().weight(.semibold))
+            Text(countLabel)
+                .font(.system(size: bubbleFontSize, weight: .semibold, design: .monospaced))
                 .foregroundStyle(textColor)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
@@ -876,8 +974,8 @@ struct ReaderView: View {
                         .strokeBorder(borderColor, lineWidth: 0.8)
                 )
         case .stamp:
-            Text("\(count)")
-                .font(.caption2.monospacedDigit().weight(.bold))
+            Text(countLabel)
+                .font(.system(size: bubbleFontSize, weight: .bold, design: .monospaced))
                 .foregroundStyle(textColor)
                 .padding(.horizontal, 5.5)
                 .padding(.vertical, 2)
@@ -887,8 +985,8 @@ struct ReaderView: View {
                         .strokeBorder(borderColor, lineWidth: 1.1)
                 )
         case .minimal:
-            Text("\(count)")
-                .font(.caption2.monospacedDigit().weight(.medium))
+            Text(countLabel)
+                .font(.system(size: bubbleFontSize, weight: .medium, design: .monospaced))
                 .foregroundStyle(textColor.opacity(0.85))
         }
     }
@@ -1145,12 +1243,17 @@ struct ReaderView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
             .background {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(palette.cardSurface.opacity(0.76))
-                    )
+                if palette.dockStyle == .solidPaper {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(palette.cardSurface)
+                } else {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .fill(palette.cardSurface.opacity(0.76))
+                        )
+                }
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)

@@ -847,6 +847,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
             script = String(script.dropFirst(4))
         } else if let s = script.range(of: "<js>"), let e = script.range(of: "</js>") {
             script = String(script[s.upperBound..<e.lowerBound])
+        } else if script.hasPrefix("[") {
+            // Relaxed JS5/JSON5 array literal (e.g. unquoted keys `style: {layout_flexBasisPercent: 0.2}`)
+            script = "JSON.stringify(\(script));"
         } else {
             return []
         }

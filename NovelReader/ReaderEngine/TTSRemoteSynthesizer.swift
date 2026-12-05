@@ -632,55 +632,105 @@ enum TTSRemoteSynthesizer {
         text: String,
         rateMultiplier: Double,
         config: CustomHTTPTTSConfig,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        store: LegadoRuntimeStore = .shared
     ) async throws -> Data {
         let rawTemplate = config.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawTemplate.isEmpty else {
             throw TTSSynthesisError.invalidConfiguration("请先填写自定义音频接口 URL 模板")
         }
 
-        let renderedURLStr = renderTemplate(
-            rawTemplate,
-            text: text,
-            rateMultiplier: rateMultiplier,
-            voice: config.voiceName,
-            forURL: true
+        let clampedRate = min(max(rateMultiplier, 0.5), 2.0)
+        let legadoSpeed = Int((clampedRate * 10.0).rounded())
+        let cleanSpeakText = text
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let jsSource = config.asLegadoBookSource()
+        let jsConfig = LegadoJSContextConfig(
+            source: jsSource,
+            baseUrl: jsSource.bookSourceUrl,
+            speakText: cleanSpeakText,
+            speakSpeed: legadoSpeed,
+            store: store,
+            session: session
         )
-        guard let url = URL(string: renderedURLStr) else {
-            throw TTSSynthesisError.invalidConfiguration("渲染后的自定义音频 URL 无效：\(renderedURLStr)")
-        }
 
-        var request = URLRequest(url: url, timeoutInterval: 30)
-        let method = config.method.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        request.httpMethod = method.isEmpty ? "GET" : method
-
-        // Parse custom JSON headers
-        let headerText = config.headersJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !headerText.isEmpty,
-           let hData = headerText.data(using: .utf8),
-           let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
-            for (k, v) in hDict {
-                request.setValue(String(describing: v), forHTTPHeaderField: k)
+        var request: URLRequest
+        if config.isLegadoJSScript {
+            // Full Legado 3.0 `@js:` / `<js>...</js>` dynamic httpTTS script
+            let scriptBody: String
+            if rawTemplate.hasPrefix("@js:") {
+                scriptBody = String(rawTemplate.dropFirst(4))
+            } else if let s = rawTemplate.range(of: "<js>"), let e = rawTemplate.range(of: "</js>") {
+                scriptBody = String(rawTemplate[s.upperBound..<e.lowerBound])
+            } else {
+                scriptBody = rawTemplate
             }
-        }
 
-        if request.httpMethod != "GET" && request.httpMethod != "HEAD" {
-            let bodyTpl = config.bodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !bodyTpl.isEmpty {
-                let isJSONBody = bodyTpl.hasPrefix("{") || bodyTpl.hasPrefix("[")
-                let renderedBody = renderTemplate(
-                    bodyTpl,
-                    text: text,
-                    rateMultiplier: rateMultiplier,
-                    voice: config.voiceName,
-                    forURL: !isJSONBody && (request.value(forHTTPHeaderField: "Content-Type")?.contains("x-www-form-urlencoded") ?? false),
-                    escapeJSON: isJSONBody
-                )
-                request.httpBody = renderedBody.data(using: .utf8)
-                if request.value(forHTTPHeaderField: "Content-Type") == nil {
-                    request.setValue(isJSONBody ? "application/json; charset=utf-8" : "text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            let evaluatedSpec = try await LegadoJSSandbox.evaluateAsync(
+                script: scriptBody,
+                result: cleanSpeakText,
+                config: jsConfig
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+            guard !evaluatedSpec.isEmpty else {
+                throw TTSSynthesisError.invalidConfiguration("自定义音频 JS 脚本未返回有效请求地址")
+            }
+
+            request = try buildRequestFromEvaluatedLegadoSpec(
+                evaluatedSpec,
+                fallbackHeadersJSON: config.headersJSON
+            )
+        } else {
+            // Template mode: supports classic placeholders (`{{speakText}}`, `{{speakSpeed}}`, `{{voice}}`)
+            // AND arbitrary Legado JS expressions (`{{encodeURIComponent(speakText)}}`, `{{java.encodeURI(...)}}`, `{{(speakSpeed + 5) / 10 + 4}}`)
+            let renderedURLStr = try await renderTemplateWithJS(
+                rawTemplate,
+                text: cleanSpeakText,
+                rateMultiplier: clampedRate,
+                voice: config.voiceName,
+                forURL: true,
+                escapeJSON: false,
+                jsConfig: jsConfig
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+            guard let url = URL(string: renderedURLStr) else {
+                throw TTSSynthesisError.invalidConfiguration("渲染后的自定义音频 URL 无效：\(renderedURLStr)")
+            }
+
+            request = URLRequest(url: url, timeoutInterval: 30)
+            let method = config.method.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            request.httpMethod = method.isEmpty ? "GET" : method
+
+            applyHeadersJSON(config.headersJSON, to: &request)
+
+            if request.httpMethod != "GET" && request.httpMethod != "HEAD" {
+                let bodyTpl = config.bodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !bodyTpl.isEmpty {
+                    let isJSONBody = bodyTpl.hasPrefix("{") || bodyTpl.hasPrefix("[")
+                    let renderedBody = try await renderTemplateWithJS(
+                        bodyTpl,
+                        text: cleanSpeakText,
+                        rateMultiplier: clampedRate,
+                        voice: config.voiceName,
+                        forURL: !isJSONBody && (request.value(forHTTPHeaderField: "Content-Type")?.contains("x-www-form-urlencoded") ?? false),
+                        escapeJSON: isJSONBody,
+                        jsConfig: jsConfig
+                    )
+                    request.httpBody = renderedBody.data(using: .utf8)
+                    if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                        request.setValue(
+                            isJSONBody ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded; charset=utf-8",
+                            forHTTPHeaderField: "Content-Type"
+                        )
+                    }
                 }
             }
+        }
+
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
         }
 
         let (data, response) = try await session.data(for: request)
@@ -694,11 +744,144 @@ enum TTSRemoteSynthesizer {
 
         return try await decodeCustomAudioResponse(
             data: data,
-            contentType: http.value(forHTTPHeaderField: "Content-Type") ?? "",
+            contentType: http.value(forHTTPHeaderField: "Content-Type") ?? config.contentType,
             mode: config.responseMode,
             jsonFieldPath: config.jsonFieldPath,
             session: session
         )
+    }
+
+    private static func buildRequestFromEvaluatedLegadoSpec(
+        _ spec: String,
+        fallbackHeadersJSON: String
+    ) throws -> URLRequest {
+        let (rawURL, option) = LegadoNetwork.parseURLSpec(spec)
+        let targetStr = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: targetStr)
+            ?? targetStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)) else {
+            throw TTSSynthesisError.invalidConfiguration("JS 生成的音频地址无效：\(targetStr)")
+        }
+
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = (option?.method ?? (option?.body != nil ? "POST" : "GET")).uppercased()
+
+        applyHeadersJSON(fallbackHeadersJSON, to: &request)
+        if let headers = option?.headers {
+            for (k, v) in headers where !v.isEmpty {
+                request.setValue(v, forHTTPHeaderField: k)
+            }
+        }
+
+        if let body = option?.body, !body.isEmpty {
+            request.httpBody = body.data(using: .utf8)
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                let isJSON = body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+                request.setValue(
+                    isJSON ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded; charset=utf-8",
+                    forHTTPHeaderField: "Content-Type"
+                )
+            }
+        }
+        return request
+    }
+
+    private static func applyHeadersJSON(_ rawJSON: String, to request: inout URLRequest) {
+        let headerText = rawJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !headerText.isEmpty,
+              let hData = headerText.data(using: .utf8),
+              let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] else {
+            return
+        }
+        for (k, v) in hDict {
+            request.setValue(String(describing: v), forHTTPHeaderField: k)
+        }
+    }
+
+    /// Expands classic placeholders first, then evaluates any remaining `{{...}}` JS expressions
+    /// (e.g. `{{encodeURIComponent(speakText)}}`, `{{java.encodeURI(java.encodeURI(speakText))}}`, `{{(speakSpeed + 5) / 10 + 4}}`).
+    static func renderTemplateWithJS(
+        _ template: String,
+        text: String,
+        rateMultiplier: Double,
+        voice: String,
+        forURL: Bool,
+        escapeJSON: Bool = false,
+        jsConfig: LegadoJSContextConfig
+    ) async throws -> String {
+        var rendered = renderTemplate(
+            template,
+            text: text,
+            rateMultiplier: rateMultiplier,
+            voice: voice,
+            forURL: forURL,
+            escapeJSON: escapeJSON
+        )
+        guard rendered.contains("{{") && rendered.contains("}}") else {
+            return rendered
+        }
+
+        let matches = extractBalancedTemplates(in: rendered)
+        guard !matches.isEmpty else { return rendered }
+
+        let session = try LegadoJSSandbox.LegadoJSSession(config: jsConfig)
+        for match in matches.reversed() {
+            let expr = match.expr.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !expr.isEmpty else { continue }
+            let val = try session.evaluate(script: expr, result: text, parseResultAsJSON: false)
+            rendered.replaceSubrange(match.range, with: val)
+        }
+        return rendered
+    }
+
+    private static func extractBalancedTemplates(in template: String) -> [(range: Range<String.Index>, expr: String)] {
+        var results: [(Range<String.Index>, String)] = []
+        var idx = template.startIndex
+        while idx < template.endIndex {
+            let next = template.index(after: idx)
+            if next < template.endIndex && template[idx] == "{" && template[next] == "{" {
+                let exprStart = template.index(after: next)
+                var cur = exprStart
+                var depth = 0
+                var quote: Character?
+                var foundEnd: String.Index?
+                while cur < template.endIndex {
+                    let ch = template[cur]
+                    if let q = quote {
+                        if ch == "\\" {
+                            let afterEsc = template.index(after: cur)
+                            if afterEsc < template.endIndex {
+                                cur = template.index(after: afterEsc)
+                                continue
+                            }
+                        }
+                        if ch == q { quote = nil }
+                    } else {
+                        if ch == "'" || ch == "\"" || ch == "`" {
+                            quote = ch
+                        } else if ch == "{" {
+                            depth += 1
+                        } else if ch == "}" {
+                            let nextCur = template.index(after: cur)
+                            if depth == 0 && nextCur < template.endIndex && template[nextCur] == "}" {
+                                foundEnd = cur
+                                break
+                            } else if depth > 0 {
+                                depth -= 1
+                            }
+                        }
+                    }
+                    cur = template.index(after: cur)
+                }
+                if let end = foundEnd {
+                    let fullEnd = template.index(end, offsetBy: 2)
+                    results.append((idx..<fullEnd, String(template[exprStart..<end])))
+                    idx = fullEnd
+                    continue
+                }
+            }
+            idx = next
+        }
+        return results
     }
 
     static func renderTemplate(
@@ -714,8 +897,10 @@ enum TTSRemoteSynthesizer {
         let legadoSpeed = String(Int((clamped * 10.0).rounded()))
         let ratePct = Int(((clamped - 1.0) * 100.0).rounded())
         let ratePctStr = ratePct >= 0 ? "+\(ratePct)%" : "\(ratePct)%"
-        let encodedText = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
-        let encodedVoice = voice.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? voice
+        var strictQuery = CharacterSet.urlQueryAllowed
+        strictQuery.remove(charactersIn: "&=+?#/")
+        let encodedText = text.addingPercentEncoding(withAllowedCharacters: strictQuery) ?? text
+        let encodedVoice = voice.addingPercentEncoding(withAllowedCharacters: strictQuery) ?? voice
 
         let textReplacement: String
         let voiceReplacement: String

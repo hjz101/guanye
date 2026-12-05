@@ -360,4 +360,82 @@ struct TTSPlayerTests {
         let encodedNovelPayload = Data(#"{"item_id":"123","tab":"小说","sources":"番茄"}"#.utf8).base64EncodedString()
         #expect(LegadoProvider.isAudioBookURL("data:;base64,\(encodedNovelPayload)") == false)
     }
+
+    @Test func universalLegadoHttpTTSSupportsJSExpressionsMultilineOptionsAndDynamicLoginUI() async throws {
+        // 1. Multiline POST options + nested JS expressions (e.g. double encodeURI + speed arithmetic)
+        let multilineLegadoJSON = """
+        {
+          "id": 1001,
+          "name": "测试表达式语音",
+          "url": "https://tts.demo/speak,{\\n\\"method\\": \\"POST\\",\\n\\"body\\": \\"tex={{java.encodeURI(java.encodeURI(speakText))}}&spd={{(speakSpeed + 5) / 10 + 4}}\\"\\n}"
+        }
+        """
+        let exprCfg = CustomHTTPTTSConfig.parseLegadoHttpTTSJSON(multilineLegadoJSON)
+        #expect(exprCfg != nil)
+        #expect(exprCfg?.method == "POST")
+        #expect(exprCfg?.urlTemplate == "https://tts.demo/speak")
+        #expect(exprCfg?.sourceKey == "httpTTS:1001")
+
+        let suiteName = "com.novelreader.tests.httptts.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+
+        let jsConfig = LegadoJSContextConfig(
+            source: exprCfg?.asLegadoBookSource(),
+            baseUrl: "httpTTS:1001",
+            speakText: "你好世界",
+            speakSpeed: 15,
+            store: store
+        )
+        let renderedBody = try await TTSRemoteSynthesizer.renderTemplateWithJS(
+            exprCfg!.bodyTemplate,
+            text: "你好世界",
+            rateMultiplier: 1.5,
+            voice: "default",
+            forURL: false,
+            escapeJSON: false,
+            jsConfig: jsConfig
+        )
+        #expect(renderedBody.contains("spd=6"))
+        #expect(renderedBody.contains("%25E4%25BD%25A0"))
+
+        // 2. Dynamic `@js:` httpTTS with `eval(String(source.loginUrl))` and relaxed JS5 unquoted-key `loginUi`
+        let jsTTSJSON = """
+        {
+          "id": 2002,
+          "name": "动态切音色语音",
+          "loginUrl": "var voices=['alpha','beta']; var idx=parseInt(source.getLoginHeader()||'0')||0; function set(n){ source.putLoginHeader(String(n)); return voices[n]; } var api=voices[idx];",
+          "loginUi": "[{ \\"name\\": \\"音色A\\", \\"type\\": \\"button\\", \\"action\\": \\"set(0)\\", style: {layout_flexBasisPercent: 0.25} }, { \\"name\\": \\"音色B\\", \\"type\\": \\"button\\", \\"action\\": \\"set(1)\\", style: {layout_flexBasisPercent: 0.25} }]",
+          "url": "@js:\\neval(String(source.loginUrl));\\n'https://tts.demo/v1?role=' + api + ',{\\"method\\":\\"POST\\",\\"body\\":\\"t=' + encodeURIComponent(speakText) + '&s=' + speakSpeed + '\\"}'"
+        }
+        """
+        let jsCfg = CustomHTTPTTSConfig.parseLegadoHttpTTSJSON(jsTTSJSON)
+        #expect(jsCfg != nil)
+        #expect(jsCfg?.isLegadoJSScript == true)
+        #expect(jsCfg?.hasLoginConfig == true)
+
+        let provider = LegadoProvider(source: jsCfg!.asLegadoBookSource(), store: store)
+        let uiItems = await provider.resolveLoginUI()
+        #expect(uiItems.count == 2)
+        #expect(uiItems[1].name == "音色B")
+        #expect(uiItems[1].style?.layout_flexBasisPercent == 0.25)
+
+        // Switch voice via loginUi button action `set(1)` -> persists in loginHeader
+        let switchOut = try await provider.executeLoginAction(action: "set(1)", formValues: [:])
+        #expect(switchOut == "beta")
+
+        // Evaluate the `@js:` URL script -> picks up newly selected voice `beta` and numeric `speakSpeed`
+        let evalConfig = LegadoJSContextConfig(
+            source: jsCfg!.asLegadoBookSource(),
+            baseUrl: jsCfg!.effectiveSourceKey,
+            speakText: "测试",
+            speakSpeed: 12,
+            store: store
+        )
+        let rawScript = String(jsCfg!.urlTemplate.dropFirst(4))
+        let generatedSpec = try await LegadoJSSandbox.evaluateAsync(script: rawScript, result: "测试", config: evalConfig)
+        #expect(generatedSpec.hasPrefix("https://tts.demo/v1?role=beta,"))
+        #expect(generatedSpec.contains("&s=12"))
+    }
 }

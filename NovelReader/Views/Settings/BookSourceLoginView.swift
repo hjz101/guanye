@@ -7,12 +7,15 @@ struct BookSourceLoginView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     let source: LegadoBookSource
 
     @State private var uiItems: [LegadoLoginUIItem] = []
     @State private var isLoadingUI = false
     @State private var formValues: [String: String] = [:]
     @State private var selectValues: [String: String] = [:]
+    @State private var sourceVariableText: String = ""
+    @State private var showSourceVariableEditor = false
     @State private var revealedPasswords: Set<String> = []
     @State private var showAdvancedInputs = false
     @State private var showLogs = false
@@ -96,6 +99,8 @@ struct BookSourceLoginView: View {
                 if !advancedInputItems.isEmpty {
                     advancedInputsSection
                 }
+
+                sourceVariableCard
 
                 if !uiBridge.recentLogs.isEmpty {
                     logsDisclosureCard
@@ -400,7 +405,11 @@ struct BookSourceLoginView: View {
             }
 
             if !gridButtons.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                let compactCount = gridButtons.filter { ($0.style?.layout_flexBasisPercent ?? 0.4) <= 0.31 }.count
+                let columnCount = compactCount >= 4 ? 3 : 2
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: columnCount)
+
+                LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(gridButtons) { item in
                         let isHighlighted = Self.isPrimaryAuthButton(item)
                         Button {
@@ -511,6 +520,74 @@ struct BookSourceLoginView: View {
         .studyCard(palette, cornerRadius: 18)
     }
 
+    // MARK: - Collapsible Source Variable (Cookie / Custom Override)
+
+    private var sourceVariableCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showSourceVariableEditor.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("源变量（Cookie / 自定义参数）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    if !sourceVariableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("已填")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    Image(systemName: showSourceVariableEditor ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showSourceVariableEditor {
+                Divider().opacity(0.32).padding(.horizontal, 14)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    TextEditor(text: $sourceVariableText)
+                        .font(.caption2.monospaced())
+                        .frame(height: 84)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    HStack {
+                        Spacer()
+                        Button("保存源变量") {
+                            LegadoRuntimeStore.shared.setSourceVariable(sourceVariableText, sourceKey: source.bookSourceUrl)
+                            lastActionFailed = false
+                            lastActionOutput = "源变量已保存"
+                            DiscoverExploreCache.shared.invalidate(sourceURL: source.bookSourceUrl)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(palette.primaryButtonBg, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(14)
+            }
+        }
+        .studyCard(palette, cornerRadius: 16)
+    }
+
     // MARK: - Collapsible Run Logs
 
     private var logsDisclosureCard: some View {
@@ -593,6 +670,8 @@ struct BookSourceLoginView: View {
     }
 
     private func initializeLoginUI() async {
+        sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: source.bookSourceUrl)
+
         // Seed immediately with static JSON if available to avoid flicker
         let staticItems = source.parsedLoginUI
         if !staticItems.isEmpty {
@@ -698,6 +777,7 @@ struct BookSourceLoginView: View {
             isRunningAction = false
             activeActionLabel = nil
             DiscoverExploreCache.shared.invalidate(sourceURL: source.bookSourceUrl)
+            ttsPlayer.applyEngineSettingsChange()
         }
 
         if let data = try? JSONSerialization.data(withJSONObject: formValues),
@@ -708,7 +788,14 @@ struct BookSourceLoginView: View {
         let provider = LegadoProvider(source: source)
         do {
             let output = try await provider.executeLoginAction(action: action, formValues: formValues)
-            lastActionOutput = output.isEmpty ? "「\(label)」执行完成" : output
+            let fallbackToast = uiBridge.toastMessage
+            if !output.isEmpty {
+                lastActionOutput = output
+            } else if let toast = fallbackToast, !toast.isEmpty {
+                lastActionOutput = toast
+            } else {
+                lastActionOutput = "「\(label)」执行完成"
+            }
         } catch {
             lastActionFailed = true
             lastActionOutput = "「\(label)」执行失败：\(error.localizedDescription)"

@@ -193,6 +193,28 @@ struct LegadoLoginUIItem: Codable, Identifiable, Sendable, Hashable {
     struct Style: Codable, Sendable, Hashable {
         let layout_flexGrow: Double?
         let layout_flexBasisPercent: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case layout_flexGrow, layout_flexBasisPercent
+        }
+
+        init(layout_flexGrow: Double? = nil, layout_flexBasisPercent: Double? = nil) {
+            self.layout_flexGrow = layout_flexGrow
+            self.layout_flexBasisPercent = layout_flexBasisPercent
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.layout_flexGrow = Self.decodeLenientDouble(c, forKey: .layout_flexGrow)
+            self.layout_flexBasisPercent = Self.decodeLenientDouble(c, forKey: .layout_flexBasisPercent)
+        }
+
+        private static func decodeLenientDouble(_ c: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) -> Double? {
+            if let d = try? c.decode(Double.self, forKey: key) { return d }
+            if let i = try? c.decode(Int.self, forKey: key) { return Double(i) }
+            if let s = try? c.decode(String.self, forKey: key) { return Double(s) }
+            return nil
+        }
     }
 
     enum CodingKeys: String, CodingKey {

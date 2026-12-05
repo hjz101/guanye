@@ -608,7 +608,7 @@ struct TTSEngineConfigView: View {
                                                     .foregroundStyle(palette.inkPrimary)
                                                     .lineLimit(1)
 
-                                                Text(profile.method.uppercased())
+                                                Text(profile.isLegadoJSScript ? "JS" : profile.method.uppercased())
                                                     .font(.system(size: 9.5, weight: .semibold).monospaced())
                                                     .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
                                                     .padding(.horizontal, 6)
@@ -618,7 +618,7 @@ struct TTSEngineConfigView: View {
                                                         in: Capsule()
                                                     )
                                             }
-                                            Text(profile.urlTemplate)
+                                            Text(profile.isLegadoJSScript ? "Legado JS 动态语音引擎" : profile.urlTemplate)
                                                 .font(.caption2.monospaced())
                                                 .foregroundStyle(palette.inkMuted)
                                                 .lineLimit(1)
@@ -632,6 +632,20 @@ struct TTSEngineConfigView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+
+                                if profile.hasLoginConfig {
+                                    NavigationLink {
+                                        BookSourceLoginView(source: profile.asLegadoBookSource())
+                                    } label: {
+                                        Image(systemName: "slider.horizontal.3")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.accent)
+                                            .frame(width: 28, height: 28)
+                                            .background(palette.accent.opacity(0.12), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("配置接口 \(profile.name)")
+                                }
 
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -693,10 +707,50 @@ struct TTSEngineConfigView: View {
                     .frame(width: 150)
                 }
 
-                labeledField("URL 模板", placeholder: "https://example.com/tts?text={{speakText}}&speed={{speakSpeed}}", text: Binding(
-                    get: { config.customHTTP.urlTemplate },
-                    set: { config.customHTTP.urlTemplate = $0 }
-                ), isMonospaced: true)
+                if config.customHTTP.hasLoginConfig {
+                    NavigationLink {
+                        BookSourceLoginView(source: config.customHTTP.asLegadoBookSource())
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.badge.key.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            Text("打开此语音接口的配置 / 音色切换面板")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent.opacity(0.8))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if config.customHTTP.isLegadoJSScript {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("URL / Legado JS 脚本（支持 @js: 与 <js>）")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        TextEditor(text: Binding(
+                            get: { config.customHTTP.urlTemplate },
+                            set: { config.customHTTP.urlTemplate = $0 }
+                        ))
+                        .font(.caption2.monospaced())
+                        .frame(height: 110)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                } else {
+                    labeledField("URL 模板", placeholder: "https://example.com/tts?text={{speakText}}&speed={{speakSpeed}}", text: Binding(
+                        get: { config.customHTTP.urlTemplate },
+                        set: { config.customHTTP.urlTemplate = $0 }
+                    ), isMonospaced: true)
+                }
 
                 labeledField("默认音色变量 {{voice}}", placeholder: "zh-CN-XiaoxiaoNeural / default", text: Binding(
                     get: { config.customHTTP.voiceName },
@@ -887,19 +941,25 @@ struct TTSEngineConfigView: View {
     }
 
     private func importCustomHTTPFromFile() {
-        SystemFilePicker.present(contentTypes: [.json, .plainText, .data], allowsMultipleSelection: false) { urls in
-            guard let url = urls.first else { return }
-            guard let data = try? Data(contentsOf: url),
-                  let raw = String(data: data, encoding: .utf8) else {
-                legadoImportFeedback = "无法读取所选 JSON 文件"
-                return
+        SystemFilePicker.present(contentTypes: [.json, .plainText, .data], allowsMultipleSelection: true) { urls in
+            guard !urls.isEmpty else { return }
+            var totalImported = 0
+            var lastRaw = ""
+            for url in urls {
+                guard let data = try? Data(contentsOf: url),
+                      let raw = String(data: data, encoding: .utf8) else {
+                    continue
+                }
+                lastRaw = raw
+                totalImported += config.importLegadoHttpTTSProfiles(raw).count
             }
-            legadoImportText = raw
-            let imported = config.importLegadoHttpTTSProfiles(raw)
-            if imported.isEmpty {
-                legadoImportFeedback = "文件内未发现有效的 httpTTS 配置"
+            if !lastRaw.isEmpty {
+                legadoImportText = lastRaw
+            }
+            if totalImported == 0 {
+                legadoImportFeedback = "所选文件内未发现有效的 httpTTS 配置"
             } else {
-                legadoImportFeedback = "已从文件导入并保存 \(imported.count) 个接口"
+                legadoImportFeedback = "已从 \(urls.count) 个文件导入并保存 \(totalImported) 个接口"
                 customSaveFeedback = nil
                 player.applyEngineSettingsChange()
             }

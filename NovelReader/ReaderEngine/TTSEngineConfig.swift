@@ -144,6 +144,45 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
     var responseMode: CustomHTTPResponseMode = .auto
     var jsonFieldPath: String = ""
 
+    /// Full Legado 3.0 `httpTTS` runtime fields so `@js:`/`<js>`, `loginUi` voice switchers,
+    /// `loginUrl` scripts, `jsLib`, and `source.getLoginHeader()` / `source.getVariable()` work natively.
+    var loginUrl: String = ""
+    var loginUi: String = ""
+    var jsLib: String = ""
+    var contentType: String = ""
+    var sourceKey: String = ""
+
+    var isLegadoJSScript: Bool {
+        let t = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("@js:") || (t.contains("<js>") && t.contains("</js>"))
+    }
+
+    var hasLoginConfig: Bool {
+        !loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var effectiveSourceKey: String {
+        let k = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return k.isEmpty ? "httpTTS:\(id.uuidString)" : k
+    }
+
+    /// Bridges this `httpTTS` profile into a `LegadoBookSource` so `LegadoJSSandbox` and
+    /// `BookSourceLoginView` execute its `loginUi` / `loginUrl` / `jsLib` seamlessly.
+    func asLegadoBookSource() -> LegadoBookSource {
+        LegadoBookSource(
+            bookSourceUrl: effectiveSourceKey,
+            bookSourceName: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "自定义语音接口" : name,
+            bookSourceType: 1,
+            enabled: true,
+            enabledCookieJar: true,
+            header: headersJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : headersJSON,
+            jsLib: jsLib.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : jsLib,
+            loginUrl: loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : loginUrl,
+            loginUi: loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : loginUi
+        )
+    }
+
     init(
         id: UUID = UUID(),
         name: String = "自定义语音接口",
@@ -153,7 +192,12 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
         bodyTemplate: String = #"{"text":"{{speakText}}","voice":"{{voice}}","speed":{{speakSpeed}}}"#,
         voiceName: String = "default",
         responseMode: CustomHTTPResponseMode = .auto,
-        jsonFieldPath: String = ""
+        jsonFieldPath: String = "",
+        loginUrl: String = "",
+        loginUi: String = "",
+        jsLib: String = "",
+        contentType: String = "",
+        sourceKey: String = ""
     ) {
         self.id = id
         self.name = name
@@ -164,10 +208,16 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
         self.voiceName = voiceName
         self.responseMode = responseMode
         self.jsonFieldPath = jsonFieldPath
+        self.loginUrl = loginUrl
+        self.loginUi = loginUi
+        self.jsLib = jsLib
+        self.contentType = contentType
+        self.sourceKey = sourceKey
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, method, urlTemplate, headersJSON, bodyTemplate, voiceName, responseMode, jsonFieldPath
+        case loginUrl, loginUi, jsLib, contentType, sourceKey
     }
 
     init(from decoder: Decoder) throws {
@@ -181,6 +231,11 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
         self.voiceName = try c.decodeIfPresent(String.self, forKey: .voiceName) ?? "default"
         self.responseMode = try c.decodeIfPresent(CustomHTTPResponseMode.self, forKey: .responseMode) ?? .auto
         self.jsonFieldPath = try c.decodeIfPresent(String.self, forKey: .jsonFieldPath) ?? ""
+        self.loginUrl = try c.decodeIfPresent(String.self, forKey: .loginUrl) ?? ""
+        self.loginUi = try c.decodeIfPresent(String.self, forKey: .loginUi) ?? ""
+        self.jsLib = try c.decodeIfPresent(String.self, forKey: .jsLib) ?? ""
+        self.contentType = try c.decodeIfPresent(String.self, forKey: .contentType) ?? ""
+        self.sourceKey = try c.decodeIfPresent(String.self, forKey: .sourceKey) ?? ""
     }
 
     /// Compares all endpoint parameters ignoring `id`.
@@ -193,6 +248,11 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
             && voiceName == other.voiceName
             && responseMode == other.responseMode
             && jsonFieldPath == other.jsonFieldPath
+            && loginUrl == other.loginUrl
+            && loginUi == other.loginUi
+            && jsLib == other.jsLib
+            && contentType == other.contentType
+            && sourceKey == other.sourceKey
     }
 
     /// Parses standard Legado `httpTTS` JSON (single object or array of objects) into one or more configs.
@@ -220,23 +280,57 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
     }
 
     private static func parseLegadoHttpTTSDict(_ dict: [String: Any]) -> CustomHTTPTTSConfig? {
-        guard let rawURL = dict["url"] as? String, !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let rawURL = dict["url"] as? String else {
             return nil
         }
+        let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else { return nil }
 
         var config = CustomHTTPTTSConfig()
         if let name = dict["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             config.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        if let rawID = dict["id"] {
+            let idStr = String(describing: rawID).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !idStr.isEmpty {
+                config.sourceKey = "httpTTS:\(idStr)"
+            }
+        }
+        if let loginUrl = dict["loginUrl"] as? String {
+            config.loginUrl = loginUrl
+        }
+        if let loginUi = dict["loginUi"] as? String {
+            config.loginUi = loginUi
+        }
+        if let jsLib = dict["jsLib"] as? String {
+            config.jsLib = jsLib
+        }
+        if let contentType = dict["contentType"] as? String {
+            config.contentType = contentType.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
 
-        // Legado `url` often appends `,{method: "POST", body: "...", headers: {...}}`
-        if let commaBrace = rawURL.range(of: ",{") {
-            config.urlTemplate = String(rawURL[..<commaBrace.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let optStr = String(rawURL[rawURL.index(after: commaBrace.lowerBound)...])
+        // Case 1: Full `@js:` or `<js>...</js>` script — keep verbatim without splitting embedded `,{`
+        if trimmedURL.hasPrefix("@js:") || (trimmedURL.contains("<js>") && trimmedURL.contains("</js>")) {
+            config.urlTemplate = trimmedURL
+            config.method = "POST"
+            config.bodyTemplate = ""
+            config.headersJSON = (dict["header"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return config
+        }
+
+        // Case 2: Standard Legado `url,{"method":"POST","body":"...","headers":{...}}` (allowing newlines after `,`)
+        if let commaBrace = trimmedURL.range(of: #",\s*\{"#, options: .regularExpression) {
+            let left = String(trimmedURL[..<commaBrace.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let braceIdx = trimmedURL[commaBrace].firstIndex(of: "{") ?? commaBrace.lowerBound
+            let optStr = String(trimmedURL[braceIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+
             if let optData = optStr.data(using: .utf8),
                let optObj = try? JSONSerialization.jsonObject(with: optData) as? [String: Any] {
+                config.urlTemplate = left
                 if let m = optObj["method"] as? String, !m.isEmpty {
                     config.method = m.uppercased()
+                } else {
+                    config.method = optObj["body"] != nil ? "POST" : "GET"
                 }
                 if let bodyStr = optObj["body"] as? String {
                     config.bodyTemplate = bodyStr
@@ -245,22 +339,32 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
                           let bData = try? JSONSerialization.data(withJSONObject: bodyObj),
                           let bStr = String(data: bData, encoding: .utf8) {
                     config.bodyTemplate = bStr
+                } else {
+                    config.bodyTemplate = ""
                 }
                 if let headersObj = optObj["headers"],
                    JSONSerialization.isValidJSONObject(headersObj),
                    let hData = try? JSONSerialization.data(withJSONObject: headersObj),
                    let hStr = String(data: hData, encoding: .utf8) {
                     config.headersJSON = hStr
+                } else {
+                    config.headersJSON = ""
                 }
+            } else {
+                config.urlTemplate = trimmedURL
+                config.method = "GET"
+                config.bodyTemplate = ""
+                config.headersJSON = ""
             }
         } else {
-            config.urlTemplate = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            config.urlTemplate = trimmedURL
             config.method = "GET"
             config.bodyTemplate = ""
+            config.headersJSON = ""
         }
 
         if let headerStr = dict["header"] as? String, !headerStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            config.headersJSON = headerStr
+            config.headersJSON = headerStr.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return config
     }

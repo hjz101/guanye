@@ -66,6 +66,8 @@ struct LegadoJSContextConfig: Sendable {
     let page: Int
     let book: LegadoJSBookSnapshot?
     let chapterIndex: Int
+    let speakText: String
+    let speakSpeed: Int
     let resolvedHeaderJSON: String?
     let varBag: LegadoVarBag
     let store: LegadoRuntimeStore
@@ -78,6 +80,8 @@ struct LegadoJSContextConfig: Sendable {
         page: Int = 1,
         book: LegadoJSBookSnapshot? = nil,
         chapterIndex: Int = 0,
+        speakText: String = "",
+        speakSpeed: Int = 10,
         resolvedHeaderJSON: String? = nil,
         varBag: LegadoVarBag = LegadoVarBag(),
         store: LegadoRuntimeStore = .shared,
@@ -89,6 +93,8 @@ struct LegadoJSContextConfig: Sendable {
         self.page = page
         self.book = book
         self.chapterIndex = chapterIndex
+        self.speakText = speakText
+        self.speakSpeed = speakSpeed
         self.resolvedHeaderJSON = resolvedHeaderJSON
         self.varBag = varBag
         self.store = store
@@ -183,10 +189,12 @@ enum LegadoJSSandbox {
             }()
             let bookKey = config.book?.bookUrl.isEmpty == false ? config.book!.bookUrl : "\(sourceKey)::\(config.book?.name ?? "")"
 
-            // 1. Bind primitive globals
+            // 1. Bind primitive globals (including `speakText` & numeric `speakSpeed` for Legado httpTTS)
             context.setObject(config.baseUrl, forKeyedSubscript: "baseUrl" as NSString)
             context.setObject(config.keyword, forKeyedSubscript: "key" as NSString)
             context.setObject(config.page, forKeyedSubscript: "page" as NSString)
+            context.setObject(config.speakText, forKeyedSubscript: "speakText" as NSString)
+            context.setObject(config.speakSpeed, forKeyedSubscript: "speakSpeed" as NSString)
 
             // 2. Bind `java` bridge
             let ajaxFn: @convention(block) (String) -> String = { urlSpec in
@@ -536,12 +544,14 @@ enum LegadoJSSandbox {
                 "setVariable": setSourceVarFn,
                 "getLoginInfo": getLoginInfoFn,
                 "getLoginInfoMap": getLoginInfoMapFn,
+                "loginInfoMap": config.store.getLoginInfoMap(sourceKey: sourceKey),
                 "putLoginInfo": putLoginInfoFn,
                 "removeLoginInfo": removeLoginInfoFn,
                 "getLoginHeader": getLoginHeaderFn,
                 "putLoginHeader": putLoginHeaderFn,
                 "removeLoginHeader": removeLoginHeaderFn,
                 "getKey": getSourceKeyFn,
+                "loginUrl": config.source?.loginUrl ?? "",
                 "bookSourceUrl": sourceKey,
                 "bookSourceName": config.source?.bookSourceName ?? ""
             ]

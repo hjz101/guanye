@@ -284,18 +284,7 @@ struct WiFiTransferView: View {
                     return .success(msg)
                 } else {
                     let rules = try ReplaceRuleEngine.decodeLegadoRules(from: data)
-                    for snap in rules {
-                        modelContext.insert(ReplaceRule(
-                            name: snap.name,
-                            pattern: snap.pattern,
-                            replacement: snap.replacement,
-                            isRegex: snap.isRegex,
-                            isEnabled: snap.isEnabled,
-                            scope: snap.scope
-                        ))
-                    }
-                    try modelContext.save()
-                    let msg = "已导入 \(rules.count) 条净化规则"
+                    let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
                     transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                     return .success(msg)
                 }

@@ -145,19 +145,7 @@ struct ReplaceRulesView: View {
     private func importRules(from data: Data) {
         do {
             let snapshots = try ReplaceRuleEngine.decodeLegadoRules(from: data)
-            for snap in snapshots {
-                let rule = ReplaceRule(
-                    name: snap.name,
-                    pattern: snap.pattern,
-                    replacement: snap.replacement,
-                    isRegex: snap.isRegex,
-                    isEnabled: snap.isEnabled,
-                    scope: snap.scope
-                )
-                modelContext.insert(rule)
-            }
-            try modelContext.save()
-            statusBanner = "成功导入 \(snapshots.count) 条净化规则"
+            statusBanner = try ReplaceRuleImporter.importRules(snapshots, into: modelContext).message
         } catch {
             statusBanner = "导入失败：\(error.localizedDescription)"
         }

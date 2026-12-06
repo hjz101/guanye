@@ -134,6 +134,32 @@ final class ReaderRenderingTests: XCTestCase {
         await expectEventually { host.presentedViewController == nil }
     }
 
+    func testPrivacyEnvironmentInvalidatesBootstrapWithoutResumingAfterUnlock() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        fixture.configure(.lightAppDarkPaper)
+        let gate = ChapterGate()
+        let vm = ReaderViewModel(book: fixture.first, modelContext: fixture.context, settings: fixture.settings, chapterResolver: { _ in try await gate.resolve() })
+        let state = Presentation()
+        let (window, host) = try hostReader(state, fixture: fixture, scenario: .lightAppDarkPaper, initial: .body, viewModels: [fixture.first.id: vm])
+        defer { window.isHidden = true }
+        state.book = fixture.first
+        await expectEventually { gate.requested && self.presentationIsStable(host, withSheet: false) }
+        state.privacyLocked = true
+        await expectEventually { vm.isPrivacyLocked }
+        state.privacyLocked = false
+        await expectEventually { !vm.isPrivacyLocked }
+        gate.finish()
+        await settle()
+        XCTAssertTrue(vm.currentChapterText.isEmpty)
+        XCTAssertNil(fixture.tts.onChapterSynced)
+        XCTAssertEqual(vm.errorMessage, "阅读已暂停，请重试")
+        XCTAssertEqual(fixture.first.lastReadAt, Date(timeIntervalSince1970: 0))
+        try capture(window, name: "reader-privacy-paused-retry")
+        state.book = nil
+        await expectEventually { host.presentedViewController == nil }
+    }
+
     private enum Scenario: String, CaseIterable {
         case lightAppDarkPaper, darkAppLightPaper, lightBaseLinkedDarkPaper
         var appScheme: ColorScheme { self == .darkAppLightPaper ? .dark : .light }
@@ -146,6 +172,7 @@ final class ReaderRenderingTests: XCTestCase {
         var readyBookID: UUID?
         @ObservationIgnored var readyCounts: [UUID: Int] = [:]
         @ObservationIgnored var firstReadyReadAt: [UUID: Date] = [:]
+        var privacyLocked = false
     }
 
     private struct SchemeProbe: View {
@@ -167,6 +194,7 @@ final class ReaderRenderingTests: XCTestCase {
                 })
                     .id(book.id)
                     .background(SchemeProbe { state.scheme = $0 })
+                    .environment(\.appPrivacyLocked, state.privacyLocked)
             }
             .environment(fixture.settings).environment(fixture.manager).environment(fixture.api).environment(fixture.tts)
             .modelContainer(fixture.container)

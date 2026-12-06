@@ -16,6 +16,7 @@ struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
@@ -73,13 +74,21 @@ struct ReaderView: View {
             .onAppear {
                 isReaderVisible = true
                 updateReadingSession()
-                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
+                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
             }
             .onChange(of: shouldTrackReading) { _, _ in
                 updateReadingSession()
             }
             .onChange(of: settings.keepScreenAwake) { _, awake in
-                UIApplication.shared.isIdleTimerDisabled = awake
+                UIApplication.shared.isIdleTimerDisabled = awake && !appPrivacyLocked
+            }
+            .onChange(of: appPrivacyLocked) { _, locked in
+                viewModel?.setPrivacyLocked(locked)
+                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !locked
+                if locked {
+                    volumeMonitor.stop()
+                    stopAutoPaging()
+                }
             }
             .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
                 if let vm = viewModel { syncVolumeMonitor(vm: vm) }
@@ -153,7 +162,7 @@ struct ReaderView: View {
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
                 .padding(24)
             }
@@ -299,7 +308,7 @@ struct ReaderView: View {
                boundPack.readerPaper.linkPaperColors {
                 settings.followThemePaperColors = true
             }
-            if restoreChapterSyncOnAppear, let vm = viewModel,
+            if restoreChapterSyncOnAppear, let vm = viewModel, !appPrivacyLocked, !vm.isPrivacyLocked,
                !vm.pageSlices.isEmpty, vm.detectedAudioStream == nil,
                vm.detectedMangaImages == nil, vm.detectedVideoStream == nil {
                 bindTTSChapterSync(vm: vm)
@@ -328,11 +337,15 @@ struct ReaderView: View {
                     book: book,
                     modelContext: modelContext,
                     settings: settings,
-                    apiConfigSnapshot: apiConfig.snapshot
+                    apiConfigSnapshot: apiConfig.snapshot,
+                    privacyStateProvider: { (ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) }
                 )
                 viewModel = vm
+                vm.setPrivacyLocked(appPrivacyLocked)
+                let privacyGeneration = vm.currentPrivacyGeneration()
+                guard !vm.isPrivacyLocked else { return }
                 await vm.loadInitialChapter()
-                guard !Task.isCancelled else { return }
+                guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
                 if let audioStream = vm.detectedAudioStream {
                     launchDetectedAudioStream(audioStream, vm: vm)
                 } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {
@@ -353,16 +366,19 @@ struct ReaderView: View {
             }
         }
         .onChange(of: viewModel?.detectedAudioStream) { _, newStream in
+            guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
             if let newStream, let vm = viewModel {
                 launchDetectedAudioStream(newStream, vm: vm)
             }
         }
         .onChange(of: viewModel?.detectedMangaImages) { _, imgs in
+            guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
             if let imgs, !imgs.isEmpty {
                 showMangaReader = true
             }
         }
         .onChange(of: viewModel?.detectedVideoStream) { _, stream in
+            guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
             if stream != nil {
                 showVideoPlayer = true
             }
@@ -1556,8 +1572,10 @@ struct ReaderView: View {
 
     private func bindTTSChapterSync(vm: ReaderViewModel) {
         ttsPlayer.setChapterSyncHandler(owner: chapterSyncOwner) { syncedBookID, chapterIdx in
-            guard syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+            guard !vm.isPrivacyLocked, syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+            let privacyGeneration = vm.currentPrivacyGeneration()
             Task {
+                guard vm.currentPrivacyGeneration() == privacyGeneration else { return }
                 await vm.loadChapter(at: chapterIdx, targetCharOffset: 0, jumpToLastPage: false)
             }
         }
@@ -1565,7 +1583,7 @@ struct ReaderView: View {
     }
 
     private func launchDetectedAudioStream(_ stream: LegadoProvider.ResolvedAudioStream, vm: ReaderViewModel) {
-        guard !showAudioPlayer else { return }
+        guard !showAudioPlayer, !appPrivacyLocked, !vm.isPrivacyLocked else { return }
         recordReadingSession()
         volumeMonitor.stop()
         ttsPlayer.startAudioBook(
@@ -1600,7 +1618,7 @@ struct ReaderView: View {
     }
 
     private func syncVolumeMonitor(vm: ReaderViewModel) {
-        if settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
+        if !appPrivacyLocked && !vm.isPrivacyLocked && settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
             volumeMonitor.onVolumeUp = {
                 Task { await vm.turnPageBackward() }
             }
@@ -1614,6 +1632,8 @@ struct ReaderView: View {
     }
 
     private func startAutoPaging(vm: ReaderViewModel) {
+        let privacyGeneration = vm.currentPrivacyGeneration()
+        guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
         stopAutoPaging()
         isAutoPaging = true
         autoPageTask = Task {
@@ -1621,6 +1641,10 @@ struct ReaderView: View {
                 let seconds = max(2.0, settings.autoPageIntervalSeconds)
                 try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled || !isAutoPaging { break }
+                guard vm.currentPrivacyGeneration() == privacyGeneration, !vm.isPrivacyLocked else {
+                    isAutoPaging = false
+                    break
+                }
                 if vm.currentChapterIndex + 1 >= vm.chapters.count && vm.currentPageIndex + 1 >= vm.pageSlices.count {
                     isAutoPaging = false
                     break

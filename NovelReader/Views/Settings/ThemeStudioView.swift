@@ -38,9 +38,6 @@ struct ThemeStudioView: View {
                         let basePack = themeManager.effectivePack(for: colorScheme)
                         let created = themeManager.duplicatePack(basePack, name: "我的书房主题 \(themeManager.customPacks.count + 1)")
                         settings.appSkin = created.baseSkin
-                        if created.readerPaper.linkPaperColors {
-                            settings.followThemePaperColors = true
-                        }
                         editingPack = created
                     } label: {
                         Label("新建自定义主题", systemImage: "plus")

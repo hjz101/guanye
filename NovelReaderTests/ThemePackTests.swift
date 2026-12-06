@@ -77,6 +77,37 @@ struct ThemePackTests {
         #expect(FileManager.default.fileExists(atPath: keptElsewhere.path))
     }
 
+    @Test func malformedThemeJSONFallsBackWithoutLosingPack() throws {
+        let json = """
+        {
+          "id": "malformed-test",
+          "name": "外部主题",
+          "baseSkin": "futureSkin",
+          "chrome": {
+            "cardCornerRadius": 1e300,
+            "backgroundBlur": 1e300,
+            "shelfPlankStyle": "futurePlank"
+          },
+          "readerPaper": { "backgroundBlur": 1e300, "texture": "futureTexture" },
+          "chapterTitle": { "alignment": "futureAlignment" },
+          "commentStyle": { "bubbleStyle": "futureBubble" }
+        }
+        """
+        let pack = try JSONDecoder().decode(ThemePack.self, from: Data(json.utf8))
+        #expect(pack.name == "外部主题")
+        #expect(pack.baseSkin == .tactileBookcraft)
+        #expect(pack.chrome.cardCornerRadius <= 100)
+        #expect(pack.chrome.backgroundBlur <= 100)
+        #expect(pack.readerPaper.backgroundBlur <= 100)
+        #expect(pack.readerPaper.texture == .none)
+        #expect(pack.chapterTitle.alignment == .left)
+        #expect(pack.commentStyle.bubbleStyle == .brackets)
+
+        // The old settings persistence path used try? on an array; this must still decode.
+        let list = try JSONDecoder().decode([ThemePack].self, from: Data(("[" + json + "]").utf8))
+        #expect(list.count == 1)
+    }
+
     @Test func paginatorAppliesCustomChapterTitleAndCommentBubbleStyles() {
         let titleStyle = ChapterTitleThemeConfig(
             alignment: .center,

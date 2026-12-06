@@ -1,6 +1,12 @@
 import PhotosUI
 import SwiftUI
 
+/// Theme numbers come from user-editable JSON; never let an unbounded Double trap Int().
+private func themeSafeInt(_ value: Double, fallback: Int = 0, min: Int = -1_000_000, max: Int = 1_000_000) -> Int {
+    guard value.isFinite else { return fallback }
+    return Swift.max(min, Swift.min(max, Int(value.rounded())))
+}
+
 struct ThemeEditorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
@@ -220,9 +226,6 @@ struct ThemeEditorView: View {
             themeManager.updatePack(newValue, pruneOrphans: false)
             if themeManager.activePackID == newValue.id {
                 settings.appSkin = newValue.baseSkin
-                if newValue.readerPaper.linkPaperColors {
-                    settings.followThemePaperColors = true
-                }
             }
         }
         .onDisappear {
@@ -526,10 +529,10 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("卡片圆角 \(Int(draft.chrome.cardCornerRadius))pt")
+                        Text("卡片圆角 \(themeSafeInt(draft.chrome.cardCornerRadius))pt")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(previewPalette.inkPrimary)
-                        Text("不透明度 \(Int(draft.chrome.cardOpacity * 100))% · 图标 \(draft.iconOverrides.count) 处定制")
+                        Text("不透明度 \(themeSafeInt(draft.chrome.cardOpacity * 100))% · 图标 \(draft.iconOverrides.count) 处定制")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(previewPalette.inkMuted)
                     }
@@ -611,9 +614,9 @@ struct ThemeEditorView: View {
                             } label: {
                                 VStack(spacing: 5) {
                                     HStack(spacing: 0) {
-                                        Color(uiColor: UIColor(hexString: preset.lightAccentHex) ?? .brown)
-                                        Color(uiColor: UIColor(hexString: preset.lightCanvasHex) ?? .white)
-                                        Color(uiColor: UIColor(hexString: preset.darkCanvasHex) ?? .black)
+                                        Color(uiColor: UIColor(hexString: preset.lightAccentHex) ?? UIColor(editorChromePalette.accent))
+                                        Color(uiColor: UIColor(hexString: preset.lightCanvasHex) ?? UIColor(editorChromePalette.canvasTop))
+                                        Color(uiColor: UIColor(hexString: preset.darkCanvasHex) ?? UIColor(editorChromePalette.canvasTop))
                                     }
                                     .frame(width: 54, height: 22)
                                     .clipShape(Capsule())
@@ -727,11 +730,11 @@ struct ThemeEditorView: View {
                     }
                     .buttonStyle(.plain)
 
-                    labeledSlider("背景模糊", valueText: "\(Int(draft.chrome.backgroundBlur)) pt") {
+                    labeledSlider("背景模糊", valueText: "\(themeSafeInt(draft.chrome.backgroundBlur)) pt") {
                         Slider(value: $draft.chrome.backgroundBlur, in: 0...24, step: 1)
                             .tint(editorChromePalette.accent)
                     }
-                    labeledSlider("蒙层压暗（保可读性）", valueText: "\(Int(draft.chrome.backgroundOverlayOpacity * 100))%") {
+                    labeledSlider("蒙层压暗（保可读性）", valueText: "\(themeSafeInt(draft.chrome.backgroundOverlayOpacity * 100))%") {
                         Slider(value: $draft.chrome.backgroundOverlayOpacity, in: 0.15...0.90, step: 0.05)
                             .tint(editorChromePalette.accent)
                     }
@@ -739,12 +742,12 @@ struct ThemeEditorView: View {
 
                 Divider().opacity(0.35)
 
-                labeledSlider("卡片圆角", valueText: "\(Int(draft.chrome.cardCornerRadius)) pt") {
+                labeledSlider("卡片圆角", valueText: "\(themeSafeInt(draft.chrome.cardCornerRadius)) pt") {
                     Slider(value: $draft.chrome.cardCornerRadius, in: 8...26, step: 2)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("卡片不透明度", valueText: "\(Int(draft.chrome.cardOpacity * 100))%") {
+                labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(draft.chrome.cardOpacity * 100))%") {
                     Slider(value: $draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
@@ -957,7 +960,7 @@ struct ThemeEditorView: View {
                 }
 
                 if draft.readerPaper.texture != .none {
-                    labeledSlider("纸纹清晰度", valueText: "\(Int(draft.readerPaper.textureIntensity * 100))%") {
+                    labeledSlider("纸纹清晰度", valueText: "\(themeSafeInt(draft.readerPaper.textureIntensity * 100))%") {
                         Slider(value: $draft.readerPaper.textureIntensity, in: 0.15...1.0, step: 0.05)
                             .tint(editorChromePalette.accent)
                     }
@@ -1126,12 +1129,12 @@ struct ThemeEditorView: View {
                     }
                     .buttonStyle(.plain)
 
-                    labeledSlider("护眼蒙层浓度", valueText: "\(Int(draft.readerPaper.backgroundOverlayOpacity * 100))%") {
+                    labeledSlider("护眼蒙层浓度", valueText: "\(themeSafeInt(draft.readerPaper.backgroundOverlayOpacity * 100))%") {
                         Slider(value: $draft.readerPaper.backgroundOverlayOpacity, in: 0.15...0.92, step: 0.05)
                             .tint(editorChromePalette.accent)
                     }
 
-                    labeledSlider("壁纸柔焦模糊", valueText: "\(Int(draft.readerPaper.backgroundBlur)) pt") {
+                    labeledSlider("壁纸柔焦模糊", valueText: "\(themeSafeInt(draft.readerPaper.backgroundBlur)) pt") {
                         Slider(value: $draft.readerPaper.backgroundBlur, in: 0...20, step: 1)
                             .tint(editorChromePalette.accent)
                     }
@@ -1314,17 +1317,17 @@ struct ThemeEditorView: View {
             .studyCard(editorChromePalette)
 
             VStack(spacing: 12) {
-                labeledSlider("标题相对正文字号", valueText: "+\(Int(draft.chapterTitle.sizeDelta)) pt") {
+                labeledSlider("标题相对正文字号", valueText: "+\(themeSafeInt(draft.chapterTitle.sizeDelta)) pt") {
                     Slider(value: $draft.chapterTitle.sizeDelta, in: 2...12, step: 1)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("标题上方留白", valueText: "\(Int(draft.chapterTitle.topSpacing)) pt") {
+                labeledSlider("标题上方留白", valueText: "\(themeSafeInt(draft.chapterTitle.topSpacing)) pt") {
                     Slider(value: $draft.chapterTitle.topSpacing, in: 0...40, step: 2)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("标题下方留白", valueText: "\(Int(draft.chapterTitle.bottomSpacing)) pt") {
+                labeledSlider("标题下方留白", valueText: "\(themeSafeInt(draft.chapterTitle.bottomSpacing)) pt") {
                     Slider(value: $draft.chapterTitle.bottomSpacing, in: 10...36, step: 2)
                         .tint(editorChromePalette.accent)
                 }
@@ -1376,19 +1379,19 @@ struct ThemeEditorView: View {
                 }
 
                 if draft.commentStyle.bubbleStyle == .capsule || draft.commentStyle.bubbleStyle == .stamp {
-                    labeledSlider("气泡圆角", valueText: "\(Int(draft.commentStyle.bubbleCornerRadius)) pt") {
+                    labeledSlider("气泡圆角", valueText: "\(themeSafeInt(draft.commentStyle.bubbleCornerRadius)) pt") {
                         Slider(value: $draft.commentStyle.bubbleCornerRadius, in: 3...12, step: 1)
                             .tint(editorChromePalette.accent)
                     }
                     .padding(.top, 4)
                 }
 
-                labeledSlider("气泡字号比例", valueText: "\(Int(draft.commentStyle.bubbleFontScale * 100))%") {
+                labeledSlider("气泡字号比例", valueText: "\(themeSafeInt(draft.commentStyle.bubbleFontScale * 100))%") {
                     Slider(value: $draft.commentStyle.bubbleFontScale, in: 0.58...0.92, step: 0.02)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("气泡透明度", valueText: "\(Int(draft.commentStyle.bubbleOpacity * 100))%") {
+                labeledSlider("气泡透明度", valueText: "\(themeSafeInt(draft.commentStyle.bubbleOpacity * 100))%") {
                     Slider(value: $draft.commentStyle.bubbleOpacity, in: 0.35...1.0, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
@@ -1524,7 +1527,7 @@ struct ThemeEditorView: View {
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("页眉页脚淡隐透明度", valueText: "\(Int(draft.headerFooter.opacity * 100))%") {
+                labeledSlider("页眉页脚淡隐透明度", valueText: "\(themeSafeInt(draft.headerFooter.opacity * 100))%") {
                     Slider(value: $draft.headerFooter.opacity, in: 0.20...0.95, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
@@ -1695,11 +1698,11 @@ struct ThemeEditorView: View {
             HStack {
                 Text(title)
                     .font(.subheadline)
-                    .foregroundStyle(previewPalette.inkPrimary)
+                    .foregroundStyle(editorChromePalette.inkPrimary)
                 Spacer()
                 Text(valueText)
                     .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(previewPalette.inkSecondary)
+                    .foregroundStyle(editorChromePalette.inkSecondary)
             }
             control()
         }
@@ -1725,14 +1728,14 @@ struct ThemeEditorView: View {
         return HStack(spacing: 10) {
             ColorPicker(title, selection: colorBinding, supportsOpacity: false)
                 .font(.subheadline)
-                .foregroundStyle(previewPalette.inkPrimary)
+                .foregroundStyle(editorChromePalette.inkPrimary)
 
             if hex.wrappedValue != nil {
                 Button("还原") {
                     hex.wrappedValue = nil
                 }
                 .font(.caption)
-                .foregroundStyle(previewPalette.accent)
+                .foregroundStyle(editorChromePalette.accent)
                 .buttonStyle(.plain)
             }
         }
@@ -1843,6 +1846,7 @@ private struct IconSlotPickerSheet: View {
     @State private var useOriginalColors: Bool
     @State private var photoItem: PhotosPickerItem?
     @State private var errorMsg: String?
+    @State private var iconLoadEpoch = 0
 
     init(
         slot: ThemeIconSlot,
@@ -1965,6 +1969,7 @@ private struct IconSlotPickerSheet: View {
 
                     if currentOverride != nil || customImageFilename != nil || selectedSymbol != slot.defaultSymbol {
                         Button(role: .destructive) {
+                            iconLoadEpoch += 1
                             onApply(nil)
                             dismiss()
                         } label: {
@@ -2008,15 +2013,24 @@ private struct IconSlotPickerSheet: View {
 
     private func loadIconPhoto(_ item: PhotosPickerItem?) async {
         guard let item else { return }
+        iconLoadEpoch += 1
+        let epoch = iconLoadEpoch
         errorMsg = nil
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
+            guard epoch == iconLoadEpoch else { return }
             let saved = try ThemeAssetStore.shared.saveIconImage(from: data)
+            guard epoch == iconLoadEpoch else {
+                if let staleURL = ThemeAssetStore.shared.fileURL(for: saved) { try? FileManager.default.removeItem(at: staleURL) }
+                return
+            }
             customImageFilename = saved
             useOriginalColors = true
             applyCurrent()
         } catch {
-            errorMsg = "图标保存失败：\(error.localizedDescription)"
+            if epoch == iconLoadEpoch {
+                errorMsg = "图标保存失败：\(error.localizedDescription)"
+            }
         }
     }
 }

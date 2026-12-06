@@ -564,7 +564,7 @@ struct ThemePackTests {
         // Restore into a fresh ThemeManager + AssetStore (simulating a brand-new device!)
         let storeB = ThemeAssetStore(directoryURL: assetDirB)
         let managerB = ThemeManager(defaults: defaultsB, storageDirectory: dirB, assetStore: storeB)
-        let summary = WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
+        let summary = try WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
         #expect(summary.themesMerged == 1)
         let restoredPack = managerB.customPacks.first(where: { $0.id == custom.id })
         #expect(restoredPack?.readerPaper.backdropArtwork == .classicDoubleFrame)

@@ -112,6 +112,9 @@ struct LegadoJSContextConfig: Sendable {
 /// - Rhino/Android `Packages.*` compatibility shims (`Base64`, `Thread.sleep`, `java.lang.String`, `java.net.URL`, `TimeoutCancellationException`)
 enum LegadoJSSandbox {
     private static let workerQueue = DispatchQueue(label: "com.novelreader.legado.js", qos: .userInitiated, attributes: .concurrent)
+    /// Untrusted book-source scripts may contain infinite loops. Bound concurrent executions
+    /// so a runaway source cannot exhaust the global concurrent thread pool.
+    private static let executionSlots = DispatchSemaphore(value: 4)
 
     static func evaluateAsync(
         script: String,
@@ -122,6 +125,8 @@ enum LegadoJSSandbox {
     ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             workerQueue.async {
+                executionSlots.wait()
+                defer { executionSlots.signal() }
                 do {
                     let output = try evaluateSync(
                         script: script,
@@ -160,6 +165,8 @@ enum LegadoJSSandbox {
         parseResultAsJSON: Bool = false,
         extraPrelude: String? = nil
     ) throws -> String {
+        executionSlots.wait()
+        defer { executionSlots.signal() }
         let session = try LegadoJSSession(config: config, extraPrelude: extraPrelude)
         return try session.evaluate(script: script, result: result, parseResultAsJSON: parseResultAsJSON)
     }
@@ -454,13 +461,17 @@ enum LegadoJSSandbox {
                 }
                 let box = BrowserBox(url: url)
                 let sem = DispatchSemaphore(value: 0)
+                nonisolated(unsafe) var requestID = 0
                 Task { @MainActor in
-                    LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title) { res in
+                    requestID = LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title) { res in
                         box.result = res
                         sem.signal()
                     }
                 }
-                _ = sem.wait(timeout: .now() + 180)
+                let timedOut = sem.wait(timeout: .now() + 30) == .timedOut
+                if timedOut {
+                    Task { @MainActor in LegadoUIBridge.shared.cancelBrowserRequest(requestID) }
+                }
                 let bodyFn: @convention(block) () -> String = { box.result.body }
                 let urlFn: @convention(block) () -> String = { box.result.url }
                 return ["body": bodyFn, "url": urlFn]

@@ -740,7 +740,34 @@ struct LegadoRuleEngine: Sendable {
             let expr = String(out[exprRange]).trimmingCharacters(in: .whitespacesAndNewlines)
             let path = stripPrefix(expr, prefixes: ["@json:", "json:"])
             let val = evaluateJSONPathString(rule: path, in: content)
-            out.replaceSubrange(fullRange, with: val)
+            // Remote data must become a JS literal, never executable source. JSON numbers,
+            // booleans and containers are valid expressions already; everything else is quoted.
+            let literal: String
+            // Preserve bare JSON scalars (0, true, null) as valid JS expressions.
+            // Quote strings later; arrays/objects have their own valid literal syntax.
+            if let data = val.data(using: .utf8),
+               let any = try? JSONSerialization.jsonObject(with: data),
+               any is [Any] || any is [String: Any],
+               (try? JSONSerialization.data(withJSONObject: any)) != nil {
+                literal = val
+            } else if Double(val) != nil || val == "true" || val == "false" || val == "null" {
+                literal = val
+            } else {
+                var escaped = ""
+                for scalar in val.unicodeScalars {
+                    switch scalar {
+                    case "\\": escaped += "\\\\"
+                    case "\"": escaped += "\\\""
+                    case "\n": escaped += "\\n"
+                    case "\r": escaped += "\\r"
+                    case "\u{2028}": escaped += "\\u2028"
+                    case "\u{2029}": escaped += "\\u2029"
+                    default: escaped.unicodeScalars.append(scalar)
+                    }
+                }
+                literal = "\"\(escaped)\""
+            }
+            out.replaceSubrange(fullRange, with: literal)
         }
         return out
     }

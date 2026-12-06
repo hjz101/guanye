@@ -319,6 +319,8 @@ final class LegadoUIBridge {
 
     private var toastDismissTask: Task<Void, Never>?
     private var browserCompletion: ((LegadoBrowserResult) -> Void)?
+    private var browserCompletionByID: [Int: (LegadoBrowserResult) -> Void] = [:]
+    private var browserRequestID = 0
 
     func showToast(_ message: String, long: Bool = false) {
         let cleaned = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -348,15 +350,32 @@ final class LegadoUIBridge {
         recentLogs.removeAll()
     }
 
-    func openBrowser(url: String, title: String, htmlContent: String? = nil, onComplete: ((LegadoBrowserResult) -> Void)? = nil) {
+    func openBrowser(url: String, title: String, htmlContent: String? = nil, onComplete: ((LegadoBrowserResult) -> Void)? = nil) -> Int {
+        browserRequestID += 1
+        let requestID = browserRequestID
+        if let onComplete {
+            browserCompletionByID[requestID] = onComplete
+        }
         browserCompletion = onComplete
         activeBrowserRequest = LegadoBrowserRequest(url: url, title: title, htmlContent: htmlContent)
+        return requestID
+    }
+
+    /// Cancels a pending await callback when its JS waiter times out.
+    func cancelBrowserRequest(_ requestID: Int) {
+        browserCompletionByID.removeValue(forKey: requestID)
     }
 
     func finishBrowser(result: LegadoBrowserResult) {
         let cb = browserCompletion
         browserCompletion = nil
+        // Deliver to the most recent waiter, then to any stale ones (each callback once).
+        let byID = browserCompletionByID.sorted { $0.key > $1.key }
+        browserCompletionByID.removeAll()
         activeBrowserRequest = nil
         cb?(result)
+        for (_, callback) in byID {
+            callback(result)
+        }
     }
 }

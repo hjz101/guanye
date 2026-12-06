@@ -92,11 +92,14 @@ struct MangaReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     @Query private var sourceRecords: [BookSourceRecord]
 
     let book: Book
     var initialImages: [LegadoProvider.ResolvedMangaImage]? = nil
+    var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
 
     @State private var chapters: [Chapter] = []
     @State private var loadedSections: [LoadedChapterSection] = []
@@ -115,6 +118,10 @@ struct MangaReaderView: View {
     @State private var prefetchTask: Task<Void, Never>?
     @State private var loads = MediaLoadSession()
     @State private var isVisible = false
+    @State private var privacyRequiresReload = false
+    @State private var loadPrivacyGeneration: UInt64?
+
+    private var isPrivacyLocked: Bool { appPrivacyLocked || ttsPlayer.isPrivacyLocked }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -134,7 +141,19 @@ struct MangaReaderView: View {
         ZStack {
             palette.canvasBottom.ignoresSafeArea()
 
-            if isLoadingInitial && loadedSections.isEmpty {
+            if privacyRequiresReload {
+                VStack(spacing: 12) {
+                    Text("漫画加载已暂停")
+                        .font(.bookSerif(size: 18, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Button("继续加载") {
+                        guard !isPrivacyLocked else { return }
+                        privacyRequiresReload = false
+                        Task { await bootstrap() }
+                    }
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                }
+            } else if isLoadingInitial && loadedSections.isEmpty {
                 VStack(spacing: 12) {
                     ProgressView()
                         .tint(palette.accent)
@@ -234,7 +253,15 @@ struct MangaReaderView: View {
         .task {
             guard !Task.isCancelled else { return }
             isVisible = true
+            guard !isPrivacyLocked else { privacyRequiresReload = true; return }
             await bootstrap()
+        }
+        .onChange(of: isPrivacyLocked, initial: true) { _, locked in
+            guard locked else { return }
+            pauseForPrivacyLock()
+        }
+        .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+            pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
@@ -417,6 +444,29 @@ struct MangaReaderView: View {
 
     // MARK: - Continuous Stream Loading & Progress Tracking
 
+    private func pauseForPrivacyLock() {
+        privacyRequiresReload = true
+        _ = loads.begin()
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        loadingNextChapterIndex = nil
+        isLoadingInitial = false
+    }
+
+    private func beginLoad() -> UUID {
+        loadPrivacyGeneration = ttsPlayer.privacyGeneration
+        return loads.begin()
+    }
+
+    private var hasCurrentPrivacyGeneration: Bool {
+        loadPrivacyGeneration == ttsPlayer.privacyGeneration
+    }
+
+    private func canCommit(epoch: UUID) -> Bool {
+        isVisible && !isPrivacyLocked && !privacyRequiresReload && hasCurrentPrivacyGeneration
+            && loads.isCurrent(epoch) && !Task.isCancelled
+    }
+
     private func resolveProvider() -> LegadoProvider? {
         guard let rec = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier }),
               let src = rec.parsedSource else {
@@ -426,7 +476,7 @@ struct MangaReaderView: View {
     }
 
     private func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
-        guard loads.isCurrent(section.epoch), loadedSections.contains(where: { $0.id == section.id }) else { return }
+        guard canCommit(epoch: section.epoch), loadedSections.contains(where: { $0.id == section.id }) else { return }
         visiblePageIndex = pageIndex
         visibleChapterTotalPages = section.images.count
 
@@ -444,6 +494,7 @@ struct MangaReaderView: View {
     }
 
     private func persistProgress(chapterIndex: Int) {
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, hasCurrentPrivacyGeneration else { return }
         book.currentChapterIndex = chapterIndex
         book.lastReadAt = .now
         if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
@@ -451,16 +502,21 @@ struct MangaReaderView: View {
     }
 
     private func bootstrap() async {
-        let epoch = loads.begin()
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
+        let epoch = beginLoad()
         chapters = book.sortedChapters
         currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
 
-        if chapters.isEmpty, let provider = resolveProvider() {
+        let fetchChapters = chapterResolver ?? resolveProvider().map { provider in
+            { (descriptor: BookDescriptor) in try await provider.fetchChapters(for: descriptor) }
+        }
+        if chapters.isEmpty, let fetchChapters {
             isLoadingInitial = true
             var failed = false
             await loads.load(epoch: epoch, resolve: {
-                try await provider.fetchChapters(for: BookDescriptor(book: book))
+                try await fetchChapters(BookDescriptor(book: book))
             }, success: { metas in
+                guard canCommit(epoch: epoch) else { return }
                 for m in metas {
                     let ch = Chapter(index: m.index, title: m.title, url: m.url, book: book)
                     modelContext.insert(ch)
@@ -470,14 +526,15 @@ struct MangaReaderView: View {
                 chapters = book.sortedChapters
                 currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
             }, failure: { error in
+                guard canCommit(epoch: epoch) else { return }
                 failed = true
                 initialErrorMessage = "目录加载失败：\(error.localizedDescription)"
                 isLoadingInitial = false
             })
-            guard !failed, loads.isCurrent(epoch), !Task.isCancelled else { return }
+            guard !failed, canCommit(epoch: epoch) else { return }
         }
 
-        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
+        guard canCommit(epoch: epoch) else { return }
         if let initialImages, !initialImages.isEmpty {
             let title = chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].title : book.title
             commitChapter(initialImages, index: currentChapterIndex, title: title, epoch: epoch)
@@ -489,8 +546,8 @@ struct MangaReaderView: View {
 
     /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
     private func jumpToChapter(_ index: Int) async {
-        guard isVisible, !Task.isCancelled else { return }
-        let epoch = loads.begin()
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
+        let epoch = beginLoad()
         prefetchTask?.cancel()
         prefetchTask = nil
         loadedSections = []
@@ -520,13 +577,14 @@ struct MangaReaderView: View {
         }, success: { resolved in
             commitChapter(resolved, index: index, title: ch.title, epoch: epoch)
         }, failure: { error in
+            guard canCommit(epoch: epoch) else { return }
             initialErrorMessage = error.localizedDescription
             isLoadingInitial = false
         })
     }
 
     private func commitChapter(_ images: [LegadoProvider.ResolvedMangaImage], index: Int, title: String, epoch: UUID) {
-        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
+        guard canCommit(epoch: epoch) else { return }
         loadedSections = [LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)]
         currentChapterIndex = index
         visibleChapterTotalPages = images.count
@@ -538,7 +596,7 @@ struct MangaReaderView: View {
 
     /// Seamlessly appends the chapter immediately following `loadedSections.last` for uninterrupted vertical scrolling.
     private func appendNextChapterIfNeeded() async {
-        guard loadingNextChapterIndex == nil,
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, hasCurrentPrivacyGeneration, loadingNextChapterIndex == nil,
               let lastLoaded = loadedSections.last else { return }
         let epoch = loads.epoch
         guard lastLoaded.epoch == epoch, !Task.isCancelled else { return }
@@ -555,7 +613,8 @@ struct MangaReaderView: View {
         await loads.load(epoch: epoch, resolve: {
             try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
         }, success: { resolved in
-            guard loadedSections.last?.id == lastLoaded.id, loadedSections.last?.chapterIndex == nextIdx - 1 else { return }
+            guard canCommit(epoch: epoch),
+                  loadedSections.last?.id == lastLoaded.id, loadedSections.last?.chapterIndex == nextIdx - 1 else { return }
             if !loadedSections.contains(where: { $0.chapterIndex == nextIdx }) {
                 loadedSections.append(LoadedChapterSection(epoch: epoch, chapterIndex: nextIdx, chapterTitle: ch.title, images: resolved))
                 // Cap memory footprint on ultra-long binges by keeping the latest 8 chapters in view hierarchy
@@ -566,7 +625,8 @@ struct MangaReaderView: View {
             loadingNextChapterIndex = nil
             prewarmImages(Array(resolved.prefix(4)), epoch: epoch)
         }, failure: { error in
-            guard loadedSections.last?.id == lastLoaded.id, loadingNextChapterIndex == nextIdx else { return }
+            guard canCommit(epoch: epoch),
+                  loadedSections.last?.id == lastLoaded.id, loadingNextChapterIndex == nextIdx else { return }
             loadingNextChapterIndex = nil
             nextChapterError = (nextIdx, error.localizedDescription)
         })
@@ -574,10 +634,10 @@ struct MangaReaderView: View {
 
     private func prewarmImages(_ items: [LegadoProvider.ResolvedMangaImage], epoch: UUID) {
         prefetchTask?.cancel()
-        guard !items.isEmpty, loads.isCurrent(epoch) else { return }
+        guard !items.isEmpty, canCommit(epoch: epoch) else { return }
         prefetchTask = Task(priority: .utility) {
             for item in items {
-                guard !Task.isCancelled, loads.isCurrent(epoch) else { return }
+                guard canCommit(epoch: epoch) else { return }
                 _ = try? await MangaImageCache.shared.fetchImage(item)
             }
         }

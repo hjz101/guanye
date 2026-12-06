@@ -5,6 +5,66 @@ import XCTest
 @testable import NovelReader
 
 final class TextPaginatorTests: XCTestCase {
+    func testLeadingTitleMatchingPreservesSentencesAndUncertainSubstrings() {
+        let cases = [
+            ("第一章 风雪夜归人", "风雪夜归人。"),
+            ("风雪夜归人", "风雪夜归人。"),
+            ("风雪夜归人", "风雪夜归人来了。"),
+            ("第一章 风雪夜归人已到", "风雪夜归人"),
+            ("第一章 风雪夜归人", "第一章 风雪夜归人。"),
+            ("风雪，夜归人", "风雪夜归人"),
+            ("风雪+夜归人", "风雪夜归人"),
+            ("第1章 风雪夜归人", "第2章 风雪夜归人")
+        ]
+        let comments = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "opening", paragraphIndex: 0, kind: .paragraph, count: 2, previewText: "开篇"),
+            CommentAnchor(id: "tail", paragraphIndex: 1, kind: .godComment, count: 1, previewText: "尾文"),
+            CommentAnchor(id: "chapter", paragraphIndex: -1, kind: .chapter, count: 3, previewText: "")
+        ])
+        for (title, opening) in cases {
+            let content = "\r\n  \(opening)  \r\n\r\n完整尾文 TAIL。\r\n"
+            XCTAssertEqual(TextPaginator.stripDuplicateLeadingTitle(chapterTitle: title, content: content), content, opening)
+            let result = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: title, content: content, comments: comments)
+            XCTAssertEqual(result.text, content, opening)
+            XCTAssertEqual(result.comments, comments, opening)
+        }
+    }
+
+    func testIndependentDuplicateTitlesAllowOnlyHeadingAndWhitespaceDifferences() {
+        let cases = [
+            ("第一章 风雪夜归人", "第一章风雪夜归人"),
+            ("第 1 章 初入长安", "第1章：初入长安"),
+            ("第十二回 山雨欲来", "第 十二 回 — 山雨欲来"),
+            ("Chapter 12 Homecoming", "chapter 12: Homecoming"),
+            ("第一章 风雪，夜归人", "第一章：风雪，夜归人")
+        ]
+        let comments = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "opening", paragraphIndex: 1, kind: .paragraph, count: 2, previewText: "首段"),
+            CommentAnchor(id: "tail", paragraphIndex: 2, kind: .godComment, count: 1, previewText: "尾文"),
+            CommentAnchor(id: "chapter", paragraphIndex: -1, kind: .chapter, count: 3, previewText: "")
+        ])
+        for (title, heading) in cases {
+            let content = "\n  \(heading)  \n\n首段正文。\n完整尾文 TAIL。\n"
+            let expected = "\n\n首段正文。\n完整尾文 TAIL。\n"
+            XCTAssertEqual(TextPaginator.stripDuplicateLeadingTitle(chapterTitle: title, content: content), expected, heading)
+            let result = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: title, content: content, comments: comments)
+            XCTAssertEqual(result.text, expected, heading)
+            XCTAssertEqual(result.comments?.anchors.map(\.paragraphIndex), [0, 1, -1], heading)
+            XCTAssertEqual(result.comments?.anchors.map(\.id), ["opening", "tail", "chapter"], heading)
+        }
+    }
+
+    func testHTMLBodyKeepsItsOpeningSentenceParagraphsAndTail() {
+        let html = "<div><p>风雪<span>夜归人。</span></p><p>第二段<em>正文</em>。</p><p>完整尾文 TAIL。</p></div>"
+        let plain = LegadoProvider.sanitizeChapterProse(html)
+        let expected = "风雪夜归人。\n第二段正文。\n完整尾文 TAIL。"
+        XCTAssertEqual(plain, expected)
+        XCTAssertEqual(TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第一章 风雪夜归人", content: plain), expected)
+        let result = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第一章 风雪夜归人", content: plain, comments: nil)
+        XCTAssertEqual(result.text, expected)
+        XCTAssertNil(result.comments)
+    }
+
     func testPaginationCoversEntireTextAndPreservesAnchorAcrossFontResize() {
         let paragraphs = (1...35).map { "第\($0)段：夜色如水，灯火阑珊处传来一阵清脆的铃声，仿佛在诉说一段尘封已久的往事。" }
         let body = paragraphs.joined(separator: "\n")

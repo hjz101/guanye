@@ -3,6 +3,16 @@ import XCTest
 @testable import NovelReader
 
 final class InBookSearchTests: XCTestCase {
+    func testOpeningSentenceSearchCoordinatesAgreeWithAnOptionalRepeatedHeading() {
+        for heading in ["", "第一章 风雪夜归人\r\n"] {
+            let raw = heading + "\r\n 风雪夜归人。 \r\n\r\n😀又见风雪夜归人。\r\n完整尾文。"
+            let matches = ChapterBodyText.searchMatches(chapterIndex: 3, chapterTitle: "第一章 风雪夜归人", content: raw, needle: "风雪夜归人")
+            XCTAssertEqual(matches.map(\.paragraphText), ["风雪夜归人。", "😀又见风雪夜归人。"])
+            XCTAssertEqual(matches.map(\.bodyParagraphIndex), [0, 1])
+            XCTAssertEqual(matches.map(\.localHitRange), [NSRange(location: 0, length: 5), NSRange(location: 4, length: 5)])
+        }
+    }
+
     func testSearchUsesStrippedBodyParagraphsAndLocalUTF16Occurrences() throws {
         let raw = "春天\r\n\r\n  😀春天与春天  \r\n 第二段春天 \n"
         let matches = ChapterBodyText.searchMatches(chapterIndex: 7, chapterTitle: "春天", content: raw, needle: "春天")

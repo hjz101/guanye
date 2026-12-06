@@ -5,6 +5,85 @@ import Testing
 
 @MainActor
 struct ReaderViewModelTests {
+    @Test(arguments: [false, true])
+    func openingSentenceSurvivesLoadingWithCommentsSearchAndCompletePagination(hasDuplicateHeading: Bool) async throws {
+        let title = "第一章 风雪夜归人"
+        let body = "风雪夜归人。\n" + String(repeating: "长夜的灯火映着书页，读者继续翻阅下一段正文。\n", count: 60) + "😀完整尾文 TARGET"
+        let raw = (hasDuplicateHeading ? title + "\n" : "") + body
+        let shift = hasDuplicateHeading ? 1 : 0
+        let fixture = try ReaderFixture { _ in
+            ParsedStructuredChapter(plainText: raw, comments: ChapterCommentsBundle(anchors: [
+                CommentAnchor(id: "opening", paragraphIndex: shift, kind: .paragraph, count: 2, previewText: "开篇"),
+                CommentAnchor(id: "tail", paragraphIndex: 61 + shift, kind: .paragraph, count: 3, previewText: "尾文")
+            ]))
+        }
+        defer { fixture.cleanDefaults() }
+        fixture.vm.chapters[0].title = title
+        await fixture.vm.loadChapter(at: 0)
+        #expect(fixture.vm.errorMessage == nil)
+        #expect(fixture.vm.currentChapterText == body)
+        #expect(fixture.vm.chapterComments.anchor(withID: "opening")?.paragraphIndex == 0)
+        #expect(fixture.vm.chapterComments.anchor(withID: "tail")?.paragraphIndex == 61)
+
+        let attributed = fixture.vm.fullAttributedText
+        let openingOffset = (attributed.string as NSString).range(of: "风雪夜归人。").location
+        #expect(openingOffset != NSNotFound)
+        if openingOffset != NSNotFound {
+            #expect(attributed.attribute(.novelParagraphIndex, at: openingOffset, effectiveRange: nil) as? Int == 0)
+        }
+        var textBeforeComment: [String: String] = [:]
+        attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attributes, range, _ in
+            if let id = attributes[.novelCommentAnchorID] as? String {
+                textBeforeComment[id] = (attributed.string as NSString).substring(to: range.location)
+            }
+        }
+        #expect(textBeforeComment["opening"]?.hasSuffix("风雪夜归人。") == true)
+        #expect(textBeforeComment["tail"]?.hasSuffix("😀完整尾文 TARGET") == true)
+        #expect(fixture.vm.pageSlices.count > 1)
+        let reassembled = fixture.vm.pageSlices.map { attributed.attributedSubstring(from: $0.range).string }.joined()
+        #expect(reassembled == attributed.string)
+        #expect(reassembled.contains("风雪夜归人。"))
+        #expect(reassembled.contains("😀完整尾文 TARGET"))
+        #expect(fixture.vm.pageSlices.last.map { NSMaxRange($0.range) } == attributed.length)
+
+        let openingMatch = try #require(ChapterBodyText.searchMatches(chapterIndex: 0, chapterTitle: title, content: raw, needle: "风雪夜归人").first)
+        #expect(openingMatch.bodyParagraphIndex == 0)
+        #expect(openingMatch.localHitRange == NSRange(location: 0, length: 5))
+        await fixture.vm.loadSearchMatch(openingMatch)
+        #expect(fixture.vm.currentPageIndex == 0)
+
+        let tailMatch = try #require(ChapterBodyText.searchMatches(chapterIndex: 0, chapterTitle: title, content: raw, needle: "完整尾文").first)
+        #expect(tailMatch.bodyParagraphIndex == 61)
+        #expect(tailMatch.localHitRange == NSRange(location: 2, length: 4))
+        let tailOffset = (fixture.vm.fullAttributedText.string as NSString).range(of: "完整尾文 TARGET").location
+        let tailPage = TextPaginator.pageIndex(forCharOffset: tailOffset, in: fixture.vm.pageSlices)
+        #expect(tailPage > 0)
+        await fixture.vm.loadSearchMatch(tailMatch)
+        #expect(fixture.vm.currentPageIndex == tailPage)
+        #expect(fixture.vm.book.currentCharOffset == fixture.vm.pageSlices[tailPage].range.location)
+    }
+
+    @Test(arguments: [false, true])
+    func cachedAdjacentPreviewKeepsTheOpeningSentence(hasDuplicateHeading: Bool) async throws {
+        let fixture = try ReaderFixture { _ in ReaderFixture.content("Current") }
+        defer { fixture.cleanDefaults() }
+        let title = "第一章 风雪夜归人"
+        fixture.vm.chapters[1].title = title
+        fixture.vm.chapters[1].cachedContent = (hasDuplicateHeading ? title + "\n" : "") + "风雪夜归人。\n第二段正文。"
+        await fixture.vm.loadChapter(at: 0)
+        for _ in 0..<100 {
+            if fixture.vm.nextChapterFirstPage != nil { break }
+            await Task.yield()
+        }
+        let preview = try #require(fixture.vm.nextChapterFirstPage)
+        let opening = (preview.pageAttributedText.string as NSString).range(of: "风雪夜归人。")
+        #expect(opening.location != NSNotFound)
+        if opening.location != NSNotFound {
+            #expect(preview.pageAttributedText.attribute(.novelParagraphIndex, at: opening.location, effectiveRange: nil) as? Int == 0)
+        }
+        #expect(preview.pageAttributedText.string.contains("第二段正文。"))
+    }
+
     @Test func searchSkipsMatchingTitleAndCommentBeforeItsBodyHit() async throws {
         let body = "春天\n" + String(repeating: "前面的正文没有目标词，翻过这些书页才能到达命中段。\n", count: 60) + "春天正文 TARGET"
         let fixture = try ReaderFixture { _ in

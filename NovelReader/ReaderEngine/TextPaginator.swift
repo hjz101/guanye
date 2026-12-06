@@ -175,9 +175,7 @@ enum TextPaginator {
         let normalizedFirst = normalizeHeadingForMatch(firstLine)
         guard !normalizedFirst.isEmpty else { return content }
 
-        if normalizedFirst == normalizedTitle
-            || (normalizedFirst.count <= normalizedTitle.count + 6 && normalizedFirst.contains(normalizedTitle))
-            || (normalizedTitle.count <= normalizedFirst.count + 6 && normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4) {
+        if normalizedFirst == normalizedTitle {
             var remaining = lines
             remaining.remove(at: firstNonEmptyIdx)
             return remaining.joined(separator: "\n")
@@ -202,8 +200,6 @@ enum TextPaginator {
         let normalizedFirst = normalizeHeadingForMatch(firstLine)
         guard !normalizedFirst.isEmpty else { return (content, comments) }
         let isDuplicate = normalizedFirst == normalizedTitle
-            || (normalizedFirst.count <= normalizedTitle.count + 6 && normalizedFirst.contains(normalizedTitle))
-            || (normalizedTitle.count <= normalizedFirst.count + 6 && normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4)
         guard isDuplicate else { return (content, comments) }
 
         var remaining = lines
@@ -222,11 +218,12 @@ enum TextPaginator {
     }
 
     private static func normalizeHeadingForMatch(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scalars = trimmed.unicodeScalars.filter { scalar in
+        // Only chapter-number separators and whitespace are formatting differences.
+        // Punctuation and symbols in the title itself can distinguish prose from a heading.
+        let split = ChapterTitleThemeConfig.splitHeading(raw)
+        let heading = (split.kicker ?? "") + split.mainTitle
+        let scalars = heading.unicodeScalars.filter { scalar in
             !CharacterSet.whitespacesAndNewlines.contains(scalar)
-                && !CharacterSet.punctuationCharacters.contains(scalar)
-                && !CharacterSet.symbols.contains(scalar)
         }
         return String(String.UnicodeScalarView(scalars)).lowercased()
     }

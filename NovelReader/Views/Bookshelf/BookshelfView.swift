@@ -41,13 +41,17 @@ struct BookshelfView: View {
     @State private var batchGroupInput = ""
     @State private var showBatchDeleteConfirm = false
     @State private var widgetPublisher = ReadingWidgetSnapshotPublisher()
-    private struct ExportedFileItem: Identifiable {
+    private struct ExportedFileItem: Identifiable, Equatable {
         let id = UUID()
         let url: URL
     }
 
     @State private var exportedFileItem: ExportedFileItem?
     @State private var isExportingBook = false
+
+    init(initialExportURL: URL? = nil) {
+        _exportedFileItem = State(initialValue: initialExportURL.map { ExportedFileItem(url: $0) })
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -223,8 +227,12 @@ struct BookshelfView: View {
             }
             .sheet(item: $exportedFileItem) { item in
                 BookExportShareSheet(url: item.url) {
-                    BookExportService.cleanupExportedFile(at: item.url)
-                    exportedFileItem = nil
+                    if exportedFileItem?.id == item.id { exportedFileItem = nil }
+                }
+            }
+            .onChange(of: exportedFileItem) { previous, current in
+                if let previous, previous.id != current?.id {
+                    BookExportService.cleanupExportedFile(at: previous.url)
                 }
             }
             .modifier(ReadingWidgetSnapshotModifier(books: books, publisher: widgetPublisher))
@@ -1320,18 +1328,41 @@ struct BookshelfView: View {
     }
 }
 
-private struct BookExportShareSheet: UIViewControllerRepresentable {
+struct BookExportShareSheet: UIViewControllerRepresentable {
     let url: URL
     let onComplete: () -> Void
 
+    @MainActor final class Coordinator {
+        let url: URL
+        let onComplete: () -> Void
+        private var finished = false
+        init(url: URL, onComplete: @escaping () -> Void) {
+            self.url = url
+            self.onComplete = onComplete
+        }
+        func finish(updatePresentation: Bool) {
+            guard !finished else { return }
+            finished = true
+            BookExportService.cleanupExportedFile(at: url)
+            if updatePresentation { onComplete() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, onComplete: onComplete) }
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let coordinator = context.coordinator
         vc.completionWithItemsHandler = { _, _, _, _ in
-            // Share sheet dismissal (success or cancel) is the end of this temporary file's lifecycle.
-            onComplete()
+            coordinator.finish(updatePresentation: true)
         }
         return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: Coordinator) {
+        controller.completionWithItemsHandler = nil
+        coordinator.finish(updatePresentation: false)
+    }
 }

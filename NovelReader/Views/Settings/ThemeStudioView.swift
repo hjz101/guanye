@@ -7,7 +7,7 @@ struct ThemeStudioView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
-    private struct ShareableURL: Identifiable {
+    private struct ShareableURL: Identifiable, Equatable {
         let id = UUID()
         let url: URL
     }
@@ -19,6 +19,10 @@ struct ThemeStudioView: View {
     @State private var packPendingDelete: ThemePack?
     @State private var storageBytes: Int64 = 0
     @State private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
+
+    init(initialExportURL: URL? = nil) {
+        _exportItem = State(initialValue: initialExportURL.map { ShareableURL(url: $0) })
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -161,8 +165,12 @@ struct ThemeStudioView: View {
         }
         .sheet(item: $exportItem) { item in
             ShareActivitySheet(activityItems: [item.url]) {
-                ThemeArchiveService.cleanupExportedArchive(at: item.url)
-                exportItem = nil
+                if exportItem?.id == item.id { exportItem = nil }
+            }
+        }
+        .onChange(of: exportItem) { previous, current in
+            if let previous, previous.id != current?.id {
+                ThemeArchiveService.cleanupExportedArchive(at: previous.url)
             }
         }
         .alert(
@@ -720,15 +728,41 @@ struct ThemeStudioView: View {
     }
 }
 
-private struct ShareActivitySheet: UIViewControllerRepresentable {
+struct ShareActivitySheet: UIViewControllerRepresentable {
     let activityItems: [Any]
     let onComplete: () -> Void
 
+    @MainActor final class Coordinator {
+        let urls: [URL]
+        let onComplete: () -> Void
+        private var finished = false
+        init(urls: [URL], onComplete: @escaping () -> Void) {
+            self.urls = urls
+            self.onComplete = onComplete
+        }
+        func finish(updatePresentation: Bool) {
+            guard !finished else { return }
+            finished = true
+            for url in urls { ThemeArchiveService.cleanupExportedArchive(at: url) }
+            if updatePresentation { onComplete() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(urls: activityItems.compactMap { $0 as? URL }, onComplete: onComplete)
+    }
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let vc = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-        vc.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        let coordinator = context.coordinator
+        vc.completionWithItemsHandler = { _, _, _, _ in coordinator.finish(updatePresentation: true) }
         return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: Coordinator) {
+        controller.completionWithItemsHandler = nil
+        coordinator.finish(updatePresentation: false)
+    }
 }

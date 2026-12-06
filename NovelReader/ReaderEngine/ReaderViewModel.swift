@@ -19,6 +19,16 @@ final class ReaderViewModel {
     private let modelContext: ModelContext
     private let settings: ReaderSettingsStore
     private let apiConfigSnapshot: CustomAPISettingsSnapshot
+    private let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
+    private let chapterListResolver: (@MainActor () async throws -> [ChapterMeta])?
+    private let privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))?
+    private var environmentPrivacyLocked = false
+    @ObservationIgnored private var observedLivePrivacyGeneration: UInt64?
+    @ObservationIgnored private(set) var privacyGeneration: UInt64 = 0
+
+    var isPrivacyLocked: Bool {
+        environmentPrivacyLocked || privacyStateProvider?().isLocked == true
+    }
 
     var chapters: [Chapter] = []
     var currentChapterIndex: Int = 0
@@ -35,6 +45,7 @@ final class ReaderViewModel {
     /// Permanent user highlight ink hex keyed by 0-based body paragraph index.
     var paragraphHighlights: [Int: String] = [:]
     var fullAttributedText: NSAttributedString = NSAttributedString()
+    let verticalStyling = ReaderParagraphStyler()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
     var previousChapterLastPage: AdjacentPagePreview? = nil
@@ -45,6 +56,9 @@ final class ReaderViewModel {
 
     var isLoading: Bool = false
     var errorMessage: String?
+    private var isChapterLoadInFlight = false
+    private var hasPaginationError = false
+    private static let paginationErrorMessage = "正文排版失败，请调整字体或页边距后重试"
     var viewportSize: CGSize = .zero
 
     /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
@@ -60,25 +74,78 @@ final class ReaderViewModel {
     var isRefreshingTOC: Bool = false
     var tocRefreshMessage: String? = nil
 
-    /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
-    private var pendingJumpToLastPage: Bool = false
+    /// Only the latest chapter request can commit a completed candidate.
     private var chapterLoadGeneration: UInt64 = 0
     private var preloadTask: Task<Void, Never>?
+    private var typographyTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
 
     init(
         book: Book,
         modelContext: ModelContext,
         settings: ReaderSettingsStore,
-        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true),
+        chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)? = nil,
+        chapterListResolver: (@MainActor () async throws -> [ChapterMeta])? = nil,
+        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil
     ) {
         self.book = book
         self.modelContext = modelContext
         self.settings = settings
         self.apiConfigSnapshot = apiConfigSnapshot
+        self.chapterResolver = chapterResolver
+        self.chapterListResolver = chapterListResolver
+        self.privacyStateProvider = privacyStateProvider
+        self.observedLivePrivacyGeneration = privacyStateProvider?().generation
         self.chapters = book.sortedChapters
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
+    }
+
+    /// Unlocking permits new explicit requests; work started before the lock remains invalid.
+    func setPrivacyLocked(_ locked: Bool) {
+        guard locked != environmentPrivacyLocked else { return }
+        environmentPrivacyLocked = locked
+        guard locked else { return }
+        invalidatePrivacyWork()
+    }
+
+    /// Samples the live owner before capturing or validating an operation's epoch.
+    /// A missed environment lock/unlock cycle invalidates old work without latching a local lock.
+    func currentPrivacyGeneration() -> UInt64 {
+        if let state = privacyStateProvider?(), state.generation != observedLivePrivacyGeneration {
+            observedLivePrivacyGeneration = state.generation
+            invalidatePrivacyWork()
+        }
+        if isPrivacyLocked { showPrivacyPausedErrorIfNeeded() }
+        return privacyGeneration
+    }
+
+    private func invalidatePrivacyWork() {
+        privacyGeneration &+= 1
+        chapterLoadGeneration &+= 1
+        preloadTask?.cancel()
+        typographyTask?.cancel()
+        cancelBatchCache()
+        isChapterLoadInFlight = false
+        isLoading = false
+        isRefreshingTOC = false
+        showPrivacyPausedErrorIfNeeded()
+    }
+
+    private func showPrivacyPausedErrorIfNeeded() {
+        if currentChapterText.isEmpty, detectedAudioStream == nil,
+           detectedMangaImages == nil, detectedVideoStream == nil, errorMessage == nil {
+            errorMessage = "阅读已暂停，请重试"
+        }
+    }
+
+    private func canContinue(privacyGeneration generation: UInt64) -> Bool {
+        generation == currentPrivacyGeneration() && !isPrivacyLocked && !Task.isCancelled
+    }
+
+    private func checkPrivacyGeneration(_ generation: UInt64) throws {
+        guard canContinue(privacyGeneration: generation) else { throw CancellationError() }
     }
 
     var chapterProgressText: String {
@@ -94,47 +161,57 @@ final class ReaderViewModel {
     }
 
     func loadInitialChapter() async {
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation) else { return }
         if chapters.isEmpty {
             chapters = book.sortedChapters
         }
         if chapters.isEmpty && (book.sourceType == .legadoSource || book.sourceType == .customAPI) {
             await fetchMissingOnlineChapters()
         }
+        guard canContinue(privacyGeneration: generation) else { return }
         guard !chapters.isEmpty else {
             if errorMessage == nil {
                 errorMessage = "当前书籍没有可阅读的章节"
             }
             return
         }
-        currentChapterIndex = min(max(0, currentChapterIndex), chapters.count - 1)
-        await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset, jumpToLastPage: false)
+        let targetIndex = min(max(0, currentChapterIndex), chapters.count - 1)
+        await loadChapter(at: targetIndex, targetCharOffset: currentCharOffset, jumpToLastPage: false)
     }
 
     private func fetchMissingOnlineChapters() async {
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation) else { return }
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if generation == privacyGeneration { isLoading = false } }
 
         let descriptor = BookDescriptor(book: book)
         do {
             let fetched: [ChapterMeta]
-            switch book.sourceType {
-            case .customAPI:
-                fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
-                let sourceURL = book.sourceIdentifier
-                let query = FetchDescriptor<BookSourceRecord>(
-                    predicate: #Predicate { $0.sourceURL == sourceURL }
-                )
-                guard let record = try? modelContext.fetch(query).first,
-                      let source = record.parsedSource else {
-                    throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
+            if let chapterListResolver {
+                fetched = try await chapterListResolver()
+            } else {
+                switch book.sourceType {
+                case .customAPI:
+                    fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
+                case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
+                    let sourceURL = book.sourceIdentifier
+                    let query = FetchDescriptor<BookSourceRecord>(
+                        predicate: #Predicate { $0.sourceURL == sourceURL }
+                    )
+                    guard let record = try? modelContext.fetch(query).first,
+                          let source = record.parsedSource else {
+                        throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
+                    }
+                    fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+                case .localTXT, .localEPUB, .localAudio:
+                    fetched = []
                 }
-                fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB, .localAudio:
-                fetched = []
             }
 
+            guard canContinue(privacyGeneration: generation) else { return }
             guard !fetched.isEmpty else {
                 errorMessage = "暂未拉取到章节目录，请重试或检查书源配置"
                 return
@@ -158,33 +235,37 @@ final class ReaderViewModel {
             try? modelContext.save()
             chapters = created
         } catch {
+            guard canContinue(privacyGeneration: generation) else { return }
             errorMessage = "目录拉取失败：\(error.localizedDescription)"
         }
     }
 
-    func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
-        guard chapters.indices.contains(index) else { return }
+    @discardableResult
+    func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false, searchMatch: InBookSearchMatch? = nil) async -> UInt64? {
+        let privacyEpoch = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: privacyEpoch), chapters.indices.contains(index) else { return nil }
+        typographyTask?.cancel()
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
-        if !isInstantAvailable {
-            isLoading = true
-        }
+        isLoading = !isInstantAvailable
+        isChapterLoadInFlight = true
         errorMessage = nil
-        pendingJumpToLastPage = jumpToLastPage
-
-        currentChapterIndex = index
-        rawChapterTitle = chapter.title
-        currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
+        hasPaginationError = false
 
         do {
-            let structured = try await resolveStructuredContent(for: chapter)
-            guard generation == chapterLoadGeneration else { return }
+            let structured: ParsedStructuredChapter
+            if let chapterResolver {
+                structured = try await chapterResolver(chapter)
+            } else {
+                structured = try await resolveStructuredContent(for: chapter)
+            }
+            guard generation == chapterLoadGeneration else { return nil }
+            try checkPrivacyGeneration(privacyEpoch)
+            try Task.checkCancellation()
 
-            // Aggregate sources (`bookSourceType == 0`) can return manga images, video streams, or audio streams:
-            // detect and hand off directly to the matching native media viewer instead of showing raw HTML/URLs.
             if book.sourceType.isLegadoBacked {
                 let mangaImages = LegadoProvider.detectMangaImageURLs(
                     structured.plainText,
@@ -192,91 +273,137 @@ final class ReaderViewModel {
                     forceManga: book.isMangaBook || LegadoProvider.isSourceInMangaMode(sourceURL: book.sourceIdentifier)
                 )
                 if !mangaImages.isEmpty {
-                    chapter.cachedContent = nil
-                    book.sourceType = .legadoManga
-                    book.currentChapterIndex = index
-                    book.lastReadAt = .now
-                    try? modelContext.save()
+                    try Task.checkCancellation()
+                    commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoManga)
                     detectedMangaImages = mangaImages
-                    isLoading = false
-                    return
+                    return generation
                 }
-
                 if let videoStream = LegadoProvider.detectVideoStreamContent(
                     structured.plainText,
                     baseUrl: book.sourceIdentifier,
                     forceVideo: book.isVideoBook || LegadoProvider.isSourceInVideoMode(sourceURL: book.sourceIdentifier)
                 ) {
-                    chapter.cachedContent = nil
-                    book.sourceType = .legadoVideo
-                    book.currentChapterIndex = index
-                    book.lastReadAt = .now
-                    try? modelContext.save()
+                    try Task.checkCancellation()
+                    commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoVideo)
                     detectedVideoStream = videoStream
-                    isLoading = false
-                    return
+                    return generation
                 }
-
                 if let audioStream = LegadoProvider.detectAudioStreamContent(
                     structured.plainText,
                     baseUrl: book.sourceIdentifier
                 ) {
-                    chapter.cachedContent = nil
-                    book.sourceType = .legadoAudio
-                    book.currentChapterIndex = index
-                    book.lastReadAt = .now
-                    try? modelContext.save()
+                    try Task.checkCancellation()
+                    commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoAudio)
                     detectedAudioStream = audioStream
-                    isLoading = false
-                    return
+                    return generation
                 }
             }
 
-            let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
-            let cleaned = applyActiveReplaceRules(to: stripped)
+            let stripped = TextPaginator.stripDuplicateLeadingTitle(
+                chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
+            )
+            let prepared = ChapterBodyText.prepare(
+                stripped.text, rules: activeReplaceRules(), bookTitle: book.title,
+                scriptMode: settings.chineseScriptMode, searchMatch: searchMatch
+            )
+            let cleaned = prepared.cleanedText
+            let title = settings.chineseScriptMode.convert(chapter.title)
+            let text = prepared.displayText
+            let comments = stripped.comments ?? .empty
+            let localState = localNotesAndComments(chapterIndex: index, baseComments: comments)
+            let config = settings.typographyConfig(forBookTitle: book.title)
+            let attributed = TextPaginator.buildAttributedChapter(
+                title: title, content: text, config: config,
+                comments: localState.comments, showComments: settings.showInlineComments
+            )
+            let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
+            let slices = TextPaginator.paginate(attributedText: attributed, pageSize: effectiveSize, config: config)
+            guard !slices.isEmpty else { throw BookProviderError.parseError(Self.paginationErrorMessage) }
+            try Task.checkCancellation()
+            let searchOffset = prepared.searchPosition.flatMap { ChapterBodyText.renderedOffset(for: $0, in: attributed) }
+            let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
+
+            // The entire candidate is ready. No suspension occurs while committing its visible state.
+            verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
+            currentChapterIndex = index
+            rawChapterTitle = chapter.title
+            currentChapterTitle = title
             rawChapterText = cleaned
-            currentChapterText = settings.chineseScriptMode.convert(cleaned)
-            baseChapterComments = structured.comments
-            reloadLocalNotesAndMergeComments()
-            currentCharOffset = max(0, targetCharOffset)
-            repaginate(preservingOffset: !jumpToLastPage)
-            if jumpToLastPage, !pageSlices.isEmpty {
-                currentPageIndex = pageSlices.count - 1
-                currentCharOffset = pageSlices[currentPageIndex].range.location
-            }
+            currentChapterText = text
+            baseChapterComments = comments
+            currentChapterLocalNotes = localState.notes
+            paragraphHighlights = localState.highlights
+            chapterComments = localState.comments
+            fullAttributedText = attributed
+            pageSlices = slices
+            currentPageIndex = page
+            currentCharOffset = slices[page].range.location
+            renderToken = UUID()
+            isChapterLoadInFlight = false
+            isLoading = false
+            errorMessage = nil
+            hasPaginationError = false
             saveProgress()
-            isLoading = false
             schedulePreloadAndAdjacentPages(around: index)
+            return generation
         } catch {
-            guard generation == chapterLoadGeneration else { return }
+            guard generation == chapterLoadGeneration else { return nil }
+            isChapterLoadInFlight = false
             isLoading = false
-            errorMessage = error.localizedDescription
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                errorMessage = nil
+            } else {
+                errorMessage = error.localizedDescription
+            }
+            return nil
         }
+    }
+
+    func loadSearchMatch(_ match: InBookSearchMatch) async {
+        await loadChapter(at: match.chapterIndex, searchMatch: match)
+    }
+
+    private func commitMediaHandoff(chapter: Chapter, index: Int, sourceType: BookSourceType) {
+        currentChapterIndex = index
+        rawChapterTitle = chapter.title
+        currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
+        chapter.cachedContent = nil
+        book.sourceType = sourceType
+        book.currentChapterIndex = index
+        book.lastReadAt = .now
+        isChapterLoadInFlight = false
+        isLoading = false
+        try? modelContext.save()
     }
 
     /// Quietly caches the next 2 online chapters and pre-paginates adjacent boundary pages
     /// so horizontal swipe/curl smoothly turns across chapters without getting stuck.
     private func schedulePreloadAndAdjacentPages(around index: Int) {
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation) else { return }
         preloadTask?.cancel()
         previousChapterLastPage = nil
         nextChapterFirstPage = nil
 
         preloadTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.canContinue(privacyGeneration: generation) else { return }
             // 1. Build previews immediately for any already-cached / local neighbors
             await self.refreshAdjacentPagePreview(forChapterIndex: index + 1, isNext: true)
+            guard self.canContinue(privacyGeneration: generation) else { return }
             await self.refreshAdjacentPagePreview(forChapterIndex: index - 1, isNext: false)
+            guard self.canContinue(privacyGeneration: generation) else { return }
 
             // 2. For online books, quietly cache the next 2 chapters and refresh next-chapter preview once ready
             guard self.book.sourceType == .customAPI || self.book.sourceType == .legadoSource else { return }
             let targets = [index + 1, index + 2].filter { self.chapters.indices.contains($0) }
             for idx in targets {
-                if Task.isCancelled { return }
+                guard self.canContinue(privacyGeneration: generation) else { return }
                 let ch = self.chapters[idx]
                 if ch.cachedContent?.isEmpty != false {
                     _ = try? await self.resolveStructuredContent(for: ch)
                 }
-                if idx == index + 1 && !Task.isCancelled {
+                guard self.canContinue(privacyGeneration: generation) else { return }
+                if idx == index + 1 {
                     await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
                 }
             }
@@ -284,6 +411,8 @@ final class ReaderViewModel {
     }
 
     private func refreshAdjacentPagePreview(forChapterIndex targetIndex: Int, isNext: Bool) async {
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation) else { return }
         guard chapters.indices.contains(targetIndex) else {
             if isNext { nextChapterFirstPage = nil } else { previousChapterLastPage = nil }
             return
@@ -295,10 +424,12 @@ final class ReaderViewModel {
         guard isReadyLocally else { return }
 
         guard let structured = try? await resolveStructuredContent(for: chapter) else { return }
-        if Task.isCancelled { return }
+        guard canContinue(privacyGeneration: generation) else { return }
 
-        let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
-        let cleaned = applyActiveReplaceRules(to: stripped)
+        let stripped = TextPaginator.stripDuplicateLeadingTitle(
+            chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
+        )
+        let cleaned = applyActiveReplaceRules(to: stripped.text)
         let displayTitle = settings.chineseScriptMode.convert(chapter.title)
         let displayText = settings.chineseScriptMode.convert(cleaned)
         let config = settings.typographyConfig(forBookTitle: book.title)
@@ -306,7 +437,7 @@ final class ReaderViewModel {
             title: displayTitle,
             content: displayText,
             config: config,
-            comments: structured.comments,
+            comments: stripped.comments,
             showComments: settings.showInlineComments
         )
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
@@ -336,6 +467,8 @@ final class ReaderViewModel {
     /// Batch caches upcoming chapters (`limit == nil` caches all remaining chapters)
     /// using bounded 4-way concurrency and batched SwiftData saves.
     func startBatchCache(limit: Int?) {
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation) else { return }
         batchCacheTask?.cancel()
         guard book.sourceType == .customAPI || book.sourceType == .legadoSource else { return }
 
@@ -371,8 +504,8 @@ final class ReaderViewModel {
         batchCacheTotal = pendingItems.count
 
         batchCacheTask = Task { [weak self] in
-            guard let self else { return }
-            defer { self.isBatchCaching = false }
+            guard let self, self.canContinue(privacyGeneration: generation) else { return }
+            defer { if generation == self.privacyGeneration { self.isBatchCaching = false } }
 
             let maxConcurrency = 4
             var nextCursor = 0
@@ -400,7 +533,10 @@ final class ReaderViewModel {
                 }
 
                 for await (idx, parsed) in group {
-                    if Task.isCancelled { break }
+                    guard self.canContinue(privacyGeneration: generation) else {
+                        group.cancelAll()
+                        break
+                    }
                     if let parsed, !parsed.plainText.isEmpty, self.chapters.indices.contains(idx) {
                         let ch = self.chapters[idx]
                         ch.cachedContent = parsed.plainText
@@ -414,12 +550,16 @@ final class ReaderViewModel {
                             await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
                         }
                     }
+                    guard self.canContinue(privacyGeneration: generation) else {
+                        group.cancelAll()
+                        break
+                    }
                     self.batchCacheCompleted += 1
                     enqueueNext()
                 }
             }
 
-            if unsavedWrites > 0 {
+            if unsavedWrites > 0, self.canContinue(privacyGeneration: generation) {
                 try? self.modelContext.save()
             }
         }
@@ -436,7 +576,9 @@ final class ReaderViewModel {
         case .customAPI:
             let provider = CustomAPIProvider(config: apiSnapshot)
             let content = try await provider.fetchContent(for: descriptor, chapter: meta)
+            try Task.checkCancellation()
             let comments = await provider.fetchComments(for: descriptor, chapter: meta)
+            try Task.checkCancellation()
             return ParsedStructuredChapter(plainText: content, comments: comments)
         case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
             guard let legadoSource else {
@@ -456,10 +598,11 @@ final class ReaderViewModel {
     /// Re-fetches the latest remote chapter list for online books (preserving cached chapters)
     /// or re-syncs local chapters, updating `chapters` and `tocRefreshMessage`.
     func refreshTOC() async {
-        guard !isRefreshingTOC else { return }
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation), !isRefreshingTOC else { return }
         isRefreshingTOC = true
         tocRefreshMessage = nil
-        defer { isRefreshingTOC = false }
+        defer { if generation == privacyGeneration { isRefreshingTOC = false } }
 
         if book.sourceType == .localTXT || book.sourceType == .localEPUB {
             chapters = book.sortedChapters
@@ -470,23 +613,28 @@ final class ReaderViewModel {
         let descriptor = BookDescriptor(book: book)
         do {
             let fetched: [ChapterMeta]
-            switch book.sourceType {
-            case .customAPI:
-                fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
-                let sourceURL = book.sourceIdentifier
-                let query = FetchDescriptor<BookSourceRecord>(
-                    predicate: #Predicate { $0.sourceURL == sourceURL }
-                )
-                guard let record = try? modelContext.fetch(query).first,
-                      let source = record.parsedSource else {
-                    throw BookProviderError.notConfigured("未找到对应书源配置")
+            if let chapterListResolver {
+                fetched = try await chapterListResolver()
+            } else {
+                switch book.sourceType {
+                case .customAPI:
+                    fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
+                case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
+                    let sourceURL = book.sourceIdentifier
+                    let query = FetchDescriptor<BookSourceRecord>(
+                        predicate: #Predicate { $0.sourceURL == sourceURL }
+                    )
+                    guard let record = try? modelContext.fetch(query).first,
+                          let source = record.parsedSource else {
+                        throw BookProviderError.notConfigured("未找到对应书源配置")
+                    }
+                    fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+                case .localTXT, .localEPUB, .localAudio:
+                    fetched = []
                 }
-                fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB, .localAudio:
-                fetched = []
             }
 
+            guard canContinue(privacyGeneration: generation) else { return }
             guard !fetched.isEmpty else {
                 tocRefreshMessage = "未获取到章节，请稍后重试"
                 return
@@ -521,19 +669,20 @@ final class ReaderViewModel {
                 tocRefreshMessage = "已是最新目录（共 \(chapters.count) 章）"
             }
         } catch {
+            guard canContinue(privacyGeneration: generation) else { return }
             tocRefreshMessage = "刷新失败：\(error.localizedDescription)"
         }
     }
 
     func reloadAfterSourceSwitch() async {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
         chapters = book.sortedChapters
-        currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
-        currentCharOffset = 0
-        await loadChapter(at: currentChapterIndex, targetCharOffset: 0, jumpToLastPage: false)
+        let targetIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
+        await loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false)
     }
 
     func updateViewportSize(_ size: CGSize) {
-        guard size.width > 40, size.height > 80 else { return }
+        guard size.width.isFinite, size.height.isFinite, size.width > 40, size.height > 80 else { return }
         if abs(size.width - viewportSize.width) > 1 || abs(size.height - viewportSize.height) > 1 {
             viewportSize = size
             repaginate(preservingOffset: true)
@@ -541,16 +690,28 @@ final class ReaderViewModel {
     }
 
     func applyTypographyChange() {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
+        // Debounce continuous slider changes: converting text is cheap, CoreText pagination is not.
         if !rawChapterTitle.isEmpty {
             currentChapterTitle = settings.chineseScriptMode.convert(rawChapterTitle)
         }
         if !rawChapterText.isEmpty {
             currentChapterText = settings.chineseScriptMode.convert(rawChapterText)
         }
-        repaginate(preservingOffset: true)
+        typographyTask?.cancel()
+        let generation = chapterLoadGeneration
+        typographyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, generation == self.chapterLoadGeneration else { return }
+                self.repaginate(preservingOffset: true)
+            }
+        }
     }
 
     func repaginate(preservingOffset: Bool) {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
         let config = settings.typographyConfig(forBookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
@@ -559,15 +720,24 @@ final class ReaderViewModel {
             comments: chapterComments,
             showComments: settings.showInlineComments
         )
-        fullAttributedText = attr
-
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
-        pageSlices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        guard !slices.isEmpty else {
+            if errorMessage == nil || hasPaginationError {
+                errorMessage = Self.paginationErrorMessage
+                hasPaginationError = true
+            }
+            return
+        }
+        if hasPaginationError, errorMessage == Self.paginationErrorMessage {
+            errorMessage = nil
+            hasPaginationError = false
+        }
+        fullAttributedText = attr
+        verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
+        pageSlices = slices
 
-        if pendingJumpToLastPage {
-            currentPageIndex = max(0, pageSlices.count - 1)
-            pendingJumpToLastPage = false
-        } else if preservingOffset {
+        if preservingOffset {
             currentPageIndex = TextPaginator.pageIndex(forCharOffset: currentCharOffset, in: pageSlices)
         } else {
             currentPageIndex = 0
@@ -580,7 +750,7 @@ final class ReaderViewModel {
     }
 
     func handlePageChanged(to pageIndex: Int) {
-        guard pageSlices.indices.contains(pageIndex) else { return }
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(pageIndex) else { return }
         currentPageIndex = pageIndex
         currentCharOffset = pageSlices[pageIndex].range.location
         saveProgress()
@@ -770,7 +940,7 @@ final class ReaderViewModel {
     }
 
     func jumpToPage(_ targetPageIndex: Int) {
-        guard pageSlices.indices.contains(targetPageIndex) else { return }
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(targetPageIndex) else { return }
         currentPageIndex = targetPageIndex
         currentCharOffset = pageSlices[targetPageIndex].range.location
         saveProgress()
@@ -806,23 +976,29 @@ final class ReaderViewModel {
     }
 
     private func reloadLocalNotesAndMergeComments() {
+        let state = localNotesAndComments(chapterIndex: currentChapterIndex, baseComments: baseChapterComments)
+        currentChapterLocalNotes = state.notes
+        paragraphHighlights = state.highlights
+        chapterComments = state.comments
+    }
+
+    private func localNotesAndComments(
+        chapterIndex targetChapterIndex: Int,
+        baseComments: ChapterCommentsBundle
+    ) -> (notes: [LocalReaderNote], highlights: [Int: String], comments: ChapterCommentsBundle) {
         let targetBookID = book.id
-        let targetChapterIndex = currentChapterIndex
         let descriptor = FetchDescriptor<LocalReaderNote>(
             predicate: #Predicate { $0.bookID == targetBookID && $0.chapterIndex == targetChapterIndex },
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         )
         let notes = (try? modelContext.fetch(descriptor)) ?? []
-        currentChapterLocalNotes = notes
         var hiMap: [Int: String] = [:]
         for n in notes where n.paragraphIndex >= 0 && !n.highlightColorHex.isEmpty {
             if hiMap[n.paragraphIndex] == nil {
                 hiMap[n.paragraphIndex] = n.highlightColorHex
             }
         }
-        paragraphHighlights = hiMap
-
-        var mergedAnchors = baseChapterComments.anchors
+        var mergedAnchors = baseComments.anchors
         let notesByPara = Dictionary(grouping: notes, by: \.paragraphIndex)
 
         for (paraIdx, paraNotes) in notesByPara {
@@ -878,10 +1054,11 @@ final class ReaderViewModel {
             }
         }
 
-        chapterComments = ChapterCommentsBundle(anchors: mergedAnchors)
+        return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
     }
 
     private func saveProgress() {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         book.lastReadAt = .now
@@ -889,11 +1066,12 @@ final class ReaderViewModel {
     }
 
     private func applyActiveReplaceRules(to raw: String) -> String {
+        ReplaceRuleEngine.apply(rules: activeReplaceRules(), to: raw, bookTitle: book.title)
+    }
+
+    private func activeReplaceRules() -> [ReplaceRuleSnapshot] {
         let descriptor = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
-        guard let activeRules = try? modelContext.fetch(descriptor), !activeRules.isEmpty else {
-            return raw
-        }
-        return ReplaceRuleEngine.apply(rules: activeRules.map(\.snapshot), to: raw, bookTitle: book.title)
+        return ((try? modelContext.fetch(descriptor)) ?? []).map(\.snapshot)
     }
 
     private func decodeCachedComments(from json: String?) -> ChapterCommentsBundle {
@@ -913,6 +1091,8 @@ final class ReaderViewModel {
     }
 
     private func resolveStructuredContent(for chapter: Chapter) async throws -> ParsedStructuredChapter {
+        let generation = currentPrivacyGeneration()
+        try checkPrivacyGeneration(generation)
         if let cached = chapter.cachedContent, !cached.isEmpty {
             var comments = decodeCachedComments(from: chapter.cachedCommentsJSON)
             if comments.anchors.isEmpty && book.sourceType == .customAPI &&
@@ -936,16 +1116,20 @@ final class ReaderViewModel {
         switch book.sourceType {
         case .localTXT:
             let text = try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
+            try checkPrivacyGeneration(generation)
             return ParsedStructuredChapter(plainText: text, comments: .empty)
         case .localEPUB:
             let text = try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
+            try checkPrivacyGeneration(generation)
             return ParsedStructuredChapter(plainText: text, comments: .empty)
         case .localAudio:
             throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
         case .customAPI:
             let provider = CustomAPIProvider(config: apiConfigSnapshot)
             let content = try await provider.fetchContent(for: descriptor, chapter: meta)
+            try checkPrivacyGeneration(generation)
             let comments = await provider.fetchComments(for: descriptor, chapter: meta)
+            try checkPrivacyGeneration(generation)
             chapter.cachedContent = content
             chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
             try? modelContext.save()
@@ -960,6 +1144,7 @@ final class ReaderViewModel {
                 throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置（可能已被删除）")
             }
             let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
+            try checkPrivacyGeneration(generation)
             chapter.cachedContent = parsed.plainText
             chapter.cachedCommentsJSON = encodeCommentsJSON(parsed.comments)
             try? modelContext.save()

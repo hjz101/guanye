@@ -1,6 +1,29 @@
 import Foundation
 import SwiftData
 
+struct BookSourceParseCache {
+    private var lastRawJSON: String?
+    private var didAttempt = false
+    private var parsed: LegadoBookSource?
+
+    mutating func source(
+        for rawJSON: String,
+        decode: (String) -> LegadoBookSource? = { try? JSONDecoder().decode(LegadoBookSource.self, from: Data($0.utf8)) }
+    ) -> LegadoBookSource? {
+        if didAttempt, lastRawJSON == rawJSON { return parsed }
+        lastRawJSON = rawJSON
+        didAttempt = true
+        parsed = decode(rawJSON)
+        return parsed
+    }
+}
+
+struct BookSourceRuleSignature: Hashable {
+    let sourceURL: String
+    let enabled: Bool
+    let rawJSON: String
+}
+
 @Model
 final class BookSourceRecord {
     @Attribute(.unique) var sourceURL: String
@@ -9,6 +32,7 @@ final class BookSourceRecord {
     var enabled: Bool
     var rawJSON: String
     var updatedAt: Date
+    @Transient private var parseCache = BookSourceParseCache()
 
     init(
         sourceURL: String,
@@ -27,7 +51,10 @@ final class BookSourceRecord {
     }
 
     var parsedSource: LegadoBookSource? {
-        guard let data = rawJSON.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(LegadoBookSource.self, from: data)
+        parseCache.source(for: rawJSON)
+    }
+
+    var discoverySignature: BookSourceRuleSignature {
+        BookSourceRuleSignature(sourceURL: sourceURL, enabled: enabled, rawJSON: rawJSON)
     }
 }

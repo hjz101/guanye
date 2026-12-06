@@ -31,6 +31,11 @@ struct AudiobookPlayerView: View {
 
     @Namespace private var modeNamespace
 
+    init(showAudioNotes: Bool = false, onReadOriginal: (() -> Void)? = nil) {
+        self.onReadOriginal = onReadOriginal
+        _showAudioNotesSheet = State(initialValue: showAudioNotes)
+    }
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -1213,11 +1218,15 @@ struct AudiobookPlayerView: View {
                                     .foregroundStyle(palette.inkSecondary)
                                     .lineLimit(3)
                             }
-                            .padding(.vertical, 4)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 16)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .listRowBackground(palette.cardSurface)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 18, bottom: 5, trailing: 18))
+                        .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 player.deleteAudioNote(note)
@@ -1227,7 +1236,7 @@ struct AudiobookPlayerView: View {
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
         }

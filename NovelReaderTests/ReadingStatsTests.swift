@@ -33,4 +33,16 @@ final class ReadingStatsTests: XCTestCase {
         XCTAssertEqual(top.first?.bookTitle, "长安夜行录")
         XCTAssertEqual(top.first?.minutes, 45)
     }
+    func testSingleDaySessionDayKeyFollowsItsStart() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 23, minute: 40))!
+        let end = start.addingTimeInterval(10 * 60)
+        let session = ReadingSession(
+            bookID: UUID(), bookTitle: "夜读", durationSeconds: 10 * 60,
+            recordedAt: end, startedAt: start
+        )
+        XCTAssertEqual(session.dayKey, ReadingStatsCalculator.dayKey(for: start, calendar: calendar))
+        XCTAssertEqual(session.startedAt, start)
+    }
 }

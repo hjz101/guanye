@@ -17,7 +17,7 @@ struct ThemePackTests {
         let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
         #expect(manager.allPacks.count == 6)
 
-        var custom = manager.duplicatePack(ThemePack.builtInPacks[0], name: "长安夜雨主题")
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "长安夜雨主题")
         custom.chrome.accentHex = "#2A6F5B"
         custom.chrome.cardCornerRadius = 14
         custom.chrome.cardOpacity = 0.85
@@ -46,6 +46,66 @@ struct ThemePackTests {
         #expect(imported.name == "长安夜雨主题")
         #expect(imported.commentStyle.godCommentStyle == .classicBox)
         #expect(reloaded.customPacks.count == 2)
+    }
+
+    @Test @MainActor func exportArchiveUsesUniqueNamesAndCleanupRemovesOnlyItsOwnFile() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("ThemePackArchiveTests-\(UUID().uuidString)", isDirectory: true)
+        let customDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ThemePackArchiveTests-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: customDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: tempDir)
+            try? fm.removeItem(at: customDir)
+        }
+
+        let pack = ThemePack.builtInPacks[0]
+        let first = try ThemeArchiveService.exportArchive(pack: pack, outputDirectory: tempDir)
+        let second = try ThemeArchiveService.exportArchive(pack: pack, outputDirectory: tempDir)
+        let keptElsewhere = try ThemeArchiveService.exportArchive(pack: pack, outputDirectory: customDir)
+        #expect(first != second)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+        #expect(FileManager.default.fileExists(atPath: second.path))
+
+        ThemeArchiveService.cleanupExportedArchive(at: first)
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        #expect(FileManager.default.fileExists(atPath: second.path))
+
+        // Caller-supplied output directories outside temporaryDirectory are not touched.
+        ThemeArchiveService.cleanupExportedArchive(at: keptElsewhere)
+        #expect(FileManager.default.fileExists(atPath: keptElsewhere.path))
+    }
+
+    @Test func malformedThemeJSONFallsBackWithoutLosingPack() throws {
+        let json = """
+        {
+          "id": "malformed-test",
+          "name": "外部主题",
+          "baseSkin": "futureSkin",
+          "chrome": {
+            "cardCornerRadius": 1e300,
+            "backgroundBlur": 1e300,
+            "shelfPlankStyle": "futurePlank"
+          },
+          "readerPaper": { "backgroundBlur": 1e300, "texture": "futureTexture" },
+          "chapterTitle": { "alignment": "futureAlignment" },
+          "commentStyle": { "bubbleStyle": "futureBubble" }
+        }
+        """
+        let pack = try JSONDecoder().decode(ThemePack.self, from: Data(json.utf8))
+        #expect(pack.name == "外部主题")
+        #expect(pack.baseSkin == .tactileBookcraft)
+        #expect(pack.chrome.cardCornerRadius <= 100)
+        #expect(pack.chrome.backgroundBlur <= 100)
+        #expect(pack.readerPaper.backgroundBlur <= 100)
+        #expect(pack.readerPaper.texture == .none)
+        #expect(pack.chapterTitle.alignment == .left)
+        #expect(pack.commentStyle.bubbleStyle == .brackets)
+
+        // The old settings persistence path used try? on an array; this must still decode.
+        let list = try JSONDecoder().decode([ThemePack].self, from: Data(("[" + json + "]").utf8))
+        #expect(list.count == 1)
     }
 
     @Test func paginatorAppliesCustomChapterTitleAndCommentBubbleStyles() {
@@ -199,12 +259,12 @@ struct ThemePackTests {
         }
         let origWallpaper = try store.saveImage(from: img.pngData()!)
 
-        var original = manager.duplicatePack(ThemePack.builtInPacks[0], name: "原始主题")
+        var original = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "原始主题")
         original.chrome.backgroundImageFilename = origWallpaper
         manager.updatePack(original)
 
         // Cloning must deep-copy the wallpaper file to a distinct filename
-        let clone = manager.duplicatePack(original, name: "副本主题")
+        let clone = try manager.duplicatePack(original, name: "副本主题")
         let cloneWallpaper = clone.chrome.backgroundImageFilename
         #expect(cloneWallpaper != nil)
         #expect(cloneWallpaper != origWallpaper)
@@ -239,7 +299,7 @@ struct ThemePackTests {
         #expect(manager.effectivePack(for: .dark).id == "builtin.pineSmokeNight")
 
         // Share code export -> import round-trip with surrounding chat prose
-        var custom = manager.duplicatePack(ThemePack.builtInPacks[3], name: "竹林听雨")
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[3], name: "竹林听雨")
         custom.readerPaper.texture = .parchment
         custom.readerPaper.linkPaperColors = true
         custom.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue] = ThemeIconOverride(symbolName: "book.closed.fill")
@@ -399,7 +459,7 @@ struct ThemePackTests {
         #expect(rendered.contains("✦15"))
 
         // 5. Round-trip share code with new headerFooter, shelfPlankStyle, dockStyle, typographyPreset
-        var custom = manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精装")
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精装")
         custom.chrome.shelfPlankStyle = .frostedGlass
         custom.chrome.dockStyle = .compactIcons
         custom.headerFooter = ReaderHeaderFooterConfig(
@@ -472,7 +532,7 @@ struct ThemePackTests {
 
         let storeA = ThemeAssetStore(directoryURL: assetDirA)
         let managerA = ThemeManager(defaults: defaultsA, storageDirectory: dirA, assetStore: storeA)
-        var custom = managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步古籍")
+        var custom = try managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步古籍")
         custom.readerPaper.backdropArtwork = .classicDoubleFrame
         custom.chrome.coverlessBookStyle = .threadBound
         custom.chrome.audiobookStageStyle = .vinylStudio
@@ -504,7 +564,7 @@ struct ThemePackTests {
         // Restore into a fresh ThemeManager + AssetStore (simulating a brand-new device!)
         let storeB = ThemeAssetStore(directoryURL: assetDirB)
         let managerB = ThemeManager(defaults: defaultsB, storageDirectory: dirB, assetStore: storeB)
-        let summary = WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
+        let summary = try WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
         #expect(summary.themesMerged == 1)
         let restoredPack = managerB.customPacks.first(where: { $0.id == custom.id })
         #expect(restoredPack?.readerPaper.backdropArtwork == .classicDoubleFrame)

@@ -22,9 +22,9 @@ struct HardcoverBookView: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.93, green: 0.90, blue: 0.84),
-                            Color(red: 0.84, green: 0.80, blue: 0.73),
-                            Color(red: 0.92, green: 0.89, blue: 0.83)
+                            AppSkinPalette.covers.pageNear,
+                            AppSkinPalette.covers.pageMiddle,
+                            AppSkinPalette.covers.pageFar
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
@@ -32,7 +32,7 @@ struct HardcoverBookView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                        .strokeBorder(AppSkinPalette.covers.shade.opacity(0.08), lineWidth: 0.5)
                 )
                 .padding(.vertical, 3)
                 .offset(x: 4.5)
@@ -56,18 +56,18 @@ struct HardcoverBookView: View {
                     // Book spine bevel & hinge groove
                     HStack(spacing: 0) {
                         LinearGradient(
-                            colors: [Color.black.opacity(0.32), Color.clear],
+                            colors: [AppSkinPalette.covers.shade.opacity(0.32), Color.clear],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                         .frame(width: 7)
 
                         Rectangle()
-                            .fill(Color.white.opacity(0.22))
+                            .fill(AppSkinPalette.covers.highlight.opacity(0.22))
                             .frame(width: 1)
 
                         Rectangle()
-                            .fill(Color.black.opacity(0.22))
+                            .fill(AppSkinPalette.covers.shade.opacity(0.22))
                             .frame(width: 1.2)
                     }
                 }
@@ -78,22 +78,22 @@ struct HardcoverBookView: View {
                         bottomTrailingRadius: cornerRadius,
                         topTrailingRadius: cornerRadius
                     )
-                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
+                    .strokeBorder(AppSkinPalette.covers.highlight.opacity(0.16), lineWidth: 0.6)
                 }
                 .overlay(alignment: .bottomLeading) {
                     if let badgeIcon = mediaOverlayIcon {
                         Image(systemName: badgeIcon)
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppSkinPalette.covers.highlight)
                             .padding(5)
-                            .background(.black.opacity(0.55), in: Circle())
+                            .background(AppSkinPalette.covers.shade.opacity(0.55), in: Circle())
                             .padding(.leading, 10)
                             .padding(.bottom, 6)
                     }
                 }
         }
         .padding(.trailing, 4.5)
-        .shadow(color: Color(red: 0.16, green: 0.11, blue: 0.06).opacity(0.24), radius: 8, x: 3, y: 6)
+        .shadow(color: AppSkinPalette.covers.shadow.opacity(0.24), radius: 8, x: 3, y: 6)
     }
 
     @ViewBuilder
@@ -125,10 +125,10 @@ struct HardcoverBookView: View {
     }
 
     private var threadBoundAncientCover: some View {
-        let indigoTop = Color(red: 0.14, green: 0.22, blue: 0.34)
-        let indigoBottom = Color(red: 0.09, green: 0.14, blue: 0.23)
-        let slipBg = Color(red: 0.965, green: 0.94, blue: 0.88)
-        let inkColor = Color(red: 0.17, green: 0.14, blue: 0.11)
+        let indigoTop = AppSkinPalette.covers.threadTop
+        let indigoBottom = AppSkinPalette.covers.threadBottom
+        let slipBg = AppSkinPalette.covers.threadPaper
+        let inkColor = AppSkinPalette.covers.threadInk
 
         return ZStack(alignment: .leading) {
             LinearGradient(colors: [indigoTop, indigoBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -139,10 +139,10 @@ struct HardcoverBookView: View {
                 ForEach(0..<4, id: \.self) { idx in
                     HStack(spacing: 0) {
                         Rectangle()
-                            .fill(Color.white.opacity(0.65))
+                            .fill(AppSkinPalette.covers.highlight.opacity(0.65))
                             .frame(width: 11, height: 1.2)
                         Circle()
-                            .fill(Color.white.opacity(0.82))
+                            .fill(AppSkinPalette.covers.highlight.opacity(0.82))
                             .frame(width: 2.5, height: 2.5)
                     }
                     if idx < 3 {
@@ -155,7 +155,7 @@ struct HardcoverBookView: View {
 
             // Vertical paper stitch seam line
             Rectangle()
-                .fill(Color.white.opacity(0.32))
+                .fill(AppSkinPalette.covers.highlight.opacity(0.32))
                 .frame(width: 0.9)
                 .padding(.leading, 13.5)
                 .padding(.vertical, 6)
@@ -190,9 +190,9 @@ struct HardcoverBookView: View {
 
     private var modernEditorialCover: some View {
         let style = clothPalette(for: book.title)
-        let paperBg = Color(red: 0.965, green: 0.945, blue: 0.905)
-        let inkPrimary = Color(red: 0.16, green: 0.13, blue: 0.10)
-        let inkMuted = Color(red: 0.45, green: 0.39, blue: 0.32)
+        let paperBg = AppSkinPalette.covers.modernPaper
+        let inkPrimary = AppSkinPalette.covers.modernInk
+        let inkMuted = AppSkinPalette.covers.modernMuted
 
         return ZStack {
             paperBg
@@ -250,7 +250,7 @@ struct HardcoverBookView: View {
 
             // Subtle diagonal sheen evoking woven bookcloth
             LinearGradient(
-                colors: [Color.white.opacity(0.08), Color.clear, Color.black.opacity(0.12)],
+                colors: [AppSkinPalette.covers.highlight.opacity(0.08), Color.clear, AppSkinPalette.covers.shade.opacity(0.12)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -260,18 +260,18 @@ struct HardcoverBookView: View {
                 HStack(alignment: .top) {
                     Text(shortSourceBadge)
                         .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.82))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.14), in: Capsule())
+                        .background(AppSkinPalette.covers.highlight.opacity(0.14), in: Capsule())
 
                     Spacer(minLength: 2)
 
                     Text(sealChar.isEmpty ? "书" : sealChar)
                         .font(.bookSerif(size: 9.5, weight: .bold))
-                        .foregroundStyle(Color(red: 0.99, green: 0.96, blue: 0.92))
+                        .foregroundStyle(AppSkinPalette.covers.sealInk)
                         .frame(width: 17, height: 17)
-                        .background(Color(red: 0.72, green: 0.23, blue: 0.17), in: RoundedRectangle(cornerRadius: 2.5))
+                        .background(AppSkinPalette.covers.sealFill, in: RoundedRectangle(cornerRadius: 2.5))
                 }
                 .padding(.top, 9)
                 .padding(.leading, 14)
@@ -292,17 +292,17 @@ struct HardcoverBookView: View {
                         HStack {
                             Text("\(Int(book.readingProgress * 100))%")
                                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color(red: 0.24, green: 0.19, blue: 0.14))
+                                .foregroundStyle(AppSkinPalette.covers.bandInk)
                             Spacer(minLength: 4)
                             Text(book.author)
                                 .font(.system(size: 8.5))
-                                .foregroundStyle(Color(red: 0.45, green: 0.38, blue: 0.31))
+                                .foregroundStyle(AppSkinPalette.covers.bandMuted)
                                 .lineLimit(1)
                         }
                         GeometryReader { barGeo in
                             ZStack(alignment: .leading) {
                                 Capsule()
-                                    .fill(Color(red: 0.24, green: 0.19, blue: 0.14).opacity(0.14))
+                                    .fill(AppSkinPalette.covers.bandInk.opacity(0.14))
                                 Capsule()
                                     .fill(style.accent)
                                     .frame(width: max(3, barGeo.size.width * book.readingProgress))
@@ -313,7 +313,7 @@ struct HardcoverBookView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .padding(.leading, 4)
-                    .background(Color(red: 0.97, green: 0.945, blue: 0.90).opacity(0.94))
+                    .background(AppSkinPalette.covers.bandPaper.opacity(0.94))
                 }
             }
         }
@@ -350,20 +350,9 @@ struct HardcoverBookView: View {
     }
 
     private func clothPalette(for seed: String) -> (top: Color, bottom: Color, accent: Color) {
-        let palettes: [(Color, Color, Color)] = [
-            (Color(red: 0.18, green: 0.27, blue: 0.39), Color(red: 0.11, green: 0.17, blue: 0.27), Color(red: 0.77, green: 0.36, blue: 0.24)),
-            (Color(red: 0.15, green: 0.31, blue: 0.29), Color(red: 0.09, green: 0.20, blue: 0.19), Color(red: 0.27, green: 0.62, blue: 0.56)),
-            (Color(red: 0.48, green: 0.27, blue: 0.20), Color(red: 0.31, green: 0.16, blue: 0.12), Color(red: 0.83, green: 0.49, blue: 0.27)),
-            (Color(red: 0.31, green: 0.25, blue: 0.41), Color(red: 0.19, green: 0.14, blue: 0.27), Color(red: 0.62, green: 0.49, blue: 0.79)),
-            (Color(red: 0.36, green: 0.32, blue: 0.23), Color(red: 0.23, green: 0.20, blue: 0.14), Color(red: 0.78, green: 0.56, blue: 0.28)),
-            (Color(red: 0.22, green: 0.28, blue: 0.24), Color(red: 0.14, green: 0.18, blue: 0.15), Color(red: 0.52, green: 0.65, blue: 0.49))
-        ]
-        var hash = 5381
-        for byte in seed.utf8 {
-            hash = ((hash << 5) &+ hash) &+ Int(byte)
-        }
-        return palettes[abs(hash) % palettes.count]
+        AppSkinPalette.covers.cloth(for: seed)
     }
+
 }
 
 /// Renders up to 7 characters vertically in classic Chinese book spine rhythm, falling back cleanly for English titles.
@@ -382,14 +371,14 @@ private struct VerticalChineseTitle: View {
                 ForEach(Array(chars.enumerated()), id: \.offset) { _, ch in
                     Text(String(ch))
                         .font(.bookSerif(size: chars.count > 5 ? 12.5 : 14.5, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.98, green: 0.955, blue: 0.91))
-                        .shadow(color: .black.opacity(0.32), radius: 1, y: 1)
+                        .foregroundStyle(AppSkinPalette.covers.titleInk)
+                        .shadow(color: AppSkinPalette.covers.shade.opacity(0.32), radius: 1, y: 1)
                 }
             }
         } else {
             Text(trimmed)
                 .font(.bookSerif(size: 13, weight: .semibold))
-                .foregroundStyle(Color(red: 0.98, green: 0.955, blue: 0.91))
+                .foregroundStyle(AppSkinPalette.covers.titleInk)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .padding(.horizontal, 6)
@@ -410,10 +399,10 @@ struct BookCardView: View {
                 if book.unreadUpdateCount > 0 {
                     Text(book.unreadUpdateCount > 99 ? "99+" : "+\(book.unreadUpdateCount)")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.covers.highlight)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color(red: 0.78, green: 0.22, blue: 0.16), in: Capsule())
+                        .background(AppSkinPalette.covers.updateBadge, in: Capsule())
                         .offset(x: -2, y: -4)
                 }
             }

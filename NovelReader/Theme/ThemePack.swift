@@ -3,6 +3,42 @@ import Foundation
 import SwiftUI
 import UIKit
 
+// MARK: - Tolerant decoding helpers for untrusted theme manifests
+
+/// `decodeIfPresent(Enum.self)` throws on an unknown rawValue. Reading a raw string first
+/// keeps one third-party enum value from wiping every custom theme on disk.
+private func decodeLenientEnum<K: CodingKey, E: RawRepresentable & Decodable>(
+    _ type: E.Type,
+    _ c: KeyedDecodingContainer<K>,
+    key: K,
+    fallback: E
+) -> E where E.RawValue: Decodable {
+    guard let _ = try? c.decodeIfPresent(E.RawValue.self, forKey: key) else { return fallback }
+    return (try? c.decode(type, forKey: key)) ?? fallback
+}
+
+/// Theme JSON is user-editable and third-party packs are common. Clamp finite numbers to
+/// sane bounds so malformed values cannot trap Swift integer conversions or CoreImage filters.
+private func clampedThemeDouble<K: CodingKey>(
+    _ c: KeyedDecodingContainer<K>,
+    key: K,
+    fallback: Double,
+    min: Double = 0,
+    max: Double = 100
+) -> Double {
+    guard let raw = try? c.decodeIfPresent(Double.self, forKey: key), raw.isFinite else { return fallback }
+    return Swift.max(min, Swift.min(max, raw))
+}
+
+private func clampedThemePercentage<K: CodingKey>(
+    _ c: KeyedDecodingContainer<K>,
+    key: K,
+    fallback: Double
+) -> Double {
+    guard let raw = try? c.decodeIfPresent(Double.self, forKey: key), raw.isFinite else { return fallback }
+    return Swift.max(0, Swift.min(1, raw))
+}
+
 // MARK: - Appearance & Paper Texture Enums
 
 enum AppAppearanceMode: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -276,14 +312,14 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        headerLeft = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .headerLeft) ?? .chapterTitle
-        headerCenter = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .headerCenter) ?? .none
-        headerRight = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .headerRight) ?? .none
-        footerLeft = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .footerLeft) ?? .progressPercent
-        footerCenter = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .footerCenter) ?? .timeAndBattery
-        footerRight = try c.decodeIfPresent(ReaderMarginSlot.self, forKey: .footerRight) ?? .pageNumber
-        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 11.5
-        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.55
+        headerLeft = decodeLenientEnum(ReaderMarginSlot.self, c, key: .headerLeft, fallback: .chapterTitle)
+        headerCenter = decodeLenientEnum(ReaderMarginSlot.self, c, key: .headerCenter, fallback: .none)
+        headerRight = decodeLenientEnum(ReaderMarginSlot.self, c, key: .headerRight, fallback: .none)
+        footerLeft = decodeLenientEnum(ReaderMarginSlot.self, c, key: .footerLeft, fallback: .progressPercent)
+        footerCenter = decodeLenientEnum(ReaderMarginSlot.self, c, key: .footerCenter, fallback: .timeAndBattery)
+        footerRight = decodeLenientEnum(ReaderMarginSlot.self, c, key: .footerRight, fallback: .pageNumber)
+        fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 11.5, min: 6, max: 24)
+        opacity = clampedThemePercentage(c, key: .opacity, fallback: 0.55)
         showHeaderDivider = try c.decodeIfPresent(Bool.self, forKey: .showHeaderDivider) ?? false
     }
 
@@ -318,11 +354,11 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily) ?? .songti
-        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 19
-        lineSpacing = try c.decodeIfPresent(Double.self, forKey: .lineSpacing) ?? 10
-        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? 14
-        horizontalMargin = try c.decodeIfPresent(Double.self, forKey: .horizontalMargin) ?? 22
+        fontFamily = decodeLenientEnum(ReaderFontFamily.self, c, key: .fontFamily, fallback: .songti)
+        fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 19, min: 12, max: 40)
+        lineSpacing = clampedThemeDouble(c, key: .lineSpacing, fallback: 10, max: 40)
+        paragraphSpacing = clampedThemeDouble(c, key: .paragraphSpacing, fallback: 14, max: 60)
+        horizontalMargin = clampedThemeDouble(c, key: .horizontalMargin, fallback: 22, max: 100)
         firstLineIndentEnabled = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndentEnabled) ?? true
     }
 }
@@ -413,14 +449,14 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkAccentHex = try c.decodeIfPresent(String.self, forKey: .darkAccentHex)
         darkCanvasTintHex = try c.decodeIfPresent(String.self, forKey: .darkCanvasTintHex)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
-        backgroundBlur = try c.decodeIfPresent(Double.self, forKey: .backgroundBlur) ?? 0
-        backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
-        cardCornerRadius = try c.decodeIfPresent(Double.self, forKey: .cardCornerRadius) ?? 18
-        cardOpacity = try c.decodeIfPresent(Double.self, forKey: .cardOpacity) ?? 1.0
-        shelfPlankStyle = try c.decodeIfPresent(ShelfPlankStyle.self, forKey: .shelfPlankStyle) ?? .warmWood
-        dockStyle = try c.decodeIfPresent(DockChromeStyle.self, forKey: .dockStyle) ?? .frostedCapsule
-        coverlessBookStyle = try c.decodeIfPresent(CoverlessBookStyle.self, forKey: .coverlessBookStyle) ?? .clothHardcover
-        audiobookStageStyle = try c.decodeIfPresent(AudiobookStageStyle.self, forKey: .audiobookStageStyle) ?? .ambientGlow
+        backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)
+        backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
+        cardCornerRadius = clampedThemeDouble(c, key: .cardCornerRadius, fallback: 18, max: 100)
+        cardOpacity = clampedThemePercentage(c, key: .cardOpacity, fallback: 1.0)
+        shelfPlankStyle = decodeLenientEnum(ShelfPlankStyle.self, c, key: .shelfPlankStyle, fallback: .warmWood)
+        dockStyle = decodeLenientEnum(DockChromeStyle.self, c, key: .dockStyle, fallback: .frostedCapsule)
+        coverlessBookStyle = decodeLenientEnum(CoverlessBookStyle.self, c, key: .coverlessBookStyle, fallback: .clothHardcover)
+        audiobookStageStyle = decodeLenientEnum(AudiobookStageStyle.self, c, key: .audiobookStageStyle, fallback: .ambientGlow)
     }
 
     static let `default` = ChromeThemeConfig()
@@ -484,19 +520,19 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
         darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
-        backgroundBlur = try c.decodeIfPresent(Double.self, forKey: .backgroundBlur) ?? 0
+        backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)
         backgroundTileMode = try c.decodeIfPresent(Bool.self, forKey: .backgroundTileMode) ?? false
-        backgroundOverlayOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOverlayOpacity) ?? 0.65
-        texture = try c.decodeIfPresent(ReaderPaperTexture.self, forKey: .texture) ?? .none
-        textureIntensity = try c.decodeIfPresent(Double.self, forKey: .textureIntensity) ?? 0.45
-        backdropArtwork = try c.decodeIfPresent(ReaderBackdropArtwork.self, forKey: .backdropArtwork) ?? .none
+        backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
+        texture = decodeLenientEnum(ReaderPaperTexture.self, c, key: .texture, fallback: .none)
+        textureIntensity = clampedThemePercentage(c, key: .textureIntensity, fallback: 0.45)
+        backdropArtwork = decodeLenientEnum(ReaderBackdropArtwork.self, c, key: .backdropArtwork, fallback: .none)
         linkPaperColors = try c.decodeIfPresent(Bool.self, forKey: .linkPaperColors) ?? false
         lightBackgroundHex = try c.decodeIfPresent(String.self, forKey: .lightBackgroundHex)
         lightTextHex = try c.decodeIfPresent(String.self, forKey: .lightTextHex)
         darkBackgroundHex = try c.decodeIfPresent(String.self, forKey: .darkBackgroundHex)
         darkTextHex = try c.decodeIfPresent(String.self, forKey: .darkTextHex)
         dialogueColorHex = try c.decodeIfPresent(String.self, forKey: .dialogueColorHex)
-        ttsHighlightStyle = try c.decodeIfPresent(TTSHighlightStyle.self, forKey: .ttsHighlightStyle) ?? .tintPill
+        ttsHighlightStyle = decodeLenientEnum(TTSHighlightStyle.self, c, key: .ttsHighlightStyle, fallback: .tintPill)
         ttsHighlightHex = try c.decodeIfPresent(String.self, forKey: .ttsHighlightHex)
     }
 
@@ -564,14 +600,14 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        alignment = try c.decodeIfPresent(ChapterTitleAlignment.self, forKey: .alignment) ?? .left
-        sizeDelta = try c.decodeIfPresent(Double.self, forKey: .sizeDelta) ?? 4
+        alignment = decodeLenientEnum(ChapterTitleAlignment.self, c, key: .alignment, fallback: .left)
+        sizeDelta = clampedThemeDouble(c, key: .sizeDelta, fallback: 4, min: -20, max: 40)
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
-        decoration = try c.decodeIfPresent(ChapterTitleDecoration.self, forKey: .decoration) ?? .none
-        topSpacing = try c.decodeIfPresent(Double.self, forKey: .topSpacing) ?? 4
-        bottomSpacing = try c.decodeIfPresent(Double.self, forKey: .bottomSpacing) ?? 18
+        decoration = decodeLenientEnum(ChapterTitleDecoration.self, c, key: .decoration, fallback: .none)
+        topSpacing = clampedThemeDouble(c, key: .topSpacing, fallback: 4, max: 100)
+        bottomSpacing = clampedThemeDouble(c, key: .bottomSpacing, fallback: 18, max: 100)
         splitChapterNumber = try c.decodeIfPresent(Bool.self, forKey: .splitChapterNumber) ?? false
-        fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily)
+        fontFamily = try? c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily)
         isBold = try c.decodeIfPresent(Bool.self, forKey: .isBold) ?? true
         dropCapEnabled = try c.decodeIfPresent(Bool.self, forKey: .dropCapEnabled) ?? false
     }
@@ -635,16 +671,16 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        bubbleStyle = try c.decodeIfPresent(CommentBubbleStyle.self, forKey: .bubbleStyle) ?? .brackets
+        bubbleStyle = decodeLenientEnum(CommentBubbleStyle.self, c, key: .bubbleStyle, fallback: .brackets)
         bubbleFillHex = try c.decodeIfPresent(String.self, forKey: .bubbleFillHex)
         bubbleTextHex = try c.decodeIfPresent(String.self, forKey: .bubbleTextHex)
         bubbleBorderHex = try c.decodeIfPresent(String.self, forKey: .bubbleBorderHex)
-        bubbleCornerRadius = try c.decodeIfPresent(Double.self, forKey: .bubbleCornerRadius) ?? 7
-        bubbleFontScale = try c.decodeIfPresent(Double.self, forKey: .bubbleFontScale) ?? 0.72
-        bubbleOpacity = try c.decodeIfPresent(Double.self, forKey: .bubbleOpacity) ?? 1.0
+        bubbleCornerRadius = clampedThemeDouble(c, key: .bubbleCornerRadius, fallback: 7, max: 100)
+        bubbleFontScale = clampedThemeDouble(c, key: .bubbleFontScale, fallback: 0.72, min: 0.2, max: 3)
+        bubbleOpacity = clampedThemePercentage(c, key: .bubbleOpacity, fallback: 1.0)
         bubbleShowIcon = try c.decodeIfPresent(Bool.self, forKey: .bubbleShowIcon) ?? false
         minHotCommentCount = try c.decodeIfPresent(Int.self, forKey: .minHotCommentCount) ?? 1
-        godCommentStyle = try c.decodeIfPresent(GodCommentCardStyle.self, forKey: .godCommentStyle) ?? .accentBar
+        godCommentStyle = decodeLenientEnum(GodCommentCardStyle.self, c, key: .godCommentStyle, fallback: .accentBar)
     }
 
     static let `default` = CommentStyleThemeConfig()
@@ -721,13 +757,13 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "自定义主题"
         tagline = try c.decodeIfPresent(String.self, forKey: .tagline) ?? "自定义书房主题"
         isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
-        baseSkin = try c.decodeIfPresent(AppSkinKind.self, forKey: .baseSkin) ?? .tactileBookcraft
+        baseSkin = decodeLenientEnum(AppSkinKind.self, c, key: .baseSkin, fallback: .tactileBookcraft)
         chrome = try c.decodeIfPresent(ChromeThemeConfig.self, forKey: .chrome) ?? .default
         readerPaper = try c.decodeIfPresent(ReaderPaperThemeConfig.self, forKey: .readerPaper) ?? .default
         chapterTitle = try c.decodeIfPresent(ChapterTitleThemeConfig.self, forKey: .chapterTitle) ?? .default
         commentStyle = try c.decodeIfPresent(CommentStyleThemeConfig.self, forKey: .commentStyle) ?? .default
         headerFooter = try c.decodeIfPresent(ReaderHeaderFooterConfig.self, forKey: .headerFooter) ?? .default
-        typographyPreset = try c.decodeIfPresent(ThemeTypographyPreset.self, forKey: .typographyPreset)
+        typographyPreset = try? c.decodeIfPresent(ThemeTypographyPreset.self, forKey: .typographyPreset)
         iconOverrides = try c.decodeIfPresent([String: ThemeIconOverride].self, forKey: .iconOverrides) ?? [:]
     }
 
@@ -1029,8 +1065,8 @@ final class ThemeAssetStore: @unchecked Sendable {
     /// Returns a cached Gaussian-blurred wallpaper for 120Hz CoreText & SwiftUI rendering without per-frame filter cost.
     func blurredImage(named filename: String?, radius: Double) -> UIImage? {
         guard let filename, !filename.isEmpty else { return nil }
-        guard radius >= 0.5 else { return image(named: filename) }
-        let rounded = Int(radius.rounded())
+        guard radius.isFinite, radius >= 0.5 else { return image(named: filename) }
+        let rounded = Int(min(radius, 100).rounded())
         let cacheKey = "\(filename)_blur_\(rounded)" as NSString
         if let cached = cache.object(forKey: cacheKey) {
             return cached

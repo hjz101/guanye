@@ -31,10 +31,10 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
             }
         }
         if data.count >= 2 {
-            if data[0] == 0xFF, data[1] == 0xFE, let str = String(data: data, encoding: .utf16LittleEndian) {
+            if data[0] == 0xFF, data[1] == 0xFE, let str = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) {
                 return str
             }
-            if data[0] == 0xFE, data[1] == 0xFF, let str = String(data: data, encoding: .utf16BigEndian) {
+            if data[0] == 0xFE, data[1] == 0xFF, let str = String(data: data.dropFirst(2), encoding: .utf16BigEndian) {
                 return str
             }
         }
@@ -43,6 +43,19 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         if let utf8 = String(data: data, encoding: .utf8) {
             return utf8
         }
+
+        // Foundation's language-aware detector disambiguates Big5 from GB18030;
+        // both decoders can otherwise accept the same bytes and produce mojibake.
+        var detected: NSString?
+        let encoding = NSString.stringEncoding(for: data, encodingOptions: [
+            .suggestedEncodingsKey: [
+                NSNumber(value: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))),
+                NSNumber(value: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue)))
+            ],
+            .useOnlySuggestedEncodingsKey: true,
+            .allowLossyKey: false
+        ], convertedString: &detected, usedLossyConversion: nil)
+        if encoding != 0, let detected { return detected as String }
 
         // 3. GB18030 (superset of GBK & GB2312, covers mainstream Chinese TXT novels)
         let gb18030Encoding = CFStringConvertEncodingToNSStringEncoding(
@@ -109,7 +122,7 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
 
     /// Splits normalized UTF-8 text into byte-indexed ChapterMeta entries.
     static func splitChapters(utf8Text: String, fallbackChunkBytes: Int = 24_000) -> [ChapterMeta] {
-        let headingPattern = #"^\s*(第[零〇一二两三四五六七八九十百千万0-9]{1,8}[章回节卷部篇集][\s：:、.\-—]*[^\n]{0,40}|(?:序[章言幕]?|楔子|引子|尾声|番外|后记)[\s：:、.\-—]*[^\n]{0,30}|Chapter\s+\d+[^\n]{0,40})$"#
+        let headingPattern = #"^[\t \u3000]*(第[零〇一二两三四五六七八九十百千万0-9]{1,8}[章回节卷部篇集](?:[\t \u3000：:、.\-—]+[^\n]{0,40})?|(?:序[章言幕]?|楔子|引子|尾声|番外|后记)[\t \u3000：:、.\-—]*[^\n]{0,30}|Chapter[\t ]+\d+[^\n]{0,40})$"#
         let regex = try? NSRegularExpression(pattern: headingPattern, options: [.anchorsMatchLines, .caseInsensitive])
 
         let utf8View = utf8Text.utf8

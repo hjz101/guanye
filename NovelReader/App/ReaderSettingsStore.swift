@@ -78,6 +78,8 @@ final class ReaderSettingsStore {
     }
 
     private let defaults: UserDefaults
+    private let themeManager: ThemeManager
+    private let highlightRuleStore: HighlightRuleStore
 
     var appSkin: AppSkinKind {
         didSet { defaults.set(appSkin.rawValue, forKey: Keys.appSkin) }
@@ -161,8 +163,10 @@ final class ReaderSettingsStore {
 
     var importedFonts: [ImportedFont] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, themeManager: ThemeManager = .shared, highlightRuleStore: HighlightRuleStore = .shared) {
         self.defaults = defaults
+        self.themeManager = themeManager
+        self.highlightRuleStore = highlightRuleStore
         self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .tactileBookcraft
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
@@ -204,20 +208,29 @@ final class ReaderSettingsStore {
         }
     }
 
+    /// Theme-pack selection is based on the base theme. Linked paper colors may be darker or
+    /// lighter than the base, so deciding `effectiveIsDark` from them would recurse.
+    private var baseIsDark: Bool {
+        if theme == .custom {
+            return (UIColor(hexString: customBackgroundHex) ?? theme.backgroundUIColor).isPerceivedDark
+        }
+        return theme.isDark
+    }
+
     /// Active `ThemePack` matching the reader's current Light/Dark state.
     private var readerActivePack: ThemePack {
-        ThemeManager.shared.effectivePack(for: effectiveIsDark ? .dark : .light)
+        themeManager.effectivePack(for: baseIsDark ? .dark : .light)
     }
 
     /// True when the active ThemePack defines linked paper colors AND the reader is following it.
     var isUsingThemeLinkedPaperColors: Bool {
         guard followThemePaperColors else { return false }
-        return readerActivePack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark) != nil
+        return readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) != nil
     }
 
     var effectiveBackgroundUIColor: UIColor {
         if followThemePaperColors,
-           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark),
+           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark),
            let col = UIColor(hexString: linked.backgroundHex) {
             return col
         }
@@ -229,7 +242,7 @@ final class ReaderSettingsStore {
 
     var effectiveTextUIColor: UIColor {
         if followThemePaperColors,
-           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark),
+           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark),
            let col = UIColor(hexString: linked.textHex) {
             return col
         }
@@ -240,11 +253,13 @@ final class ReaderSettingsStore {
     }
 
     var effectiveIsDark: Bool {
-        if theme == .custom {
-            let customBg = UIColor(hexString: customBackgroundHex) ?? theme.backgroundUIColor
-            return customBg.isPerceivedDark
-        }
-        return theme.isDark
+        // The rendered decorations/highlights must match the paper actually on screen,
+        // even when a light base theme links to a dark paper from a theme pack.
+        effectiveBackgroundUIColor.isPerceivedDark
+    }
+
+    var readerPalette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: effectiveIsDark ? .dark : .light)
     }
 
     var effectiveBackgroundColor: Color { Color(uiColor: effectiveBackgroundUIColor) }
@@ -264,7 +279,7 @@ final class ReaderSettingsStore {
 
     func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
         let pack = readerActivePack
-        let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: effectiveIsDark) : nil
+        let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
         return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
@@ -284,7 +299,7 @@ final class ReaderSettingsStore {
             chapterTitleStyle: pack.chapterTitle,
             commentStyle: pack.commentStyle,
             headerFooterStyle: pack.headerFooter,
-            paperBackgroundImageFilename: pack.readerPaper.resolvedBackgroundImageFilename(isDark: effectiveIsDark),
+            paperBackgroundImageFilename: pack.readerPaper.resolvedBackgroundImageFilename(isDark: baseIsDark),
             paperBackgroundBlur: pack.readerPaper.backgroundBlur,
             paperBackgroundTileMode: pack.readerPaper.backgroundTileMode,
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
@@ -294,7 +309,7 @@ final class ReaderSettingsStore {
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
-            highlightRules: HighlightRuleStore.shared.enabledRules(forBookTitle: bookTitle),
+            highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),
             showFooterTimeAndBattery: showFooterTimeAndBattery
         )
     }

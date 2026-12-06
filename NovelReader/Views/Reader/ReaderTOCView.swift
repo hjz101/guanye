@@ -74,10 +74,10 @@ struct ReaderTOCView: View {
                             }
                             .padding(.vertical, 3)
                         }
-                        .listRowBackground(isCurrent ? palette.accent.opacity(0.08) : palette.cardSurface)
+                        .studyListRow(palette, highlighted: isCurrent)
                         .id(chapter.index)
                     }
-                    .listStyle(.insetGrouped)
+                    .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .onAppear {
                         proxy.scrollTo(currentChapterIndex, anchor: .center)

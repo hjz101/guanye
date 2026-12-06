@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct WiFiTransferView: View {
+    private let startsServer: Bool
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
@@ -14,6 +15,11 @@ struct WiFiTransferView: View {
     @State private var copiedHint = false
     @State private var transferLogs: [String] = []
     @State private var sessionAudioBook: Book? = nil
+
+    init(startsServer: Bool = true, initialError: String? = nil) {
+        self.startsServer = startsServer
+        _errorMessage = State(initialValue: initialError)
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -36,9 +42,11 @@ struct WiFiTransferView: View {
                                 .foregroundStyle(palette.accent)
                         }
 
-                        Text("局域网 Wi-Fi 传书已开启")
+                        Text(serverURL != nil ? "局域网 Wi-Fi 传书已开启" : errorMessage == nil ? "正在启动局域网 Wi-Fi 传书" : "局域网 Wi-Fi 传书启动失败")
                             .font(.bookSerif(size: 20, weight: .bold))
                             .foregroundStyle(palette.inkPrimary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入 TXT、EPUB、书源、字体与 .qtheme 主题包。")
                             .font(.caption)
@@ -67,7 +75,7 @@ struct WiFiTransferView: View {
                         } else if let errorMessage {
                             Text("启动失败：\(errorMessage)")
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(palette.accent)
                         } else {
                             ProgressView("正在启动本地服务...")
                         }
@@ -110,6 +118,7 @@ struct WiFiTransferView: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .onAppear {
+            guard startsServer else { return }
             UIApplication.shared.isIdleTimerDisabled = true
             startServer()
         }
@@ -118,6 +127,32 @@ struct WiFiTransferView: View {
             server?.stop()
             server = nil
         }
+    }
+
+    @MainActor
+    static func importBookSources(_ sources: [LegadoBookSource], into modelContext: ModelContext) throws -> String {
+        let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        for var src in sources {
+            src.enabled = false
+            let raw = src.toPrettyJSONString()
+            if let hit = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
+                hit.name = src.bookSourceName
+                hit.groupName = src.bookSourceGroup ?? ""
+                hit.enabled = src.enabled
+                hit.rawJSON = raw
+                hit.updatedAt = .now
+            } else {
+                modelContext.insert(BookSourceRecord(
+                    sourceURL: src.bookSourceUrl,
+                    name: src.bookSourceName,
+                    groupName: src.bookSourceGroup ?? "",
+                    enabled: src.enabled,
+                    rawJSON: raw
+                ))
+            }
+        }
+        try modelContext.save()
+        return "已导入 \(sources.count) 条书源 3.0（默认禁用，请在书源管理中审核后启用）"
     }
 
     private func startServer() {
@@ -253,43 +288,12 @@ struct WiFiTransferView: View {
                     return .success(msg)
                 }
                 if let sources = try? LegadoBookSource.decodeSources(from: data) {
-                    let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
-                    for src in sources {
-                        let raw = src.toPrettyJSONString()
-                        if let hit = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
-                            hit.name = src.bookSourceName
-                            hit.groupName = src.bookSourceGroup ?? ""
-                            hit.enabled = src.enabled
-                            hit.rawJSON = raw
-                            hit.updatedAt = .now
-                        } else {
-                            modelContext.insert(BookSourceRecord(
-                                sourceURL: src.bookSourceUrl,
-                                name: src.bookSourceName,
-                                groupName: src.bookSourceGroup ?? "",
-                                enabled: src.enabled,
-                                rawJSON: raw
-                            ))
-                        }
-                    }
-                    try modelContext.save()
-                    let msg = "已导入 \(sources.count) 条书源 3.0"
+                    let msg = try Self.importBookSources(sources, into: modelContext)
                     transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                     return .success(msg)
                 } else {
                     let rules = try ReplaceRuleEngine.decodeLegadoRules(from: data)
-                    for snap in rules {
-                        modelContext.insert(ReplaceRule(
-                            name: snap.name,
-                            pattern: snap.pattern,
-                            replacement: snap.replacement,
-                            isRegex: snap.isRegex,
-                            isEnabled: snap.isEnabled,
-                            scope: snap.scope
-                        ))
-                    }
-                    try modelContext.save()
-                    let msg = "已导入 \(rules.count) 条净化规则"
+                    let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
                     transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                     return .success(msg)
                 }

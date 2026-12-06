@@ -7,6 +7,7 @@ struct WebDAVConfigSnapshot: Sendable {
     let username: String
     let password: String
     let remoteFolder: String
+    var credentialFailure: CredentialFailure? = nil
 }
 
 @Observable
@@ -24,6 +25,7 @@ final class WebDAVConfigStore {
     }
 
     private let defaults: UserDefaults
+    private let credentials: CredentialVault
 
     var serverURL: String {
         didSet { defaults.set(serverURL, forKey: Keys.serverURL) }
@@ -32,8 +34,12 @@ final class WebDAVConfigStore {
         didSet { defaults.set(username, forKey: Keys.username) }
     }
     var password: String {
-        didSet { KeychainHelper.save(password, account: Keys.passwordAccount) }
+        get { credentials.value(account: Keys.passwordAccount) }
+        set { credentials.set(newValue, account: Keys.passwordAccount) }
     }
+    var credentialState: CredentialState { credentials.state(account: Keys.passwordAccount) }
+    func retryCredential() { credentials.retry(account: Keys.passwordAccount) }
+    func flushCredentials() { credentials.flush(account: Keys.passwordAccount) }
     var remoteFolder: String {
         didSet { defaults.set(remoteFolder, forKey: Keys.remoteFolder) }
     }
@@ -57,11 +63,11 @@ final class WebDAVConfigStore {
             && !password.isEmpty
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, credentials: CredentialVault = .shared) {
         self.defaults = defaults
+        self.credentials = credentials
         self.serverURL = defaults.string(forKey: Keys.serverURL) ?? "https://dav.jianguoyun.com/dav/"
         self.username = defaults.string(forKey: Keys.username) ?? ""
-        self.password = KeychainHelper.read(account: Keys.passwordAccount)
         let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
         self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? false
@@ -74,7 +80,8 @@ final class WebDAVConfigStore {
             serverURL: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+            credentialFailure: credentialState.readFailure
         )
     }
 }
@@ -173,11 +180,20 @@ struct BookBackupDTO: Codable, Sendable {
     let coverRemoteURL: String?
     let currentChapterIndex: Int
     let currentCharOffset: Int
+    let audioResumeSeconds: Int?
+    let audioProgressVersion: Int?
     let totalChapters: Int
     let isPinned: Bool
     let shelfGroup: String
     let lastReadAt: Date
     let bookmarks: [BookmarkBackupDTO]
+
+    var restoredAudioResumeSeconds: Int {
+        if let audioResumeSeconds { return audioResumeSeconds }
+        guard audioProgressVersion == nil,
+              BookSourceType(rawValue: sourceTypeRaw)?.isAudio == true else { return 0 }
+        return max(0, currentCharOffset)
+    }
 }
 
 struct BookmarkBackupDTO: Codable, Sendable {
@@ -211,8 +227,71 @@ struct WebDAVRestoreSummary: Sendable {
     let booksAdded: Int
     let bookmarksAdded: Int
     let sourcesMerged: Int
+    let sourcesSkipped: Int
     let rulesMerged: Int
     let themesMerged: Int
+}
+
+/// The remote version this device has actually uploaded or restored, not merely observed.
+enum WebDAVRemoteVersion: Codable, Equatable, Sendable {
+    case etag(String)
+    case lastModified(String)
+
+    static func from(_ response: HTTPURLResponse) -> Self? {
+        if let tag = response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces),
+           tag.hasPrefix("\""), tag.hasSuffix("\""), tag.count >= 2,
+           !tag.dropFirst().dropLast().contains("\"") {
+            return .etag(tag)
+        }
+        // HTTP date validators are usable only when the response establishes that they
+        // are old enough to be strong (RFC 9110 §8.8.2.2). Fail closed otherwise.
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let modified = response.value(forHTTPHeaderField: "Last-Modified"),
+           let date = response.value(forHTTPHeaderField: "Date"),
+           let modifiedDate = formatter.date(from: modified), let responseDate = formatter.date(from: date),
+           responseDate.timeIntervalSince(modifiedDate) >= 60 {
+            return .lastModified(modified)
+        }
+        return nil
+    }
+
+    func apply(to request: inout URLRequest) {
+        switch self {
+        case .etag(let value): request.setValue(value, forHTTPHeaderField: "If-Match")
+        case .lastModified(let value): request.setValue(value, forHTTPHeaderField: "If-Unmodified-Since")
+        }
+    }
+}
+
+actor WebDAVVersionStore {
+    static let shared = WebDAVVersionStore()
+    private let defaults: UserDefaults
+
+    init(suiteName: String? = nil) {
+        self.defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    func version(for scope: String) -> WebDAVRemoteVersion? {
+        guard let data = defaults.data(forKey: key(scope)) else { return nil }
+        return try? JSONDecoder().decode(WebDAVRemoteVersion.self, from: data)
+    }
+
+    /// A late completion may not roll back a newer locally accepted remote version.
+    func replace(_ value: WebDAVRemoteVersion?, for scope: String, expected: WebDAVRemoteVersion?) {
+        guard version(for: scope) == expected else { return }
+        if let value, let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: key(scope))
+        } else {
+            defaults.removeObject(forKey: key(scope))
+        }
+    }
+
+    private func key(_ scope: String) -> String {
+        "webdav.remoteBase." + Data(scope.utf8).base64EncodedString()
+    }
 }
 
 // MARK: - Native URLSession WebDAV Client
@@ -222,10 +301,12 @@ struct WebDAVSyncService: Sendable {
 
     let config: WebDAVConfigSnapshot
     let session: URLSession
+    let versionStore: WebDAVVersionStore
 
-    init(config: WebDAVConfigSnapshot, session: URLSession = .shared) {
+    init(config: WebDAVConfigSnapshot, session: URLSession = .shared, versionStore: WebDAVVersionStore = .shared) {
         self.config = config
         self.session = session
+        self.versionStore = versionStore
     }
 
     static func buildBasicAuthHeader(username: String, password: String) -> String {
@@ -234,11 +315,13 @@ struct WebDAVSyncService: Sendable {
     }
 
     func folderURL() throws -> URL {
+        if let error = config.credentialFailure { throw error }
         guard !config.serverURL.isEmpty,
               let base = URL(string: config.serverURL.hasSuffix("/") ? config.serverURL : config.serverURL + "/"),
               let scheme = base.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            throw BookProviderError.notConfigured("请填写有效的 WebDAV 服务器地址（如 https://dav.jianguoyun.com/dav/）")
+              // Basic credentials must not be sent in cleartext.
+              scheme == "https" else {
+            throw BookProviderError.notConfigured("请填写有效的 HTTPS WebDAV 服务器地址（如 https://dav.jianguoyun.com/dav/）")
         }
         guard !config.username.isEmpty, !config.password.isEmpty else {
             throw BookProviderError.notConfigured("请填写 WebDAV 账号与应用密码")
@@ -279,7 +362,9 @@ struct WebDAVSyncService: Sendable {
         let dirURL = try folderURL()
         let req = authorizedRequest(url: dirURL, method: "MKCOL")
         let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse else { return }
+        guard let http = response as? HTTPURLResponse else {
+            throw BookProviderError.networkError("无效的目录响应")
+        }
         // 201 Created, 405 Method Not Allowed (already exists), 301/200 are all acceptable
         if !(200...299).contains(http.statusCode) && http.statusCode != 405 && http.statusCode != 301 {
             throw BookProviderError.networkError("创建目录失败（HTTP \(http.statusCode)）")
@@ -289,27 +374,65 @@ struct WebDAVSyncService: Sendable {
     func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
         try await ensureRemoteDirectory()
         let fileURL = try backupFileURL()
+        let scope = versionScope(for: fileURL)
+        let base = await versionStore.version(for: scope)
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(payload)
 
-        var req = authorizedRequest(url: fileURL, method: "PUT")
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = data
-
+        var req = authorizedRequest(url: fileURL, method: "GET")
+        req.setValue("0", forHTTPHeaderField: "Depth")
         let (_, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw BookProviderError.networkError("备份上传失败（HTTP \(http.statusCode)）")
+        switch http.statusCode {
+        case 200:
+            guard let base, WebDAVRemoteVersion.from(http) == base else {
+                throw BookProviderError.networkError("云端版本未知或已变更，请先从云端恢复并合并后再备份")
+            }
+            base.apply(to: &req)
+        case 404:
+            req.setValue("*", forHTTPHeaderField: "If-None-Match")
+        default:
+            throw BookProviderError.networkError("读取云端版本失败（HTTP \(http.statusCode)），未执行覆盖")
         }
+
+        req.httpMethod = "PUT"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+
+        let (_, putResponse) = try await session.data(for: req)
+        guard let putHTTP = putResponse as? HTTPURLResponse else {
+            throw BookProviderError.networkError("无效的上传响应")
+        }
+        guard putHTTP.statusCode != 412, putHTTP.statusCode != 428 else {
+            throw BookProviderError.networkError("云端备份已被其他设备更新，已取消覆盖以避免数据丢失")
+        }
+        guard (200...299).contains(putHTTP.statusCode) else {
+            throw BookProviderError.networkError("备份上传失败（HTTP \(putHTTP.statusCode)）")
+        }
+        await versionStore.replace(WebDAVRemoteVersion.from(putHTTP), for: scope, expected: base)
     }
 
     func downloadBackup() async throws -> NovelReaderBackupPayload {
+        try await downloadVersionedBackup().payload
+    }
+
+    @MainActor
+    func restoreBackup(into context: ModelContext, themeManager: ThemeManager = .shared) async throws -> WebDAVRestoreSummary {
+        let downloaded = try await downloadVersionedBackup()
+        let summary = try Self.mergeRestore(downloaded.payload, into: context, themeManager: themeManager)
+        await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
+        return summary
+    }
+
+    private func downloadVersionedBackup() async throws -> (payload: NovelReaderBackupPayload, version: WebDAVRemoteVersion?, base: WebDAVRemoteVersion?, scope: String) {
         let fileURL = try backupFileURL()
+        let scope = versionScope(for: fileURL)
+        let base = await versionStore.version(for: scope)
         let req = authorizedRequest(url: fileURL, method: "GET")
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -324,13 +447,17 @@ struct WebDAVSyncService: Sendable {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(NovelReaderBackupPayload.self, from: data)
+        let payload = try decoder.decode(NovelReaderBackupPayload.self, from: data)
+        return (payload, WebDAVRemoteVersion.from(http), base, scope)
     }
+
+    private func versionScope(for url: URL) -> String { url.absoluteString + "\n" + config.username }
 
     private func authorizedRequest(url: URL, method: String) -> URLRequest {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 20
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue(
             Self.buildBasicAuthHeader(username: config.username, password: config.password),
             forHTTPHeaderField: "Authorization"
@@ -350,7 +477,8 @@ struct WebDAVSyncService: Sendable {
         let rules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
 
         let bookDTOs = books.map { b in
-            BookBackupDTO(
+            b.migrateLegacyAudioProgressIfNeeded()
+            return BookBackupDTO(
                 id: b.id,
                 title: b.title,
                 author: b.author,
@@ -362,6 +490,8 @@ struct WebDAVSyncService: Sendable {
                 coverRemoteURL: b.coverRemoteURL,
                 currentChapterIndex: b.currentChapterIndex,
                 currentCharOffset: b.currentCharOffset,
+                audioResumeSeconds: b.audioResumeSeconds,
+                audioProgressVersion: b.audioProgressVersion,
                 totalChapters: b.totalChapters,
                 isPinned: b.isPinned,
                 shelfGroup: b.shelfGroup,
@@ -443,10 +573,10 @@ struct WebDAVSyncService: Sendable {
         _ payload: NovelReaderBackupPayload,
         into modelContext: ModelContext,
         themeManager: ThemeManager = .shared
-    ) -> WebDAVRestoreSummary {
-        let existingBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
-        let existingSources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
-        let existingRules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
+    ) throws -> WebDAVRestoreSummary {
+        let existingBooks = try modelContext.fetch(FetchDescriptor<Book>())
+        let existingSources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
+        let existingRules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
 
         var booksUpdated = 0
         var booksAdded = 0
@@ -463,6 +593,8 @@ struct WebDAVSyncService: Sendable {
                 if dto.lastReadAt >= existing.lastReadAt {
                     existing.currentChapterIndex = dto.currentChapterIndex
                     existing.currentCharOffset = dto.currentCharOffset
+                    existing.audioResumeSeconds = dto.restoredAudioResumeSeconds
+                    existing.audioProgressVersion = 1
                     existing.lastReadAt = dto.lastReadAt
                 }
                 existing.isPinned = existing.isPinned || dto.isPinned
@@ -488,6 +620,8 @@ struct WebDAVSyncService: Sendable {
                     coverRemoteURL: dto.coverRemoteURL,
                     currentChapterIndex: dto.currentChapterIndex,
                     currentCharOffset: dto.currentCharOffset,
+                    audioResumeSeconds: dto.restoredAudioResumeSeconds,
+                    audioProgressVersion: 1,
                     totalChapters: dto.totalChapters,
                     lastReadAt: dto.lastReadAt
                 )
@@ -522,23 +656,28 @@ struct WebDAVSyncService: Sendable {
         }
 
         var sourcesMerged = 0
+        var sourcesSkipped = 0
+        var sourcesByURL = existingSources.reduce(into: [String: BookSourceRecord]()) { index, source in
+            if index[source.sourceURL] == nil { index[source.sourceURL] = source }
+        }
         for s in payload.bookSources {
-            if let existing = existingSources.first(where: { $0.sourceURL == s.sourceURL }) {
-                existing.name = s.name
-                existing.groupName = s.groupName
-                existing.enabled = s.enabled
-                existing.rawJSON = s.rawJSON
-                existing.updatedAt = .now
+            if let existing = sourcesByURL[s.sourceURL] {
+                // The portable schema has no source modification timestamp. Preserve local edits.
+                if existing.name != s.name || existing.groupName != s.groupName || existing.enabled != s.enabled || existing.rawJSON != s.rawJSON {
+                    sourcesSkipped += 1
+                }
             } else {
-                modelContext.insert(BookSourceRecord(
+                let record = BookSourceRecord(
                     sourceURL: s.sourceURL,
                     name: s.name,
                     groupName: s.groupName,
                     enabled: s.enabled,
                     rawJSON: s.rawJSON
-                ))
+                )
+                modelContext.insert(record)
+                sourcesByURL[s.sourceURL] = record
+                sourcesMerged += 1
             }
-            sourcesMerged += 1
         }
 
         var rulesMerged = 0
@@ -595,7 +734,9 @@ struct WebDAVSyncService: Sendable {
                     }
                 }
                 pack.iconOverrides = icons
-                themeManager.updatePack(pack, pruneOrphans: false)
+                guard themeManager.updatePack(pack, pruneOrphans: false) else {
+                    throw themeManager.persistenceFailure
+                }
                 themesMerged += 1
             }
 
@@ -608,12 +749,13 @@ struct WebDAVSyncService: Sendable {
             }
         }
 
-        try? modelContext.save()
+        try modelContext.save()
         return WebDAVRestoreSummary(
             booksUpdated: booksUpdated,
             booksAdded: booksAdded,
             bookmarksAdded: bookmarksAdded,
             sourcesMerged: sourcesMerged,
+            sourcesSkipped: sourcesSkipped,
             rulesMerged: rulesMerged,
             themesMerged: themesMerged
         )

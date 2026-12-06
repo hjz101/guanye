@@ -2,6 +2,10 @@ import SwiftData
 import SwiftUI
 
 struct ReaderView: View {
+    enum InitialPresentation {
+        case body, hud, toc, settings, search
+    }
+
     private struct SelectedParagraph: Equatable, Identifiable {
         let index: Int
         let text: String
@@ -10,16 +14,23 @@ struct ReaderView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
 
     let book: Book
+    private let initialPresentation: InitialPresentation
+    private let suppliedViewModel: ReaderViewModel?
+    private let onReaderReady: (@MainActor () -> Void)?
 
     @State private var viewModel: ReaderViewModel?
     @State private var volumeMonitor = VolumeKeyMonitor()
+    @State private var chapterSyncOwner = UUID()
+    @State private var restoreChapterSyncOnAppear = false
     @State private var showHUD = false
     @State private var showTOC = false
     @State private var showSettings = false
@@ -42,37 +53,50 @@ struct ReaderView: View {
     @State private var brightnessHUDValue: CGFloat? = nil
     @State private var dragStartBrightness: CGFloat? = nil
     @State private var brightnessHideTask: Task<Void, Never>?
-    @State private var sessionStartDate: Date = .now
+    @State private var readingRecorder = ReadingIntervalRecorder()
+    @State private var isReaderVisible = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    init(book: Book, initialPresentation: InitialPresentation = .body, viewModel: ReaderViewModel? = nil, onReaderReady: (@MainActor () -> Void)? = nil) {
+        precondition(viewModel == nil || viewModel?.book.id == book.id)
+        self.book = book
+        self.initialPresentation = initialPresentation
+        self.suppliedViewModel = viewModel
+        self.onReaderReady = onReaderReady
+        _showHUD = State(initialValue: initialPresentation == .hud)
+    }
+
     var body: some View {
         readerRootStage
             .onAppear {
-                sessionStartDate = .now
-                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
+                isReaderVisible = true
+                updateReadingSession()
+                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
+            }
+            .onChange(of: shouldTrackReading) { _, _ in
+                updateReadingSession()
             }
             .onChange(of: settings.keepScreenAwake) { _, awake in
-                UIApplication.shared.isIdleTimerDisabled = awake
+                UIApplication.shared.isIdleTimerDisabled = awake && !appPrivacyLocked
+            }
+            .onChange(of: appPrivacyLocked) { _, locked in
+                viewModel?.setPrivacyLocked(locked)
+                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !locked
+                if locked {
+                    volumeMonitor.stop()
+                    stopAutoPaging()
+                }
             }
             .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
                 if let vm = viewModel { syncVolumeMonitor(vm: vm) }
             }
-            .onChange(of: themeManager.activePack) { _, _ in
+            .onChange(of: settings.typographyConfig(forBookTitle: book.title)) { _, _ in
                 viewModel?.applyTypographyChange()
             }
-            .onChange(of: themeManager.autoSwitchDayNightPacks) { _, _ in
-                viewModel?.applyTypographyChange()
-            }
-            .onChange(of: themeManager.dayPackID) { _, _ in
-                viewModel?.applyTypographyChange()
-            }
-            .onChange(of: themeManager.nightPackID) { _, _ in
-                viewModel?.applyTypographyChange()
-            }
-            .onChange(of: settings.followThemePaperColors) { _, _ in
+            .onChange(of: settings.readerPalette.accent) { _, _ in
                 viewModel?.applyTypographyChange()
             }
     }
@@ -138,7 +162,7 @@ struct ReaderView: View {
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
                 .padding(24)
             }
@@ -150,7 +174,7 @@ struct ReaderView: View {
         Group {
 
                 if (showSettings && !showHUD) || selectedParagraph != nil {
-                    Color.black.opacity(0.001)
+                    Color.clear
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
                         .onTapGesture {
@@ -265,7 +289,7 @@ struct ReaderView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                        .shadow(color: palette.shelfShadow.opacity(0.14), radius: 10, y: 4)
                         .padding(.top, 56)
                         Spacer()
                     }
@@ -284,14 +308,23 @@ struct ReaderView: View {
                boundPack.readerPaper.linkPaperColors {
                 settings.followThemePaperColors = true
             }
+            if restoreChapterSyncOnAppear, let vm = viewModel, !appPrivacyLocked, !vm.isPrivacyLocked,
+               !vm.pageSlices.isEmpty, vm.detectedAudioStream == nil,
+               vm.detectedMangaImages == nil, vm.detectedVideoStream == nil {
+                bindTTSChapterSync(vm: vm)
+                syncVolumeMonitor(vm: vm)
+                onReaderReady?()
+            }
         }
         .onDisappear {
+            isReaderVisible = false
+            ttsPlayer.clearChapterSyncHandler(owner: chapterSyncOwner)
+            restoreChapterSyncOnAppear = true
             if themeManager.activeBookOverrideID == book.id {
                 themeManager.activeBookOverrideID = nil
             }
             recordReadingSession()
             UIApplication.shared.isIdleTimerDisabled = false
-            ttsPlayer.onChapterSynced = nil
             volumeMonitor.stop()
             stopAutoPaging()
             WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "退出阅读器")
@@ -300,14 +333,19 @@ struct ReaderView: View {
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
         .task {
             if viewModel == nil {
-                let vm = ReaderViewModel(
+                let vm = suppliedViewModel ?? ReaderViewModel(
                     book: book,
                     modelContext: modelContext,
                     settings: settings,
-                    apiConfigSnapshot: apiConfig.snapshot
+                    apiConfigSnapshot: apiConfig.snapshot,
+                    privacyStateProvider: { (ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) }
                 )
                 viewModel = vm
+                vm.setPrivacyLocked(appPrivacyLocked)
+                let privacyGeneration = vm.currentPrivacyGeneration()
+                guard !vm.isPrivacyLocked else { return }
                 await vm.loadInitialChapter()
+                guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
                 if let audioStream = vm.detectedAudioStream {
                     launchDetectedAudioStream(audioStream, vm: vm)
                 } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {
@@ -318,19 +356,29 @@ struct ReaderView: View {
                     bindTTSChapterSync(vm: vm)
                     syncVolumeMonitor(vm: vm)
                 }
+                switch initialPresentation {
+                case .toc: showTOC = true
+                case .settings: showSettings = true
+                case .search: showInBookSearch = true
+                case .body, .hud: break
+                }
+                onReaderReady?()
             }
         }
         .onChange(of: viewModel?.detectedAudioStream) { _, newStream in
+            guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
             if let newStream, let vm = viewModel {
                 launchDetectedAudioStream(newStream, vm: vm)
             }
         }
         .onChange(of: viewModel?.detectedMangaImages) { _, imgs in
+            guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
             if let imgs, !imgs.isEmpty {
                 showMangaReader = true
             }
         }
         .onChange(of: viewModel?.detectedVideoStream) { _, stream in
+            guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
             if stream != nil {
                 showVideoPlayer = true
             }
@@ -386,9 +434,7 @@ struct ReaderView: View {
             if let vm = viewModel {
                 InBookSearchSheet(book: book, chapters: vm.chapters) { match in
                     showHUD = false
-                    Task {
-                        await vm.loadChapter(at: match.chapterIndex, targetCharOffset: match.charOffset, jumpToLastPage: false)
-                    }
+                    Task { await vm.loadSearchMatch(match) }
                 }
             }
         }
@@ -429,18 +475,33 @@ struct ReaderView: View {
             if let vm = viewModel {
                 ChapterCommentsSheet(
                     chapterTitle: vm.currentChapterTitle,
-                    anchor: anchor,
+                    anchorID: anchor.id,
                     chapterGodHighlights: vm.chapterGodHighlights,
-                    localNotes: vm.localNotes(for: anchor.paragraphIndex),
-                    onAddLocalNote: { content in
-                        vm.addLocalNote(
-                            paragraphIndex: anchor.paragraphIndex,
-                            excerpt: anchor.previewText,
-                            content: content
+                    localNotes: vm.localNotes(for: anchor.paragraphIndex).map {
+                        ChapterCommentsSheet.LocalNoteRow(
+                            id: $0.id,
+                            content: $0.content,
+                            paragraphExcerpt: $0.paragraphExcerpt,
+                            createdAt: $0.createdAt
                         )
                     },
-                    onDeleteLocalNote: { note in
+                    onAddLocalNote: { content in
+                        guard let current = vm.chapterComments.anchors.first(where: { $0.id == anchor.id }) else { return }
+                        vm.addLocalNote(
+                            paragraphIndex: current.paragraphIndex,
+                            excerpt: current.previewText,
+                            content: content
+                        )
+                        if let refreshed = vm.chapterComments.anchors.first(where: { $0.id == anchor.id }) {
+                            activeCommentAnchor = refreshed
+                        }
+                    },
+                    onDeleteLocalNote: { noteID in
+                        guard let note = vm.currentChapterLocalNotes.first(where: { $0.id == noteID }) else { return }
                         vm.deleteLocalNote(note)
+                    },
+                    commentAnchorProvider: { id in
+                        vm.chapterComments.anchors.first { $0.id == id }
                     }
                 )
             }
@@ -627,15 +688,11 @@ struct ReaderView: View {
         let titleUIFont: UIFont = titleStyle.fontFamily?.uiFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
             ?? cfg.resolvedUIFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
         let titleFont = Font(titleUIFont)
-        let indentPrefix = settings.firstLineIndentEnabled ? "　　" : ""
-        let defaultAccent = settings.effectiveIsDark
-            ? Color(red: 0.88, green: 0.44, blue: 0.36)
-            : Color(red: 0.72, green: 0.24, blue: 0.17)
+        let defaultAccent = palette.accent
         let bubbleAlpha = min(max(cStyle.bubbleOpacity, 0.35), 1.0)
         let accentColor = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent)
             .opacity(bubbleAlpha)
         let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? settings.effectiveTextColor
-        let dialogueColor = cfg.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
         let ttsAccent = cfg.ttsHighlightHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
         let bubbleFill = (cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.12))
             .opacity(bubbleAlpha)
@@ -643,7 +700,6 @@ struct ReaderView: View {
             .opacity(bubbleAlpha)
         let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
-        let paragraphs = vm.cleanedParagraphs
         let splitHeading = titleStyle.splitChapterNumber
             ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
             : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
@@ -705,25 +761,21 @@ struct ReaderView: View {
                     .padding(.top, max(12, 16 + CGFloat(titleStyle.topSpacing)))
                     .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - settings.paragraphSpacing))
 
-                ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
+                ForEach(vm.verticalStyling.paragraphs) { paragraph in
                     verticalParagraphRow(
-                        idx: idx,
-                        para: para,
+                        paragraph: paragraph,
                         vm: vm,
                         cfg: cfg,
                         bodyFont: bodyFont,
-                        indentPrefix: indentPrefix,
-                        defaultAccent: defaultAccent,
                         accentColor: accentColor,
-                        dialogueColor: dialogueColor,
                         ttsAccent: ttsAccent,
                         bubbleFill: bubbleFill,
                         bubbleBorder: bubbleBorder,
                         cStyle: cStyle,
-                        anchor: paraAnchors[idx],
-                        gods: godAnchors[idx] ?? []
+                        anchor: paraAnchors[paragraph.id],
+                        gods: godAnchors[paragraph.id] ?? []
                     )
-                    .id("para-\(idx)")
+                    .id("para-\(paragraph.id)")
                 }
 
                 // Chapter-level 本章说 card
@@ -804,15 +856,11 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func verticalParagraphRow(
-        idx: Int,
-        para: String,
+        paragraph: ReaderParagraphStyler.Paragraph,
         vm: ReaderViewModel,
         cfg: ReaderTypographyConfig,
         bodyFont: Font,
-        indentPrefix: String,
-        defaultAccent: Color,
         accentColor: Color,
-        dialogueColor: Color?,
         ttsAccent: Color,
         bubbleFill: Color,
         bubbleBorder: Color,
@@ -820,55 +868,12 @@ struct ReaderView: View {
         anchor: CommentAnchor?,
         gods: [CommentAnchor]
     ) -> some View {
+        let idx = paragraph.id
+        let para = paragraph.rawText
         let isTTSSpoken = (activeTTSSpokenParagraphIndex(for: vm) == idx)
         let userHiColor: Color? = vm.paragraphHighlights[idx]
             .flatMap { UIColor(hexString: $0) }
             .map { Color(uiColor: $0) }
-        let useDropCap = (idx == 0 && cfg.chapterTitleStyle.dropCapEnabled && !para.isEmpty)
-        let displayRaw = (useDropCap ? "" : indentPrefix) + para
-        let styledParagraph: AttributedString = {
-            var attr = AttributedString(displayRaw)
-            if let dialogueColor {
-                for r in TextPaginator.dialogueRanges(in: displayRaw) {
-                    if let attrStart = AttributedString.Index(r.lowerBound, within: attr),
-                       let attrEnd = AttributedString.Index(r.upperBound, within: attr) {
-                        attr[attrStart..<attrEnd].foregroundColor = dialogueColor
-                    }
-                }
-            }
-            for rule in cfg.highlightRules where rule.isEnabled {
-                guard let uiCol = UIColor(hexString: rule.colorHex) else { continue }
-                let col = Color(uiColor: uiCol)
-                for ns in rule.matchRanges(in: displayRaw) {
-                    if let r = Range(ns, in: displayRaw),
-                       let s = AttributedString.Index(r.lowerBound, within: attr),
-                       let e = AttributedString.Index(r.upperBound, within: attr) {
-                        switch rule.style {
-                        case .textColor:
-                            attr[s..<e].foregroundColor = col
-                        case .backgroundTint:
-                            attr[s..<e].backgroundColor = col.opacity(settings.effectiveIsDark ? 0.28 : 0.20)
-                        case .underline:
-                            attr[s..<e].underlineStyle = .single
-                            attr[s..<e].underlineColor = uiCol
-                        }
-                    }
-                }
-            }
-            if useDropCap, let firstChar = displayRaw.first,
-               !CharacterSet.punctuationCharacters.contains(firstChar.unicodeScalars.first!),
-               let secondIdx = displayRaw.index(displayRaw.startIndex, offsetBy: 1, limitedBy: displayRaw.endIndex),
-               let aStart = AttributedString.Index(displayRaw.startIndex, within: attr),
-               let aEnd = AttributedString.Index(secondIdx, within: attr) {
-                let capUIFont = cfg.chapterTitleStyle.fontFamily?.uiFont(size: cfg.fontSize * 1.52, weight: .bold)
-                    ?? cfg.resolvedUIFont(size: cfg.fontSize * 1.52, weight: .bold)
-                let capColor = cfg.chapterTitleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
-                attr[aStart..<aEnd].font = Font(capUIFont)
-                attr[aStart..<aEnd].foregroundColor = capColor
-            }
-            return attr
-        }()
-
         let showTTSPill = isTTSSpoken && cfg.ttsHighlightStyle == .tintPill
         let showTTSUnderline = isTTSSpoken && cfg.ttsHighlightStyle == .underline
         let showTTSLeftBar = isTTSSpoken && cfg.ttsHighlightStyle == .leftBar
@@ -885,7 +890,7 @@ struct ReaderView: View {
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 6) {
-                Text(styledParagraph)
+                Text(paragraph.styledText)
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)
                     .foregroundStyle(settings.effectiveTextColor)
@@ -1195,7 +1200,7 @@ struct ReaderView: View {
             .padding(.horizontal, 14)
             .padding(.top, 4)
 
-            Color.black.opacity(0.001)
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -1362,7 +1367,9 @@ struct ReaderView: View {
 
                     ForEach(HighlightInkColor.allCases) { ink in
                         let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
-                        let swatch = Color(uiColor: UIColor(hexString: ink.hex) ?? .red)
+                        let swatchUIColor = UIColor(hexString: ink.hex) ?? UIColor(palette.accent)
+                        let swatch = Color(uiColor: swatchUIColor)
+                        let checkInk = AppSkinPalette.palette(for: .tactileBookcraft, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
                         Button {
                             vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
                             showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")
@@ -1374,7 +1381,7 @@ struct ReaderView: View {
                                     if isActive {
                                         Image(systemName: "checkmark")
                                             .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(checkInk)
                                     }
                                 }
                                 .overlay(
@@ -1564,16 +1571,20 @@ struct ReaderView: View {
     }
 
     private func bindTTSChapterSync(vm: ReaderViewModel) {
-        ttsPlayer.onChapterSynced = { syncedBookID, chapterIdx in
-            guard syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+        ttsPlayer.setChapterSyncHandler(owner: chapterSyncOwner) { syncedBookID, chapterIdx in
+            guard !vm.isPrivacyLocked, syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+            let privacyGeneration = vm.currentPrivacyGeneration()
             Task {
+                guard vm.currentPrivacyGeneration() == privacyGeneration else { return }
                 await vm.loadChapter(at: chapterIdx, targetCharOffset: 0, jumpToLastPage: false)
             }
         }
+        restoreChapterSyncOnAppear = false
     }
 
     private func launchDetectedAudioStream(_ stream: LegadoProvider.ResolvedAudioStream, vm: ReaderViewModel) {
-        guard !showAudioPlayer else { return }
+        guard !showAudioPlayer, !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+        recordReadingSession()
         volumeMonitor.stop()
         ttsPlayer.startAudioBook(
             book: book,
@@ -1584,10 +1595,12 @@ struct ReaderView: View {
             settings: settings,
             apiConfig: apiConfig.snapshot
         )
+        updateReadingSession()
         showAudioPlayer = true
     }
 
     private func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
+        recordReadingSession()
         bindTTSChapterSync(vm: vm)
         ttsPlayer.startBookPlayback(
             book: book,
@@ -1600,11 +1613,12 @@ struct ReaderView: View {
             apiConfigSnapshot: apiConfig.snapshot,
             startingAt: paragraphIndex
         )
+        updateReadingSession()
         volumeMonitor.stop()
     }
 
     private func syncVolumeMonitor(vm: ReaderViewModel) {
-        if settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
+        if !appPrivacyLocked && !vm.isPrivacyLocked && settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
             volumeMonitor.onVolumeUp = {
                 Task { await vm.turnPageBackward() }
             }
@@ -1618,6 +1632,8 @@ struct ReaderView: View {
     }
 
     private func startAutoPaging(vm: ReaderViewModel) {
+        let privacyGeneration = vm.currentPrivacyGeneration()
+        guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
         stopAutoPaging()
         isAutoPaging = true
         autoPageTask = Task {
@@ -1625,6 +1641,10 @@ struct ReaderView: View {
                 let seconds = max(2.0, settings.autoPageIntervalSeconds)
                 try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled || !isAutoPaging { break }
+                guard vm.currentPrivacyGeneration() == privacyGeneration, !vm.isPrivacyLocked else {
+                    isAutoPaging = false
+                    break
+                }
                 if vm.currentChapterIndex + 1 >= vm.chapters.count && vm.currentPageIndex + 1 >= vm.pageSlices.count {
                     isAutoPaging = false
                     break
@@ -1669,15 +1689,27 @@ struct ReaderView: View {
         }
     }
 
+    private var shouldTrackReading: Bool {
+        isReaderVisible && scenePhase == .active && !ttsPlayer.wantsPlayback && !ttsPlayer.isPrivacyLocked
+    }
+
+    private func updateReadingSession() {
+        if shouldTrackReading {
+            readingRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+        } else {
+            recordReadingSession()
+        }
+    }
+
     private func recordReadingSession() {
-        let elapsed = Int(Date().timeIntervalSince(sessionStartDate))
-        guard elapsed >= 5 else { return }
-        let session = ReadingSession(
-            bookID: book.id,
-            bookTitle: book.title,
-            durationSeconds: elapsed
-        )
-        modelContext.insert(session)
+        let now = Date.now
+        let records = readingRecorder.finish(at: now, minimumSeconds: 5)
+        guard !records.isEmpty else { return }
+        for record in records {
+            modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
+                dayKey: record.dayKey, durationSeconds: record.durationSeconds,
+                recordedAt: now, startedAt: record.startedAt))
+        }
         try? modelContext.save()
     }
 }

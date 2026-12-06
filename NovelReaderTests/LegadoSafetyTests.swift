@@ -1,0 +1,128 @@
+import Foundation
+import XCTest
+@testable import NovelReader
+
+final class LegadoSafetyTests: XCTestCase {
+    func testCancelledEvaluationDoesNotRunSideEffects() async throws {
+        let bag = LegadoVarBag()
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await LegadoJSSandbox.evaluateAsync(script: "java.put('ran', 'yes'); 'done';", result: "", config: LegadoJSContextConfig(baseUrl: "https://cancel.test", varBag: bag))
+        }
+        task.cancel()
+        do { _ = try await task.value; XCTFail("Cancelled evaluation ran") } catch is CancellationError {}
+        XCTAssertEqual(bag.get("ran"), "")
+    }
+    func testQuotedJSONPathValuesRemainData() throws {
+        let bag = LegadoVarBag()
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(baseUrl: "https://safe.test", varBag: bag))
+        for value in ["hello", "; java.put('injected', 'yes'); //", "a\t\n\r\u{2028}\u{2029}\0\"'`\\${java.put('injected','yes')}"] {
+            let data = try JSONSerialization.data(withJSONObject: ["title": value])
+            let input = String(decoding: data, as: UTF8.self)
+            for quote in ["\"", "'", "`", ""] {
+                let output = try engine.evaluateString(rule: "<js>let t = \(quote){{$.title}}\(quote); t;</js>", in: input)
+                XCTAssertEqual(output, value.trimmingCharacters(in: .whitespacesAndNewlines))
+                XCTAssertEqual(bag.get("injected"), "")
+            }
+        }
+    }
+
+    func testJSONPathLiteralTypesAndMixedQuotedText() throws {
+        let engine = LegadoRuleEngine(baseUrl: "https://safe.test")
+        let input = #"{"n":7,"b":true,"a":[1,2],"o":{"x":3},"s":"7"}"#
+        XCTAssertEqual(try engine.evaluateString(rule: "<js>typeof {{$.n}} + ':' + typeof {{$.b}} + ':' + {{$.a}}.length + ':' + {{$.o}}.x + ':' + typeof {{$.s}};</js>", in: input), "number:boolean:2:3:string")
+        XCTAssertEqual(try engine.evaluateString(rule: "<js>\"prefix {{$.o}} / {{$.n}} suffix\";</js>", in: input), "prefix {\"x\":3} / 7 suffix")
+        for quote in ["\"", "'", "`"] {
+            XCTAssertEqual(try engine.evaluateString(rule: "<js>\(quote)x{{$.s}}y\(quote).length;</js>", in: input), "3")
+        }
+    }
+
+    func testJSONPathInterpolationRecognizesCommentsRegexAndTemplateExpressions() throws {
+        let bag = LegadoVarBag()
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(baseUrl: "https://safe.test", varBag: bag))
+        let input = #"{"title":"java","n":7}"#
+        XCTAssertEqual(try engine.evaluateString(rule: "<js>// ' ignored\nlet value = {{$.title}}; typeof value + ':' + value;</js>", in: input), "string:java")
+        XCTAssertEqual(try engine.evaluateString(rule: "<js>/* \" ignored */ let value = {{$.title}}; typeof value;</js>", in: input), "string")
+        XCTAssertEqual(try engine.evaluateString(rule: "<js>let re = /['\"]/; typeof {{$.title}};</js>", in: input), "string")
+        XCTAssertEqual(try engine.evaluateString(rule: "<js>`${typeof {{$.title}}}:${{{$.n}} + 1}`;</js>", in: input), "string:8")
+        XCTAssertThrowsError(try engine.evaluateString(rule: "<js>/{{$.title}}/;</js>", in: input))
+        XCTAssertEqual(bag.get("injected"), "")
+    }
+
+    func testNestedPredicatesSelectorsAndRegexEscapesPreserveDelimiters() throws {
+        let engine = LegadoRuleEngine(baseUrl: "https://safe.test")
+        let json = #"{"items":[{"name":"a||b&&c","ok":true,"n":2},{"name":"other","ok":false,"n":3}],"title":"a'b##"}"#
+        XCTAssertEqual(try engine.evaluateString(rule: "$.items[?((@.name=='a||b&&c' && @.ok==true) || @.n==9)].name", in: json), "a||b&&c")
+        XCTAssertEqual(try engine.evaluateString(rule: "$.title##'##$1$$$literal&&tail||more##end", in: json), "a$1$$literal&&tail||more##endb##")
+        XCTAssertEqual(try engine.evaluateString(rule: #"$.title##[##]+##X"#, in: json), "a'bX")
+        let html = #"<a data-name="a||b&&c##d">kept</a>"#
+        XCTAssertEqual(try engine.evaluateString(rule: #"a[data-name='a||b&&c##d']@text"#, in: html), "kept")
+        XCTAssertEqual(try engine.evaluateList(rule: #"a[data-name='a||b&&c##d']"#, in: html).count, 1)
+    }
+
+    func testRuleDelimitersInsidePredicatesAndReplacementRemainLiteral() throws {
+        let engine = LegadoRuleEngine(baseUrl: "https://safe.test")
+        let input = #"{"items":[{"name":"a||b&&c","ok":true}],"title":"a"}"#
+        XCTAssertEqual(try engine.evaluateString(rule: "$.items[?(@.name=='a||b&&c' && @.ok==true)].name", in: input), "a||b&&c")
+        XCTAssertEqual(try engine.evaluateString(rule: "$.title##a##x&&y||z##tail", in: input), "x&&y||z##tail")
+        XCTAssertEqual(engine.applyRegex(pattern: "(a)", replacement: "$1 $$ $literal", to: "a"), "a $ $literal")
+    }
+
+    func testCookieMetadataIsRetainedForNetworkButNotScript() throws {
+        let suite = "LegadoSafety.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        let url = URL(string: "https://a.example.test/private/login")!
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "secret=one; HttpOnly; Secure; Path=/private"])!
+        store.captureResponseCookies(from: response, url: url, sourceKey: "A")
+        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "")
+        store.setCookie("visible=two; Secure; Path=/private", for: url.absoluteString, sourceKey: "A")
+        XCTAssertEqual(store.getCookie(for: "http://a.example.test/private/x", sourceKey: "A"), "")
+        XCTAssertEqual(store.getCookie(for: "https://a.example.test/public", sourceKey: "A"), "")
+        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "B"), "")
+        store.setCookie("visible=deleted; Max-Age=0; Path=/private", for: url.absoluteString, sourceKey: "A")
+        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "")
+        store.setCookie("secret=overwrite; Path=/private", for: url.absoluteString, sourceKey: "A")
+        store.removeCookie(for: url.absoluteString, sourceKey: "A")
+        XCTAssertEqual(store.requestCookieHeader(for: url.absoluteString, sourceKey: "A"), "secret=one")
+    }
+
+    func testCookieDomainHostOnlyPathOrderingExpiryAndPersistence() throws {
+        let suite = "LegadoCookieMetadata.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        let url = URL(string: "https://a.example.test/private/login")!
+        func receive(_ line: String) {
+            store.captureResponseCookies(from: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": line])!, url: url, sourceKey: "A")
+        }
+        receive("host=one; Path=/")
+        receive("domain=two; Domain=example.test; Path=/")
+        receive("id=root; Path=/")
+        receive("id=private; Path=/private")
+        receive("old=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+        receive("foreign=bad; Domain=evil.test; Path=/")
+        receive("default=private; Path=invalid")
+        let header = store.requestCookieHeader(for: "https://b.example.test/private/x", sourceKey: "A")
+        XCTAssertEqual(header, "domain=two")
+        let own = store.requestCookieHeader(for: url.absoluteString, sourceKey: "A")
+        XCTAssertTrue(own.hasPrefix("id=private; "))
+        XCTAssertTrue(own.contains("id=root"))
+        XCTAssertFalse(own.contains("old="))
+        XCTAssertFalse(own.contains("foreign="))
+        XCTAssertFalse(store.requestCookieHeader(for: "https://a.example.test/private-other", sourceKey: "A").contains("id=private"))
+        XCTAssertFalse(store.requestCookieHeader(for: "https://a.example.test/private%2Fx", sourceKey: "A").contains("id=private"))
+        XCTAssertFalse(store.requestCookieHeader(for: "https://a.example.test/public", sourceKey: "A").contains("default=private"))
+        let reloaded = LegadoRuntimeStore(defaults: defaults)
+        XCTAssertEqual(reloaded.requestCookieHeader(for: url.absoluteString, sourceKey: "A"), own)
+        XCTAssertEqual(reloaded.requestCookieHeader(for: url.absoluteString, sourceKey: "B"), "")
+    }
+
+    func testReusableBookSessionInterpolatesEachItemInsteadOfTheEnvelope() async throws {
+        let engine = LegadoRuleEngine(baseUrl: "https://safe.test")
+        let rule = LegadoRuleSearch(bookList: "$.items", name: "<js>'{{$.title}}';</js>", author: nil, intro: nil, lastChapter: nil, coverUrl: nil, bookUrl: "$.url")
+        let books = try await engine.extractBookResultsAsync(rule: rule, in: #"{"title":"wrong","items":[{"title":"one","url":"/1"},{"title":"two","url":"/2"}]}"#, sourceName: "test", sourceIdentifier: "https://safe.test")
+        XCTAssertEqual(books.map(\.title), ["one", "two"])
+    }
+}

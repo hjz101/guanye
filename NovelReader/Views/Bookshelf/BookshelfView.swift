@@ -40,13 +40,18 @@ struct BookshelfView: View {
     @State private var showBatchGroupAlert = false
     @State private var batchGroupInput = ""
     @State private var showBatchDeleteConfirm = false
-    private struct ExportedFileItem: Identifiable {
+    @State private var widgetPublisher = ReadingWidgetSnapshotPublisher()
+    private struct ExportedFileItem: Identifiable, Equatable {
         let id = UUID()
         let url: URL
     }
 
     @State private var exportedFileItem: ExportedFileItem?
     @State private var isExportingBook = false
+
+    init(initialExportURL: URL? = nil) {
+        _exportedFileItem = State(initialValue: initialExportURL.map { ExportedFileItem(url: $0) })
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -200,6 +205,7 @@ struct BookshelfView: View {
             }
             .fullScreenCover(item: $activeBook) { book in
                 ReaderView(book: book)
+                .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
                     .onAppear {
                         if book.unreadUpdateCount > 0 {
@@ -220,14 +226,16 @@ struct BookshelfView: View {
                 VideoPlayerView(book: book)
             }
             .sheet(item: $exportedFileItem) { item in
-                BookExportShareSheet(url: item.url)
+                BookExportShareSheet(url: item.url) {
+                    if exportedFileItem?.id == item.id { exportedFileItem = nil }
+                }
             }
-            .onAppear {
-                syncBookshelfToWidget()
+            .onChange(of: exportedFileItem) { previous, current in
+                if let previous, previous.id != current?.id {
+                    BookExportService.cleanupExportedFile(at: previous.url)
+                }
             }
-            .onChange(of: books.count) { _, _ in
-                syncBookshelfToWidget()
-            }
+            .modifier(ReadingWidgetSnapshotModifier(books: books, publisher: widgetPublisher))
             .overlay {
                 if isProcessingImport {
                     ProgressView("正在装帧入架...")
@@ -1212,43 +1220,6 @@ struct BookshelfView: View {
         }
     }
 
-    private func syncBookshelfToWidget() {
-        let recent = books
-            .sorted { $0.lastReadAt > $1.lastReadAt }
-            .prefix(3)
-        let snapshots: [WidgetBookSnapshot] = recent.map { book in
-            let chapterTitle: String = {
-                let sorted = book.sortedChapters
-                guard sorted.indices.contains(book.currentChapterIndex) else { return "" }
-                return sorted[book.currentChapterIndex].title
-            }()
-            var thumbData: Data? = nil
-            if let rel = book.coverLocalPath {
-                let url = LocalFileStorage.booksRootDirectory
-                    .appendingPathComponent(book.id.uuidString, isDirectory: true)
-                    .appendingPathComponent(rel)
-                if let img = UIImage(contentsOfFile: url.path) {
-                    let target = CGSize(width: 120, height: 168)
-                    let rendered = UIGraphicsImageRenderer(size: target).image { _ in
-                        img.draw(in: CGRect(origin: .zero, size: target))
-                    }
-                    thumbData = rendered.jpegData(compressionQuality: 0.65)
-                }
-            }
-            return WidgetBookSnapshot(
-                id: book.id.uuidString,
-                title: book.title,
-                author: book.author,
-                chapterTitle: chapterTitle,
-                progress: book.readingProgress,
-                isAudio: book.isAudioBook,
-                updatedAt: book.lastReadAt,
-                coverJPEGData: thumbData
-            )
-        }
-        ReadingWidgetSnapshotStore.save(snapshots)
-    }
-
     private func deleteBook(_ book: Book) {
         if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.sourceType == .localAudio || book.coverLocalPath != nil {
             LocalFileStorage.deleteBookFiles(for: book.id)
@@ -1357,12 +1328,41 @@ struct BookshelfView: View {
     }
 }
 
-private struct BookExportShareSheet: UIViewControllerRepresentable {
+struct BookExportShareSheet: UIViewControllerRepresentable {
     let url: URL
+    let onComplete: () -> Void
+
+    @MainActor final class Coordinator {
+        let url: URL
+        let onComplete: () -> Void
+        private var finished = false
+        init(url: URL, onComplete: @escaping () -> Void) {
+            self.url = url
+            self.onComplete = onComplete
+        }
+        func finish(updatePresentation: Bool) {
+            guard !finished else { return }
+            finished = true
+            BookExportService.cleanupExportedFile(at: url)
+            if updatePresentation { onComplete() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, onComplete: onComplete) }
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let coordinator = context.coordinator
+        vc.completionWithItemsHandler = { _, _, _, _ in
+            coordinator.finish(updatePresentation: true)
+        }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: Coordinator) {
+        controller.completionWithItemsHandler = nil
+        coordinator.finish(updatePresentation: false)
+    }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct NovelReaderApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var settings = ReaderSettingsStore()
     @State private var apiConfig = CustomAPIConfigStore()
     @State private var themeManager = ThemeManager.shared
@@ -40,5 +41,8 @@ struct NovelReaderApp: App {
                 .preferredColorScheme(themeManager.effectivePreferredColorScheme)
         }
         .modelContainer(sharedModelContainer)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            themeManager.setApplicationActive(phase == .active)
+        }
     }
 }

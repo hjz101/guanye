@@ -30,6 +30,7 @@ struct WebDAVSettingsView: View {
                 SecureField("应用密码（存于系统钥匙串）", text: $configStore.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                CredentialStatusView(state: configStore.credentialState, palette: palette, retry: configStore.retryCredential)
 
                 TextField("远程备份目录", text: $configStore.remoteFolder)
                     .textInputAutocapitalization(.never)
@@ -109,6 +110,8 @@ struct WebDAVSettingsView: View {
         .navigationTitle("WebDAV 备份同步")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onSubmit { configStore.flushCredentials() }
+        .onDisappear { configStore.flushCredentials() }
     }
 
     private func runTest() async {
@@ -144,9 +147,8 @@ struct WebDAVSettingsView: View {
         defer { isBusy = false }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
-            let payload = try await service.downloadBackup()
-            let summary = WebDAVSyncService.mergeRestore(payload, into: modelContext)
-            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题。"
+            let summary = try await service.restoreBackup(into: modelContext)
+            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
         } catch {
             statusMessage = "恢复失败：\(error.localizedDescription)"
         }

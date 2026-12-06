@@ -66,16 +66,19 @@ struct HighlightRule: Identifiable, Codable, Hashable, Sendable {
 
     /// Returns UTF-16 `NSRange` matches inside `text` for both regex and multi-keyword (`|` / `,` / `、` / newline) patterns.
     func matchRanges(in text: String) -> [NSRange] {
+        guard !text.isEmpty, let regex = compiledExpression() else { return [] }
+        return regex.matches(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count))
+            .map(\.range)
+            .filter { $0.length > 0 }
+    }
+
+    /// Shared literal/regex semantics; chapter renderers may compile once and reuse it for each paragraph.
+    func compiledExpression() -> NSRegularExpression? {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isEnabled, !trimmed.isEmpty, !text.isEmpty else { return [] }
-        let nsText = text as NSString
-        let fullRange = NSRange(location: 0, length: nsText.length)
+        guard isEnabled, !trimmed.isEmpty else { return nil }
 
         if isRegex {
-            guard let regex = try? NSRegularExpression(pattern: trimmed, options: []) else { return [] }
-            return regex.matches(in: text, options: [], range: fullRange)
-                .map(\.range)
-                .filter { $0.length > 0 }
+            return try? NSRegularExpression(pattern: trimmed, options: [])
         }
 
         // Plain keyword mode: allow separating multiple keywords via `|`, `,`, `，`, `、`, or newline
@@ -84,16 +87,13 @@ struct HighlightRule: Identifiable, Codable, Hashable, Sendable {
             .components(separatedBy: separators)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        guard !tokens.isEmpty else { return [] }
+        guard !tokens.isEmpty else { return nil }
 
         let escaped = tokens
             .sorted { $0.count > $1.count }
             .map { NSRegularExpression.escapedPattern(for: $0) }
             .joined(separator: "|")
-        guard let regex = try? NSRegularExpression(pattern: escaped, options: []) else { return [] }
-        return regex.matches(in: text, options: [], range: fullRange)
-            .map(\.range)
-            .filter { $0.length > 0 }
+        return try? NSRegularExpression(pattern: escaped, options: [])
     }
 
     static let starterTemplates: [HighlightRule] = [

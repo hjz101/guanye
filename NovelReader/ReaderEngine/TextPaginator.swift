@@ -123,10 +123,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     }
 
     var resolvedIsDark: Bool {
-        if theme == .custom {
-            return resolvedBackgroundUIColor.isPerceivedDark
-        }
-        return theme.isDark
+        resolvedBackgroundUIColor.isPerceivedDark
     }
 
     func resolvedUIFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
@@ -162,6 +159,9 @@ extension NSAttributedString.Key {
 /// CoreText-based paginator that slices a single chapter into exact page ranges
 /// and supports character-offset anchoring across font/layout changes.
 enum TextPaginator {
+    /// Legacy test hook retained only to verify that stored page caps no longer truncate text.
+    static let paginationTestCountKey = "NovelReaderPaginationMaxPagesForTesting"
+
     /// Removes a duplicated leading chapter title line that many online book sources repeat at the top of prose.
     static func stripDuplicateLeadingTitle(chapterTitle: String, content: String) -> String {
         let normalizedTitle = normalizeHeadingForMatch(chapterTitle)
@@ -185,6 +185,42 @@ enum TextPaginator {
         return content
     }
 
+    /// Strips a duplicated leading title and remaps paragraph-based comment anchors to the
+    /// resulting text so badges attach to the same visible paragraph.
+    static func stripDuplicateLeadingTitle(
+        chapterTitle: String,
+        content: String,
+        comments: ChapterCommentsBundle?
+    ) -> (text: String, comments: ChapterCommentsBundle?) {
+        let normalizedTitle = normalizeHeadingForMatch(chapterTitle)
+        guard normalizedTitle.count >= 2 else { return (content, comments) }
+        let lines = content.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard let firstNonEmptyIdx = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return (content, comments)
+        }
+        let firstLine = lines[firstNonEmptyIdx]
+        let normalizedFirst = normalizeHeadingForMatch(firstLine)
+        guard !normalizedFirst.isEmpty else { return (content, comments) }
+        let isDuplicate = normalizedFirst == normalizedTitle
+            || (normalizedFirst.count <= normalizedTitle.count + 6 && normalizedFirst.contains(normalizedTitle))
+            || (normalizedTitle.count <= normalizedFirst.count + 6 && normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4)
+        guard isDuplicate else { return (content, comments) }
+
+        var remaining = lines
+        remaining.remove(at: firstNonEmptyIdx)
+        let strippedText = remaining.joined(separator: "\n")
+        guard let comments else { return (strippedText, nil) }
+        let remapped: [CommentAnchor] = comments.anchors.compactMap { anchor in
+            guard anchor.paragraphIndex > 0 else { return anchor }
+            return CommentAnchor(
+                id: anchor.id, paragraphIndex: anchor.paragraphIndex - 1, kind: anchor.kind,
+                count: anchor.count, previewText: anchor.previewText, remoteURL: anchor.remoteURL,
+                title: anchor.title, nativeComments: anchor.nativeComments
+            )
+        }
+        return (strippedText, ChapterCommentsBundle(anchors: remapped))
+    }
+
     private static func normalizeHeadingForMatch(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let scalars = trimmed.unicodeScalars.filter { scalar in
@@ -201,6 +237,7 @@ enum TextPaginator {
         comments: ChapterCommentsBundle? = nil,
         showComments: Bool = true
     ) -> NSAttributedString {
+        guard hasValidTypography(config) else { return NSAttributedString() }
         let result = NSMutableAttributedString()
 
         let defaultAccentColor = config.resolvedIsDark
@@ -314,11 +351,7 @@ enum TextPaginator {
             return attributed
         }
 
-        let paragraphs = content
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let paragraphs = ChapterBodyText.paragraphs(in: content).map(\.text)
 
         guard !paragraphs.isEmpty else {
             result.append(NSAttributedString(string: "（本章暂无内容）", attributes: bodyAttrs))
@@ -470,46 +503,52 @@ enum TextPaginator {
         config: ReaderTypographyConfig
     ) -> [PageSlice] {
         let totalLength = attributedText.length
-        guard totalLength > 0, pageSize.width > 40, pageSize.height > 80 else {
-            return [PageSlice(pageIndex: 0, range: NSRange(location: 0, length: totalLength), plainTextPreview: "")]
-        }
+        let layoutValues = [pageSize.width, pageSize.height, config.fontSize, config.lineSpacing,
+                            config.paragraphSpacing, config.horizontalMargin, config.verticalInsetTop, config.verticalInsetBottom]
+        guard totalLength > 0, hasValidTypography(config), layoutValues.allSatisfy(\.isFinite),
+              pageSize.width > 40, pageSize.height > 80, config.fontSize > 0,
+              config.lineSpacing >= 0, config.paragraphSpacing >= 0, config.horizontalMargin >= 0,
+              config.verticalInsetTop >= 0, config.verticalInsetBottom >= 0 else { return [] }
+        let usableWidth = pageSize.width - config.horizontalMargin * 2
+        let usableHeight = pageSize.height - config.verticalInsetTop - config.verticalInsetBottom
+        guard usableWidth.isFinite, usableHeight.isFinite, usableWidth >= 40, usableHeight >= 60 else { return [] }
 
         let rect = textRenderRect(in: pageSize, config: config)
         let path = CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil)
         let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
         let nsString = attributedText.string as NSString
-
         var slices: [PageSlice] = []
         var currentOffset = 0
-        var pageIndex = 0
-        let maxPagesGuard = 5000
 
-        while currentOffset < totalLength && pageIndex < maxPagesGuard {
-            let cfRange = CFRange(location: currentOffset, length: 0)
-            let frame = CTFramesetterCreateFrame(framesetter, cfRange, path, nil)
+        while currentOffset < totalLength {
+            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: currentOffset, length: 0), path, nil)
             let visibleRange = CTFrameGetVisibleStringRange(frame)
-
-            guard visibleRange.length > 0 else {
-                break
-            }
-
-            let nsRange = NSRange(location: currentOffset, length: visibleRange.length)
-            let previewLen = min(60, nsRange.length)
-            let preview = nsString
-                .substring(with: NSRange(location: nsRange.location, length: previewLen))
+            // Bound the subtraction first so adding a corrupt or non-progressing range cannot overflow.
+            guard visibleRange.location == currentOffset, visibleRange.length > 0,
+                  visibleRange.length <= totalLength - currentOffset else { return [] }
+            let nextOffset = currentOffset + visibleRange.length
+            guard nextOffset > currentOffset else { return [] }
+            let range = NSRange(location: currentOffset, length: visibleRange.length)
+            let previewRange = nsString.rangeOfComposedCharacterSequences(for: NSRange(location: currentOffset, length: min(60, range.length)))
+            let preview = nsString.substring(with: previewRange)
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            slices.append(PageSlice(pageIndex: pageIndex, range: nsRange, plainTextPreview: preview))
-            currentOffset += visibleRange.length
-            pageIndex += 1
+            slices.append(PageSlice(pageIndex: slices.count, range: range, plainTextPreview: preview))
+            currentOffset = nextOffset
         }
-
-        if slices.isEmpty {
-            slices.append(PageSlice(pageIndex: 0, range: NSRange(location: 0, length: totalLength), plainTextPreview: ""))
-        }
-
         return slices
+    }
+
+    private static func hasValidTypography(_ config: ReaderTypographyConfig) -> Bool {
+        let title = config.chapterTitleStyle
+        let values = [config.fontSize, config.lineSpacing, config.paragraphSpacing,
+                      config.fontSize * 2, config.fontSize * 1.52,
+                      config.fontSize + CGFloat(title.sizeDelta), CGFloat(title.topSpacing), CGFloat(title.bottomSpacing),
+                      CGFloat(config.commentStyle.bubbleOpacity), CGFloat(config.commentStyle.bubbleFontScale)]
+        return values.allSatisfy(\.isFinite) && config.fontSize > 0
+            && config.fontSize + CGFloat(title.sizeDelta) > 0
+            && config.lineSpacing >= 0 && config.paragraphSpacing >= 0
+            && title.topSpacing >= 0 && title.bottomSpacing >= 0
     }
 
     /// Maps a saved character offset back to the page containing it after re-pagination.

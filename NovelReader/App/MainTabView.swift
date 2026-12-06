@@ -76,6 +76,8 @@ struct MainTabView: View {
 
     @State private var uiBridge = LegadoUIBridge.shared
     @State private var lockManager = AppLockManager()
+    @State private var ingress = AppIngressCoordinator<ImportedLocalBook?>()
+    @State private var pendingAudioReaderBook: Book?
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
     @State private var isSearchExpanded = false
@@ -91,6 +93,10 @@ struct MainTabView: View {
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var privacyLocked: Bool {
+        settings.appLockEnabled && (!lockManager.isInitialized || lockManager.isLocked || scenePhase != .active)
     }
 
     var body: some View {
@@ -144,7 +150,7 @@ struct MainTabView: View {
             .animation(.easeInOut(duration: 0.2), value: dockVisibility.isHidden)
             .environment(dockVisibility)
 
-            if lockManager.isLocked {
+            if privacyLocked {
                 studyLockOverlay
                     .transition(.opacity)
                     .zIndex(100)
@@ -152,22 +158,25 @@ struct MainTabView: View {
         }
         .onAppear {
             themeManager.refreshScheduleTick()
-            if settings.appLockEnabled {
-                lockManager.lockIfNeeded(enabled: true)
-                Task { await lockManager.authenticate() }
-            }
+            configurePrivacy(authenticate: true)
         }
+        .background {
+            StudyPrivacyShield(locked: privacyLocked) { studyLockOverlay }
+        }
+        .environment(\.appPrivacyLocked, privacyLocked)
+        .onChange(of: lockManager.isLocked) { _, _ in configurePrivacy() }
+        .onChange(of: settings.appLockEnabled) { _, _ in configurePrivacy(authenticate: true) }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
-                if settings.appLockEnabled {
-                    lockManager.lockIfNeeded(enabled: true)
-                }
+                CredentialVault.shared.flush()
+                lockManager.lockIfNeeded(enabled: settings.appLockEnabled)
+                configurePrivacy()
                 WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "切入后台")
             } else if newPhase == .active {
                 themeManager.refreshScheduleTick()
-                if lockManager.isLocked {
-                    Task { await lockManager.authenticate() }
-                }
+                configurePrivacy(authenticate: true)
+            } else {
+                configurePrivacy()
             }
         }
         .overlay(alignment: .bottom) {
@@ -187,7 +196,7 @@ struct MainTabView: View {
         .animation(.easeInOut(duration: 0.2), value: uiBridge.toastMessage)
         .sheet(item: $uiBridge.activeBrowserRequest) { req in
             LegadoWebViewSheet(request: req) { result in
-                uiBridge.finishBrowser(result: result)
+                uiBridge.finishBrowser(requestID: req.id, result: result)
             }
         }
         .fullScreenCover(isPresented: $showAudioPlayer) {
@@ -196,26 +205,49 @@ struct MainTabView: View {
                 showAudioPlayer = false
                 if let targetBook {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        audioReaderBook = targetBook
+                        if ingress.isLocked { pendingAudioReaderBook = targetBook }
+                        else { audioReaderBook = targetBook }
                     }
                 }
             }
         }
         .fullScreenCover(item: $audioReaderBook) { book in
             ReaderView(book: book)
+                .id(book.id)
+                .environment(\.appPrivacyLocked, privacyLocked)
         }
         .fullScreenCover(item: $deepLinkMangaBook) { book in
             MangaReaderView(book: book)
+                .environment(\.appPrivacyLocked, privacyLocked)
         }
         .fullScreenCover(item: $deepLinkVideoBook) { book in
             VideoPlayerView(book: book)
+                .environment(\.appPrivacyLocked, privacyLocked)
         }
         .onOpenURL { url in
-            if url.scheme?.lowercased() == "guanye" {
-                handleDeepLinkURL(url)
-            } else {
-                handleIncomingFileURL(url)
+            ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
+            configurePrivacy(authenticate: true)
+        }
+    }
+
+    private func configurePrivacy(authenticate: Bool = false) {
+        lockManager.initialize(enabled: settings.appLockEnabled)
+        let locked = privacyLocked
+        ttsPlayer.setPrivacyLocked(locked)
+        ingress.setLocked(locked)
+        if !locked {
+            if let pending = pendingAudioReaderBook {
+                pendingAudioReaderBook = nil
+                audioReaderBook = pending
             }
+            ingress.resume(
+                prepare: { try await AppFileImport.prepare($0) },
+                commit: { try commitIncomingFile($0, imported: $1) },
+                navigate: handleDeepLinkURL,
+                reportFailure: { uiBridge.showToast($0) }
+            )
+        } else if authenticate, lockManager.isLocked, scenePhase == .active {
+            Task { await lockManager.authenticate() }
         }
     }
 
@@ -255,107 +287,65 @@ struct MainTabView: View {
         }
     }
 
-    /// Handles files shared or opened into 「观页」 from the iOS Files app, WeChat, QQ, or AirDrop.
-    private func handleIncomingFileURL(_ url: URL) {
-        guard url.isFileURL else { return }
+    /// Called only by AppIngressCoordinator after its post-await unlock check.
+    private func commitIncomingFile(_ url: URL, imported: ImportedLocalBook?) throws {
+        if let imported {
+            try AppFileImport.commitBook(imported, originalURL: url, modelContext: modelContext)
+            selectedTab = .bookshelf
+            isSearchExpanded = false
+            uiBridge.showToast("已导入《\(imported.title)》至书架")
+            return
+        }
         let ext = url.pathExtension.lowercased()
-
-        Task {
-            do {
-                switch ext {
-                case "epub", "txt", "mp3", "m4a", "m4b", "aac", "wav", "flac":
-                    let imported: ImportedLocalBook
-                    if LocalAudioProvider.supportedExtensions.contains(ext) {
-                        imported = try await LocalAudioProvider().importAudioFiles(from: [url])
+        switch ext {
+        case "json":
+            let data = try SystemFilePicker.readFileData(from: url)
+            if let decodedSources = try? LegadoBookSource.decodeSources(from: data), !decodedSources.isEmpty {
+                let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+                var inserted = 0
+                var updated = 0
+                for src in decodedSources {
+                    let rawJSON = src.toPrettyJSONString()
+                    if let match = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
+                        match.name = src.bookSourceName
+                        match.groupName = src.bookSourceGroup ?? ""
+                        match.enabled = src.enabled
+                        match.rawJSON = rawJSON
+                        match.updatedAt = .now
+                        updated += 1
                     } else {
-                        imported = try await Task.detached(priority: .userInitiated) {
-                            if ext == "epub" {
-                                return try LocalEPUBProvider().importFile(from: url)
-                            } else {
-                                return try LocalTXTProvider().importFile(from: url)
-                            }
-                        }.value
+                        modelContext.insert(BookSourceRecord(
+                            sourceURL: src.bookSourceUrl,
+                            name: src.bookSourceName,
+                            groupName: src.bookSourceGroup ?? "",
+                            enabled: src.enabled,
+                            rawJSON: rawJSON
+                        ))
+                        inserted += 1
                     }
-                    let book = Book(
-                        id: imported.bookID,
-                        title: imported.title,
-                        author: imported.author,
-                        intro: imported.intro,
-                        sourceType: imported.sourceType,
-                        sourceIdentifier: imported.bookID.uuidString,
-                        bookURL: url.lastPathComponent,
-                        coverLocalPath: imported.coverLocalPath,
-                        totalChapters: imported.chapters.count
-                    )
-                    modelContext.insert(book)
-                    for meta in imported.chapters {
-                        let ch = Chapter(
-                            index: meta.index,
-                            title: meta.title,
-                            url: meta.url,
-                            byteOffset: meta.byteOffset,
-                            byteLength: meta.byteLength,
-                            book: book
-                        )
-                        modelContext.insert(ch)
-                    }
-                    try modelContext.save()
-                    selectedTab = .bookshelf
-                    isSearchExpanded = false
-                    uiBridge.showToast("已导入《\(imported.title)》至书架")
-
-                case "json":
-                    let data = try SystemFilePicker.readFileData(from: url)
-                    if let decodedSources = try? LegadoBookSource.decodeSources(from: data), !decodedSources.isEmpty {
-                        let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
-                        var inserted = 0
-                        var updated = 0
-                        for src in decodedSources {
-                            let rawJSON = src.toPrettyJSONString()
-                            if let match = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
-                                match.name = src.bookSourceName
-                                match.groupName = src.bookSourceGroup ?? ""
-                                match.enabled = src.enabled
-                                match.rawJSON = rawJSON
-                                match.updatedAt = .now
-                                updated += 1
-                            } else {
-                                modelContext.insert(BookSourceRecord(
-                                    sourceURL: src.bookSourceUrl,
-                                    name: src.bookSourceName,
-                                    groupName: src.bookSourceGroup ?? "",
-                                    enabled: src.enabled,
-                                    rawJSON: rawJSON
-                                ))
-                                inserted += 1
-                            }
-                        }
-                        try modelContext.save()
-                        uiBridge.showToast("书源导入完成：新增 \(inserted) 条，更新 \(updated) 条")
-                    } else if let pack = try? themeManager.importPackArchive(from: url) {
-                        settings.appSkin = pack.baseSkin
-                        uiBridge.showToast("已导入并启用主题「\(pack.name)」")
-                    } else {
-                        uiBridge.showToast("无法识别 JSON 文件格式")
-                    }
-
-                case "qtheme":
-                    let pack = try themeManager.importPackArchive(from: url)
-                    settings.appSkin = pack.baseSkin
-                    uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
-
-                case "ttf", "otf":
-                    let font = try CustomFontManager.importFont(from: url)
-                    settings.refreshImportedFonts()
-                    settings.customFontPostScriptName = font.postScriptName
-                    uiBridge.showToast("已导入并启用字体「\(font.displayName)」")
-
-                default:
-                    uiBridge.showToast("暂不支持导入 .\(ext.isEmpty ? "未知" : ext) 文件")
                 }
-            } catch {
-                uiBridge.showToast("导入失败：\(error.localizedDescription)")
+                try modelContext.save()
+                uiBridge.showToast("书源导入完成：新增 \(inserted) 条，更新 \(updated) 条")
+            } else if let pack = try? themeManager.importPackArchive(from: url) {
+                settings.appSkin = pack.baseSkin
+                uiBridge.showToast("已导入并启用主题「\(pack.name)」")
+            } else {
+                uiBridge.showToast("无法识别 JSON 文件格式")
             }
+
+        case "qtheme":
+            let pack = try themeManager.importPackArchive(from: url)
+            settings.appSkin = pack.baseSkin
+            uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
+
+        case "ttf", "otf":
+            let font = try CustomFontManager.importFont(from: url)
+            settings.refreshImportedFonts()
+            settings.customFontPostScriptName = font.postScriptName
+            uiBridge.showToast("已导入并启用字体「\(font.displayName)」")
+
+        default:
+            uiBridge.showToast("暂不支持导入 .\(ext.isEmpty ? "未知" : ext) 文件")
         }
     }
 
@@ -544,31 +534,6 @@ struct MainTabView: View {
     // MARK: - Privacy Lock Overlay
 
     private var studyLockOverlay: some View {
-        ZStack {
-            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
-            VStack(spacing: 18) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 46))
-                    .foregroundStyle(palette.accent)
-                Text("私人书房已锁定")
-                    .font(.bookSerif(size: 24, weight: .bold))
-                    .foregroundStyle(palette.inkPrimary)
-                if let err = lockManager.authError {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
-                Button {
-                    Task { await lockManager.authenticate() }
-                } label: {
-                    Label("使用 \(lockManager.biometryDisplayName) 解锁", systemImage: "faceid")
-                }
-                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                .padding(.top, 6)
-            }
-            .padding(32)
-        }
+        StudyAppLockView(manager: lockManager, palette: palette)
     }
 }

@@ -66,21 +66,74 @@ enum ReplaceRuleEngine {
     }
 
     static func apply(rules: [ReplaceRuleSnapshot], to text: String, bookTitle: String) -> String {
+        apply(rules: rules, to: text, bookTitle: bookTitle, tracking: []).text
+    }
+
+    struct TrackedRange {
+        var range: NSRange
+        var wasReplaced = false
+
+        mutating func apply(replacement match: NSRange, length: Int) {
+            let end = NSMaxRange(range)
+            let matchEnd = NSMaxRange(match)
+            let delta = length - match.length
+            if matchEnd <= range.location {
+                range.location += delta
+            } else if match.location < end {
+                wasReplaced = true
+                let start = min(range.location, match.location)
+                let newEnd = end > matchEnd ? end + delta : match.location + length
+                range = NSRange(location: start, length: newEnd - start)
+            }
+        }
+    }
+
+    struct TrackedResult {
+        let text: String
+        let ranges: [TrackedRange]
+    }
+
+    /// Tracks only the requested source spans; the chapter still uses the existing whole-string replacement semantics.
+    static func apply(rules: [ReplaceRuleSnapshot], to text: String, bookTitle: String, tracking ranges: [NSRange]) -> TrackedResult {
         var result = text
+        var tracked = ranges.map { TrackedRange(range: $0) }
         for rule in rules {
             guard rule.isEnabled, !rule.pattern.isEmpty else { continue }
             if !matchesScope(rule.scope, bookTitle: bookTitle) { continue }
 
             if rule.isRegex {
                 if let regex = try? NSRegularExpression(pattern: rule.pattern, options: [.anchorsMatchLines]) {
-                    let range = NSRange(location: 0, length: (result as NSString).length)
+                    let string = result as NSString
+                    let range = NSRange(location: 0, length: string.length)
+                    if !tracked.isEmpty {
+                        for match in regex.matches(in: result, range: range).reversed() {
+                            let replacement = regex.replacementString(for: match, in: result, offset: 0, template: rule.replacement)
+                            guard !replacement.utf16.elementsEqual(string.substring(with: match.range).utf16) else { continue }
+                            for index in tracked.indices { tracked[index].apply(replacement: match.range, length: replacement.utf16.count) }
+                        }
+                    }
                     result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: rule.replacement)
                 }
             } else {
+                if !tracked.isEmpty {
+                    let string = result as NSString
+                    var matches: [NSRange] = []
+                    var start = 0
+                    while start < string.length {
+                        let match = string.range(of: rule.pattern, range: NSRange(location: start, length: string.length - start))
+                        guard match.location != NSNotFound, match.length > 0 else { break }
+                        matches.append(match)
+                        start = NSMaxRange(match)
+                    }
+                    for match in matches.reversed() {
+                        guard !rule.replacement.utf16.elementsEqual(string.substring(with: match).utf16) else { continue }
+                        for index in tracked.indices { tracked[index].apply(replacement: match, length: rule.replacement.utf16.count) }
+                    }
+                }
                 result = result.replacingOccurrences(of: rule.pattern, with: rule.replacement)
             }
         }
-        return result
+        return TrackedResult(text: result, ranges: tracked)
     }
 
     static func decodeLegadoRules(from data: Data) throws -> [ReplaceRuleSnapshot] {

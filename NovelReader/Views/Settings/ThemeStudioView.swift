@@ -7,18 +7,23 @@ struct ThemeStudioView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
-    private struct ShareableURL: Identifiable {
+    private struct ShareableURL: Identifiable, Equatable {
         let id = UUID()
         let url: URL
     }
 
     @State private var editingPack: ThemePack?
+    @State private var editingSession: ThemeEditingSession?
     @State private var previewingPack: ThemePack?
     @State private var statusBanner: String?
     @State private var exportItem: ShareableURL?
     @State private var packPendingDelete: ThemePack?
     @State private var storageBytes: Int64 = 0
     @State private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
+
+    init(initialExportURL: URL? = nil) {
+        _exportItem = State(initialValue: initialExportURL.map { ShareableURL(url: $0) })
+    }
 
     private let galleryColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -38,6 +43,15 @@ struct ThemeStudioView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if let statusBanner {
                     statusNoticeBanner(statusBanner)
+                }
+
+                if let warning = themeManager.storageError ?? themeManager.storageWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .studyCard(palette, cornerRadius: 14)
                 }
 
                 // 1. Active Theme Hero Stage
@@ -128,7 +142,12 @@ struct ThemeStudioView: View {
             storageBytes = themeManager.assetStorageBytes()
         }
         .navigationDestination(item: $editingPack) { pack in
-            ThemeEditorView(pack: pack)
+            if let editingSession {
+                ThemeEditorView(pack: pack, session: editingSession)
+            }
+        }
+        .onChange(of: editingPack?.id) { _, id in
+            if id == nil { finishEditing() }
         }
         .fullScreenCover(item: $previewingPack) { pack in
             ThemeFullscreenReaderPreview(
@@ -137,7 +156,14 @@ struct ThemeStudioView: View {
             )
         }
         .sheet(item: $exportItem) { item in
-            ShareActivitySheet(activityItems: [item.url])
+            ShareActivitySheet(activityItems: [item.url]) {
+                if exportItem?.id == item.id { exportItem = nil }
+            }
+        }
+        .onChange(of: exportItem) { previous, current in
+            if let previous, previous.id != current?.id {
+                ThemeArchiveService.cleanupExportedArchive(at: previous.url)
+            }
         }
         .alert(
             "删除自定义主题？",
@@ -148,11 +174,12 @@ struct ThemeStudioView: View {
             presenting: packPendingDelete
         ) { target in
             Button("删除", role: .destructive) {
-                withAnimation {
-                    themeManager.deletePack(target.id)
+                if themeManager.deletePack(target.id) {
                     storageBytes = themeManager.assetStorageBytes()
+                    statusBanner = "已删除主题「\(target.name)」"
+                } else {
+                    statusBanner = themeManager.storageError
                 }
-                statusBanner = "已删除主题「\(target.name)」并清理关联素材"
                 packPendingDelete = nil
             }
             Button("取消", role: .cancel) {
@@ -161,6 +188,27 @@ struct ThemeStudioView: View {
         } message: { target in
             Text("「\(target.name)」及其专属壁纸、自定义图标将被永久移除，无法撤销。")
         }
+    }
+
+    // MARK: - Editing Session Lifecycle
+
+    private func openEditor(_ pack: ThemePack) {
+        editingSession = ThemeEditingSession(pack: pack)
+        editingPack = pack
+    }
+
+    private func finishEditing() {
+        guard let session = editingSession else { return }
+        if session.finish(using: themeManager) {
+            if themeManager.activePackID == session.draft.id {
+                settings.appSkin = session.draft.baseSkin
+            }
+        } else {
+            statusBanner = themeManager.storageError
+            session.discard(using: themeManager)
+        }
+        editingSession = nil
+        storageBytes = themeManager.assetStorageBytes()
     }
 
     // MARK: - Section Header & Banner
@@ -216,14 +264,19 @@ struct ThemeStudioView: View {
         let pack = activePack
         return HStack(spacing: 14) {
             // Live miniature book-page specimen
-            ThemePaperSpecimenView(pack: pack, colorScheme: colorScheme, compact: false)
-                .frame(width: 96, height: 122)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(palette.cardBorder, lineWidth: 0.8)
-                )
-                .shadow(color: palette.shelfShadow.opacity(0.35), radius: 6, y: 3)
+            ThemePaperSpecimenView(
+                pack: pack,
+                colorScheme: colorScheme,
+                assetStore: themeManager.assetStore,
+                compact: false
+            )
+            .frame(width: 96, height: 122)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: 0.8)
+            )
+            .shadow(color: palette.shelfShadow.opacity(0.35), radius: 6, y: 3)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -253,7 +306,7 @@ struct ThemeStudioView: View {
                         if pack.isBuiltIn {
                             cloneAndEdit(pack)
                         } else {
-                            editingPack = pack
+                            openEditor(pack)
                         }
                     } label: {
                         Label(pack.isBuiltIn ? "复制定制" : "定制编辑", systemImage: "slider.horizontal.3")
@@ -320,10 +373,15 @@ struct ThemeStudioView: View {
                 activatePack(pack)
             } label: {
                 ZStack(alignment: .topTrailing) {
-                    ThemePaperSpecimenView(pack: pack, colorScheme: colorScheme, compact: true)
-                        .frame(height: 112)
-                        .frame(maxWidth: .infinity)
-                        .clipped()
+                    ThemePaperSpecimenView(
+                        pack: pack,
+                        colorScheme: colorScheme,
+                        assetStore: themeManager.assetStore,
+                        compact: true
+                    )
+                    .frame(height: 112)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
 
                     // Status badges overlay
                     HStack(spacing: 4) {
@@ -393,7 +451,7 @@ struct ThemeStudioView: View {
 
                     if !pack.isBuiltIn {
                         Button {
-                            editingPack = pack
+                            openEditor(pack)
                         } label: {
                             Label("定制编辑", systemImage: "slider.horizontal.3")
                         }
@@ -457,7 +515,7 @@ struct ThemeStudioView: View {
             }
             if !pack.isBuiltIn {
                 Button {
-                    editingPack = pack
+                    openEditor(pack)
                 } label: {
                     Label("定制编辑", systemImage: "slider.horizontal.3")
                 }
@@ -751,26 +809,28 @@ struct ThemeStudioView: View {
     }
 
     private func createCustomPackFromActive() {
-        let created = themeManager.duplicatePack(
-            activePack,
-            name: "我的书房主题 \(themeManager.customPacks.count + 1)"
-        )
-        settings.appSkin = created.baseSkin
-        if created.readerPaper.linkPaperColors {
-            settings.followThemePaperColors = true
+        do {
+            let created = try themeManager.duplicatePack(
+                activePack,
+                name: "我的书房主题 \(themeManager.customPacks.count + 1)"
+            )
+            settings.appSkin = created.baseSkin
+            storageBytes = themeManager.assetStorageBytes()
+            openEditor(created)
+        } catch {
+            statusBanner = error.localizedDescription
         }
-        storageBytes = themeManager.assetStorageBytes()
-        editingPack = created
     }
 
     private func cloneAndEdit(_ pack: ThemePack) {
-        let cloned = themeManager.duplicatePack(pack)
-        settings.appSkin = cloned.baseSkin
-        if cloned.readerPaper.linkPaperColors {
-            settings.followThemePaperColors = true
+        do {
+            let cloned = try themeManager.duplicatePack(pack)
+            settings.appSkin = cloned.baseSkin
+            storageBytes = themeManager.assetStorageBytes()
+            openEditor(cloned)
+        } catch {
+            statusBanner = error.localizedDescription
         }
-        storageBytes = themeManager.assetStorageBytes()
-        editingPack = cloned
     }
 
     private func switchAppIcon(to option: AppIconOption) {
@@ -856,6 +916,7 @@ struct ThemeStudioView: View {
 private struct ThemePaperSpecimenView: View {
     let pack: ThemePack
     let colorScheme: ColorScheme
+    let assetStore: ThemeAssetStore
     let compact: Bool
 
     private var isDark: Bool { colorScheme == .dark }
@@ -892,7 +953,7 @@ private struct ThemePaperSpecimenView: View {
         ZStack {
             paperBackground
 
-            if let img = ThemeAssetStore.shared.image(named: bgFilename) {
+            if let img = assetStore.image(named: bgFilename) {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
@@ -993,12 +1054,43 @@ private struct ThemePaperSpecimenView: View {
     }
 }
 
-private struct ShareActivitySheet: UIViewControllerRepresentable {
+struct ShareActivitySheet: UIViewControllerRepresentable {
     let activityItems: [Any]
+    let onComplete: () -> Void
+
+    @MainActor final class Coordinator {
+        let urls: [URL]
+        let onComplete: () -> Void
+        private var finished = false
+
+        init(urls: [URL], onComplete: @escaping () -> Void) {
+            self.urls = urls
+            self.onComplete = onComplete
+        }
+
+        func finish(updatePresentation: Bool) {
+            guard !finished else { return }
+            finished = true
+            for url in urls { ThemeArchiveService.cleanupExportedArchive(at: url) }
+            if updatePresentation { onComplete() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(urls: activityItems.compactMap { $0 as? URL }, onComplete: onComplete)
+    }
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let coordinator = context.coordinator
+        vc.completionWithItemsHandler = { _, _, _, _ in coordinator.finish(updatePresentation: true) }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: Coordinator) {
+        controller.completionWithItemsHandler = nil
+        coordinator.finish(updatePresentation: false)
+    }
 }

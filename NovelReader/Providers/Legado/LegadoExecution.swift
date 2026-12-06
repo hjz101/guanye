@@ -1,0 +1,120 @@
+import Foundation
+
+/// Cooperative budget for a rule operation, including its native bridges. Public JSC APIs
+/// cannot interrupt arbitrary CPU-only JavaScript; a timed-out script may retain one worker.
+final class LegadoExecution: @unchecked Sendable {
+    let deadline: TimeInterval
+    private let lock = NSLock()
+    private var cancelled = false
+
+    init(timeout: TimeInterval) { deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout) }
+    func cancel() { lock.withLock { cancelled = true } }
+    func check() throws {
+        if lock.withLock({ cancelled }) { throw CancellationError() }
+        if remaining <= 0 { throw BookProviderError.parseError("书源执行超过时间预算") }
+    }
+    var remaining: TimeInterval { max(0, deadline - ProcessInfo.processInfo.systemUptime) }
+
+    func wait(_ semaphore: DispatchSemaphore, maximum: TimeInterval) throws {
+        let end = ProcessInfo.processInfo.systemUptime + min(maximum, remaining)
+        while true {
+            try check()
+            let left = end - ProcessInfo.processInfo.systemUptime
+            guard left > 0 else { throw BookProviderError.networkError("书源原生操作等待超时") }
+            if semaphore.wait(timeout: .now() + min(left, 0.025)) == .success { try check(); return }
+        }
+    }
+}
+
+/// Single-assignment result across the JS worker and MainActor. The ID exists before
+/// scheduling presentation, so cancellation can never accidentally target a later sheet.
+final class LegadoBrowserWait: @unchecked Sendable {
+    let requestID = UUID()
+    let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private let url: String
+    private var result: LegadoBrowserResult?
+    init(url: String) { self.url = url }
+    var isComplete: Bool { lock.withLock { result != nil } }
+    var value: LegadoBrowserResult { lock.withLock { result ?? LegadoBrowserResult(url: url, body: "") } }
+    func complete(_ value: LegadoBrowserResult) {
+        lock.lock()
+        guard result == nil else { lock.unlock(); return }
+        result = value
+        lock.unlock()
+        semaphore.signal()
+    }
+}
+
+private final class LegadoCompletion<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Error>?
+    private var result: Result<Value, Error>?
+    func attach(_ continuation: CheckedContinuation<Value, Error>) {
+        lock.lock()
+        if let result { lock.unlock(); continuation.resume(with: result) }
+        else { self.continuation = continuation; lock.unlock() }
+    }
+    func finish(_ result: Result<Value, Error>) {
+        lock.lock()
+        guard self.result == nil else { lock.unlock(); return }
+        self.result = result
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(with: result)
+    }
+}
+
+/// Fixed serial workers avoid GCD overcommit from blocked admission semaphores. Nested
+/// sync calls inherit their worker and deadline, so dynamic source headers cannot deadlock.
+enum LegadoExecutor {
+    private static let key = DispatchSpecificKey<Int>()
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var next = 0
+    private static let executionKey = "LegadoExecution.current"
+    private static let workers: [DispatchQueue] = (0..<4).map { index in
+        let queue = DispatchQueue(label: "com.novelreader.legado.worker.\(index)", qos: .userInitiated)
+        queue.setSpecific(key: key, value: index)
+        return queue
+    }
+    static var current: LegadoExecution? { Thread.current.threadDictionary[executionKey] as? LegadoExecution }
+    static func worker() -> Int {
+        _ = workers
+        if let index = DispatchQueue.getSpecific(key: key) { return index }
+        return lock.withLock { let index = next; next = (next + 1) % workers.count; return index }
+    }
+    static func sync<T>(worker: Int, execution: LegadoExecution, _ body: () throws -> T) throws -> T {
+        func operation() throws -> T {
+            let previous = Thread.current.threadDictionary[executionKey]
+            Thread.current.threadDictionary[executionKey] = execution
+            defer { Thread.current.threadDictionary[executionKey] = previous }
+            try execution.check()
+            let value = try body()
+            try execution.check()
+            return value
+        }
+        if DispatchQueue.getSpecific(key: key) == worker { return try operation() }
+        return try workers[worker].sync(execute: operation)
+    }
+    static func run<T: Sendable>(timeout: TimeInterval, _ body: @escaping @Sendable () throws -> T) async throws -> T {
+        let execution = LegadoExecution(timeout: timeout)
+        let completion = LegadoCompletion<T>()
+        let index = worker()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                completion.attach(continuation)
+                workers[index].async {
+                    completion.finish(Result { try sync(worker: index, execution: execution, body) })
+                }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + execution.remaining) {
+                    completion.finish(.failure(BookProviderError.parseError("书源执行超过时间预算")))
+                }
+            }
+        } onCancel: {
+            execution.cancel()
+            completion.finish(.failure(CancellationError()))
+        }
+    }
+}

@@ -1,0 +1,163 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// Value-only input: no SwiftData model crosses the asynchronous thumbnail boundary.
+struct ReadingWidgetBookInput: Hashable, Sendable {
+    let id: String
+    let title: String
+    let author: String
+    let chapterTitle: String
+    let chapterIndex: Int
+    let totalChapters: Int
+    let sourceType: String
+    let isAudio: Bool
+    let updatedAt: Date
+    let coverFileURL: URL?
+
+    var progress: Double {
+        guard totalChapters > 0 else { return 0 }
+        return min(max(Double(chapterIndex + 1) / Double(totalChapters), 0), 1)
+    }
+
+    @MainActor
+    static func recent(from books: [Book]) -> [Self] {
+        books.sorted {
+            if $0.lastReadAt != $1.lastReadAt { return $0.lastReadAt > $1.lastReadAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }.prefix(3).map { book in
+            let chapters = book.sortedChapters
+            let chapterTitle = chapters.indices.contains(book.currentChapterIndex) ? chapters[book.currentChapterIndex].title : ""
+            let coverURL = book.coverLocalPath.map {
+                LocalFileStorage.booksRootDirectory
+                    .appendingPathComponent(book.id.uuidString, isDirectory: true)
+                    .appendingPathComponent($0)
+            }
+            return Self(
+                id: book.id.uuidString, title: book.title, author: book.author,
+                chapterTitle: chapterTitle, chapterIndex: book.currentChapterIndex,
+                totalChapters: book.totalChapters, sourceType: book.sourceTypeRaw,
+                isAudio: book.isAudioBook, updatedAt: book.lastReadAt, coverFileURL: coverURL
+            )
+        }
+    }
+}
+
+@MainActor
+final class ReadingWidgetSnapshotPublisher {
+    private struct CoverIdentity: Hashable {
+        let bookID: String
+        let url: URL
+    }
+
+    private let sleep: @Sendable () async throws -> Void
+    private let thumbnail: @Sendable (URL) async -> Data?
+    private let save: ([WidgetBookSnapshot]) -> Void
+    private var task: Task<Void, Never>?
+    private var generation: UInt64 = 0
+    private var requestedInputs: [ReadingWidgetBookInput]?
+    private var publishedInputs: [ReadingWidgetBookInput]?
+    private var thumbnails: [CoverIdentity: Task<Data?, Never>] = [:]
+
+    init(
+        sleep: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(400)) },
+        thumbnail: @escaping @Sendable (URL) async -> Data? = loadReadingWidgetThumbnail,
+        save: @escaping ([WidgetBookSnapshot]) -> Void = { ReadingWidgetSnapshotStore.save($0) }
+    ) {
+        self.sleep = sleep
+        self.thumbnail = thumbnail
+        self.save = save
+    }
+
+    @discardableResult
+    func update(_ inputs: [ReadingWidgetBookInput]) -> Task<Void, Never> {
+        if requestedInputs == inputs { return task ?? Task {} }
+        requestedInputs = inputs
+        generation &+= 1
+        let token = generation
+        task?.cancel()
+        let work = Task {
+            defer { if generation == token { task = nil } }
+            do { try await sleep() } catch { return }
+            guard !Task.isCancelled, generation == token else { return }
+            await publish(inputs, generation: token)
+        }
+        task = work
+        return work
+    }
+
+    /// Bypass the debounce when leaving the shelf or entering the background.
+    func flush(_ inputs: [ReadingWidgetBookInput]) async {
+        generation &+= 1
+        let token = generation
+        task?.cancel()
+        task = nil
+        requestedInputs = inputs
+        await publish(inputs, generation: token)
+    }
+
+    private func publish(_ inputs: [ReadingWidgetBookInput], generation token: UInt64) async {
+        guard !Task.isCancelled, generation == token, publishedInputs != inputs else { return }
+        var snapshots: [WidgetBookSnapshot] = []
+        var usedCovers: Set<CoverIdentity> = []
+        for book in inputs.prefix(3) {
+            var coverData: Data?
+            if let url = book.coverFileURL {
+                let key = CoverIdentity(bookID: book.id, url: url)
+                usedCovers.insert(key)
+                let work: Task<Data?, Never>
+                if let cached = thumbnails[key] {
+                    work = cached
+                } else {
+                    work = Task { await thumbnail(url) }
+                    thumbnails[key] = work
+                }
+                coverData = await work.value
+                guard !Task.isCancelled, generation == token else { return }
+            }
+            snapshots.append(WidgetBookSnapshot(
+                id: book.id, title: book.title, author: book.author,
+                chapterTitle: book.chapterTitle, progress: book.progress, isAudio: book.isAudio,
+                updatedAt: book.updatedAt, coverJPEGData: coverData
+            ))
+        }
+        guard !Task.isCancelled, generation == token else { return }
+        thumbnails = thumbnails.filter { usedCovers.contains($0.key) }
+        save(snapshots)
+        publishedInputs = inputs
+    }
+}
+
+/// Shared by the real bookshelf and its mounted observation regression test.
+struct ReadingWidgetSnapshotModifier: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+    let books: [Book]
+    let publisher: ReadingWidgetSnapshotPublisher
+
+    func body(content: Content) -> some View {
+        let inputs = ReadingWidgetBookInput.recent(from: books)
+        content
+            .onChange(of: inputs, initial: true) { _, latest in publisher.update(latest) }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    let latest = ReadingWidgetBookInput.recent(from: books)
+                    Task { await publisher.flush(latest) }
+                }
+            }
+            .onDisappear {
+                let latest = ReadingWidgetBookInput.recent(from: books)
+                Task { await publisher.flush(latest) }
+            }
+    }
+}
+
+private func loadReadingWidgetThumbnail(_ url: URL) async -> Data? {
+    await Task.detached(priority: .utility) { () -> Data? in
+        guard !Task.isCancelled, let image = UIImage(contentsOfFile: url.path) else { return nil }
+        let size = CGSize(width: 120, height: 168)
+        let rendered = UIGraphicsImageRenderer(size: size).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return rendered.jpegData(compressionQuality: 0.65)
+    }.value
+}

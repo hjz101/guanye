@@ -5,155 +5,116 @@ import MediaToolbox
 /// Disk cache for online audiobook episodes (`.legadoAudio`) stored under `Caches/NovelReader/AudioCache/<bookID>/`.
 final class AudioEpisodeCache: @unchecked Sendable {
     static let shared = AudioEpisodeCache()
+    static let didChange = Notification.Name("AudioEpisodeCache.didChange")
 
-    private let session: URLSession = {
+    final class PlaybackFile: Sendable {
+        let url: URL
+        private let release: @Sendable () -> Void
+
+        fileprivate init(url: URL, release: @escaping @Sendable () -> Void) {
+            self.url = url
+            self.release = release
+        }
+
+        deinit { release() }
+    }
+
+    private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 180
         config.httpMaximumConnectionsPerHost = 4
         return URLSession(configuration: config)
-    }()
+    }
+    private let session: URLSession
 
-    private let lock = NSLock()
-    private var inFlight: [String: Task<URL?, Error>] = [:]
-
+    private let flights = SharedMediaFlights<URL?>()
+    private let disk: MediaDiskStore
     let cacheDirectory: URL
 
-    init(directory: URL? = nil) {
-        if let directory {
-            self.cacheDirectory = directory
-        } else {
-            let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-            self.cacheDirectory = base.appendingPathComponent("NovelReader/AudioCache", isDirectory: true)
+    init(directory: URL? = nil, session: URLSession? = nil, byteLimit: Int64 = 2 * 1024 * 1024 * 1024) {
+        self.session = session ?? Self.makeSession()
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        cacheDirectory = directory ?? base.appendingPathComponent("NovelReader/AudioCache", isDirectory: true)
+        disk = MediaDiskStore(directory: cacheDirectory, byteLimit: byteLimit, fileLimit: .max) {
+            $0.lastPathComponent.hasPrefix("ep_") && ["mp3", "m4a", "m4b", "aac", "wav", "flac", "ogg", "mp4"].contains($0.pathExtension)
         }
-        try? FileManager.default.createDirectory(at: self.cacheDirectory, withIntermediateDirectories: true)
     }
 
     static func isCacheableSingleFileStream(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if ext == "m3u8" || ext == "mpd" { return false }
-        return true
+        !["m3u8", "mpd"].contains(url.pathExtension.lowercased())
     }
 
-    func bookFolder(for bookID: UUID) -> URL {
-        cacheDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
-    }
+    func bookFolder(for bookID: UUID) -> URL { cacheDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true) }
 
     func cachedFileURL(bookID: UUID, chapterIndex: Int) -> URL? {
-        let dir = bookFolder(for: bookID)
-        let prefix = String(format: "ep_%05d.", chapterIndex)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
-            return nil
+        disk.find(in: bookFolder(for: bookID), prefix: String(format: "ep_%05d.", chapterIndex), minimumSize: 1024)
+    }
+
+    /// Lookup and pin are atomic with eviction; the lease lasts as long as its AVPlayer item.
+    func playbackFile(bookID: UUID, chapterIndex: Int) -> PlaybackFile? {
+        guard let url = disk.find(in: bookFolder(for: bookID), prefix: String(format: "ep_%05d.", chapterIndex), minimumSize: 1024, pin: true) else { return nil }
+        return PlaybackFile(url: url) { [disk] in
+            disk.unpin(url)
+            NotificationCenter.default.post(name: Self.didChange, object: nil)
         }
-        guard let match = names.first(where: { $0.hasPrefix(prefix) }) else { return nil }
-        let url = dir.appendingPathComponent(match)
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        return size > 1024 ? url : nil
     }
 
     func cachedIndices(for bookID: UUID) -> Set<Int> {
-        let dir = bookFolder(for: bookID)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
-            return []
-        }
-        var result: Set<Int> = []
-        for name in names where name.hasPrefix("ep_") {
-            let stem = name.dropFirst(3).prefix { $0.isNumber }
-            if let idx = Int(stem) {
-                result.insert(idx)
-            }
-        }
-        return result
+        Set(disk.allFiles(in: bookFolder(for: bookID), minimumSize: 1024).compactMap { url in
+            Int(url.lastPathComponent.dropFirst(3).prefix { $0.isNumber })
+        })
     }
 
-    /// Downloads an online episode to disk using the stream's anti-hotlink headers.
-    /// Returns `nil` for HLS/DASH playlist URLs (which stream directly via AVPlayer).
-    func downloadEpisode(
-        bookID: UUID,
-        chapterIndex: Int,
-        stream: LegadoProvider.ResolvedAudioStream
-    ) async throws -> URL? {
-        if let existing = cachedFileURL(bookID: bookID, chapterIndex: chapterIndex) {
-            return existing
-        }
-        guard Self.isCacheableSingleFileStream(stream.url) else {
-            return nil
-        }
-
-        let key = "\(bookID.uuidString)#\(chapterIndex)"
-        if let existingTask = lock.withLock({ inFlight[key] }) {
-            return try await existingTask.value
-        }
-
-        let task = Task<URL?, Error> { [weak self] in
-            guard let self else { return nil }
-            defer { self.lock.withLock { _ = self.inFlight.removeValue(forKey: key) } }
-
-            var request = URLRequest(url: stream.url)
-            for (k, v) in stream.headers {
-                request.setValue(v, forHTTPHeaderField: k)
-            }
-
-            let (tempFileURL, response) = try await self.session.download(for: request)
-            defer { try? FileManager.default.removeItem(at: tempFileURL) }
-
+    /// Request identity is separate from the offline chapter slot: changed authorization never joins an old download.
+    func downloadEpisode(bookID: UUID, chapterIndex: Int, stream: LegadoProvider.ResolvedAudioStream) async throws -> URL? {
+        try Task.checkCancellation()
+        guard Self.isCacheableSingleFileStream(stream.url) else { return nil }
+        var request = URLRequest(url: stream.url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
+        for key in stream.headers.keys.sorted() { request.setValue(stream.headers[key], forHTTPHeaderField: key) }
+        let identity = mediaRequestKey(request)
+        let folder = bookFolder(for: bookID)
+        let stem = String(format: "ep_%05d", chapterIndex)
+        let revision = disk.reserve(target: folder.appendingPathComponent(stem).path, identity: identity)
+        let prefix = stem + "." + identity + "."
+        let key = "\(bookID.uuidString)|\(chapterIndex)|\(identity)|\(revision.id)"
+        return try await flights.value(for: key) { [self, request] token in
+            try token.check()
+            if let existing = disk.find(in: folder, prefix: prefix, minimumSize: 1024) { return existing }
+            let (temporary, response) = try await session.download(for: request)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try token.check()
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 throw BookProviderError.networkError("音频下载失败（HTTP \(http.statusCode)）")
             }
-
             let mime = (response.mimeType ?? "").lowercased()
-            if mime.contains("mpegurl") || mime.contains("html") || mime.contains("json") {
-                return nil
-            }
-
-            let rawExt = stream.url.pathExtension.lowercased()
+            guard !mime.contains("mpegurl"), !mime.contains("html"), !mime.contains("json") else { return nil }
+            guard (try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 1024 else { return nil }
+            let rawExtension = stream.url.pathExtension.lowercased()
             let ext: String
-            if ["mp3", "m4a", "m4b", "aac", "wav", "flac", "ogg", "mp4"].contains(rawExt) {
-                ext = rawExt
-            } else if mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") {
-                ext = "m4a"
+            if ["mp3", "m4a", "m4b", "aac", "wav", "flac", "ogg", "mp4"].contains(rawExtension) {
+                ext = rawExtension
             } else {
-                ext = "mp3"
+                ext = mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") ? "m4a" : "mp3"
             }
-
-            let dir = self.bookFolder(for: bookID)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let dest = dir.appendingPathComponent(String(format: "ep_%05d.%@", chapterIndex, ext))
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
+            let saved = try token.commit {
+                try disk.move(temporary, to: folder.appendingPathComponent(prefix + ext), revision: revision)
             }
-            try FileManager.default.moveItem(at: tempFileURL, to: dest)
-            return dest
+            NotificationCenter.default.post(name: Self.didChange, object: nil)
+            return saved
         }
-
-        lock.withLock { inFlight[key] = task }
-        return try await task.value
     }
 
-    func diskCacheSizeBytes() -> Int64 {
-        guard let enumerator = FileManager.default.enumerator(
-            at: cacheDirectory,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return 0 }
-
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
-                total += Int64(size)
-            }
-        }
-        return total
-    }
+    func diskCacheSizeBytes() -> Int64 { disk.sizeBytes() }
 
     func clearCache(for bookID: UUID? = nil) {
-        if let bookID {
-            try? FileManager.default.removeItem(at: bookFolder(for: bookID))
-        } else {
-            try? FileManager.default.removeItem(at: cacheDirectory)
-            try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        flights.clear(where: { key in bookID.map { key.hasPrefix($0.uuidString + "|") } ?? true }) {
+            disk.clear(in: bookID.map(bookFolder(for:)))
         }
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 }
 

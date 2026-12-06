@@ -58,14 +58,13 @@ struct StudyCanvasBackgroundView: View {
         ZStack {
             palette.canvasGradient
 
-            if let uiImage = ThemeAssetStore.shared.image(named: palette.backgroundImageFilename) {
+            if let uiImage = ThemeAssetStore.shared.blurredImage(named: palette.backgroundImageFilename, radius: Double(palette.backgroundBlur)) {
                 GeometryReader { geo in
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .blur(radius: palette.backgroundBlur)
                 }
                 palette.canvasTop.opacity(palette.backgroundOverlayOpacity)
             }
@@ -74,6 +73,23 @@ struct StudyCanvasBackgroundView: View {
 }
 
 extension View {
+    /// A paper card inside a native List; native row selection, toggles and swipe actions remain available.
+    func studyListRow(_ palette: AppSkinPalette, highlighted: Bool = false) -> some View {
+        padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                        .fill(palette.accent.opacity(0.08))
+                }
+            }
+            .studyCard(palette)
+            .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
     /// Applies the unified warm linen (light) / mahogany study (dark) canvas or custom theme wallpaper.
     func studyCanvas(_ palette: AppSkinPalette) -> some View {
         background(StudyCanvasBackgroundView(palette: palette).ignoresSafeArea())

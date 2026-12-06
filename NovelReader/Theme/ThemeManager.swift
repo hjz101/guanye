@@ -25,7 +25,22 @@ final class ThemeManager {
 
     private let defaults: UserDefaults
     private let storageFileURL: URL
+    private let scheduleNow: () -> Date
+    private let scheduleSleep: @MainActor (UInt64) async throws -> Void
+    @ObservationIgnored private var scheduleTask: Task<Void, Never>?
+    @ObservationIgnored private var applicationActive = false
+    @ObservationIgnored private var scheduleGeneration: UInt64 = 0
     let assetStore: ThemeAssetStore
+    private var originalRecoveryData: Data?
+    private var hasUnrecoveredPacks = false
+    private var storageReadFailed = false
+    private(set) var storageWarning: String?
+    private(set) var storageError: String?
+    private(set) var recoveryBackupURL: URL?
+
+    private var recoveryDirectory: URL {
+        storageFileURL.deletingLastPathComponent().appendingPathComponent("Recovery", isDirectory: true)
+    }
 
     var customPacks: [ThemePack] = []
     var activePackID: String {
@@ -41,6 +56,8 @@ final class ThemeManager {
     var autoSwitchDayNightPacks: Bool {
         didSet {
             defaults.set(autoSwitchDayNightPacks, forKey: Keys.autoSwitchDayNightPacks)
+            refreshScheduleTick()
+            reconcileScheduleTask()
         }
     }
     var dayPackID: String {
@@ -56,6 +73,8 @@ final class ThemeManager {
     var useScheduledDayNight: Bool {
         didSet {
             defaults.set(useScheduledDayNight, forKey: Keys.useScheduledDayNight)
+            refreshScheduleTick()
+            reconcileScheduleTask()
         }
     }
     /// Minutes from midnight (0...1439), default 22:00 (1320).
@@ -88,10 +107,14 @@ final class ThemeManager {
     init(
         defaults: UserDefaults = .standard,
         storageDirectory: URL? = nil,
-        assetStore: ThemeAssetStore = .shared
+        assetStore: ThemeAssetStore = .shared,
+        scheduleNow: @escaping () -> Date = { .now },
+        scheduleSleep: @escaping @MainActor (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
     ) {
         self.defaults = defaults
         self.assetStore = assetStore
+        self.scheduleNow = scheduleNow
+        self.scheduleSleep = scheduleSleep
         let dir: URL
         if let storageDirectory {
             dir = storageDirectory
@@ -122,6 +145,8 @@ final class ThemeManager {
     }
 
     private func validatePackReferences() {
+        // Missing packs may still be present in the preserved, unreadable original.
+        guard !hasUnrecoveredPacks, !storageReadFailed else { return }
         let validIDs = Set(allPacks.map(\.id))
         if !validIDs.contains(activePackID) {
             activePackID = ThemePack.builtInID(for: .tactileBookcraft)
@@ -165,13 +190,47 @@ final class ThemeManager {
     var effectivePreferredColorScheme: ColorScheme? {
         _ = scheduleTick
         if autoSwitchDayNightPacks && useScheduledDayNight {
-            return isScheduledNight() ? .dark : .light
+            return isScheduledNight(at: scheduleNow()) ? .dark : .light
         }
         return appearanceMode.preferredColorScheme
     }
 
     func refreshScheduleTick() {
         scheduleTick &+= 1
+    }
+
+    /// The application lifecycle owns this, including while a reader is presented.
+    func setApplicationActive(_ active: Bool) {
+        let becameActive = active && !applicationActive
+        applicationActive = active
+        if becameActive { refreshScheduleTick() }
+        reconcileScheduleTask()
+    }
+
+    private func reconcileScheduleTask() {
+        guard applicationActive, autoSwitchDayNightPacks, useScheduledDayNight else {
+            scheduleGeneration &+= 1
+            scheduleTask?.cancel()
+            scheduleTask = nil
+            return
+        }
+        guard scheduleTask == nil else { return }
+        scheduleGeneration &+= 1
+        let generation = scheduleGeneration
+        let now = scheduleNow
+        let sleep = scheduleSleep
+        scheduleTask = Task { [weak self] in
+            defer {
+                if self?.scheduleGeneration == generation { self?.scheduleTask = nil }
+            }
+            while !Task.isCancelled {
+                let seconds = now().timeIntervalSince1970
+                let delay = seconds.isFinite ? min(60, max(0.05, 60 - seconds.truncatingRemainder(dividingBy: 60))) : 60
+                do { try await sleep(UInt64(delay * 1_000_000_000)) } catch { return }
+                guard !Task.isCancelled, let self, self.scheduleGeneration == generation else { return }
+                self.refreshScheduleTick()
+            }
+        }
     }
 
     func bindTheme(_ packID: String?, for bookID: UUID) {
@@ -198,7 +257,7 @@ final class ThemeManager {
 
     /// Returns the active pack for a given Light/Dark color scheme, honoring per-book override first,
     /// then Day/Night auto-switching (system or scheduled), and finally the global active pack.
-    func effectivePack(for colorScheme: ColorScheme, at date: Date = .now) -> ThemePack {
+    func effectivePack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
         _ = scheduleTick
         if let overrideBookID = activeBookOverrideID,
            let boundID = bookThemeBindings[overrideBookID.uuidString],
@@ -206,7 +265,7 @@ final class ThemeManager {
             return boundPack
         }
         guard autoSwitchDayNightPacks else { return activePack }
-        let useNight = useScheduledDayNight ? isScheduledNight(at: date) : (colorScheme == .dark)
+        let useNight = useScheduledDayNight ? isScheduledNight(at: date ?? scheduleNow()) : (colorScheme == .dark)
         let targetID = useNight ? nightPackID : dayPackID
         return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }
@@ -221,7 +280,7 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func duplicatePack(_ source: ThemePack, name: String? = nil) -> ThemePack {
+    func duplicatePack(_ source: ThemePack, name: String? = nil) throws -> ThemePack {
         let baseName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = (baseName?.isEmpty == false) ? baseName! : "\(source.name) · 自定义"
 
@@ -264,28 +323,37 @@ final class ThemeManager {
             typographyPreset: source.typographyPreset,
             iconOverrides: iconOverridesCopy
         )
-        customPacks.insert(copy, at: 0)
-        persistCustomPacks()
+        guard persistCustomPacks([copy] + customPacks) else {
+            for filename in copiedMap.values { assetStore.deleteImage(named: filename) }
+            throw persistenceFailure
+        }
         activePackID = copy.id
         return copy
     }
 
-    func updatePack(_ updated: ThemePack, pruneOrphans: Bool = true) {
-        guard !updated.isBuiltIn else { return }
-        if let idx = customPacks.firstIndex(where: { $0.id == updated.id }) {
-            customPacks[idx] = updated
+    @discardableResult
+    func updatePack(_ updated: ThemePack, pruneOrphans: Bool = true) -> Bool {
+        guard !updated.isBuiltIn else { return false }
+        var candidate = customPacks
+        if let idx = candidate.firstIndex(where: { $0.id == updated.id }) {
+            if candidate[idx] == updated { return true }
+            candidate[idx] = updated
         } else {
-            customPacks.insert(updated, at: 0)
+            candidate.insert(updated, at: 0)
         }
-        persistCustomPacks()
+        guard persistCustomPacks(candidate) else { return false }
         if pruneOrphans {
             pruneUnreferencedAssets()
         }
+        return true
     }
 
-    func deletePack(_ id: String) {
-        guard let idx = customPacks.firstIndex(where: { $0.id == id }) else { return }
-        let removed = customPacks.remove(at: idx)
+    @discardableResult
+    func deletePack(_ id: String) -> Bool {
+        guard let idx = customPacks.firstIndex(where: { $0.id == id }) else { return true }
+        var candidate = customPacks
+        let removed = candidate.remove(at: idx)
+        guard persistCustomPacks(candidate) else { return false }
         if activePackID == id {
             activePackID = ThemePack.builtInID(for: removed.baseSkin)
         }
@@ -299,14 +367,15 @@ final class ThemeManager {
         if remainingBindings.count != bookThemeBindings.count {
             bookThemeBindings = remainingBindings
         }
-        persistCustomPacks()
         pruneUnreferencedAssets()
+        return true
     }
 
     // MARK: - Asset Reference-Counted Garbage Collection
 
     @discardableResult
     func pruneUnreferencedAssets() -> Int {
+        guard !hasUnrecoveredPacks, !storageReadFailed else { return 0 }
         var referenced: Set<String> = []
         for pack in allPacks {
             referenced.formUnion(pack.referencedAssetFilenames)
@@ -392,8 +461,7 @@ final class ThemeManager {
             typographyPreset: decoded.typographyPreset,
             iconOverrides: sanitizedIcons
         )
-        customPacks.insert(imported, at: 0)
-        persistCustomPacks()
+        guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
         activePackID = imported.id
         return imported
     }
@@ -433,8 +501,7 @@ final class ThemeManager {
                 return ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
             }
         )
-        customPacks.insert(imported, at: 0)
-        persistCustomPacks()
+        guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
         activePackID = imported.id
         return imported
     }
@@ -443,8 +510,10 @@ final class ThemeManager {
     func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil) throws -> ThemePack {
         let store = assetStore ?? self.assetStore
         let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: store)
-        customPacks.insert(imported, at: 0)
-        persistCustomPacks()
+        guard persistCustomPacks([imported] + customPacks) else {
+            for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
+            throw persistenceFailure
+        }
         activePackID = imported.id
         return imported
     }
@@ -461,10 +530,31 @@ final class ThemeManager {
     // MARK: - Persistence
 
     private func loadCustomPacks() {
-        guard let data = try? Data(contentsOf: storageFileURL),
-              let decoded = try? JSONDecoder().decode([ThemePack].self, from: data) else {
-            customPacks = []
+        let backups = (try? FileManager.default.contentsOfDirectory(at: recoveryDirectory, includingPropertiesForKeys: nil)) ?? []
+        if let backup = backups.first(where: { $0.pathExtension == "json" }) {
+            hasUnrecoveredPacks = true
+            recoveryBackupURL = backup
+            storageWarning = "曾有主题配置无法读取，原始配置保存在 Recovery 目录，素材清理已暂停。"
+        }
+        guard FileManager.default.fileExists(atPath: storageFileURL.path) else { return }
+        let data: Data
+        do { data = try Data(contentsOf: storageFileURL) }
+        catch {
+            storageReadFailed = true
+            storageError = "无法读取主题配置，已暂停保存和素材清理：\(error.localizedDescription)"
             return
+        }
+        let decoded: [ThemePack]
+        do { decoded = try JSONDecoder().decode([ThemePack].self, from: data) }
+        catch {
+            originalRecoveryData = data
+            hasUnrecoveredPacks = true
+            let elements = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+            decoded = elements?.compactMap { element in
+                guard let bytes = try? JSONSerialization.data(withJSONObject: element, options: [.fragmentsAllowed]) else { return nil }
+                return try? JSONDecoder().decode(ThemePack.self, from: bytes)
+            } ?? []
+            storageWarning = "主题配置有损坏，已恢复 \(decoded.count) 个主题。原件将在下次保存前备份；未恢复主题的绑定和素材会保留。"
         }
         customPacks = decoded.map { pack in
             var copy = pack
@@ -473,8 +563,32 @@ final class ThemeManager {
         }
     }
 
-    private func persistCustomPacks() {
-        guard let data = try? JSONEncoder().encode(customPacks) else { return }
-        try? data.write(to: storageFileURL, options: .atomic)
+    var persistenceFailure: NSError {
+        NSError(domain: "ThemeManager", code: 20, userInfo: [NSLocalizedDescriptionKey: storageError ?? "主题保存失败"])
+    }
+
+    private func persistCustomPacks(_ candidate: [ThemePack]) -> Bool {
+        do {
+            guard !storageReadFailed else { throw persistenceFailure }
+            let data = try JSONEncoder().encode(candidate)
+            if let original = originalRecoveryData {
+                try FileManager.default.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
+                let backup = recoveryDirectory.appendingPathComponent("packs-original-\(UUID().uuidString).json")
+                try original.write(to: backup, options: .atomic)
+                guard try Data(contentsOf: backup) == original else {
+                    throw NSError(domain: "ThemeManager", code: 21, userInfo: [NSLocalizedDescriptionKey: "原始主题备份校验失败"])
+                }
+                recoveryBackupURL = backup
+                originalRecoveryData = nil
+                storageWarning = "已备份原始主题配置至 Recovery/\(backup.lastPathComponent)。未恢复主题的绑定和素材会保留。"
+            }
+            try data.write(to: storageFileURL, options: .atomic)
+            customPacks = candidate
+            storageError = nil
+            return true
+        } catch {
+            storageError = "主题未保存，原配置保持不变：\(error.localizedDescription)"
+            return false
+        }
     }
 }

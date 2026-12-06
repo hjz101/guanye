@@ -8,184 +8,240 @@ struct WiFiUploadedFile: Sendable {
     let byteCount: Int
 }
 
-/// Lightweight local HTTP server built purely on Apple's Network.framework (`NWListener`).
-/// Serves a drag-and-drop upload page at `GET /` and accepts raw binary uploads at `POST /upload?filename=...`.
+/// One authenticated HTTP request per connection. All listener/connection state belongs to queue.
 final class WiFiTransferServer: @unchecked Sendable {
     typealias UploadHandler = @Sendable (WiFiUploadedFile) async -> Result<String, Error>
 
     private let queue = DispatchQueue(label: "com.novelreader.wifi.server", qos: .userInitiated)
+    private let queueKey = DispatchSpecificKey<Bool>()
     private var listener: NWListener?
     private let uploadHandler: UploadHandler
-    private let maxUploadBytes = 80 * 1024 * 1024 // 80 MB guard
+    private let maxUploadBytes = 80 * 1024 * 1024
+    private let maxHeaderBytes = 16 * 1024
+    private let maxConcurrentConnections = 8
+    private let connectionTimeout: TimeInterval = 30
+    private var accessToken = ""
+    private var port: UInt16 = 0
+    private var advertisedHost = "127.0.0.1"
+    private var generation = UUID()
+    private var connections: [ObjectIdentifier: RequestBuffer] = [:]
 
-    private(set) var boundPort: UInt16 = 0
+    private struct Header {
+        let method: String
+        let target: String
+        let fields: [String: String]
+        let contentLength: Int
+    }
+
+    private final class RequestBuffer: @unchecked Sendable {
+        let connection: NWConnection
+        var data = Data()
+        var header: Header?
+        var headerEnd = 0
+        var handled = false
+        var timeout: DispatchWorkItem?
+        init(_ connection: NWConnection) { self.connection = connection }
+    }
 
     init(uploadHandler: @escaping UploadHandler) {
         self.uploadHandler = uploadHandler
+        queue.setSpecific(key: queueKey, value: true)
     }
+
+    private func onQueue<T>(_ action: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: queueKey) == true { return action() }
+        return queue.sync(execute: action)
+    }
+
+    var token: String { onQueue { accessToken } }
+    var boundPort: UInt16 { onQueue { port } }
 
     func start(preferredPort: UInt16 = 8080, onReady: @escaping @Sendable (Result<String, Error>) -> Void) {
-        stop()
-
-        let params = NWParameters.tcp
-        params.allowLocalEndpointReuse = true
-
-        let createdListener: NWListener
-        if preferredPort > 0, let port = NWEndpoint.Port(rawValue: preferredPort),
-           let l = try? NWListener(using: params, on: port) {
-            createdListener = l
-        } else if let fallback = try? NWListener(using: params) {
-            createdListener = fallback
-        } else {
-            onReady(.failure(BookProviderError.networkError("无法初始化本地监听端口")))
-            return
+        onQueue {
+            stopOnQueue()
+            accessToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            advertisedHost = Self.localWiFiIPv4Address() ?? "127.0.0.1"
+            listen(preferredPort: preferredPort, session: generation, onReady: onReady)
         }
-
-        listener = createdListener
-        final class ReadyOnceBox: @unchecked Sendable {
-            var fired = false
-        }
-        let readyBox = ReadyOnceBox()
-
-        createdListener.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                guard !readyBox.fired else { return }
-                readyBox.fired = true
-                let actualPort = createdListener.port?.rawValue ?? preferredPort
-                self.boundPort = actualPort
-                let hostIP = Self.localWiFiIPv4Address() ?? "127.0.0.1"
-                onReady(.success("http://\(hostIP):\(actualPort)"))
-            case .failed(let err):
-                guard !readyBox.fired else { return }
-                readyBox.fired = true
-                onReady(.failure(err))
-            default:
-                break
-            }
-        }
-
-        createdListener.newConnectionHandler = { [weak self] connection in
-            self?.handleConnection(connection)
-        }
-
-        createdListener.start(queue: queue)
     }
 
-    func stop() {
+    private func listen(preferredPort: UInt16, session: UUID,
+                        onReady: @escaping @Sendable (Result<String, Error>) -> Void) {
+        do {
+            let created = try NWListener(using: .tcp, on: preferredPort == 0 ? .any : NWEndpoint.Port(rawValue: preferredPort)!)
+            listener = created
+            created.stateUpdateHandler = { [weak self, weak created] state in
+                guard let self, let created, self.generation == session, self.listener === created else { return }
+                switch state {
+                case .ready:
+                    guard self.port == 0 else { return }
+                    self.port = created.port?.rawValue ?? 0
+                    onReady(.success("http://\(self.advertisedHost):\(self.port)/?t=\(self.accessToken)"))
+                case .failed(let error):
+                    created.stateUpdateHandler = nil
+                    created.cancel()
+                    self.listener = nil
+                    if preferredPort != 0, self.port == 0 {
+                        self.listen(preferredPort: 0, session: session, onReady: onReady)
+                    } else if self.port == 0 {
+                        onReady(.failure(error))
+                    }
+                default: break
+                }
+            }
+            created.newConnectionHandler = { [weak self] connection in
+                guard let self, self.generation == session else { connection.cancel(); return }
+                self.handleConnection(connection)
+            }
+            created.start(queue: queue)
+        } catch {
+            if preferredPort != 0 {
+                listen(preferredPort: 0, session: session, onReady: onReady)
+            } else {
+                onReady(.failure(error))
+            }
+        }
+    }
+
+    func stop() { onQueue { stopOnQueue() } }
+
+    private func stopOnQueue() {
+        generation = UUID()
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil
-        boundPort = 0
+        port = 0
+        for buffer in Array(connections.values) { finish(buffer.connection) }
     }
 
-    // MARK: - Connection & HTTP Parsing
+    private func finish(_ connection: NWConnection) {
+        guard let buffer = connections.removeValue(forKey: ObjectIdentifier(connection)) else { return }
+        buffer.timeout?.cancel()
+        buffer.data.removeAll()
+        connection.stateUpdateHandler = nil
+        connection.cancel()
+    }
 
     private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: queue)
-
-        final class RequestBuffer: @unchecked Sendable {
-            var data = Data()
-            var headerEndIndex: Int?
-            var expectedBodyLength: Int = 0
-            var method: String = ""
-            var path: String = ""
-            var handled = false
-        }
-
-        let buf = RequestBuffer()
-
-        func receiveNext() {
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] chunk, _, isComplete, error in
-                guard let self else {
-                    connection.cancel()
-                    return
-                }
-                if let chunk, !chunk.isEmpty {
-                    buf.data.append(chunk)
-                }
-
-                if buf.headerEndIndex == nil,
-                   let sepRange = buf.data.range(of: Data("\r\n\r\n".utf8)) {
-                    let headerData = buf.data[..<sepRange.lowerBound]
-                    let headerStr = String(data: headerData, encoding: .utf8) ?? ""
-                    let parsed = Self.parseHTTPHeader(headerStr)
-                    buf.method = parsed.method
-                    buf.path = parsed.path
-                    buf.expectedBodyLength = parsed.contentLength
-                    buf.headerEndIndex = sepRange.upperBound
-
-                    if buf.expectedBodyLength > self.maxUploadBytes {
-                        self.sendResponse(connection: connection, status: "413 Payload Too Large", contentType: "application/json", body: Data(#"{"ok":false,"message":"文件超过 80MB 限制"}"#.utf8))
-                        return
-                    }
-                }
-
-                if let headerEnd = buf.headerEndIndex {
-                    let receivedBodyBytes = buf.data.count - headerEnd
-                    if receivedBodyBytes >= buf.expectedBodyLength || isComplete {
-                        guard !buf.handled else { return }
-                        buf.handled = true
-                        let bodyEnd = min(buf.data.count, headerEnd + buf.expectedBodyLength)
-                        let bodyData = buf.expectedBodyLength > 0 ? Data(buf.data[headerEnd..<bodyEnd]) : Data()
-                        self.dispatchHTTPRequest(method: buf.method, path: buf.path, body: bodyData, connection: connection)
-                        return
-                    }
-                }
-
-                if error != nil || isComplete {
-                    connection.cancel()
-                } else {
-                    receiveNext()
-                }
+        guard connections.count < maxConcurrentConnections else { connection.cancel(); return }
+        let buffer = RequestBuffer(connection)
+        connections[ObjectIdentifier(connection)] = buffer
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self, let connection else { return }
+            switch state {
+            case .failed, .cancelled: self.finish(connection)
+            default: break
             }
         }
+        let timeout = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.finish(connection)
+        }
+        buffer.timeout = timeout
+        queue.asyncAfter(deadline: .now() + connectionTimeout, execute: timeout)
+        connection.start(queue: queue)
+        receiveNext(buffer)
+    }
 
-        receiveNext()
+    private func receiveNext(_ buffer: RequestBuffer) {
+        let connection = buffer.connection
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] chunk, _, complete, error in
+            guard let self, self.connections[ObjectIdentifier(connection)] === buffer, !buffer.handled else { return }
+            if let chunk { buffer.data.append(chunk) }
+            if buffer.header == nil {
+                if let separator = buffer.data.range(of: Data("\r\n\r\n".utf8)) {
+                    guard separator.upperBound <= self.maxHeaderBytes else {
+                        self.reject(buffer, status: "431 Request Header Fields Too Large"); return
+                    }
+                    guard let text = String(data: buffer.data[..<separator.lowerBound], encoding: .utf8),
+                          let header = Self.parseHTTPHeader(text) else {
+                        self.reject(buffer, status: "400 Bad Request"); return
+                    }
+                    guard Self.hasValidToken(in: header.target, token: self.accessToken) else {
+                        self.reject(buffer, status: "401 Unauthorized"); return
+                    }
+                    guard self.validRequestAuthority(header) else {
+                        self.reject(buffer, status: "403 Forbidden"); return
+                    }
+                    guard header.contentLength <= self.maxUploadBytes else {
+                        self.reject(buffer, status: "413 Payload Too Large"); return
+                    }
+                    guard header.method != "POST" || header.contentLength > 0 else {
+                        self.reject(buffer, status: "400 Bad Request"); return
+                    }
+                    buffer.header = header
+                    buffer.headerEnd = separator.upperBound
+                } else if buffer.data.count >= self.maxHeaderBytes {
+                    self.reject(buffer, status: "431 Request Header Fields Too Large"); return
+                }
+            }
+            if let header = buffer.header {
+                let received = buffer.data.count - buffer.headerEnd
+                guard received <= header.contentLength else {
+                    self.reject(buffer, status: "400 Bad Request"); return
+                }
+                if received == header.contentLength {
+                    buffer.handled = true
+                    buffer.timeout?.cancel()
+                    let body = Data(buffer.data[buffer.headerEnd...])
+                    buffer.data.removeAll()
+                    self.dispatchHTTPRequest(method: header.method, path: header.target, body: body, connection: connection)
+                    return
+                }
+            }
+            if complete || error != nil {
+                self.reject(buffer, status: "400 Bad Request")
+            } else {
+                self.receiveNext(buffer)
+            }
+        }
+    }
+
+    private func reject(_ buffer: RequestBuffer, status: String) {
+        buffer.handled = true
+        buffer.timeout?.cancel()
+        buffer.data.removeAll()
+        sendJSON(connection: buffer.connection, status: status, ok: false, message: "请求无效，请使用 App 显示的完整地址并重新上传")
     }
 
     private func dispatchHTTPRequest(method: String, path: String, body: Data, connection: NWConnection) {
-        if method == "GET" && (path == "/" || path.hasPrefix("/?")) {
-            sendResponse(
-                connection: connection,
-                status: "200 OK",
-                contentType: "text/html; charset=utf-8",
-                body: Data(Self.uploadPageHTML.utf8)
-            )
+        let route = URLComponents(string: path)?.path
+        if method == "GET", route == "/" {
+            let html = Self.uploadPageHTML.replacingOccurrences(of: "__WIFI_TOKEN__", with: accessToken)
+            sendResponse(connection: connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8))
             return
         }
-
-        if method == "POST" && path.hasPrefix("/upload") {
-            let rawName = Self.extractFilenameQueryParam(from: path) ?? "uploaded_\(Int(Date().timeIntervalSince1970)).txt"
-            let safeName = URL(fileURLWithPath: rawName).lastPathComponent
-            guard !safeName.isEmpty, safeName != ".", safeName != ".." else {
-                sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "无效文件名")
-                return
+        if method == "POST", route == "/upload" {
+            guard let rawName = Self.extractFilenameQueryParam(from: path) else {
+                sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "缺少文件名"); return
             }
-
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("wifi_\(UUID().uuidString.prefix(8))_\(safeName)")
+            let safeName = URL(fileURLWithPath: rawName).lastPathComponent
+            guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("\0") else {
+                sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "无效文件名"); return
+            }
+            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("wifi_\(UUID().uuidString)", isDirectory: true)
+            let tempURL = tempDir.appendingPathComponent(safeName)
             do {
+                try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
                 try body.write(to: tempURL, options: .atomic)
             } catch {
-                sendJSON(connection: connection, status: "500 Internal Server Error", ok: false, message: "写入临时文件失败")
-                return
+                try? FileManager.default.removeItem(at: tempDir)
+                sendJSON(connection: connection, status: "500 Internal Server Error", ok: false, message: "写入临时文件失败"); return
             }
-
             let uploaded = WiFiUploadedFile(fileName: safeName, tempFileURL: tempURL, byteCount: body.count)
             Task {
                 let outcome = await self.uploadHandler(uploaded)
-                try? FileManager.default.removeItem(at: tempURL)
+                try? FileManager.default.removeItem(at: tempDir)
                 switch outcome {
-                case .success(let msg):
-                    self.sendJSON(connection: connection, status: "200 OK", ok: true, message: msg)
-                case .failure(let err):
-                    self.sendJSON(connection: connection, status: "422 Unprocessable Entity", ok: false, message: err.localizedDescription)
+                case .success(let message):
+                    self.sendJSON(connection: connection, status: "200 OK", ok: true, message: message)
+                case .failure(let error):
+                    self.sendJSON(connection: connection, status: "422 Unprocessable Entity", ok: false, message: error.localizedDescription)
                 }
             }
             return
         }
-
         sendResponse(connection: connection, status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8))
     }
 
@@ -196,35 +252,60 @@ final class WiFiTransferServer: @unchecked Sendable {
     }
 
     private func sendResponse(connection: NWConnection, status: String, contentType: String, body: Data) {
-        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-        var full = Data(header.utf8)
-        full.append(body)
-        connection.send(content: full, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        queue.async { [weak self] in
+            guard let self, self.connections[ObjectIdentifier(connection)] != nil else { return }
+            let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\r\n"
+            var full = Data(header.utf8)
+            full.append(body)
+            connection.send(content: full, completion: .contentProcessed { [weak self] _ in
+                self?.finish(connection)
+            })
+        }
     }
 
-    // MARK: - Helpers
+    private static func hasValidToken(in path: String, token: String) -> Bool {
+        guard let items = URLComponents(string: path)?.queryItems?.filter({ $0.name == "t" }), items.count == 1 else { return false }
+        return items[0].value == token
+    }
 
-    private static func parseHTTPHeader(_ header: String) -> (method: String, path: String, contentLength: Int) {
-        let lines = header.components(separatedBy: "\r\n")
-        let firstParts = (lines.first ?? "").split(separator: " ")
-        let method = firstParts.indices.contains(0) ? String(firstParts[0]).uppercased() : "GET"
-        let path = firstParts.indices.contains(1) ? String(firstParts[1]) : "/"
-        var contentLength = 0
+    /// Intentionally supports Content-Length framing only (no chunked requests or pipelining).
+    private static func parseHTTPHeader(_ text: String) -> Header? {
+        let lines = text.components(separatedBy: "\r\n")
+        let first = (lines.first ?? "").split(separator: " ", omittingEmptySubsequences: false)
+        guard first.count == 3, ["GET", "POST"].contains(first[0]), first[1].hasPrefix("/"),
+              !first[1].hasPrefix("//"), first[2] == "HTTP/1.1" else { return nil }
+        var fields: [String: String] = [:]
+        let tokenCharacters = CharacterSet(charactersIn: "!#$%&'*+-.^_\u{0060}|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
         for line in lines.dropFirst() {
-            let lower = line.lowercased()
-            if lower.hasPrefix("content-length:") {
-                let raw = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                contentLength = Int(raw) ?? 0
-            }
+            guard let colon = line.firstIndex(of: ":") else { return nil }
+            let name = String(line[..<colon])
+            guard !name.isEmpty, name.unicodeScalars.allSatisfy({ tokenCharacters.contains($0) }) else { return nil }
+            let key = name.lowercased()
+            guard fields[key] == nil else { return nil }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            guard !value.contains("\r"), !value.contains("\n") else { return nil }
+            fields[key] = value
         }
-        return (method, path, max(0, contentLength))
+        guard fields["transfer-encoding"] == nil else { return nil }
+        var length = 0
+        if let raw = fields["content-length"] {
+            guard !raw.isEmpty, raw.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let parsed = Int(raw) else { return nil }
+            length = parsed
+        }
+        return Header(method: String(first[0]), target: String(first[1]), fields: fields, contentLength: length)
+    }
+
+    private func validRequestAuthority(_ header: Header) -> Bool {
+        guard let host = header.fields["host"]?.lowercased(),
+              ["\(advertisedHost):\(port)", "127.0.0.1:\(port)"].contains(host) else { return false }
+        if let origin = header.fields["origin"] {
+            guard origin.lowercased() == "http://" + host else { return false }
+        }
+        return true
     }
 
     private static func extractFilenameQueryParam(from path: String) -> String? {
-        guard let components = URLComponents(string: "http://localhost" + path) else { return nil }
-        return components.queryItems?.first(where: { $0.name == "filename" })?.value
+        URLComponents(string: path)?.queryItems?.first(where: { $0.name == "filename" })?.value
     }
 
     /// Reads the device's active Wi-Fi IPv4 address (`en0`).
@@ -299,7 +380,7 @@ final class WiFiTransferServer: @unchecked Sendable {
             li.innerHTML = `<span>${f.name}</span><span>上传中...</span>`;
             list.prepend(li);
             try {
-              const res = await fetch('/upload?filename=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+              const res = await fetch('/upload?t=__WIFI_TOKEN__&filename=' + encodeURIComponent(f.name), { method: 'POST', body: f });
               const data = await res.json();
               li.lastElementChild.className = data.ok ? 'ok' : 'err';
               li.lastElementChild.textContent = data.message || (data.ok ? '完成' : '失败');

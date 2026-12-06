@@ -33,6 +33,13 @@ struct SourceSwitchSheet: View {
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
 
+    init(book: Book, currentChapterTitle: String, initialCandidates: [SearchBookResult] = [], onSourceSwitched: @escaping () -> Void) {
+        self.book = book
+        self.currentChapterTitle = currentChapterTitle
+        self.onSourceSwitched = onSourceSwitched
+        _candidates = State(initialValue: initialCandidates.map { TimedCandidate(item: $0, latencyMs: 0) })
+    }
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -140,10 +147,10 @@ struct SourceSwitchSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(isSwitching)
-                                .listRowBackground(isCurrent ? palette.accent.opacity(0.08) : palette.cardSurface)
+                                .studyListRow(palette, highlighted: isCurrent)
                             }
                         }
-                        .listStyle(.insetGrouped)
+                        .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                     }
                 }

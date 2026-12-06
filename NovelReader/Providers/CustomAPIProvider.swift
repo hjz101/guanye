@@ -163,12 +163,22 @@ struct CustomAPIProvider: BookContentProvider, Sendable {
         return url
     }
 
+    private func isSameOriginAsBase(_ url: URL) -> Bool {
+        guard let base = normalizedBaseURL else { return false }
+        return url.scheme?.lowercased() == base.scheme?.lowercased()
+            && url.host?.lowercased() == base.host?.lowercased()
+            && url.port == base.port
+    }
+
     private func sendGET(url: URL) async throws -> Data {
+        if let error = config.credentialFailure { throw error }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if !config.bearerToken.isEmpty {
+        // Bearer credentials must never be sent to a host the user did not configure.
+        // Server-supplied absolute chapter/comment URLs are data, not trusted endpoints.
+        if !config.bearerToken.isEmpty, isSameOriginAsBase(url) {
             request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
         }
 

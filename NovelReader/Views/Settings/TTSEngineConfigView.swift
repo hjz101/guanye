@@ -79,6 +79,8 @@ struct TTSEngineConfigView: View {
         .navigationTitle("听书引擎与音色")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onSubmit { config.flushCredentials() }
+        .onDisappear { config.flushCredentials() }
     }
 
     // MARK: - 4-Engine Segmented Selector
@@ -415,6 +417,7 @@ struct TTSEngineConfigView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    CredentialStatusView(state: config.credentialState, palette: palette, retry: config.retryCredential)
                 }
 
                 labeledField("Model 模型名", placeholder: "gpt-4o-mini-tts / FunAudioLLM/CosyVoice2-0.5B", text: Binding(

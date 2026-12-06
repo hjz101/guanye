@@ -137,6 +137,7 @@ final class LegadoRuleEngineTests: XCTestCase {
         let source = LegadoBookSource(
             bookSourceUrl: "demo-aggregator-5.0",
             bookSourceName: "聚合测试源",
+            enabledCookieJar: true,
             jsLib: """
             function getServer() {
                 return source.getVariable() || 'https://api.demo.local';
@@ -169,7 +170,12 @@ final class LegadoRuleEngineTests: XCTestCase {
         )
         XCTAssertEqual(actionOutput, "saved:苹果")
         XCTAssertEqual(isolatedStore.getSourceVariable(sourceKey: "demo-aggregator-5.0"), "https://node1.demo.local")
-        XCTAssertEqual(isolatedStore.getCookieValue(for: "https://node1.demo.local", key: "qttoken"), "abc123")
+        XCTAssertEqual(
+            isolatedStore.getCookieValue(
+                for: "https://node1.demo.local", key: "qttoken", sourceKey: source.bookSourceUrl
+            ),
+            "abc123"
+        )
         XCTAssertFalse(isolatedStore.getDiskCache(key: "token_enc").isEmpty)
 
         // Verify `data:;base64,...,{"type":"qingtian"}` -> hex -> `java.hexDecodeToString(result)` -> suffix `$.content`
@@ -177,7 +183,7 @@ final class LegadoRuleEngineTests: XCTestCase {
         let b64 = Data(payloadJSON.utf8).base64EncodedString()
         let dataURLSpec = "data:;base64,\(b64),{\"type\":\"qingtian\"}"
 
-        let resp = try await LegadoNetwork.fetch(urlSpec: dataURLSpec, baseUrl: source.bookSourceUrl, store: isolatedStore)
+        let resp = try await LegadoNetwork.fetch(urlSpec: dataURLSpec, baseUrl: source.bookSourceUrl, store: isolatedStore, sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
         XCTAssertEqual(resp.statusCode, 200)
 
         let varBag = LegadoVarBag()
@@ -290,6 +296,48 @@ final class LegadoRuleEngineTests: XCTestCase {
         )
         XCTAssertTrue(jsOut.hasPrefix("OK:"), "Unexpected 3DES JS output: \(jsOut)")
         XCTAssertEqual(jsOut, "OK:\(encrypted)")
+    }
+
+    func testCookiesAreIsolatedPerSourceAndHiddenFromJS() throws {
+        let suite = "LegadoCookieTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        store.setCookie("session=sourceA", for: "https://a.example.com", sourceKey: "sourceA")
+        store.setCookie("session=sourceB", for: "https://a.example.com", sourceKey: "sourceB")
+        XCTAssertEqual(store.getCookie(for: "https://a.example.com", sourceKey: "sourceA"), "session=sourceA")
+        XCTAssertEqual(store.getCookie(for: "https://a.example.com", sourceKey: "sourceB"), "session=sourceB")
+        XCTAssertNotEqual(
+            store.getCookie(for: "https://b.example.com", sourceKey: "sourceA"),
+            "session=sourceA"
+        )
+
+        let response = HTTPURLResponse(
+            url: URL(string: "https://a.example.com")!, statusCode: 200, httpVersion: nil,
+            headerFields: ["Set-Cookie": "httponly=secret; HttpOnly; Path=/"]
+        )!
+        store.captureResponseCookies(from: response, url: URL(string: "https://a.example.com")!, sourceKey: "sourceA")
+        XCTAssertFalse(store.getCookie(for: "https://a.example.com", sourceKey: "sourceA").contains("httponly"))
+    }
+
+    func testTimeFormatClampsOutOfRangeTimestamps() throws {
+        let config = LegadoJSContextConfig(baseUrl: "https://time.demo", store: isolatedStore)
+        let script = """
+        [java.timeFormat(1e300), java.timeFormat(-1e300), java.timeFormat(1e18),
+         java.timeFormat(Infinity), java.timeFormat(NaN),
+         java.timeFormat(1700000000)].join('|');
+        """
+        let output = try LegadoJSSandbox.evaluateSync(script: script, result: "", config: config)
+        let parts = output.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(parts.count, 6)
+        // Out-of-range finite values are clamped to time_t's safe bound instead of trapping;
+        // the exact rendered year depends on the clamped epoch and platform localtime.
+        XCTAssertFalse(parts[0].isEmpty)
+        XCTAssertFalse(parts[1].isEmpty)
+        XCTAssertTrue(!parts[2].isEmpty)
+        XCTAssertEqual(parts[3], "")
+        XCTAssertEqual(parts[4], "")
+        XCTAssertFalse(parts[5].isEmpty)
     }
 
     func testJSONPathFilterPredicatesAndJSONPathInsideJS() throws {

@@ -10,11 +10,23 @@ struct ChapterCommentsSheet: View {
     @Environment(ThemeManager.self) private var themeManager
 
     let chapterTitle: String
-    let anchor: CommentAnchor
+    let anchorID: String
     let chapterGodHighlights: [CommentAnchor]
-    let localNotes: [LocalReaderNote]
+    let localNotes: [LocalNoteRow]
     let onAddLocalNote: (String) -> Void
-    let onDeleteLocalNote: (LocalReaderNote) -> Void
+    let onDeleteLocalNote: (UUID) -> Void
+
+    struct LocalNoteRow: Identifiable, Sendable {
+        let id: UUID
+        let content: String
+        let paragraphExcerpt: String
+        let createdAt: Date
+    }
+
+    private var anchor: CommentAnchor? {
+        commentAnchorProvider(anchorID)
+    }
+    let commentAnchorProvider: (String) -> CommentAnchor?
 
     @State private var selectedTab: CommentTab = .remote
     @State private var draftNote: String = ""
@@ -32,23 +44,23 @@ struct ChapterCommentsSheet: View {
     }
 
     private var hasRemoteURL: Bool {
-        if let url = anchor.remoteURL, !url.isEmpty { return true }
+        if let url = anchor?.remoteURL, !url.isEmpty { return true }
         return false
     }
 
     private var headerSubtitle: String {
-        if anchor.paragraphIndex >= 0 {
-            return "\(chapterTitle) · 第 \(anchor.paragraphIndex + 1) 段"
+        if let paragraphIndex = anchor?.paragraphIndex, paragraphIndex >= 0 {
+            return "\(chapterTitle) · 第 \(paragraphIndex + 1) 段"
         }
         return chapterTitle
     }
 
     private var godItems: [ChapterCommentItem] {
-        anchor.nativeComments.filter(\.isGodComment)
+        anchor?.nativeComments.filter(\.isGodComment) ?? []
     }
 
     private var regularItems: [ChapterCommentItem] {
-        anchor.nativeComments.filter { !$0.isGodComment }
+        anchor?.nativeComments.filter { !$0.isGodComment } ?? []
     }
 
     var body: some View {
@@ -65,7 +77,7 @@ struct ChapterCommentsSheet: View {
                     .padding(.vertical, 10)
                 }
 
-                if hasRemoteURL && selectedTab == .remote, let urlString = anchor.remoteURL {
+                if hasRemoteURL && selectedTab == .remote, let urlString = anchor?.remoteURL {
                     RemoteCommentWebView(urlString: urlString, reloadToken: webReloadToken)
                         .ignoresSafeArea(edges: .bottom)
                 } else {
@@ -77,7 +89,7 @@ struct ChapterCommentsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text(anchor.title)
+                        Text(anchor?.title ?? "评论")
                             .font(.bookSerif(size: 17, weight: .bold))
                             .foregroundStyle(palette.inkPrimary)
                         Text(headerSubtitle)
@@ -116,7 +128,7 @@ struct ChapterCommentsSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    if !anchor.previewText.isEmpty && anchor.kind != .chapter {
+                    if !(anchor?.previewText.isEmpty ?? true) && anchor?.kind != .chapter {
                         excerptCard
                     }
 
@@ -125,7 +137,7 @@ struct ChapterCommentsSheet: View {
                         ForEach(godItems) { item in
                             commentCard(item, highlightGod: true)
                         }
-                    } else if anchor.kind == .chapter && !chapterGodHighlights.isEmpty {
+                    } else if anchor?.kind == .chapter && !chapterGodHighlights.isEmpty {
                         sectionHeader(title: "本章精选神评", count: chapterGodHighlights.count, isAccent: true)
                         ForEach(chapterGodHighlights) { god in
                             godHighlightRow(god)
@@ -133,14 +145,14 @@ struct ChapterCommentsSheet: View {
                     }
 
                     if !regularItems.isEmpty {
-                        sectionHeader(title: anchor.kind == .chapter ? "本章热评" : "读者段评", count: regularItems.count, isAccent: false)
+                        sectionHeader(title: anchor?.kind == .chapter ? "本章热评" : "读者段评", count: regularItems.count, isAccent: false)
                         ForEach(regularItems) { item in
                             commentCard(item, highlightGod: false)
                         }
                     }
 
                     sectionHeader(
-                        title: anchor.kind == .chapter ? "我的本章书评" : "我的段评批注",
+                        title: anchor?.kind == .chapter ? "我的本章书评" : "我的段评批注",
                         count: localNotes.count,
                         isAccent: false
                     )
@@ -169,10 +181,10 @@ struct ChapterCommentsSheet: View {
                 .frame(width: 3)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(anchor.kind == .godComment ? "精选神评" : "原文摘录")
+                Text(anchor?.kind == .godComment ? "精选神评" : "原文摘录")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.accent)
-                Text(anchor.previewText)
+                Text(anchor?.previewText ?? "")
                     .font(.subheadline)
                     .foregroundStyle(palette.inkSecondary)
                     .lineSpacing(4)
@@ -274,7 +286,7 @@ struct ChapterCommentsSheet: View {
         .studyCard(palette, cornerRadius: 16, elevated: true)
     }
 
-    private func localNoteCard(_ note: LocalReaderNote) -> some View {
+    private func localNoteCard(_ note: LocalNoteRow) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 StudyBadge(text: "我的批注", palette: palette)
@@ -283,7 +295,7 @@ struct ChapterCommentsSheet: View {
                     .foregroundStyle(palette.inkMuted)
                 Spacer()
                 Button(role: .destructive) {
-                    onDeleteLocalNote(note)
+                    onDeleteLocalNote(note.id)
                 } label: {
                     Image(systemName: "trash")
                         .font(.caption)
@@ -310,7 +322,7 @@ struct ChapterCommentsSheet: View {
                 .font(.title3)
                 .foregroundStyle(palette.inkMuted)
             VStack(alignment: .leading, spacing: 2) {
-                Text(anchor.kind == .chapter ? "还没有本章书评" : "还没有个人批注")
+                Text(anchor?.kind == .chapter ? "还没有本章书评" : "还没有个人批注")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(palette.inkSecondary)
                 Text("在下方写下你的吐槽或批注，会保存在本地书房中。")
@@ -326,7 +338,7 @@ struct ChapterCommentsSheet: View {
     private var composerBar: some View {
         HStack(spacing: 10) {
             TextField(
-                anchor.kind == .chapter ? "写一条本章说 / 书评..." : "写一条本地段评批注...",
+                anchor?.kind == .chapter ? "写一条本章说 / 书评..." : "写一条本地段评批注...",
                 text: $draftNote,
                 axis: .vertical
             )

@@ -92,6 +92,50 @@ struct AICompanionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Server error bodies may echo request headers. Scrub credential-shaped text before showing it in the UI.
+func sanitizedAIErrorText(_ raw: String, apiKey: String) -> String {
+    var text = raw
+    if !apiKey.isEmpty {
+        text = text.replacingOccurrences(of: apiKey, with: "[REDACTED]")
+    }
+    let patterns = [
+        #"(?i)Bearer\s+[A-Za-z0-9._~+/=-]{8,}"#,
+        #"(?i)(x-api-key|x-goog-api-key|api[_-]?key)[\s:=\" ]{1,4}[A-Za-z0-9._~+/=-]{8,}"#,
+        #"\b(sk|ghp|gho|ghu|ghs|ghr)-[A-Za-z0-9_-]{16,}\b"#
+    ]
+    for pattern in patterns {
+        text = text.replacingOccurrences(of: pattern, with: "[REDACTED]", options: .regularExpression)
+    }
+    return String(text.prefix(240))
+}
+
+/// Keep protocol decisions separate from the redacted, shortened text shown to users.
+struct AICompanionHTTPError: LocalizedError {
+    enum Kind { case requiresResponses, other }
+    let statusCode: Int
+    let kind: Kind
+    let safeDescription: String
+    var errorDescription: String? { safeDescription }
+
+    init(statusCode: Int, data: Data, apiKey: String, operation: String) {
+        self.statusCode = statusCode
+        let raw = String(decoding: data, as: UTF8.self)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let error = json?["error"] as? [String: Any]
+        let identifiers = [error?["code"] as? String, error?["type"] as? String].compactMap { $0 }
+        let message = error?["message"] as? String ?? raw
+        let classification = (identifiers + [message]).joined(separator: "\n").lowercased()
+        kind = classification.contains("chat_completions_disabled") || classification.contains("/v1/responses") || classification.contains("responses api") ? .requiresResponses : .other
+        safeDescription = "\(operation)（HTTP \(statusCode)）：\(sanitizedAIErrorText(raw, apiKey: apiKey))"
+    }
+}
+
+struct AICompanionRequestConfiguration: Sendable {
+    let profile: AICompanionProfile
+    let apiKey: String
+    let customInstruction: String
+}
+
 /// Multi-profile, multi-protocol AI Reading Companion store (OpenAI Chat, OpenAI Responses, Anthropic Claude, Gemini Native).
 @Observable
 @MainActor
@@ -110,13 +154,14 @@ final class AIReadingCompanionStore {
     }
 
     private let defaults: UserDefaults
+    private let session: URLSession
+    private let credentials: CredentialVault
 
     var profiles: [AICompanionProfile] = []
     var activeProfileID: String {
         didSet { defaults.set(activeProfileID, forKey: Keys.activeProfileID) }
     }
-    /// In-memory mirror of API keys per profile ID (persisted strictly in Keychain).
-    private var apiKeyCache: [String: String] = [:]
+    private var migrationFailures: [String: CredentialFailure] = [:]
 
     var defaultMode: AICompanionMode {
         didSet { defaults.set(defaultMode.rawValue, forKey: Keys.defaultMode) }
@@ -166,7 +211,23 @@ final class AIReadingCompanionStore {
 
     var apiKey: String {
         get { apiKey(for: activeProfile.id) }
-        set { setAPIKey(newValue, for: activeProfile.id) }
+        set { setAPIKey(newValue, for: activeProfile.id, debounce: true) }
+    }
+    var credentialState: CredentialState { credentialState(for: activeProfile.id) }
+    func credentialState(for profileID: String) -> CredentialState {
+        if let error = migrationFailures[profileID] { return .failure(error) }
+        return credentials.state(account: keychainAccount(for: profileID))
+    }
+    func flushCredentials() {
+        for profile in profiles { credentials.flush(account: keychainAccount(for: profile.id)) }
+    }
+    func retryCredential() {
+        let id = activeProfile.id
+        credentials.retry(account: keychainAccount(for: id))
+        if migrationFailures.removeValue(forKey: id) != nil {
+            credentials.retry(account: Keys.legacyAPIKeyAccount)
+            migrateLegacyCredential(to: id)
+        }
     }
 
     var isConfigured: Bool {
@@ -178,8 +239,10 @@ final class AIReadingCompanionStore {
             && !apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, session: URLSession = .shared, credentials: CredentialVault = .shared) {
         self.defaults = defaults
+        self.session = session
+        self.credentials = credentials
         self.activeProfileID = defaults.string(forKey: Keys.activeProfileID) ?? ""
 
         if let rawMode = defaults.string(forKey: Keys.defaultMode),
@@ -203,7 +266,6 @@ final class AIReadingCompanionStore {
         } else {
             let legacyBase = defaults.string(forKey: Keys.legacyBaseURL) ?? "https://api.openai.com/v1"
             let legacyModel = defaults.string(forKey: Keys.legacyModel) ?? "gpt-4o-mini"
-            let legacyKey = KeychainHelper.read(account: Keys.legacyAPIKeyAccount)
             let initial = AICompanionProfile(
                 id: "default",
                 name: "默认 AI 接口",
@@ -212,14 +274,12 @@ final class AIReadingCompanionStore {
                 modelName: legacyModel
             )
             self.profiles = [initial]
-            if !legacyKey.isEmpty {
-                setAPIKey(legacyKey, for: initial.id)
-            }
+            migrateLegacyCredential(to: initial.id)
             persistProfiles()
         }
 
         for profile in profiles {
-            apiKeyCache[profile.id] = KeychainHelper.read(account: keychainAccount(for: profile.id))
+            _ = credentials.value(account: keychainAccount(for: profile.id))
         }
 
         if !profiles.contains(where: { $0.id == activeProfileID }), let first = profiles.first {
@@ -229,6 +289,15 @@ final class AIReadingCompanionStore {
 
     private func keychainAccount(for profileID: String) -> String {
         "ai.companion.profile.\(profileID).apiKey"
+    }
+    private func migrateLegacyCredential(to profileID: String) {
+        guard credentials.state(account: keychainAccount(for: profileID)) == .notFound else { return }
+        let legacyKey = credentials.value(account: Keys.legacyAPIKeyAccount)
+        if let error = credentials.state(account: Keys.legacyAPIKeyAccount).readFailure {
+            migrationFailures[profileID] = error
+        } else if !legacyKey.isEmpty {
+            setAPIKey(legacyKey, for: profileID)
+        }
     }
 
     private func persistProfiles() {
@@ -251,17 +320,12 @@ final class AIReadingCompanionStore {
     // MARK: - Profile Management
 
     func apiKey(for profileID: String) -> String {
-        if let cached = apiKeyCache[profileID] {
-            return cached
-        }
-        let read = KeychainHelper.read(account: keychainAccount(for: profileID))
-        apiKeyCache[profileID] = read
-        return read
+        credentials.value(account: keychainAccount(for: profileID))
     }
 
-    func setAPIKey(_ value: String, for profileID: String) {
-        apiKeyCache[profileID] = value
-        KeychainHelper.save(value, account: keychainAccount(for: profileID))
+    func setAPIKey(_ value: String, for profileID: String, debounce: Bool = false) {
+        migrationFailures.removeValue(forKey: profileID)
+        credentials.set(value, account: keychainAccount(for: profileID), debounce: debounce)
     }
 
     func selectProfile(_ id: String) {
@@ -294,9 +358,10 @@ final class AIReadingCompanionStore {
 
     func deleteProfile(_ id: String) {
         guard let idx = profiles.firstIndex(where: { $0.id == id }) else { return }
+        credentials.delete(account: keychainAccount(for: id))
+        if case .failure = credentials.state(account: keychainAccount(for: id)) { return }
         profiles.remove(at: idx)
-        apiKeyCache.removeValue(forKey: id)
-        KeychainHelper.save("", account: keychainAccount(for: id))
+        migrationFailures.removeValue(forKey: id)
         if profiles.isEmpty {
             let fallback = AICompanionProfile(name: "默认 OpenAI", baseURL: "https://api.openai.com/v1", modelName: "gpt-4o-mini")
             profiles = [fallback]
@@ -508,8 +573,10 @@ final class AIReadingCompanionStore {
         author: String,
         currentChapterTitle: String,
         contextExcerpt: String,
-        userQuery: String = ""
+        userQuery: String = "",
+        configuration: AICompanionRequestConfiguration? = nil
     ) async throws -> String {
+        let configuration = try configuration ?? captureRequestConfiguration()
         let prompt = Self.buildPrompt(
             mode: mode,
             bookTitle: bookTitle,
@@ -517,9 +584,9 @@ final class AIReadingCompanionStore {
             currentChapterTitle: currentChapterTitle,
             contextExcerpt: contextExcerpt,
             userQuery: userQuery,
-            customInstruction: customInstruction
+            customInstruction: configuration.customInstruction
         )
-        return try await sendRequest(systemPrompt: prompt.system, userPrompt: prompt.user, maxTokens: nil)
+        return try await sendRequest(systemPrompt: prompt.system, userPrompt: prompt.user, maxTokens: nil, configuration: configuration)
     }
 
     func testConnection() async throws -> String {
@@ -531,7 +598,9 @@ final class AIReadingCompanionStore {
     }
 
     func fetchAvailableModels() async throws -> [String] {
+        try Task.checkCancellation()
         let profile = activeProfile
+        if let error = credentialState(for: profile.id).readFailure { throw error }
         let key = apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
             throw NSError(domain: "AICompanion", code: 2, userInfo: [NSLocalizedDescriptionKey: "请先填写 API Key"])
@@ -552,10 +621,11 @@ final class AIReadingCompanionStore {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        try Task.checkCancellation()
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errText = String(data: data.prefix(240), encoding: .utf8) ?? ""
-            throw NSError(domain: "AICompanion", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "获取模型列表失败（HTTP \(http.statusCode)）：\(errText)"])
+            throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: key, operation: "获取模型列表失败")
         }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -578,15 +648,23 @@ final class AIReadingCompanionStore {
         return sorted
     }
 
-    private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?) async throws -> String {
+    func captureRequestConfiguration() throws -> AICompanionRequestConfiguration {
         let profile = activeProfile
+        if let error = credentialState(for: profile.id).readFailure { throw error }
         let key = apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
             throw NSError(domain: "AICompanion", code: 2, userInfo: [NSLocalizedDescriptionKey: "请先填写 API Key"])
         }
+        return AICompanionRequestConfiguration(profile: profile, apiKey: key, customInstruction: customInstruction)
+    }
 
+    private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?, configuration: AICompanionRequestConfiguration? = nil) async throws -> String {
+        try Task.checkCancellation()
+        let configuration = try configuration ?? captureRequestConfiguration()
+        let profile = configuration.profile
+        let key = configuration.apiKey
         do {
-            return try await performSingleProtocolRequest(
+            let reply = try await performSingleProtocolRequest(
                 profile: profile,
                 proto: profile.apiProtocol,
                 apiKey: key,
@@ -594,11 +672,13 @@ final class AIReadingCompanionStore {
                 userPrompt: userPrompt,
                 maxTokens: maxTokens
             )
-        } catch let err as NSError {
+            try Task.checkCancellation()
+            return reply
+        } catch let err as AICompanionHTTPError {
+            try Task.checkCancellation()
             // Auto-fallback to OpenAI Responses API when a relay disables `/v1/chat/completions`
-            let msg = err.localizedDescription.lowercased()
             if profile.apiProtocol == .openAIChatCompletions,
-               (msg.contains("chat_completions_disabled") || msg.contains("/v1/responses") || msg.contains("responses api")) {
+               err.kind == .requiresResponses {
                 let reply = try await performSingleProtocolRequest(
                     profile: profile,
                     proto: .openAIResponses,
@@ -608,7 +688,13 @@ final class AIReadingCompanionStore {
                     maxTokens: maxTokens
                 )
                 // Automatically switch this profile's protocol to `.openAIResponses` so subsequent calls succeed directly!
-                mutateActiveProfile { $0.apiProtocol = .openAIResponses }
+                try Task.checkCancellation()
+                if let index = profiles.firstIndex(where: { $0 == profile }),
+                   credentialState(for: profile.id).readFailure == nil,
+                   apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines) == key {
+                    profiles[index].apiProtocol = .openAIResponses
+                    persistProfiles()
+                }
                 return reply
             }
             throw err
@@ -686,10 +772,11 @@ final class AIReadingCompanionStore {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        try Task.checkCancellation()
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errText = String(data: data.prefix(360), encoding: .utf8) ?? ""
-            throw NSError(domain: "AICompanion", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "接口返回 HTTP \(http.statusCode)：\(errText)"])
+            throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: apiKey, operation: "接口返回错误")
         }
 
         guard let text = Self.extractResponseText(from: data, protocol: proto), !text.isEmpty else {

@@ -28,6 +28,81 @@ enum AppSkinKind: String, CaseIterable, Identifiable, Codable, Sendable {
 /// Semantic visual tokens for the app chrome (Bookshelf, Discover, Settings, Stats, HUD).
 /// Automatically adapts for Light and Dark appearance across every registered skin.
 struct AppSkinPalette {
+    /// Video controls retain their contrast against arbitrary footage in either app appearance.
+    struct MediaColors {
+        let canvas = Color.black
+        let ink = Color.white
+        let scrim = Color.black
+        let controlSurface = Color.white
+    }
+    static let media = MediaColors()
+
+    /// Physical cover materials keep their paired inks independently of the surrounding canvas.
+    struct CoverColors {
+        let pageNear = Color(red: 0.93, green: 0.90, blue: 0.84)
+        let pageMiddle = Color(red: 0.84, green: 0.80, blue: 0.73)
+        let pageFar = Color(red: 0.92, green: 0.89, blue: 0.83)
+        let thumbnailPageFar = Color(red: 0.83, green: 0.79, blue: 0.72)
+        let shade = Color.black
+        let highlight = Color.white
+        let shadow = Color(red: 0.16, green: 0.11, blue: 0.06)
+        let threadTop = Color(red: 0.14, green: 0.22, blue: 0.34)
+        let threadBottom = Color(red: 0.09, green: 0.14, blue: 0.23)
+        let threadPaper = Color(red: 0.965, green: 0.94, blue: 0.88)
+        let threadInk = Color(red: 0.17, green: 0.14, blue: 0.11)
+        let modernPaper = Color(red: 0.965, green: 0.945, blue: 0.905)
+        let modernInk = Color(red: 0.16, green: 0.13, blue: 0.10)
+        let modernMuted = Color(red: 0.45, green: 0.39, blue: 0.32)
+        let sealInk = Color(red: 0.99, green: 0.96, blue: 0.92)
+        let sealFill = Color(red: 0.72, green: 0.23, blue: 0.17)
+        let bandInk = Color(red: 0.24, green: 0.19, blue: 0.14)
+        let bandMuted = Color(red: 0.45, green: 0.38, blue: 0.31)
+        let bandPaper = Color(red: 0.97, green: 0.945, blue: 0.90)
+        let titleInk = Color(red: 0.98, green: 0.955, blue: 0.91)
+        let thumbnailTitleInk = Color(red: 0.97, green: 0.94, blue: 0.89)
+        let updateBadge = Color(red: 0.78, green: 0.22, blue: 0.16)
+
+        func cloth(for seed: String) -> (top: Color, bottom: Color, accent: Color) {
+            let values: [(Color, Color, Color)] = [
+                (Color(red: 0.18, green: 0.27, blue: 0.39), Color(red: 0.11, green: 0.17, blue: 0.27), Color(red: 0.77, green: 0.36, blue: 0.24)),
+                (Color(red: 0.15, green: 0.31, blue: 0.29), Color(red: 0.09, green: 0.20, blue: 0.19), Color(red: 0.27, green: 0.62, blue: 0.56)),
+                (Color(red: 0.48, green: 0.27, blue: 0.20), Color(red: 0.31, green: 0.16, blue: 0.12), Color(red: 0.83, green: 0.49, blue: 0.27)),
+                (Color(red: 0.31, green: 0.25, blue: 0.41), Color(red: 0.19, green: 0.14, blue: 0.27), Color(red: 0.62, green: 0.49, blue: 0.79)),
+                (Color(red: 0.36, green: 0.32, blue: 0.23), Color(red: 0.23, green: 0.20, blue: 0.14), Color(red: 0.78, green: 0.56, blue: 0.28)),
+                (Color(red: 0.22, green: 0.28, blue: 0.24), Color(red: 0.14, green: 0.18, blue: 0.15), Color(red: 0.52, green: 0.65, blue: 0.49))
+            ]
+            return values[index(for: seed, count: values.count)]
+        }
+
+        func thumbnailCloth(for seed: String) -> (top: Color, bottom: Color) {
+            let values: [(Color, Color)] = [
+                (Color(red: 0.20, green: 0.29, blue: 0.40), Color(red: 0.10, green: 0.16, blue: 0.25)),
+                (Color(red: 0.17, green: 0.32, blue: 0.29), Color(red: 0.09, green: 0.19, blue: 0.17)),
+                (Color(red: 0.48, green: 0.24, blue: 0.19), Color(red: 0.27, green: 0.12, blue: 0.09)),
+                (Color(red: 0.30, green: 0.24, blue: 0.40), Color(red: 0.17, green: 0.13, blue: 0.25)),
+                (Color(red: 0.36, green: 0.30, blue: 0.21), Color(red: 0.20, green: 0.16, blue: 0.11))
+            ]
+            return values[index(for: seed, count: values.count)]
+        }
+
+        private func index(for seed: String, count: Int) -> Int {
+            var hash = 5381
+            for byte in seed.utf8 { hash = ((hash << 5) &+ hash) &+ Int(byte) }
+            return Int(hash.magnitude % UInt(count))
+        }
+    }
+    static let covers = CoverColors()
+
+    struct QuotePaperColors {
+        let paper: Color
+        let ink: Color
+        let accent: Color
+        static let warmLinen = Self(paper: Color(red: 0.965, green: 0.945, blue: 0.90), ink: Color(red: 0.17, green: 0.135, blue: 0.10), accent: Color(red: 0.72, green: 0.24, blue: 0.17))
+        static let parchment = Self(paper: Color(red: 0.945, green: 0.895, blue: 0.805), ink: Color(red: 0.21, green: 0.145, blue: 0.095), accent: Color(red: 0.72, green: 0.24, blue: 0.17))
+        static let celadon = Self(paper: Color(red: 0.92, green: 0.95, blue: 0.925), ink: Color(red: 0.12, green: 0.18, blue: 0.15), accent: Color(red: 0.18, green: 0.42, blue: 0.34))
+        static let walnutNight = Self(paper: Color(red: 0.115, green: 0.10, blue: 0.09), ink: Color(red: 0.93, green: 0.90, blue: 0.85), accent: Color(red: 0.85, green: 0.46, blue: 0.32))
+    }
+
     let canvasTop: Color
     let canvasBottom: Color
     let cardSurface: Color

@@ -31,16 +31,21 @@ enum EdgeTTSDRM {
     private static let skewLock = NSLock()
     nonisolated(unsafe) private static var clockSkewSeconds: Double = 0.0
 
-    static func adjustClockSkew(fromServerDateHeader dateStr: String) {
+    @discardableResult
+    static func adjustClockSkew(fromServerDateHeader dateStr: String) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        guard let serverDate = formatter.date(from: dateStr) else { return }
+        formatter.isLenient = false
+        guard let serverDate = formatter.date(from: dateStr) else { return false }
         skewLock.lock()
+        defer { skewLock.unlock() }
         let currentClient = Date().timeIntervalSince1970 + clockSkewSeconds
-        clockSkewSeconds += (serverDate.timeIntervalSince1970 - currentClient)
-        skewLock.unlock()
+        let correction = serverDate.timeIntervalSince1970 - currentClient
+        guard correction.isFinite, abs(correction) > 1 else { return false }
+        clockSkewSeconds += correction
+        return true
     }
 
     static func currentAdjustedTimestamp() -> Double {
@@ -353,6 +358,24 @@ enum EdgeTTSDRM {
 
 // MARK: - Unified Remote Audio Synthesizer
 
+protocol EdgeTTSSocket: AnyObject, Sendable {
+    var handshakeResponse: HTTPURLResponse? { get }
+    func resume()
+    func close()
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func receive() async throws -> URLSessionWebSocketTask.Message
+}
+
+extension URLSessionWebSocketTask: EdgeTTSSocket {
+    var handshakeResponse: HTTPURLResponse? { response as? HTTPURLResponse }
+    func close() { cancel(with: .goingAway, reason: nil) }
+}
+
+private struct EdgeClockCorrectionRequired: LocalizedError {
+    let underlying: any Error
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
 enum TTSRemoteSynthesizer {
     static func synthesize(
         text: String,
@@ -398,16 +421,15 @@ enum TTSRemoteSynthesizer {
         text: String,
         voice: String,
         rateMultiplier: Double,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        makeSocket: (@Sendable (URLRequest) -> any EdgeTTSSocket)? = nil
     ) async throws -> Data {
+        let factory: @Sendable (URLRequest) -> any EdgeTTSSocket = makeSocket ?? { session.webSocketTask(with: $0) }
         do {
-            return try await performEdgeTTSAttempt(text: text, voice: voice, rateMultiplier: rateMultiplier, session: session)
-        } catch {
-            // One retry after clock-skew correction (if 403 returned a Server Date header)
-            if let nsErr = error as NSError?, nsErr.code != NSURLErrorCancelled {
-                return try await performEdgeTTSAttempt(text: text, voice: voice, rateMultiplier: rateMultiplier, session: session)
-            }
-            throw error
+            return try await performEdgeTTSAttempt(text: text, voice: voice, rateMultiplier: rateMultiplier, makeSocket: factory)
+        } catch is EdgeClockCorrectionRequired {
+            try Task.checkCancellation()
+            return try await performEdgeTTSAttempt(text: text, voice: voice, rateMultiplier: rateMultiplier, makeSocket: factory)
         }
     }
 
@@ -415,7 +437,7 @@ enum TTSRemoteSynthesizer {
         text: String,
         voice: String,
         rateMultiplier: Double,
-        session: URLSession
+        makeSocket: @Sendable (URLRequest) -> any EdgeTTSSocket
     ) async throws -> Data {
         let connID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let secMSGEC = EdgeTTSDRM.generateSecMSGECv2()
@@ -436,9 +458,8 @@ enum TTSRemoteSynthesizer {
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue("muid=\(EdgeTTSDRM.generateMUID());", forHTTPHeaderField: "Cookie")
 
-        let task = session.webSocketTask(with: request)
-        task.resume()
-        defer { task.cancel(with: .normalClosure, reason: nil) }
+        let task = makeSocket(request)
+        defer { task.close() }
 
         let timestamp = edgeDateString()
         let configPayload =
@@ -464,60 +485,57 @@ enum TTSRemoteSynthesizer {
             "Path:ssml\r\n\r\n" +
             ssml
 
-        do {
-            try await task.send(.string(configPayload))
-            try await task.send(.string(ssmlPayload))
-        } catch {
-            if let httpResp = task.response as? HTTPURLResponse,
-               let serverDate = httpResp.value(forHTTPHeaderField: "Date") {
-                EdgeTTSDRM.adjustClockSkew(fromServerDateHeader: serverDate)
-            }
-            throw TTSSynthesisError.networkFailure("Edge TTS 握手失败：\(error.localizedDescription)")
-        }
-
-        var audioBuffer = Data()
-        while true {
-            try Task.checkCancellation()
-            let message: URLSessionWebSocketTask.Message
+        return try await withTaskCancellationHandler {
             do {
-                message = try await task.receive()
-            } catch {
-                if let httpResp = task.response as? HTTPURLResponse,
-                   let serverDate = httpResp.value(forHTTPHeaderField: "Date") {
-                    EdgeTTSDRM.adjustClockSkew(fromServerDateHeader: serverDate)
-                }
-                if !audioBuffer.isEmpty { break }
-                throw TTSSynthesisError.networkFailure("Edge TTS 接收失败：\(error.localizedDescription)")
-            }
-
-            switch message {
-            case .string(let textMsg):
-                if textMsg.contains("Path:turn.end") {
-                    guard !audioBuffer.isEmpty else {
-                        throw TTSSynthesisError.emptyAudio("Edge TTS 未返回音频数据")
+                try Task.checkCancellation()
+                task.resume()
+                try await task.send(.string(configPayload))
+                try Task.checkCancellation()
+                try await task.send(.string(ssmlPayload))
+                try Task.checkCancellation()
+                var audioBuffer = Data()
+                while true {
+                    try Task.checkCancellation()
+                    let message = try await task.receive()
+                    try Task.checkCancellation()
+                    switch message {
+                    case .string(let textMessage):
+                        if textMessage.contains("Path:turn.end") {
+                            guard !audioBuffer.isEmpty else {
+                                throw TTSSynthesisError.emptyAudio("Edge TTS 未返回音频数据")
+                            }
+                            try Task.checkCancellation()
+                            return audioBuffer
+                        }
+                    case .data(let data):
+                        guard data.count >= 2 else { continue }
+                        let headerLength = Int(data[0]) << 8 | Int(data[1])
+                        let payloadStart = headerLength + 2
+                        guard payloadStart < data.count,
+                              let header = String(data: data[2..<payloadStart], encoding: .utf8),
+                              header.contains("Path:audio") else { continue }
+                        audioBuffer.append(data[payloadStart...])
+                    @unknown default:
+                        break
                     }
-                    return audioBuffer
                 }
-            case .data(let binData):
-                guard binData.count >= 2 else { continue }
-                let headerLength = Int(binData[0]) << 8 | Int(binData[1])
-                let payloadStart = headerLength + 2
-                guard payloadStart <= binData.count else { continue }
-                let headerEnd = min(binData.count, 2 + headerLength)
-                if let headerStr = String(data: binData[2..<headerEnd], encoding: .utf8),
-                   headerStr.contains("Path:audio"),
-                   payloadStart < binData.count {
-                    audioBuffer.append(binData[payloadStart...])
+            } catch {
+                try Task.checkCancellation()
+                let native = error as NSError
+                if error is CancellationError || (native.domain == NSURLErrorDomain && native.code == NSURLErrorCancelled) {
+                    throw CancellationError()
                 }
-            @unknown default:
-                break
+                if native.domain == NSURLErrorDomain && native.code == NSURLErrorTimedOut { throw error }
+                if let response = task.handshakeResponse, response.statusCode == 403,
+                   let date = response.value(forHTTPHeaderField: "Date"),
+                   EdgeTTSDRM.adjustClockSkew(fromServerDateHeader: date) {
+                    throw EdgeClockCorrectionRequired(underlying: error)
+                }
+                throw error
             }
+        } onCancel: {
+            task.close()
         }
-
-        guard !audioBuffer.isEmpty else {
-            throw TTSSynthesisError.emptyAudio("Edge TTS 未返回音频数据")
-        }
-        return audioBuffer
     }
 
     static func fetchOnlineEdgeChineseVoices(session: URLSession = .shared) async throws -> [EdgeVoicePreset] {
@@ -585,6 +603,7 @@ enum TTSRemoteSynthesizer {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let error = config.credentialFailure { throw error }
         let trimmedKey = config.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
             request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")

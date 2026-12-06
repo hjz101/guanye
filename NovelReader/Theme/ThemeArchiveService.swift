@@ -53,15 +53,22 @@ enum ThemeArchiveService {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let archiveName = "\(safeTitle.isEmpty ? "Theme" : safeTitle).qtheme"
+        let shortUUID = UUID().uuidString.prefix(8)
+        let archiveName = "\(safeTitle.isEmpty ? "Theme" : safeTitle)_\(shortUUID).qtheme"
         let destDir = outputDirectory ?? fm.temporaryDirectory
         let destURL = destDir.appendingPathComponent(archiveName)
-        if fm.fileExists(atPath: destURL.path) {
-            try fm.removeItem(at: destURL)
-        }
 
         try fm.zipItem(at: stagingDir, to: destURL, shouldKeepParent: false)
         return destURL
+    }
+
+    /// Removes a `.qtheme` produced by exportArchive after its share session ends.
+    static func cleanupExportedArchive(at url: URL) {
+        guard url.pathExtension.lowercased() == "qtheme" else { return }
+        let tempRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let resolved = url.resolvingSymlinksInPath().path
+        guard resolved.hasPrefix(tempRoot + "/") else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// Imports either a `.qtheme` ZIP archive (with bundled `theme.json` + `assets/*`) or a standalone `.json` manifest.

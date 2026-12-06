@@ -56,6 +56,8 @@ struct AICompanionSettingsView: View {
         .navigationTitle("AI 伴读助手")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onSubmit { store.flushCredentials() }
+        .onDisappear { store.flushCredentials() }
     }
 
     // MARK: - 1. Multi-Profile Switcher & Manager
@@ -131,9 +133,9 @@ struct AICompanionSettingsView: View {
                                     }
 
                                     Text(
-                                        configured
+                                        store.credentialState(for: profile.id).failure?.localizedDescription ?? (configured
                                             ? "\(profile.modelName.isEmpty ? "未填模型" : profile.modelName) · \(profile.baseURL)"
-                                            : "待填写地址或 API Key"
+                                            : "待填写地址或 API Key")
                                     )
                                     .font(.caption2)
                                     .foregroundStyle(palette.inkMuted)
@@ -364,6 +366,8 @@ struct AICompanionSettingsView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                CredentialStatusView(state: store.credentialState, palette: palette, retry: store.retryCredential)
 
                 if !ttsPlayer.engineConfig.openAIAPIKey.isEmpty {
                     Button {

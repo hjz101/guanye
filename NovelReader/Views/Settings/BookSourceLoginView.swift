@@ -24,6 +24,7 @@ struct BookSourceLoginView: View {
     @State private var lastActionOutput: String?
     @State private var lastActionFailed = false
     @State private var uiBridge = LegadoUIBridge.shared
+    @State private var credentialState: CredentialState = .notFound
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -58,13 +59,17 @@ struct BookSourceLoginView: View {
 
     private var hasStoredCredentials: Bool {
         formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            || !LegadoRuntimeStore.shared.getCookie(for: source.bookSourceUrl).isEmpty
+            || !LegadoRuntimeStore.shared.allCookies(sourceKey: source.bookSourceUrl).isEmpty
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 sourceIdentityCard
+                CredentialStatusView(state: credentialState, palette: palette) {
+                    LegadoRuntimeStore.shared.retryCredentials(sourceKey: source.bookSourceUrl)
+                    loadSavedFormValues(for: uiItems)
+                }
 
                 if isRunningAction || lastActionOutput != nil {
                     actionStatusBanner
@@ -448,7 +453,7 @@ struct BookSourceLoginView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("网页登录")
             Button {
-                uiBridge.openBrowser(url: url, title: source.bookSourceName)
+                uiBridge.openBrowser(url: url, title: source.bookSourceName, sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "safari")
@@ -696,6 +701,7 @@ struct BookSourceLoginView: View {
 
     private func loadSavedFormValues(for items: [LegadoLoginUIItem]) {
         let saved = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
         var merged = saved
         for item in items where item.type == "text" || item.type == "password" {
             if merged[item.name] == nil || merged[item.name]?.isEmpty == true {
@@ -703,6 +709,19 @@ struct BookSourceLoginView: View {
             }
         }
         formValues = merged
+    }
+
+    private func persistFormValues() -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: formValues),
+              let json = String(data: data, encoding: .utf8) else { return false }
+        let result = LegadoRuntimeStore.shared.putLoginInfo(json, sourceKey: source.bookSourceUrl)
+        credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
+        if case .failure(let error) = result {
+            lastActionFailed = true
+            lastActionOutput = error.localizedDescription
+            return false
+        }
+        return true
     }
 
     private func applySelectOption(item: LegadoLoginUIItem, value: String) async {
@@ -749,10 +768,7 @@ struct BookSourceLoginView: View {
             DiscoverExploreCache.shared.invalidate(sourceURL: source.bookSourceUrl)
         }
 
-        if let data = try? JSONSerialization.data(withJSONObject: formValues),
-           let jsonStr = String(data: data, encoding: .utf8) {
-            LegadoRuntimeStore.shared.putLoginInfo(jsonStr, sourceKey: source.bookSourceUrl)
-        }
+        guard persistFormValues() else { return }
 
         if let loginUrl = source.loginUrl, loginUrl.contains("function login(") {
             let provider = LegadoProvider(source: source)
@@ -780,10 +796,7 @@ struct BookSourceLoginView: View {
             ttsPlayer.applyEngineSettingsChange()
         }
 
-        if let data = try? JSONSerialization.data(withJSONObject: formValues),
-           let jsonStr = String(data: data, encoding: .utf8) {
-            LegadoRuntimeStore.shared.putLoginInfo(jsonStr, sourceKey: source.bookSourceUrl)
-        }
+        guard persistFormValues() else { return }
 
         let provider = LegadoProvider(source: source)
         do {
@@ -799,6 +812,11 @@ struct BookSourceLoginView: View {
         } catch {
             lastActionFailed = true
             lastActionOutput = "「\(label)」执行失败：\(error.localizedDescription)"
+        }
+        credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
+        if case .failure(let error) = credentialState {
+            lastActionFailed = true
+            lastActionOutput = error.localizedDescription
         }
     }
 }

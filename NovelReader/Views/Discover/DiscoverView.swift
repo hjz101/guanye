@@ -12,6 +12,21 @@ final class DiscoverExploreCache {
     var booksByKey: [String: [SearchBookResult]] = [:]
     var revision: Int = 0
 
+    @ObservationIgnored private var sourceSignatures: [String: BookSourceRuleSignature] = [:]
+
+    /// Invalidate URL-keyed results when the exact rules change, including invalid JSON.
+    @discardableResult
+    func synchronizeSources(_ signatures: [BookSourceRuleSignature]) -> Set<String> {
+        var next: [String: BookSourceRuleSignature] = [:]
+        for signature in signatures where next[signature.sourceURL] == nil {
+            next[signature.sourceURL] = signature
+        }
+        let changed = Set(sourceSignatures.keys).union(next.keys).filter { sourceSignatures[$0] != next[$0] }
+        for url in changed { invalidate(sourceURL: url, notify: false) }
+        sourceSignatures = next
+        return changed
+    }
+
     func cacheKey(sourceURL: String, kindID: String) -> String {
         "\(sourceURL)::\(kindID)"
     }
@@ -53,6 +68,13 @@ struct DiscoverView: View {
         case allAggregated
         case singleSource(String) // bookSourceUrl
         case customAPI
+    }
+
+    private struct LoadTaskSignature: Equatable {
+        let selection: SelectionMode
+        let sources: [BookSourceRuleSignature]
+        let hasCustomAPI: Bool
+        let cacheRevision: Int
     }
 
     private enum AggregatedMediaMode: String, CaseIterable, Identifiable {
@@ -169,9 +191,16 @@ struct DiscoverView: View {
         return nil
     }
 
-    private var loadTaskSignature: String {
-        let srcSig = exploreSources.map(\.bookSourceUrl).joined(separator: "|")
-        return "\(selection.hashValue)::\(srcSig)::\(hasRealCustomAPI)::\(exploreCache.revision)"
+    private var loadTaskSignature: LoadTaskSignature {
+        LoadTaskSignature(
+            selection: selection,
+            sources: enabledBookSources.map(\.discoverySignature).sorted {
+                if $0.sourceURL != $1.sourceURL { return $0.sourceURL < $1.sourceURL }
+                return $0.rawJSON < $1.rawJSON
+            },
+            hasCustomAPI: hasRealCustomAPI,
+            cacheRevision: exploreCache.revision
+        )
     }
 
     var body: some View {
@@ -221,6 +250,11 @@ struct DiscoverView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .task(id: loadTaskSignature) {
+                let changedSources = exploreCache.synchronizeSources(loadTaskSignature.sources)
+                if case .singleSource(let url) = selection, changedSources.contains(url) {
+                    focusedKind = nil
+                    singleSourceKinds = []
+                }
                 // If only 1 source exists and user hasn't picked anything else, All Aggregated still works gracefully;
                 // if a previously selected single source was disabled/deleted, fall back cleanly to `.allAggregated`.
                 if case .singleSource(let url) = selection,
@@ -1613,6 +1647,7 @@ struct DiscoverView: View {
                 kinds = cached
             } else {
                 kinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                guard !Task.isCancelled, loadGeneration == generation else { return }
                 cache.kindsBySource[source.bookSourceUrl] = kinds
             }
 
@@ -1631,6 +1666,7 @@ struct DiscoverView: View {
                 fetchedBooks = cached
             } else {
                 fetchedBooks = try await LegadoProvider(source: source).explore(urlSpec: targetKind.url, page: 1)
+                guard !Task.isCancelled, loadGeneration == generation else { return }
                 if !fetchedBooks.isEmpty {
                     cache.booksByKey[key] = fetchedBooks
                 }
@@ -1705,14 +1741,16 @@ struct DiscoverView: View {
             isLoadingSingleKinds = true
             do {
                 loadedKinds = try await LegadoProvider(source: source).fetchExploreKinds()
-                guard loadGeneration == gen else { return }
+                guard !Task.isCancelled, loadGeneration == gen else { return }
                 cache.kindsBySource[source.bookSourceUrl] = loadedKinds
                 singleSourceKinds = loadedKinds
                 isLoadingSingleKinds = false
             } catch is CancellationError {
+                guard loadGeneration == gen else { return }
                 isLoadingSingleKinds = false
                 return
             } catch {
+                guard !Task.isCancelled, loadGeneration == gen else { return }
                 isLoadingSingleKinds = false
                 singleKindsError = error.localizedDescription
                 singleSourceKinds = []
@@ -1790,7 +1828,7 @@ struct DiscoverView: View {
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
-            guard loadGeneration == generation else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             if !fetched.isEmpty {
                 cache.booksByKey[key] = fetched
             }
@@ -1842,6 +1880,7 @@ struct DiscoverView: View {
     ) async {
         let cache = DiscoverExploreCache.shared
         let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+        let generation = loadGeneration
 
         if !append && !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
             focusedBooks = cached
@@ -1853,10 +1892,11 @@ struct DiscoverView: View {
         isLoadingFocused = true
         focusedError = nil
         if !append { focusedBooks = [] }
-        defer { isLoadingFocused = false }
+        defer { if loadGeneration == generation { isLoadingFocused = false } }
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             if append {
                 let existing = Set(focusedBooks.map(\.id))
                 focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
@@ -1867,6 +1907,7 @@ struct DiscoverView: View {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             focusedError = error.localizedDescription
         }
     }
@@ -1936,8 +1977,8 @@ struct DiscoverHardcoverThumb: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.93, green: 0.90, blue: 0.84),
-                            Color(red: 0.83, green: 0.79, blue: 0.72)
+                            AppSkinPalette.covers.pageNear,
+                            AppSkinPalette.covers.thumbnailPageFar
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
@@ -1963,13 +2004,13 @@ struct DiscoverHardcoverThumb: View {
                 .overlay(alignment: .leading) {
                     HStack(spacing: 0) {
                         LinearGradient(
-                            colors: [Color.black.opacity(0.28), Color.clear],
+                            colors: [AppSkinPalette.covers.shade.opacity(0.28), Color.clear],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                         .frame(width: compact ? 4 : 6)
                         Rectangle()
-                            .fill(Color.white.opacity(0.20))
+                            .fill(AppSkinPalette.covers.highlight.opacity(0.20))
                             .frame(width: 0.8)
                     }
                     .allowsHitTesting(false)
@@ -1978,16 +2019,16 @@ struct DiscoverHardcoverThumb: View {
                     if let badge, !badge.isEmpty {
                         Text(badge)
                             .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppSkinPalette.covers.highlight)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 2.5)
-                            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .background(AppSkinPalette.covers.shade.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .padding(5)
                     }
                 }
         }
         .padding(.trailing, compact ? 2 : 3)
-        .shadow(color: Color.black.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
+        .shadow(color: AppSkinPalette.covers.shade.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
     }
 
     @ViewBuilder
@@ -2013,14 +2054,14 @@ struct DiscoverHardcoverThumb: View {
                 Spacer(minLength: 4)
                 Text(title)
                     .font(.bookSerif(size: compact ? 10 : 12.5, weight: .bold))
-                    .foregroundStyle(Color(red: 0.97, green: 0.94, blue: 0.89))
+                    .foregroundStyle(AppSkinPalette.covers.thumbnailTitleInk)
                     .multilineTextAlignment(.center)
                     .lineLimit(compact ? 2 : 3)
                     .padding(.horizontal, compact ? 4 : 7)
                 if !compact && !author.isEmpty {
                     Text(author)
                         .font(.system(size: 8.5))
-                        .foregroundStyle(Color.white.opacity(0.72))
+                        .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.72))
                         .lineLimit(1)
                         .padding(.horizontal, 6)
                 }
@@ -2030,19 +2071,9 @@ struct DiscoverHardcoverThumb: View {
     }
 
     private func clothColors(for seed: String) -> (top: Color, bottom: Color) {
-        let pairs: [(Color, Color)] = [
-            (Color(red: 0.20, green: 0.29, blue: 0.40), Color(red: 0.10, green: 0.16, blue: 0.25)),
-            (Color(red: 0.17, green: 0.32, blue: 0.29), Color(red: 0.09, green: 0.19, blue: 0.17)),
-            (Color(red: 0.48, green: 0.24, blue: 0.19), Color(red: 0.27, green: 0.12, blue: 0.09)),
-            (Color(red: 0.30, green: 0.24, blue: 0.40), Color(red: 0.17, green: 0.13, blue: 0.25)),
-            (Color(red: 0.36, green: 0.30, blue: 0.21), Color(red: 0.20, green: 0.16, blue: 0.11))
-        ]
-        var hash = 5381
-        for byte in seed.utf8 {
-            hash = ((hash << 5) &+ hash) &+ Int(byte)
-        }
-        return pairs[abs(hash) % pairs.count]
+        AppSkinPalette.covers.thumbnailCloth(for: seed)
     }
+
 }
 
 /// Shared book card row used by `SourceSearchView` cross-source search results.

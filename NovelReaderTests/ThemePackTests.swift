@@ -48,6 +48,35 @@ struct ThemePackTests {
         #expect(reloaded.customPacks.count == 2)
     }
 
+    @Test @MainActor func exportArchiveUsesUniqueNamesAndCleanupRemovesOnlyItsOwnFile() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("ThemePackArchiveTests-\(UUID().uuidString)", isDirectory: true)
+        let customDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ThemePackArchiveTests-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: customDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: tempDir)
+            try? fm.removeItem(at: customDir)
+        }
+
+        let pack = ThemePack.builtInPacks[0]
+        let first = try ThemeArchiveService.exportArchive(pack: pack, outputDirectory: tempDir)
+        let second = try ThemeArchiveService.exportArchive(pack: pack, outputDirectory: tempDir)
+        let keptElsewhere = try ThemeArchiveService.exportArchive(pack: pack, outputDirectory: customDir)
+        #expect(first != second)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+        #expect(FileManager.default.fileExists(atPath: second.path))
+
+        ThemeArchiveService.cleanupExportedArchive(at: first)
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        #expect(FileManager.default.fileExists(atPath: second.path))
+
+        // Caller-supplied output directories outside temporaryDirectory are not touched.
+        ThemeArchiveService.cleanupExportedArchive(at: keptElsewhere)
+        #expect(FileManager.default.fileExists(atPath: keptElsewhere.path))
+    }
+
     @Test func paginatorAppliesCustomChapterTitleAndCommentBubbleStyles() {
         let titleStyle = ChapterTitleThemeConfig(
             alignment: .center,

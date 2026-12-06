@@ -220,7 +220,10 @@ struct BookshelfView: View {
                 VideoPlayerView(book: book)
             }
             .sheet(item: $exportedFileItem) { item in
-                BookExportShareSheet(url: item.url)
+                BookExportShareSheet(url: item.url) {
+                    BookExportService.cleanupExportedFile(at: item.url)
+                    exportedFileItem = nil
+                }
             }
             .onAppear {
                 syncBookshelfToWidget()
@@ -1359,9 +1362,15 @@ struct BookshelfView: View {
 
 private struct BookExportShareSheet: UIViewControllerRepresentable {
     let url: URL
+    let onComplete: () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in
+            // Share sheet dismissal (success or cancel) is the end of this temporary file's lifecycle.
+            onComplete()
+        }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

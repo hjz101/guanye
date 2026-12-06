@@ -86,6 +86,15 @@ enum BookExportService {
         return url
     }
 
+    /// Removes a temporary file previously produced by exportTXT/exportEPUB after sharing.
+    /// Only files inside the temporary directory are removed; caller-supplied output directories are untouched.
+    static func cleanupExportedFile(at url: URL) {
+        let tempRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let resolved = url.resolvingSymlinksInPath().path
+        guard resolved.hasPrefix(tempRoot + "/") else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// Exports chapters into a standards-compliant EPUB 3 (`.epub`) archive with TOC (`nav.xhtml` + `toc.ncx`) and optional cover.
     static func exportEPUB(
         title: String,

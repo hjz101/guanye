@@ -62,6 +62,12 @@ enum CustomFontManager {
             ?? (CTFontDescriptorCopyAttribute(first, kCTFontFamilyNameAttribute) as? String)
             ?? sourceURL.deletingPathExtension().lastPathComponent
 
+        // Replace any existing registration/file for the same PostScript name before copying,
+        // so repeated imports leave exactly one registered file and one manifest entry.
+        for existing in listImportedFonts(defaults: defaults).filter({ $0.postScriptName == psName }) {
+            deleteFont(existing, directory: targetDir, defaults: defaults)
+        }
+
         let safeFileName = "\(UUID().uuidString.prefix(8))_\(sourceURL.lastPathComponent)"
         let destURL = targetDir.appendingPathComponent(safeFileName)
         if FileManager.default.fileExists(atPath: destURL.path) {
@@ -72,9 +78,12 @@ enum CustomFontManager {
         var cfError: Unmanaged<CFError>?
         let registered = CTFontManagerRegisterFontsForURL(destURL as CFURL, .process, &cfError)
         if !registered {
-            // If already registered in process, ignore duplicate registration error
-            if UIFont(name: psName, size: 16) == nil {
-                let reason = cfError?.takeRetainedValue().localizedDescription ?? "系统注册失败"
+            let error = cfError?.takeRetainedValue()
+            let code = error.map { Int(CFErrorGetCode($0)) }
+            // Only "already registered by another URL" is tolerated; a genuine failure must
+            // not leave an orphaned copy on disk.
+            if code != 105 /* kCTFontManagerErrorAlreadyRegistered */ {
+                let reason = error?.localizedDescription ?? "系统注册失败"
                 try? FileManager.default.removeItem(at: destURL)
                 throw BookProviderError.parseError("字体注册失败：\(reason)")
             }
@@ -89,8 +98,12 @@ enum CustomFontManager {
         return imported
     }
 
-    static func deleteFont(_ font: ImportedFont, defaults: UserDefaults = .standard) {
-        let fileURL = fontsDirectory.appendingPathComponent(font.fileName)
+    static func deleteFont(
+        _ font: ImportedFont,
+        directory: URL? = nil,
+        defaults: UserDefaults = .standard
+    ) {
+        let fileURL = (directory ?? fontsDirectory).appendingPathComponent(font.fileName)
         CTFontManagerUnregisterFontsForURL(fileURL as CFURL, .process, nil)
         try? FileManager.default.removeItem(at: fileURL)
 

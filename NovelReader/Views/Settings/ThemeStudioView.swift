@@ -148,7 +148,10 @@ struct ThemeStudioView: View {
             ThemeEditorView(pack: pack)
         }
         .sheet(item: $exportItem) { item in
-            ShareActivitySheet(activityItems: [item.url])
+            ShareActivitySheet(activityItems: [item.url]) {
+                ThemeArchiveService.cleanupExportedArchive(at: item.url)
+                exportItem = nil
+            }
         }
         .alert(
             "删除自定义主题？",
@@ -687,9 +690,12 @@ struct ThemeStudioView: View {
 
 private struct ShareActivitySheet: UIViewControllerRepresentable {
     let activityItems: [Any]
+    let onComplete: () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

@@ -292,6 +292,26 @@ final class LegadoRuleEngineTests: XCTestCase {
         XCTAssertEqual(jsOut, "OK:\(encrypted)")
     }
 
+    func testTimeFormatClampsOutOfRangeTimestamps() throws {
+        let config = LegadoJSContextConfig(baseUrl: "https://time.demo", store: isolatedStore)
+        let script = """
+        [java.timeFormat(1e300), java.timeFormat(-1e300), java.timeFormat(1e18),
+         java.timeFormat(Infinity), java.timeFormat(NaN),
+         java.timeFormat(1700000000)].join('|');
+        """
+        let output = try LegadoJSSandbox.evaluateSync(script: script, result: "", config: config)
+        let parts = output.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(parts.count, 6)
+        // Out-of-range finite values are clamped to time_t's safe bound instead of trapping;
+        // the exact rendered year depends on the clamped epoch and platform localtime.
+        XCTAssertFalse(parts[0].isEmpty)
+        XCTAssertFalse(parts[1].isEmpty)
+        XCTAssertTrue(!parts[2].isEmpty)
+        XCTAssertEqual(parts[3], "")
+        XCTAssertEqual(parts[4], "")
+        XCTAssertFalse(parts[5].isEmpty)
+    }
+
     func testJSONPathFilterPredicatesAndJSONPathInsideJS() throws {
         let payload = """
         {

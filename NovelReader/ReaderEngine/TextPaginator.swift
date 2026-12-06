@@ -143,6 +143,16 @@ struct PageSlice: Equatable, Sendable {
     /// UTF-16 range inside the chapter's rendered NSAttributedString.
     let range: NSRange
     let plainTextPreview: String
+    /// True when this slice is the last one produced by the 5000-page safety guard,
+    /// leaving remaining text unreachable. UI can surface this instead of silently truncating.
+    let isTruncated: Bool
+
+    init(pageIndex: Int, range: NSRange, plainTextPreview: String, isTruncated: Bool = false) {
+        self.pageIndex = pageIndex
+        self.range = range
+        self.plainTextPreview = plainTextPreview
+        self.isTruncated = isTruncated
+    }
 }
 
 extension NSAttributedString.Key {
@@ -162,6 +172,11 @@ extension NSAttributedString.Key {
 /// CoreText-based paginator that slices a single chapter into exact page ranges
 /// and supports character-offset anchoring across font/layout changes.
 enum TextPaginator {
+    /// Safety cap so a pathological chapter cannot allocate unbounded page slices.
+    /// Test-only hook (lower value via UserDefaults) keeps the guard test fast.
+    static let maxPagesGuard = 5000
+    static let paginationTestCountKey = "NovelReaderPaginationMaxPagesForTesting"
+
     /// Removes a duplicated leading chapter title line that many online book sources repeat at the top of prose.
     static func stripDuplicateLeadingTitle(chapterTitle: String, content: String) -> String {
         let normalizedTitle = normalizeHeadingForMatch(chapterTitle)
@@ -482,8 +497,8 @@ enum TextPaginator {
         var slices: [PageSlice] = []
         var currentOffset = 0
         var pageIndex = 0
-        let maxPagesGuard = 5000
 
+        let maxPagesGuard = UserDefaults.standard.object(forKey: Self.paginationTestCountKey) as? Int ?? Self.maxPagesGuard
         while currentOffset < totalLength && pageIndex < maxPagesGuard {
             let cfRange = CFRange(location: currentOffset, length: 0)
             let frame = CTFramesetterCreateFrame(framesetter, cfRange, path, nil)
@@ -505,6 +520,13 @@ enum TextPaginator {
             pageIndex += 1
         }
 
+        let reachedLimit = !slices.isEmpty && pageIndex >= maxPagesGuard && currentOffset < totalLength
+        if reachedLimit {
+            // Surface truncation instead of silently dropping the tail of long chapters.
+            var last = slices.removeLast()
+            last = PageSlice(pageIndex: last.pageIndex, range: last.range, plainTextPreview: last.plainTextPreview, isTruncated: true)
+            slices.append(last)
+        }
         if slices.isEmpty {
             slices.append(PageSlice(pageIndex: 0, range: NSRange(location: 0, length: totalLength), plainTextPreview: ""))
         }

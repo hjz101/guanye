@@ -53,6 +53,36 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertTrue(anchorOffset >= mappedRange.location && anchorOffset < NSMaxRange(mappedRange))
     }
 
+    func testPaginationGuardMarksTruncationWithoutDroppingEarlierPages() {
+        // Production cap is 5000; the test hook keeps this test under a second.
+        let testCap = 40
+        UserDefaults.standard.set(testCap, forKey: TextPaginator.paginationTestCountKey)
+        defer { UserDefaults.standard.removeObject(forKey: TextPaginator.paginationTestCountKey) }
+        let config = ReaderTypographyConfig(
+            fontFamily: .system,
+            fontSize: 16,
+            lineSpacing: 8,
+            paragraphSpacing: 12,
+            horizontalMargin: 20,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 40,
+            theme: .paper
+        )
+        let attr = TextPaginator.buildAttributedChapter(
+            title: "超长章",
+            content: String(repeating: "这是一个非常非常非常长的正文段落，用于测试分页保护上限是否可以正确标记截断。\n", count: 60_000),
+            config: config
+        )
+        let pages = TextPaginator.paginate(
+            attributedText: attr,
+            pageSize: CGSize(width: 390, height: 700),
+            config: config
+        )
+        XCTAssertEqual(pages.count, testCap)
+        XCTAssertTrue(pages.last?.isTruncated == true)
+        XCTAssertTrue(pages.dropLast().allSatisfy { !$0.isTruncated })
+    }
+
     func testCustomThemeColorsIndentAndAlignment() throws {
         let darkHex = UIColor(hexString: "#121316")
         let lightHex = UIColor(hexString: "#F5ECD7")

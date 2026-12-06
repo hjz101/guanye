@@ -341,7 +341,10 @@ enum LegadoJSSandbox {
             let timeFormatFn: @convention(block) (Double) -> String = { ts in
                 guard ts.isFinite else { return "" }
                 let seconds = ts > 10_000_000_000 ? ts / 1000.0 : ts
-                var t = time_t(seconds)
+                // Clamp before the Double -> time_t conversion: out-of-range values trap in Swift.
+                // Keeping the value within time_t's safe range preserves localtime_r formatting.
+                let clamped = max(-8_640_000_000_000_000, min(8_640_000_000_000_000, seconds))
+                var t = time_t(clamped)
                 var tmVal = tm()
                 localtime_r(&t, &tmVal)
                 return String(

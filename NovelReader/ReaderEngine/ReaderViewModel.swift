@@ -556,6 +556,8 @@ final class ReaderViewModel {
     }
 
     func repaginate(preservingOffset: Bool) {
+        // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
+        guard renderedChapterIndex != nil else { return }
         let config = settings.typographyConfig(forBookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,

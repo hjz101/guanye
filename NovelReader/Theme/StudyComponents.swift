@@ -58,14 +58,13 @@ struct StudyCanvasBackgroundView: View {
         ZStack {
             palette.canvasGradient
 
-            if let uiImage = ThemeAssetStore.shared.image(named: palette.backgroundImageFilename) {
+            if let uiImage = ThemeAssetStore.shared.blurredImage(named: palette.backgroundImageFilename, radius: Double(palette.backgroundBlur)) {
                 GeometryReader { geo in
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .blur(radius: palette.backgroundBlur)
                 }
                 palette.canvasTop.opacity(palette.backgroundOverlayOpacity)
             }

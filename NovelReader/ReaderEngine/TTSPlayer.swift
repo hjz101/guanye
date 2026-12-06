@@ -1900,10 +1900,11 @@ extension TTSPlayer: AVSpeechSynthesizerDelegate {
 
 extension TTSPlayer: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        let finishedPlayerID = ObjectIdentifier(player)
+        // Retain only for identity comparison; never access playback state across isolation.
+        // Keeping it alive also prevents a new player's address from reusing this identity.
+        nonisolated(unsafe) let finishedPlayer = player
         Task { @MainActor in
-            guard let currentPlayer = self.audioPlayer,
-                  ObjectIdentifier(currentPlayer) == finishedPlayerID else { return }
+            guard self.audioPlayer === finishedPlayer else { return }
             self.handleCurrentParagraphFinished()
         }
     }

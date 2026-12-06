@@ -14,7 +14,7 @@ enum ShelfSortOrder: String, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .recentRead: return "最近阅读"
-        case .recentUpdate: return "追更优先"
+        case .recentUpdate: return "最近更新"
         case .addedAt: return "入架时间"
         case .title: return "书名排序"
         }

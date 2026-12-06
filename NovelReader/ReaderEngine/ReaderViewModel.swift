@@ -644,26 +644,7 @@ final class ReaderViewModel {
                 return
             }
 
-            let existingByIndex = Dictionary(uniqueKeysWithValues: book.chapters.map { ($0.index, $0) })
-            var addedCount = 0
-            for meta in fetched {
-                if let existing = existingByIndex[meta.index] {
-                    if existing.title != meta.title { existing.title = meta.title }
-                    if existing.url != meta.url { existing.url = meta.url }
-                } else {
-                    let ch = Chapter(
-                        index: meta.index,
-                        title: meta.title,
-                        url: meta.url,
-                        byteOffset: meta.byteOffset,
-                        byteLength: meta.byteLength,
-                        book: book
-                    )
-                    modelContext.insert(ch)
-                    addedCount += 1
-                }
-            }
-            book.totalChapters = max(book.chapters.count, fetched.count)
+            let addedCount = book.mergeOnlineDirectory(fetched, in: modelContext, discoveredAt: .now)
             try? modelContext.save()
             chapters = book.sortedChapters
 
@@ -1126,6 +1107,8 @@ final class ReaderViewModel {
 
     private func saveProgress() {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
+        book.updateUnreadProgress(chapterIndex: currentChapterIndex,
+            finishedChapter: !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1)
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         book.lastReadAt = .now

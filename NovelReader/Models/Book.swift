@@ -112,6 +112,10 @@ final class Book {
     var audioProgressVersion: Int? = nil
     var totalChapters: Int
     var unreadUpdateCount: Int = 0
+    /// Continuous reading high-water mark; nil migrates from the persisted resume chapter.
+    var readThroughChapterIndex: Int? = nil
+    /// Local discovery time, not the source's timestamp or the last successful check.
+    var lastChapterDiscoveredAt: Date? = nil
     var isPinned: Bool = false
     var shelfGroup: String = ""
     var addedAt: Date
@@ -225,5 +229,50 @@ final class Book {
             audioResumeSeconds = currentCharOffset
         }
         audioProgressVersion = 1
+    }
+
+    var isOnlineNovel: Bool {
+        (sourceType == .customAPI || sourceType.isLegadoBacked) && resolvedMediaCategory == .novel
+    }
+
+    func updateUnreadProgress(chapterIndex: Int, finishedChapter: Bool) {
+        guard isOnlineNovel else { return }
+        let previous = readThroughChapterIndex ?? max(-1, currentChapterIndex - 1)
+        readThroughChapterIndex = max(previous, chapterIndex - (finishedChapter ? 0 : 1))
+        recalculateUnreadChapters()
+    }
+
+    func recalculateUnreadChapters() {
+        guard isOnlineNovel else { return }
+        let through = readThroughChapterIndex ?? max(-1, currentChapterIndex - 1)
+        unreadUpdateCount = chapters.reduce(0) { $0 + ($1.index > through ? 1 : 0) }
+    }
+
+    @discardableResult
+    func mergeOnlineDirectory(_ fetched: [ChapterMeta], in context: ModelContext, discoveredAt: Date) -> Int {
+        let existing = Dictionary(chapters.map { ($0.index, $0) }, uniquingKeysWith: { first, _ in first })
+        var added = 0
+        for meta in fetched {
+            if let chapter = existing[meta.index] {
+                chapter.title = meta.title
+                chapter.url = meta.url
+            } else {
+                context.insert(Chapter(index: meta.index, title: meta.title, url: meta.url,
+                    byteOffset: meta.byteOffset, byteLength: meta.byteLength, book: self))
+                added += 1
+            }
+        }
+        totalChapters = chapters.count
+        if added > 0 { lastChapterDiscoveredAt = discoveredAt }
+        recalculateUnreadChapters()
+        return added
+    }
+
+    static func recentlyUpdatedBefore(_ lhs: Book, _ rhs: Book) -> Bool {
+        let left = lhs.lastChapterDiscoveredAt ?? .distantPast
+        let right = rhs.lastChapterDiscoveredAt ?? .distantPast
+        if left != right { return left > right }
+        if lhs.addedAt != rhs.addedAt { return lhs.addedAt > rhs.addedAt }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 }

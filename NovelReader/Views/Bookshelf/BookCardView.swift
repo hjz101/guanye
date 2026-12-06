@@ -397,13 +397,7 @@ struct BookCardView: View {
                     .aspectRatio(0.70, contentMode: .fit)
 
                 if book.unreadUpdateCount > 0 {
-                    Text(book.unreadUpdateCount > 99 ? "99+" : "+\(book.unreadUpdateCount)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(AppSkinPalette.covers.highlight)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppSkinPalette.covers.updateBadge, in: Capsule())
-                        .offset(x: -2, y: -4)
+                    BookUnreadBadge(count: book.unreadUpdateCount)
                 }
             }
 
@@ -422,6 +416,21 @@ struct BookCardView: View {
     }
 }
 
+private struct BookUnreadBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count) 未读")
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundStyle(AppSkinPalette.covers.highlight)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(AppSkinPalette.covers.updateBadge, in: Capsule())
+            .fixedSize()
+            .accessibilityLabel("\(count)章未读")
+    }
+}
+
 struct BookListRowView: View {
     let book: Book
     let palette: AppSkinPalette
@@ -432,10 +441,15 @@ struct BookListRowView: View {
                 .frame(width: 52, height: 74)
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(book.title)
-                    .font(.bookSerif(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(book.title)
+                        .font(.bookSerif(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    if book.unreadUpdateCount > 0 {
+                        BookUnreadBadge(count: book.unreadUpdateCount)
+                    }
+                }
 
                 Text(book.author)
                     .font(.caption)

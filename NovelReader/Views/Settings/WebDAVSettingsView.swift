@@ -130,12 +130,12 @@ struct WebDAVSettingsView: View {
         isBusy = true
         statusMessage = nil
         defer { isBusy = false }
-        let payload = WebDAVSyncService.buildPayload(from: modelContext)
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
+            let payload = try WebDAVSyncService.buildPayload(from: modelContext)
             try await service.uploadBackup(payload)
             configStore.lastBackupDate = .now
-            statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。"
+            statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注与划线、\(payload.readingSessions.count) 条阅读记录、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。本地书籍原文件需另行保存。"
         } catch {
             statusMessage = "备份失败：\(error.localizedDescription)"
         }
@@ -148,7 +148,10 @@ struct WebDAVSettingsView: View {
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
             let summary = try await service.restoreBackup(into: modelContext)
-            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
+            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注与划线、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
+            if !summary.localBooksRequiringImport.isEmpty {
+                statusMessage = (statusMessage ?? "") + " 以下本地书籍需重新导入原文件：" + summary.localBooksRequiringImport.joined(separator: "、") + "。"
+            }
         } catch {
             statusMessage = "恢复失败：\(error.localizedDescription)"
         }

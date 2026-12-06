@@ -26,13 +26,13 @@ NovelReaderTests/              # 单元测试
 ## 本地运行与测试
 
 1. 使用 Xcode 打开 `NovelReader.xcodeproj`（首次打开会自动拉取 SPM 依赖：`SwiftSoup`、`ZIPFoundation`、`KSPlayer`）。
-2. 命令行运行全部单元测试：
+2. 命令行构建应用、Widget 并运行全部测试（自动选择本机已安装的 iOS 26+ iPhone 模拟器）：
    ```bash
-   xcodebuild test \
-     -project NovelReader.xcodeproj \
-     -scheme NovelReader \
-     -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max'
+   ./scripts/verify.sh
    ```
+   支持继续传入 `xcodebuild` 参数，例如 `./scripts/verify.sh -only-testing:NovelReaderTests/WebDAVBackupTests`。结果包路径会在开头输出。推送分支和创建 PR 时，GitHub Actions 使用同一个入口验证。
+
+备份范围、同步冲突处理和阅读回归验收见 [可靠性验证说明](docs/RELIABILITY.md)。
 
 ## 自有后端 REST API 约定
 

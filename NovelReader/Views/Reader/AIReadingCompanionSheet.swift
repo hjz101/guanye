@@ -192,7 +192,7 @@ struct AIReadingCompanionSheet: View {
                     if !requestState.resultText.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Text("伴读结果（仅基于前 \(currentChapterIndex + 1) 章）")
+                                Text("伴读结果 · 截至当前阅读位置")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(palette.accent)
                                 Spacer()
@@ -250,23 +250,17 @@ struct AIReadingCompanionSheet: View {
     }
 
     private func buildContextExcerpt() -> String {
-        if selectedMode == .chapterSummary {
-            return "【\(currentChapterTitle)】\n\(currentChapterText)"
+        let firstChapter = max(0, currentChapterIndex - max(0, min(8, store.contextChapterCount) - 1))
+        // Filter metadata before accessing cached text, which may fault large chapters into memory.
+        let previousChapters = book.sortedChapters.filter {
+            selectedMode != .chapterSummary && $0.index >= firstChapter && $0.index < currentChapterIndex
         }
-        // Gather up to `store.contextChapterCount` recent read/cached chapters (strictly <= currentChapterIndex to guarantee zero spoilers!)
-        let sorted = book.sortedChapters
-        var chunks: [String] = []
-        for idx in aiCompanionContextIndices(currentIndex: currentChapterIndex, chapterCount: sorted.count, lookbackCount: store.contextChapterCount) {
-            if idx == currentChapterIndex {
-                chunks.append("【\(currentChapterTitle)】\n\(String(currentChapterText.prefix(2600)))")
-            } else if sorted.indices.contains(idx), let cached = sorted[idx].cachedContent, !cached.isEmpty {
-                chunks.append("【\(sorted[idx].title)】\n\(String(cached.prefix(2200)))")
-            }
-        }
-        if chunks.isEmpty {
-            chunks.append("【\(currentChapterTitle)】\n\(String(currentChapterText.prefix(4000)))")
-        }
-        return chunks.joined(separator: "\n\n")
+        return AIReadingContext.excerpt(
+            mode: selectedMode,
+            chapters: previousChapters.map { .init(index: $0.index, title: $0.title, text: $0.cachedContent ?? "") },
+            currentChapterIndex: currentChapterIndex, currentChapterTitle: currentChapterTitle,
+            currentReadText: currentChapterText, chapterCount: store.contextChapterCount
+        )
     }
 
     private func runCompanion() {
@@ -277,6 +271,10 @@ struct AIReadingCompanionSheet: View {
             let mode = selectedMode
             let query = queryText
             let excerpt = buildContextExcerpt()
+            guard !excerpt.isEmpty else {
+                configurationError = "当前没有可引用的已读正文，请先阅读正文后再使用伴读。"
+                return
+            }
             let title = book.title
             let author = book.author
             let chapterTitle = currentChapterTitle

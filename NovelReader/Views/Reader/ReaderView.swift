@@ -519,7 +519,7 @@ struct ReaderView: View {
                     book: book,
                     currentChapterIndex: vm.currentChapterIndex,
                     currentChapterTitle: vm.currentChapterTitle,
-                    currentChapterText: vm.currentChapterText,
+                    currentChapterText: vm.aiReadContextText,
                     initialQuery: aiCompanionInitialQuery
                 )
                 .presentationDetents([.medium, .large])
@@ -884,6 +884,9 @@ struct ReaderView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 6) {
                 Text(paragraph.styledText)
+                    .onScrollVisibilityChange(threshold: 1) { visible in
+                        if visible { vm.markAIParagraphVisible(idx, text: para) }
+                    }
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)
                     .foregroundStyle(settings.effectiveTextColor)

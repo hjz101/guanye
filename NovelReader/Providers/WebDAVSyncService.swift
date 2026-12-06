@@ -106,13 +106,13 @@ final class WebDAVAutoSyncCoordinator {
         guard activeTask == nil else { return }
 
         lastAttemptDate = .now
-        let payload = WebDAVSyncService.buildPayload(from: modelContext)
         let snapshot = store.snapshot
 
         activeTask = Task { [weak self] in
             defer { self?.activeTask = nil }
             let service = WebDAVSyncService(config: snapshot)
             do {
+                let payload = try WebDAVSyncService.buildPayload(from: modelContext)
                 try await service.uploadBackup(payload)
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
@@ -126,12 +126,15 @@ final class WebDAVAutoSyncCoordinator {
 // MARK: - Portable Backup Schema
 
 struct NovelReaderBackupPayload: Codable, Sendable {
+    static let currentSchemaVersion = 3
     let schemaVersion: Int
     let exportedAt: Date
     let books: [BookBackupDTO]
     let bookSources: [BookSourceBackupDTO]
     let replaceRules: [ReplaceRuleBackupDTO]
     let themes: ThemeBackupDTO?
+    let notes: [ReaderNoteBackupDTO]
+    let readingSessions: [ReadingSessionBackupDTO]
 
     init(
         schemaVersion: Int,
@@ -139,7 +142,9 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         books: [BookBackupDTO],
         bookSources: [BookSourceBackupDTO],
         replaceRules: [ReplaceRuleBackupDTO],
-        themes: ThemeBackupDTO? = nil
+        themes: ThemeBackupDTO? = nil,
+        notes: [ReaderNoteBackupDTO] = [],
+        readingSessions: [ReadingSessionBackupDTO] = []
     ) {
         self.schemaVersion = schemaVersion
         self.exportedAt = exportedAt
@@ -147,6 +152,8 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         self.bookSources = bookSources
         self.replaceRules = replaceRules
         self.themes = themes
+        self.notes = notes
+        self.readingSessions = readingSessions
     }
 
     init(from decoder: Decoder) throws {
@@ -157,7 +164,38 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         bookSources = try c.decodeIfPresent([BookSourceBackupDTO].self, forKey: .bookSources) ?? []
         replaceRules = try c.decodeIfPresent([ReplaceRuleBackupDTO].self, forKey: .replaceRules) ?? []
         themes = try c.decodeIfPresent(ThemeBackupDTO.self, forKey: .themes)
+        notes = try c.decodeIfPresent([ReaderNoteBackupDTO].self, forKey: .notes) ?? []
+        readingSessions = try c.decodeIfPresent([ReadingSessionBackupDTO].self, forKey: .readingSessions) ?? []
+        try validateVersion()
     }
+
+    func validateVersion() throws {
+        guard (1...Self.currentSchemaVersion).contains(schemaVersion) else {
+            throw BookProviderError.parseError("不支持备份版本 \(schemaVersion)，请更新应用后再恢复或同步")
+        }
+    }
+}
+
+struct ReaderNoteBackupDTO: Codable, Sendable, Equatable {
+    let id: UUID
+    let bookID: UUID
+    let chapterIndex: Int
+    let paragraphIndex: Int
+    let paragraphExcerpt: String
+    let content: String
+    let highlightColorHex: String
+    let bookTitle: String
+    let chapterTitle: String
+    let createdAt: Date
+}
+
+struct ReadingSessionBackupDTO: Codable, Sendable {
+    let id: UUID
+    let bookID: UUID
+    let bookTitle: String
+    let dayKey: String
+    let durationSeconds: Int
+    let recordedAt: Date
 }
 
 struct ThemeBackupDTO: Codable, Sendable {
@@ -180,13 +218,13 @@ struct BookBackupDTO: Codable, Sendable {
     let coverRemoteURL: String?
     let currentChapterIndex: Int
     let currentCharOffset: Int
-    let audioResumeSeconds: Int?
-    let audioProgressVersion: Int?
+    var audioResumeSeconds: Int? = nil
+    var audioProgressVersion: Int? = nil
     let totalChapters: Int
-    let isPinned: Bool
-    let shelfGroup: String
+    var isPinned: Bool
+    var shelfGroup: String
     let lastReadAt: Date
-    let bookmarks: [BookmarkBackupDTO]
+    var bookmarks: [BookmarkBackupDTO]
 
     var restoredAudioResumeSeconds: Int {
         if let audioResumeSeconds { return audioResumeSeconds }
@@ -196,7 +234,8 @@ struct BookBackupDTO: Codable, Sendable {
     }
 }
 
-struct BookmarkBackupDTO: Codable, Sendable {
+struct BookmarkBackupDTO: Codable, Sendable, Equatable {
+    var id: UUID? = nil
     let chapterIndex: Int
     let chapterTitle: String
     let charOffset: Int
@@ -213,7 +252,7 @@ struct BookSourceBackupDTO: Codable, Sendable {
     let rawJSON: String
 }
 
-struct ReplaceRuleBackupDTO: Codable, Sendable {
+struct ReplaceRuleBackupDTO: Codable, Sendable, Equatable {
     let name: String
     let pattern: String
     let replacement: String
@@ -230,6 +269,9 @@ struct WebDAVRestoreSummary: Sendable {
     let sourcesSkipped: Int
     let rulesMerged: Int
     let themesMerged: Int
+    let notesAdded: Int
+    let sessionsAdded: Int
+    let localBooksRequiringImport: [String]
 }
 
 /// The remote version this device has actually uploaded or restored, not merely observed.
@@ -372,6 +414,7 @@ struct WebDAVSyncService: Sendable {
     }
 
     func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
+        try payload.validateVersion()
         try await ensureRemoteDirectory()
         let fileURL = try backupFileURL()
         let scope = versionScope(for: fileURL)
@@ -415,6 +458,53 @@ struct WebDAVSyncService: Sendable {
             throw BookProviderError.networkError("备份上传失败（HTTP \(putHTTP.statusCode)）")
         }
         await versionStore.replace(WebDAVRemoteVersion.from(putHTTP), for: scope, expected: base)
+    }
+
+    static func mergeSnapshots(local: NovelReaderBackupPayload, remote: NovelReaderBackupPayload) throws -> NovelReaderBackupPayload {
+        try local.validateVersion()
+        try remote.validateVersion()
+        var books = local.books
+        for other in remote.books {
+            if let index = books.firstIndex(where: { $0.id == other.id }) {
+                let current = books[index]
+                var merged = other.lastReadAt > current.lastReadAt ? other : current
+                merged.isPinned = current.isPinned || other.isPinned
+                if merged.shelfGroup.isEmpty { merged.shelfGroup = current.shelfGroup.isEmpty ? other.shelfGroup : current.shelfGroup }
+                merged.bookmarks = current.bookmarks
+                for bookmark in other.bookmarks where !merged.bookmarks.contains(where: {
+                    if let id = bookmark.id { return $0.id == id }
+                    return $0.chapterIndex == bookmark.chapterIndex && $0.charOffset == bookmark.charOffset && $0.excerpt == bookmark.excerpt && $0.note == bookmark.note
+                }) {
+                    merged.bookmarks.append(bookmark)
+                }
+                books[index] = merged
+            } else {
+                books.append(other)
+            }
+        }
+        var sources = local.bookSources
+        for source in remote.bookSources where !sources.contains(where: { $0.sourceURL == source.sourceURL }) { sources.append(source) }
+        var rules = local.replaceRules
+        for rule in remote.replaceRules where !rules.contains(rule) { rules.append(rule) }
+        var notes = local.notes
+        for note in remote.notes where !notes.contains(where: { $0.id == note.id }) { notes.append(note) }
+        var sessions = local.readingSessions
+        for session in remote.readingSessions {
+            if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+                if session.durationSeconds > sessions[index].durationSeconds { sessions[index] = session }
+            } else { sessions.append(session) }
+        }
+        var themes = local.themes ?? remote.themes
+        if let current = themes, let other = remote.themes {
+            var packs = current.customPacks
+            for pack in other.customPacks where !packs.contains(where: { $0.id == pack.id }) { packs.append(pack) }
+            themes = ThemeBackupDTO(
+                customPacks: packs, activePackID: current.activePackID,
+                bookThemeBindings: (other.bookThemeBindings ?? [:]).merging(current.bookThemeBindings ?? [:]) { _, local in local },
+                assetsBase64: (other.assetsBase64 ?? [:]).merging(current.assetsBase64 ?? [:]) { _, local in local }
+            )
+        }
+        return NovelReaderBackupPayload(schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now, books: books, bookSources: sources, replaceRules: rules, themes: themes, notes: notes, readingSessions: sessions)
     }
 
     func downloadBackup() async throws -> NovelReaderBackupPayload {
@@ -471,10 +561,12 @@ struct WebDAVSyncService: Sendable {
     static func buildPayload(
         from modelContext: ModelContext,
         themeManager: ThemeManager = .shared
-    ) -> NovelReaderBackupPayload {
-        let books = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
-        let sources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
-        let rules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
+    ) throws -> NovelReaderBackupPayload {
+        let books = try modelContext.fetch(FetchDescriptor<Book>())
+        let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
+        let rules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
+        let notes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())
+        let sessions = try modelContext.fetch(FetchDescriptor<ReadingSession>())
 
         let bookDTOs = books.map { b in
             b.migrateLegacyAudioProgressIfNeeded()
@@ -498,6 +590,7 @@ struct WebDAVSyncService: Sendable {
                 lastReadAt: b.lastReadAt,
                 bookmarks: b.bookmarks.map {
                     BookmarkBackupDTO(
+                        id: $0.id,
                         chapterIndex: $0.chapterIndex,
                         chapterTitle: $0.chapterTitle,
                         charOffset: $0.charOffset,
@@ -559,12 +652,18 @@ struct WebDAVSyncService: Sendable {
         }
 
         return NovelReaderBackupPayload(
-            schemaVersion: 2,
+            schemaVersion: NovelReaderBackupPayload.currentSchemaVersion,
             exportedAt: .now,
             books: bookDTOs,
             bookSources: sourceDTOs,
             replaceRules: ruleDTOs,
-            themes: themeDTO
+            themes: themeDTO,
+            notes: notes.map {
+                ReaderNoteBackupDTO(id: $0.id, bookID: $0.bookID, chapterIndex: $0.chapterIndex, paragraphIndex: $0.paragraphIndex, paragraphExcerpt: $0.paragraphExcerpt, content: $0.content, highlightColorHex: $0.highlightColorHex, bookTitle: $0.bookTitle, chapterTitle: $0.chapterTitle, createdAt: $0.createdAt)
+            },
+            readingSessions: sessions.map {
+                ReadingSessionBackupDTO(id: $0.id, bookID: $0.bookID, bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds, recordedAt: $0.recordedAt)
+            }
         )
     }
 
@@ -574,18 +673,25 @@ struct WebDAVSyncService: Sendable {
         into modelContext: ModelContext,
         themeManager: ThemeManager = .shared
     ) throws -> WebDAVRestoreSummary {
-        let existingBooks = try modelContext.fetch(FetchDescriptor<Book>())
+        try payload.validateVersion()
+        // Preserve the caller's pending edits before starting a recoverable restore.
+        try modelContext.save()
+        var existingBooks = try modelContext.fetch(FetchDescriptor<Book>())
         let existingSources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
-        let existingRules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
+        var existingRules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
+        let existingNotes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())
+        let existingSessions = try modelContext.fetch(FetchDescriptor<ReadingSession>())
 
         var booksUpdated = 0
         var booksAdded = 0
         var bookmarksAdded = 0
+        var bookIDMapping: [UUID: UUID] = [:]
+        var localBooksRequiringImport: [String] = []
 
         for dto in payload.books {
             let matched = existingBooks.first(where: {
                 $0.id == dto.id ||
-                ($0.title == dto.title && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL)
+                (!dto.bookURL.isEmpty && $0.title == dto.title && $0.author == dto.author && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL)
             })
 
             let targetBook: Book
@@ -628,19 +734,25 @@ struct WebDAVSyncService: Sendable {
                 newBook.isPinned = dto.isPinned
                 newBook.shelfGroup = dto.shelfGroup
                 modelContext.insert(newBook)
+                existingBooks.append(newBook)
                 targetBook = newBook
                 booksAdded += 1
             } else {
                 // Local TXT/EPUB binary is not in JSON backup; skip creating broken empty shell
+                localBooksRequiringImport.append(dto.title)
                 continue
             }
+            bookIDMapping[dto.id] = targetBook.id
 
             for bm in dto.bookmarks {
                 let duplicate = targetBook.bookmarks.contains {
-                    $0.chapterIndex == bm.chapterIndex && abs($0.charOffset - bm.charOffset) < 20
+                    if let id = bm.id { return $0.id == id }
+                    return $0.chapterIndex == bm.chapterIndex && $0.charOffset == bm.charOffset
+                        && $0.excerpt == bm.excerpt && $0.note == bm.note
                 }
                 if !duplicate {
                     let record = Bookmark(
+                        id: bm.id ?? UUID(),
                         chapterIndex: bm.chapterIndex,
                         chapterTitle: bm.chapterTitle,
                         charOffset: bm.charOffset,
@@ -682,18 +794,52 @@ struct WebDAVSyncService: Sendable {
 
         var rulesMerged = 0
         for r in payload.replaceRules {
-            let exists = existingRules.contains { $0.pattern == r.pattern && $0.replacement == r.replacement }
+            let exists = existingRules.contains { $0.pattern == r.pattern && $0.replacement == r.replacement && $0.scope == r.scope && $0.isRegex == r.isRegex }
             if !exists {
-                modelContext.insert(ReplaceRule(
+                let record = ReplaceRule(
                     name: r.name,
                     pattern: r.pattern,
                     replacement: r.replacement,
                     isRegex: r.isRegex,
                     isEnabled: r.isEnabled,
                     scope: r.scope
-                ))
+                )
+                modelContext.insert(record)
+                existingRules.append(record)
                 rulesMerged += 1
             }
+        }
+
+        var notesByID = Dictionary(existingNotes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var notesAdded = 0
+        for note in payload.notes {
+            if let existing = notesByID[note.id] {
+                if let bookID = bookIDMapping[note.bookID] { existing.bookID = bookID }
+            } else {
+                let record = LocalReaderNote(id: note.id, bookID: bookIDMapping[note.bookID] ?? note.bookID, chapterIndex: note.chapterIndex, paragraphIndex: note.paragraphIndex, paragraphExcerpt: note.paragraphExcerpt, content: note.content, highlightColorHex: note.highlightColorHex, bookTitle: note.bookTitle, chapterTitle: note.chapterTitle, createdAt: note.createdAt)
+                modelContext.insert(record)
+                notesByID[note.id] = record
+                notesAdded += 1
+            }
+        }
+        var sessionsByID = Dictionary(existingSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var sessionsAdded = 0
+        for session in payload.readingSessions {
+            if let existing = sessionsByID[session.id] {
+                if let bookID = bookIDMapping[session.bookID] { existing.bookID = bookID }
+                existing.durationSeconds = max(existing.durationSeconds, session.durationSeconds)
+            } else {
+                let record = ReadingSession(id: session.id, bookID: bookIDMapping[session.bookID] ?? session.bookID, bookTitle: session.bookTitle, dayKey: session.dayKey, durationSeconds: max(0, session.durationSeconds), recordedAt: session.recordedAt)
+                modelContext.insert(record)
+                sessionsByID[session.id] = record
+                sessionsAdded += 1
+            }
+        }
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            throw error
         }
 
         var themesMerged = 0
@@ -743,13 +889,12 @@ struct WebDAVSyncService: Sendable {
             if let bindings = themeBackup.bookThemeBindings {
                 for (bookKey, packID) in bindings {
                     if let uuid = UUID(uuidString: bookKey) {
-                        themeManager.bindTheme(packID, for: uuid)
+                        themeManager.bindTheme(packID, for: bookIDMapping[uuid] ?? uuid)
                     }
                 }
             }
         }
 
-        try modelContext.save()
         return WebDAVRestoreSummary(
             booksUpdated: booksUpdated,
             booksAdded: booksAdded,
@@ -757,7 +902,10 @@ struct WebDAVSyncService: Sendable {
             sourcesMerged: sourcesMerged,
             sourcesSkipped: sourcesSkipped,
             rulesMerged: rulesMerged,
-            themesMerged: themesMerged
+            themesMerged: themesMerged,
+            notesAdded: notesAdded,
+            sessionsAdded: sessionsAdded,
+            localBooksRequiringImport: localBooksRequiringImport
         )
     }
 }

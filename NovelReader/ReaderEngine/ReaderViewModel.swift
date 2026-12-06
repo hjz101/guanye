@@ -76,6 +76,8 @@ final class ReaderViewModel {
 
     /// Only the latest chapter request can commit a completed candidate.
     private var chapterLoadGeneration: UInt64 = 0
+    private var renderedChapterIndex: Int?
+    private var visibleAIParagraphs: [Int: String] = [:]
     private var preloadTask: Task<Void, Never>?
     private var typographyTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
@@ -338,6 +340,8 @@ final class ReaderViewModel {
             pageSlices = slices
             currentPageIndex = page
             currentCharOffset = slices[page].range.location
+            renderedChapterIndex = index
+            visibleAIParagraphs.removeAll()
             renderToken = UUID()
             isChapterLoadInFlight = false
             isLoading = false
@@ -711,7 +715,8 @@ final class ReaderViewModel {
     }
 
     func repaginate(preservingOffset: Bool) {
-        guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
+        // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
         let config = settings.typographyConfig(forBookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
@@ -754,6 +759,27 @@ final class ReaderViewModel {
         currentPageIndex = pageIndex
         currentCharOffset = pageSlices[pageIndex].range.location
         saveProgress()
+    }
+
+    var aiReadContextText: String {
+        guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
+        if settings.pageTurnMode == .vertical {
+            let paragraphs = cleanedParagraphs
+            return visibleAIParagraphs.keys.sorted().compactMap { index in
+                guard paragraphs.indices.contains(index),
+                      visibleAIParagraphs[index] == paragraphs[index] else { return nil }
+                return paragraphs[index]
+            }.joined(separator: "\n")
+        }
+        guard pageSlices.indices.contains(currentPageIndex) else { return "" }
+        return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
+    }
+
+    func markAIParagraphVisible(_ index: Int, text: String) {
+        let paragraphs = cleanedParagraphs
+        guard renderedChapterIndex == currentChapterIndex, paragraphs.indices.contains(index),
+              paragraphs[index] == text else { return }
+        visibleAIParagraphs[index] = text
     }
 
     func turnPageForward() async {

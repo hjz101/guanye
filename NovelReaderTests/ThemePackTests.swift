@@ -551,12 +551,12 @@ struct ThemePackTests {
         #expect(managerA.effectivePack(for: .light).id == custom.id)
         managerA.activeBookOverrideID = nil
 
-        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self])
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
         let modelConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: schema, configurations: [modelConfig])
         let ctx = ModelContext(container)
 
-        let payload = WebDAVSyncService.buildPayload(from: ctx, themeManager: managerA)
+        let payload = try WebDAVSyncService.buildPayload(from: ctx, themeManager: managerA)
         #expect(payload.themes?.customPacks.count == 1)
         #expect(payload.themes?.assetsBase64?[savedBg] != nil)
         #expect(payload.themes?.bookThemeBindings?[bookID.uuidString] == custom.id)

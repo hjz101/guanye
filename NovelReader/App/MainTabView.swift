@@ -187,7 +187,7 @@ struct MainTabView: View {
         .animation(.easeInOut(duration: 0.2), value: uiBridge.toastMessage)
         .sheet(item: $uiBridge.activeBrowserRequest) { req in
             LegadoWebViewSheet(request: req) { result in
-                uiBridge.finishBrowser(result: result)
+                uiBridge.finishBrowser(requestID: req.id, result: result)
             }
         }
         .fullScreenCover(isPresented: $showAudioPlayer) {

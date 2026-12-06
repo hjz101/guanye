@@ -154,72 +154,141 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     // MARK: - Cookie Store
 
-    /// Cookies are scoped by book source: a source can no longer read or inject another source's session.
-    func getCookie(for urlString: String, sourceKey: String? = nil) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return cookieValueLocked(for: urlString, sourceKey: sourceKey)
+    private struct CookieRecord: Codable {
+        let name: String
+        let value: String
+        let domain: String
+        let path: String
+        let hostOnly: Bool
+        let secure: Bool
+        let httpOnly: Bool
+        let expires: Date?
+
+        var identity: String { domain + "\n" + path + "\n" + name }
+        func matches(_ url: URL) -> Bool {
+            guard let host = url.host?.lowercased(),
+                  host == domain || (!hostOnly && host.hasSuffix("." + domain)),
+                  !secure || url.scheme?.lowercased() == "https" else { return false }
+            let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            let targetPath = encodedPath.isEmpty ? "/" : encodedPath
+            return targetPath == path || (targetPath.hasPrefix(path) && (path.hasSuffix("/") || targetPath.dropFirst(path.count).hasPrefix("/")))
+        }
+        var cookie: HTTPCookie? {
+            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value,
+                .domain: hostOnly ? domain : "." + domain, .path: path]
+            if secure { properties[.secure] = "TRUE" }
+            if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+            if let expires { properties[.expires] = expires }
+            return HTTPCookie(properties: properties)
+        }
     }
 
-    private func cookieValueLocked(for urlString: String, sourceKey: String?) -> String {
-        let domainKey = cookieDomainKey(for: urlString)
-        let prefix = cookiePrefix(for: sourceKey)
-        return defaults.string(forKey: prefix + domainKey) ?? ""
+    // Version 3 deliberately does not import the old flattened jar: its lost host/path/
+    // security metadata cannot be recovered safely. Existing sources may need to log in again.
+    private func cookieStorageKey(_ sourceKey: String?) -> String {
+        "legado.cookie3." + normalizedKey(sourceKey ?? "")
+    }
+    private func recordsLocked(_ sourceKey: String?) -> [CookieRecord] {
+        guard let data = defaults.data(forKey: cookieStorageKey(sourceKey)),
+              let records = try? PropertyListDecoder().decode([CookieRecord].self, from: data) else { return [] }
+        return records.filter { $0.expires.map { $0 > Date() } ?? true }
+    }
+    private func saveLocked(_ records: [CookieRecord], sourceKey: String?) {
+        if let data = try? PropertyListEncoder().encode(records) { defaults.set(data, forKey: cookieStorageKey(sourceKey)) }
+    }
+    private func mergeLocked(_ incoming: [CookieRecord], sourceKey: String?, fromScript: Bool) {
+        var records = recordsLocked(sourceKey)
+        for record in incoming {
+            if fromScript && records.contains(where: { $0.identity == record.identity && $0.httpOnly }) { continue }
+            records.removeAll { $0.identity == record.identity }
+            if record.expires.map({ $0 > Date() }) ?? true { records.append(record) }
+        }
+        saveLocked(records, sourceKey: sourceKey)
+    }
+
+    /// Script-readable cookies exclude HttpOnly; requests use the separate accessor below.
+    func getCookie(for urlString: String, sourceKey: String? = nil) -> String {
+        cookieHeader(for: urlString, sourceKey: sourceKey, includeHTTPOnly: false)
+    }
+    func requestCookieHeader(for urlString: String, sourceKey: String?) -> String {
+        cookieHeader(for: urlString, sourceKey: sourceKey, includeHTTPOnly: true)
+    }
+    private func cookieHeader(for urlString: String, sourceKey: String?, includeHTTPOnly: Bool) -> String {
+        guard let url = URL(string: urlString) else { return "" }
+        return lock.withLock {
+            recordsLocked(sourceKey).filter { $0.matches(url) && (includeHTTPOnly || !$0.httpOnly) }
+                .sorted { $0.path.count > $1.path.count }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        }
+    }
+    func allCookies(sourceKey: String?) -> [HTTPCookie] {
+        lock.withLock { recordsLocked(sourceKey).compactMap(\.cookie) }
     }
 
     func setCookie(_ cookieString: String, for urlString: String, sourceKey: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let domainKey = cookieDomainKey(for: urlString)
-        let prefix = cookiePrefix(for: sourceKey)
-        let merged = mergeCookieHeader(
-            existing: defaults.string(forKey: prefix + domainKey) ?? "",
-            incoming: cookieString
-        )
-        defaults.set(merged, forKey: prefix + domainKey)
+        guard let url = URL(string: urlString) else { return }
+        let parts = cookieString.components(separatedBy: ";")
+        let attributes: Set<String> = ["path", "domain", "secure", "httponly", "expires", "max-age", "samesite"]
+        let hasAttributes = parts.dropFirst().contains { attributes.contains($0.trimmingCharacters(in: .whitespaces).components(separatedBy: "=")[0].lowercased()) }
+        let lines = hasAttributes ? [cookieString] : parts.map { $0 + "; Path=/" }
+        let records = lines.flatMap { parseCookieLine($0, url: url, fromScript: true) }
+        lock.withLock { mergeLocked(records, sourceKey: sourceKey, fromScript: true) }
     }
-
     func replaceCookie(_ cookieString: String, for urlString: String, sourceKey: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let domainKey = cookieDomainKey(for: urlString)
-        defaults.set(cookieString, forKey: cookiePrefix(for: sourceKey) + domainKey)
+        removeCookie(for: urlString, sourceKey: sourceKey)
+        setCookie(cookieString, for: urlString, sourceKey: sourceKey)
     }
-
     func removeCookie(for urlString: String, sourceKey: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let domainKey = cookieDomainKey(for: urlString)
-        defaults.removeObject(forKey: cookiePrefix(for: sourceKey) + domainKey)
+        guard let url = URL(string: urlString) else { return }
+        lock.withLock { saveLocked(recordsLocked(sourceKey).filter { !$0.matches(url) || $0.httpOnly }, sourceKey: sourceKey) }
     }
-
-    private func cookiePrefix(for sourceKey: String?) -> String {
-        guard let sourceKey, !sourceKey.isEmpty else { return Prefix.cookieV2 }
-        return Prefix.cookieV2 + normalizedKey(sourceKey) + "."
-    }
-
     func getCookieValue(for urlString: String, key: String, sourceKey: String? = nil) -> String {
-        let cookieStr = getCookie(for: urlString, sourceKey: sourceKey)
-        for pair in cookieStr.split(separator: ";") {
-            let trimmed = pair.trimmingCharacters(in: .whitespaces)
-            guard let eq = trimmed.firstIndex(of: "=") else { continue }
-            let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
-            if k == key {
-                return String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
-            }
+        for pair in getCookie(for: urlString, sourceKey: sourceKey).split(separator: ";") {
+            let parts = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2 && parts[0] == key { return String(parts[1]) }
         }
         return ""
     }
-
     func captureResponseCookies(from response: HTTPURLResponse, url: URL, sourceKey: String? = nil) {
-        guard let headers = response.allHeaderFields as? [String: String] else { return }
-        let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
-        guard !cookies.isEmpty else { return }
-        // HttpOnly cookies are valid for requests but must not be exposed to JS callers.
-        let headerString = cookies.filter { !$0.isHTTPOnly }
-            .map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-        guard !headerString.isEmpty else { return }
-        setCookie(headerString, for: url.absoluteString, sourceKey: sourceKey)
+        // Foundation combines multiple Set-Cookie fields. Split cookie boundaries, not the
+        // comma in Expires=Wed, 01 Jan...; Foundation still parses each standard cookie.
+        let raw = response.allHeaderFields.first { "\($0.key)".lowercased() == "set-cookie" }.map { "\($0.value)" } ?? ""
+        let separator = try? NSRegularExpression(pattern: #",(?=\s*[^\s;,=]+=)"#)
+        let marked = separator?.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "\n") ?? raw
+        let incoming = marked.components(separatedBy: "\n").flatMap { parseCookieLine($0, url: url, fromScript: false) }
+        lock.withLock { mergeLocked(incoming, sourceKey: sourceKey, fromScript: false) }
+    }
+    private func parseCookieLine(_ line: String, url: URL, fromScript: Bool) -> [CookieRecord] {
+        var attributes: [String: String] = [:]
+        for part in line.components(separatedBy: ";").dropFirst() {
+            let pair = part.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if let key = pair.first { attributes[key.lowercased()] = pair.count > 1 ? String(pair[1]) : "" }
+        }
+        let now = Date()
+        let requestPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+        let directory = requestPath.lastIndex(of: "/").map { String(requestPath[..<$0]) } ?? ""
+        let defaultPath = directory.isEmpty ? "/" : directory
+        let path = attributes["path"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? defaultPath
+        return HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: url).compactMap { cookie in
+            let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            guard let host = url.host?.lowercased(), host == domain || host.hasSuffix("." + domain) else { return nil }
+            let expiry: Date?
+            if let age = attributes["max-age"], let seconds = TimeInterval(age), seconds.isFinite {
+                expiry = now.addingTimeInterval(max(-1, min(seconds, 315_360_000)))
+            } else { expiry = cookie.expiresDate }
+            return CookieRecord(name: cookie.name, value: cookie.value, domain: domain,
+                path: path, hostOnly: attributes["domain"] == nil,
+                secure: cookie.isSecure, httpOnly: !fromScript && cookie.isHTTPOnly, expires: expiry)
+        }
+    }
+
+    /// Browser stores are ephemeral and seeded only with this source. Preserve HttpOnly
+    /// metadata and remove cookies deleted in the browser, without flattening into JS text.
+    func synchronizeBrowserCookies(_ cookies: [HTTPCookie], sourceKey: String) {
+        let records = cookies.map { cookie in CookieRecord(name: cookie.name, value: cookie.value,
+            domain: cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased(),
+            path: cookie.path, hostOnly: !cookie.domain.hasPrefix("."), secure: cookie.isSecure,
+            httpOnly: cookie.isHTTPOnly, expires: cookie.expiresDate) }
+        lock.withLock { saveLocked(records.filter { $0.expires.map { $0 > Date() } ?? true }, sourceKey: sourceKey) }
     }
 
     // MARK: - Memory & Disk Cache
@@ -278,38 +347,20 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         return trimmed.lowercased()
     }
 
-    private func mergeCookieHeader(existing: String, incoming: String) -> String {
-        var map: [String: String] = [:]
-        var order: [String] = []
-        let ignoredAttrs: Set<String> = ["path", "domain", "expires", "max-age", "httponly", "secure", "samesite", "priority"]
 
-        func ingest(_ raw: String) {
-            for part in raw.split(separator: ";") {
-                let item = part.trimmingCharacters(in: .whitespaces)
-                guard let eq = item.firstIndex(of: "=") else { continue }
-                let k = String(item[..<eq]).trimmingCharacters(in: .whitespaces)
-                let v = String(item[item.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
-                guard !k.isEmpty, !ignoredAttrs.contains(k.lowercased()) else { continue }
-                if map[k] == nil { order.append(k) }
-                map[k] = v
-            }
-        }
-
-        ingest(existing)
-        ingest(incoming)
-        return order.compactMap { k in map[k].map { "\(k)=\($0)" } }.joined(separator: "; ")
-    }
 }
 
 // MARK: - UI Bridge (Toast, Logs, WKWebView Browser Requests)
 
 struct LegadoBrowserRequest: Identifiable, Sendable {
-    let id = UUID()
+    let id: UUID
     let url: String
     let title: String
     let htmlContent: String?
     /// Book source whose cookies this browser session belongs to.
     var sourceKey: String? = nil
+    var enabledCookieJar = false
+    var store: LegadoRuntimeStore = .shared
 }
 
 struct LegadoBrowserResult: Sendable {
@@ -328,8 +379,7 @@ final class LegadoUIBridge {
 
     private var toastDismissTask: Task<Void, Never>?
     private var browserCompletion: ((LegadoBrowserResult) -> Void)?
-    private var activeBrowserRequestID: Int?
-    private var browserRequestID = 0
+    private var activeBrowserRequestID: UUID?
 
     func showToast(_ message: String, long: Bool = false) {
         let cleaned = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -359,26 +409,27 @@ final class LegadoUIBridge {
         recentLogs.removeAll()
     }
 
-    func openBrowser(url: String, title: String, htmlContent: String? = nil, sourceKey: String? = nil, onComplete: ((LegadoBrowserResult) -> Void)? = nil) -> Int {
-        browserRequestID += 1
-        let requestID = browserRequestID
-        // Only one browser request is visible at a time. Superseding a request invalidates
-        // its callback so a stale waiter cannot receive another request's result.
+    @discardableResult
+    func openBrowser(requestID: UUID = UUID(), url: String, title: String, htmlContent: String? = nil, sourceKey: String? = nil, enabledCookieJar: Bool = false, store: LegadoRuntimeStore = .shared, onComplete: ((LegadoBrowserResult) -> Void)? = nil) -> UUID {
+        let previous = activeBrowserRequest
+        let previousCompletion = browserCompletion
         browserCompletion = onComplete
         activeBrowserRequestID = requestID
-        activeBrowserRequest = LegadoBrowserRequest(url: url, title: title, htmlContent: htmlContent, sourceKey: sourceKey)
+        activeBrowserRequest = LegadoBrowserRequest(id: requestID, url: url, title: title, htmlContent: htmlContent, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar, store: store)
+        // Single-sheet presentation explicitly completes the superseded waiter now.
+        previousCompletion?(LegadoBrowserResult(url: previous?.url ?? "", body: ""))
         return requestID
     }
 
     /// Cancels a pending await callback when its JS waiter times out.
-    func cancelBrowserRequest(_ requestID: Int) {
-        guard activeBrowserRequestID == requestID else { return }
-        browserCompletion = nil
-        activeBrowserRequestID = nil
-        activeBrowserRequest = nil
+    func cancelBrowserRequest(_ requestID: UUID) {
+        finishBrowser(requestID: requestID, result: LegadoBrowserResult(url: activeBrowserRequest?.url ?? "", body: ""))
     }
 
-    func finishBrowser(result: LegadoBrowserResult) {
+    func isBrowserRequestActive(_ requestID: UUID) -> Bool { activeBrowserRequestID == requestID }
+
+    func finishBrowser(requestID: UUID, result: LegadoBrowserResult) {
+        guard activeBrowserRequestID == requestID else { return }
         let cb = browserCompletion
         browserCompletion = nil
         activeBrowserRequestID = nil

@@ -72,6 +72,7 @@ struct LegadoJSContextConfig: Sendable {
     let varBag: LegadoVarBag
     let store: LegadoRuntimeStore
     let session: URLSession
+    let executionTimeout: TimeInterval
 
     init(
         source: LegadoBookSource? = nil,
@@ -85,7 +86,8 @@ struct LegadoJSContextConfig: Sendable {
         resolvedHeaderJSON: String? = nil,
         varBag: LegadoVarBag = LegadoVarBag(),
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared
+        session: URLSession = LegadoNetwork.session,
+        executionTimeout: TimeInterval = 30
     ) {
         self.source = source
         self.baseUrl = baseUrl
@@ -99,6 +101,7 @@ struct LegadoJSContextConfig: Sendable {
         self.varBag = varBag
         self.store = store
         self.session = session
+        self.executionTimeout = executionTimeout
     }
 }
 
@@ -111,10 +114,9 @@ struct LegadoJSContextConfig: Sendable {
 /// - `book.*` & `chapter.*` snapshots
 /// - Rhino/Android `Packages.*` compatibility shims (`Base64`, `Thread.sleep`, `java.lang.String`, `java.net.URL`, `TimeoutCancellationException`)
 enum LegadoJSSandbox {
-    private static let workerQueue = DispatchQueue(label: "com.novelreader.legado.js", qos: .userInitiated, attributes: .concurrent)
-    /// Untrusted book-source scripts may contain infinite loops. Bound concurrent executions
-    /// so a runaway source cannot exhaust the global concurrent thread pool.
-    private static let executionSlots = DispatchSemaphore(value: 4)
+    static func runAsync<T: Sendable>(timeout: TimeInterval = 30, _ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await LegadoExecutor.run(timeout: timeout, body)
+    }
 
     static func evaluateAsync(
         script: String,
@@ -123,23 +125,9 @@ enum LegadoJSSandbox {
         parseResultAsJSON: Bool = false,
         extraPrelude: String? = nil
     ) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            workerQueue.async {
-                executionSlots.wait()
-                defer { executionSlots.signal() }
-                do {
-                    let output = try evaluateSync(
-                        script: script,
-                        result: result,
-                        config: config,
-                        parseResultAsJSON: parseResultAsJSON,
-                        extraPrelude: extraPrelude
-                    )
-                    continuation.resume(returning: output)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await runAsync(timeout: config.executionTimeout) {
+            try evaluateSync(script: script, result: result, config: config,
+                             parseResultAsJSON: parseResultAsJSON, extraPrelude: extraPrelude)
         }
     }
 
@@ -165,8 +153,6 @@ enum LegadoJSSandbox {
         parseResultAsJSON: Bool = false,
         extraPrelude: String? = nil
     ) throws -> String {
-        executionSlots.wait()
-        defer { executionSlots.signal() }
         let session = try LegadoJSSession(config: config, extraPrelude: extraPrelude)
         return try session.evaluate(script: script, result: result, parseResultAsJSON: parseResultAsJSON)
     }
@@ -174,6 +160,34 @@ enum LegadoJSSandbox {
     /// Creates a reusable `JSContext` with `jsLib` & bridges compiled ONCE so multi-item rules
     /// (e.g. 50 books in `ruleExplore.bookUrl` / `ruleSearch.bookUrl`) run 20-50x faster.
     final class LegadoJSSession {
+        private let worker: Int
+        private let execution: LegadoExecution
+        private let runtime: Runtime
+
+        init(config: LegadoJSContextConfig, extraPrelude: String? = nil) throws {
+            let worker = LegadoExecutor.worker()
+            let execution = LegadoExecutor.current ?? LegadoExecution(timeout: config.executionTimeout)
+            self.worker = worker
+            self.execution = execution
+            self.runtime = try LegadoExecutor.sync(worker: worker, execution: execution) {
+                try Runtime(config: config, extraPrelude: extraPrelude)
+            }
+        }
+
+        func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+            try LegadoExecutor.sync(worker: worker, execution: execution) {
+                try runtime.evaluate(script: script, result: result, parseResultAsJSON: parseResultAsJSON)
+            }
+        }
+
+        func evaluate(script: String, jsonObject: Any) throws -> String {
+            try LegadoExecutor.sync(worker: worker, execution: execution) {
+                try runtime.evaluate(script: script, jsonObject: jsonObject)
+            }
+        }
+    }
+
+    private final class Runtime {
         private let context: JSContext
         private var jsExceptionMessage: String?
 
@@ -213,7 +227,9 @@ enum LegadoJSSandbox {
                         keyword: config.keyword,
                         page: config.page,
                         store: config.store,
-                        session: config.session
+                        session: config.session,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false
                     )
                     return resp.body
                 } catch {
@@ -231,7 +247,9 @@ enum LegadoJSSandbox {
                         keyword: config.keyword,
                         page: config.page,
                         store: config.store,
-                        session: config.session
+                        session: config.session,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false
                     )
                     let bodyFn: @convention(block) () -> String = { resp.body }
                     let urlFn: @convention(block) () -> String = { resp.finalURL }
@@ -268,7 +286,9 @@ enum LegadoJSSandbox {
                         keyword: config.keyword,
                         page: config.page,
                         store: config.store,
-                        session: config.session
+                        session: config.session,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false
                     )
                     let bodyFn: @convention(block) () -> String = { resp.body }
                     let urlFn: @convention(block) () -> String = { resp.finalURL }
@@ -371,6 +391,7 @@ enum LegadoJSSandbox {
                 LegadoNetwork.defaultUserAgent
             }
             let javaGetCookieFn: @convention(block) (String, JSValue?) -> String = { url, keyVal in
+                guard config.source?.enabledCookieJar == true else { return "" }
                 let key = LegadoJSSandbox.jsValueToString(keyVal)
                 if !key.isEmpty {
                     return config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)
@@ -422,28 +443,33 @@ enum LegadoJSSandbox {
             }
             let getThemeModeFn: @convention(block) () -> String = { "6" }
             let startBrowserFn: @convention(block) (String, JSValue?) -> Void = { url, titleVal in
+                guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
                 let title = LegadoJSSandbox.jsValueToString(titleVal)
                 let resolvedTitle = title.isEmpty ? "内置浏览器" : title
                 if let html = LegadoJSSandbox.decodeDataHTMLURL(url) {
                     Task { @MainActor in
-                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: resolvedTitle, htmlContent: html)
+                        guard (try? execution.check()) != nil else { return }
+                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: resolvedTitle, htmlContent: html, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
                     }
                 } else {
                     Task { @MainActor in
-                        LegadoUIBridge.shared.openBrowser(url: url, title: resolvedTitle)
+                        guard (try? execution.check()) != nil else { return }
+                        LegadoUIBridge.shared.openBrowser(url: url, title: resolvedTitle, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
                     }
                 }
             }
             let showBrowserFn: @convention(block) (String, JSValue?) -> Void = { urlOrHTML, titleVal in
+                guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
                 let title = LegadoJSSandbox.jsValueToString(titleVal)
                 let trimmed = urlOrHTML.trimmingCharacters(in: .whitespacesAndNewlines)
                 let lower = trimmed.lowercased()
                 let isURL = lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:")
                 Task { @MainActor in
+                    guard (try? execution.check()) != nil else { return }
                     if isURL {
-                        LegadoUIBridge.shared.openBrowser(url: trimmed, title: title.isEmpty ? "内置浏览器" : title)
+                        LegadoUIBridge.shared.openBrowser(url: trimmed, title: title.isEmpty ? "内置浏览器" : title, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
                     } else {
-                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: trimmed)
+                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: trimmed, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
                     }
                 }
             }
@@ -453,27 +479,22 @@ enum LegadoJSSandbox {
                     let emptyFn: @convention(block) () -> String = { "" }
                     return ["body": emptyFn, "url": { url } as @convention(block) () -> String]
                 }
-                final class BrowserBox: @unchecked Sendable {
-                    var result: LegadoBrowserResult
-                    init(url: String) {
-                        self.result = LegadoBrowserResult(url: url, body: "")
-                    }
-                }
-                let box = BrowserBox(url: url)
-                let sem = DispatchSemaphore(value: 0)
-                nonisolated(unsafe) var requestID = 0
+                let box = LegadoBrowserWait(url: url)
+                let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 30)
                 Task { @MainActor in
-                    requestID = LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title, sourceKey: sourceKey) { res in
-                        box.result = res
-                        sem.signal()
+                    guard !box.isComplete, (try? execution.check()) != nil else { return }
+                    LegadoUIBridge.shared.openBrowser(requestID: box.requestID, url: url, title: title.isEmpty ? "浏览器验证" : title, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store) { res in
+                        box.complete(res)
                     }
                 }
-                let timedOut = sem.wait(timeout: .now() + 30) == .timedOut
-                if timedOut {
-                    Task { @MainActor in LegadoUIBridge.shared.cancelBrowserRequest(requestID) }
+                do { try execution.wait(box.semaphore, maximum: 30) }
+                catch {
+                    box.complete(LegadoBrowserResult(url: url, body: ""))
+                    Task { @MainActor in LegadoUIBridge.shared.cancelBrowserRequest(box.requestID) }
                 }
-                let bodyFn: @convention(block) () -> String = { box.result.body }
-                let urlFn: @convention(block) () -> String = { box.result.url }
+                let result = box.value
+                let bodyFn: @convention(block) () -> String = { result.body }
+                let urlFn: @convention(block) () -> String = { result.url }
                 return ["body": bodyFn, "url": urlFn]
             }
             let noopFn: @convention(block) () -> Void = {}
@@ -573,19 +594,19 @@ enum LegadoJSSandbox {
 
             // 4. Bind `cookie` bridge
             let cookieGetFn: @convention(block) (String) -> String = { url in
-                config.store.getCookie(for: url, sourceKey: sourceKey)
+                config.source?.enabledCookieJar == true ? config.store.getCookie(for: url, sourceKey: sourceKey) : ""
             }
             let cookieSetFn: @convention(block) (String, String) -> Void = { url, c in
-                config.store.setCookie(c, for: url, sourceKey: sourceKey)
+                if config.source?.enabledCookieJar == true { config.store.setCookie(c, for: url, sourceKey: sourceKey) }
             }
             let cookieReplaceFn: @convention(block) (String, String) -> Void = { url, c in
-                config.store.replaceCookie(c, for: url, sourceKey: sourceKey)
+                if config.source?.enabledCookieJar == true { config.store.replaceCookie(c, for: url, sourceKey: sourceKey) }
             }
             let cookieRemoveFn: @convention(block) (String) -> Void = { url in
-                config.store.removeCookie(for: url, sourceKey: sourceKey)
+                if config.source?.enabledCookieJar == true { config.store.removeCookie(for: url, sourceKey: sourceKey) }
             }
             let cookieGetKeyFn: @convention(block) (String, String) -> String = { url, key in
-                config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)
+                config.source?.enabledCookieJar == true ? config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey) : ""
             }
             let cookieObj: [String: Any] = [
                 "getCookie": cookieGetFn,
@@ -659,8 +680,17 @@ enum LegadoJSSandbox {
 
             // 7. Inject Rhino / Android `Packages` compatibility shim (including native AES-GCM & UTF-8 bytes)
             let sleepFn: @convention(block) (Double) -> Void = { ms in
-                let bounded = min(max(0, ms), 5000)
-                Thread.sleep(forTimeInterval: bounded / 1000.0)
+                guard ms.isFinite else { return }
+                let bounded = min(max(0, ms), 5000) / 1000.0
+                if let execution = LegadoExecutor.current {
+                    let end = ProcessInfo.processInfo.systemUptime + bounded
+                    while ProcessInfo.processInfo.systemUptime < end {
+                        guard (try? execution.check()) != nil else { return }
+                        Thread.sleep(forTimeInterval: min(0.025, max(0, end - ProcessInfo.processInfo.systemUptime)))
+                    }
+                } else {
+                    Thread.sleep(forTimeInterval: bounded)
+                }
             }
             let strToUtf8BytesFn: @convention(block) (String) -> [Int] = { s in
                 Data(s.utf8).map { Int($0) }
@@ -755,7 +785,7 @@ enum LegadoJSSandbox {
     static func resolveSourceHeaderJSONSync(
         source: LegadoBookSource?,
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared
+        session: URLSession = LegadoNetwork.session
     ) -> String? {
         guard let rawHeader = source?.header?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawHeader.isEmpty else {
@@ -787,7 +817,7 @@ enum LegadoJSSandbox {
     static func resolveSourceHeaderJSONAsync(
         source: LegadoBookSource?,
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared
+        session: URLSession = LegadoNetwork.session
     ) async -> String? {
         guard let rawHeader = source?.header?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawHeader.isEmpty else {
@@ -796,11 +826,8 @@ enum LegadoJSSandbox {
         guard rawHeader.contains("<js>") || rawHeader.hasPrefix("@js:") else {
             return rawHeader
         }
-        return await withCheckedContinuation { continuation in
-            workerQueue.async {
-                let resolved = resolveSourceHeaderJSONSync(source: source, store: store, session: session)
-                continuation.resume(returning: resolved)
-            }
+        return try? await runAsync {
+            resolveSourceHeaderJSONSync(source: source, store: store, session: session)
         }
     }
 

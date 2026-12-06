@@ -58,7 +58,7 @@ struct BookSourceLoginView: View {
 
     private var hasStoredCredentials: Bool {
         formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            || !LegadoRuntimeStore.shared.getCookie(for: source.bookSourceUrl).isEmpty
+            || !LegadoRuntimeStore.shared.allCookies(sourceKey: source.bookSourceUrl).isEmpty
     }
 
     var body: some View {
@@ -448,7 +448,7 @@ struct BookSourceLoginView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("网页登录")
             Button {
-                uiBridge.openBrowser(url: url, title: source.bookSourceName)
+                uiBridge.openBrowser(url: url, title: source.bookSourceName, sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "safari")

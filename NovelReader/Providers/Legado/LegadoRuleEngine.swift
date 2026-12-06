@@ -36,7 +36,7 @@ struct LegadoRuleEngine: Sendable {
             if !split.prefix.isEmpty {
                 intermediate = try evaluateRuleChainString(split.prefix, in: content)
             }
-            let effectiveScript = expandJSONPathPlaceholdersInScript(split.script, content: content)
+            let effectiveScript = try expandJSONPathPlaceholdersInScript(split.script, content: content)
             let jsOutput = try LegadoJSSandbox.evaluateSync(
                 script: effectiveScript,
                 result: intermediate,
@@ -75,7 +75,7 @@ struct LegadoRuleEngine: Sendable {
                 intermediate = try evaluateRuleChainString(split.prefix, in: content)
             }
             let jsOutput = try LegadoJSSandbox.evaluateSync(
-                script: split.script,
+                script: expandJSONPathPlaceholdersInScript(split.script, content: content),
                 result: intermediate,
                 config: config,
                 parseResultAsJSON: false
@@ -101,7 +101,7 @@ struct LegadoRuleEngine: Sendable {
             if !split.prefix.isEmpty {
                 intermediate = try evaluateRuleChainString(split.prefix, in: content)
             }
-            let effectiveScript = expandJSONPathPlaceholdersInScript(split.script, content: content)
+            let effectiveScript = try expandJSONPathPlaceholdersInScript(split.script, content: content)
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
                 script: effectiveScript,
                 result: intermediate,
@@ -118,16 +118,18 @@ struct LegadoRuleEngine: Sendable {
             return isURL ? resolveURL(trimmed) : trimmed
         }
 
-        return try evaluateString(rule: rawRule, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
+        return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+            try evaluateString(rule: rawRule, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
+        }
     }
 
     /// Expands `{{...}}` JS/JSONPath templates inside URL specs (`searchUrl`, `exploreUrl`)
     /// while preserving `{{key}}` and `{{page}}` for charset-aware URL encoding in `LegadoNetwork`.
     func expandURLTemplatesAsync(in rawURL: String) async throws -> String {
         let engine = self
-        return try await Task.detached(priority: .userInitiated) {
+        return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
             try engine.expandTemplates(in: rawURL, content: "", preserveNetworkPlaceholders: true)
-        }.value
+        }
     }
 
     func evaluateListAsync(rule rawRule: String?, in content: String) async throws -> [String] {
@@ -141,7 +143,7 @@ struct LegadoRuleEngine: Sendable {
                 intermediate = try evaluateRuleChainString(split.prefix, in: content)
             }
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
-                script: split.script,
+                script: expandJSONPathPlaceholdersInScript(split.script, content: content),
                 result: intermediate,
                 config: config,
                 parseResultAsJSON: false
@@ -178,12 +180,12 @@ struct LegadoRuleEngine: Sendable {
             var intermediate = content
             if !split.prefix.isEmpty {
                 let engineCopy = self
-                intermediate = try await Task.detached(priority: .userInitiated) {
+                intermediate = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
                     try engineCopy.evaluateRuleChainString(split.prefix, in: content)
-                }.value
+                }
             }
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
-                script: split.script,
+                script: expandJSONPathPlaceholdersInScript(split.script, content: content),
                 result: intermediate,
                 config: config,
                 parseResultAsJSON: false
@@ -194,14 +196,14 @@ struct LegadoRuleEngine: Sendable {
                 let trimmed = jsOutput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.hasPrefix("[") {
                     let engineCopy = self
-                    return await Task.detached(priority: .userInitiated) {
+                    return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
                         engineCopy.extractChaptersFromJSONArrayString(
                             trimmed,
                             nameRule: cleanNameRule,
                             urlRule: cleanURLRule,
                             fallbackURL: fallbackURL
                         )
-                    }.value
+                    }
                 }
             }
 
@@ -225,7 +227,7 @@ struct LegadoRuleEngine: Sendable {
             let shouldReverse = listRule.hasPrefix("-")
             let effectiveRule = shouldReverse ? String(listRule.dropFirst()).trimmingCharacters(in: .whitespaces) : listRule
             let cleanPath = stripPrefix(effectiveRule, prefixes: ["@json:", "json:"])
-            return await Task.detached(priority: .userInitiated) {
+            return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
                 guard let data = content.data(using: .utf8),
                       let root = try? JSONSerialization.jsonObject(with: data) else {
                     return []
@@ -243,12 +245,12 @@ struct LegadoRuleEngine: Sendable {
                     urlRule: cleanURLRule,
                     fallbackURL: fallbackURL
                 )
-            }.value
+            }
         }
 
-        let items = try await Task.detached(priority: .userInitiated) {
+        let items = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
             try engineCopy.evaluateStaticList(rule: listRule, in: content)
-        }.value
+        }
 
         return try await extractChaptersFromItemStrings(
             items,
@@ -272,7 +274,7 @@ struct LegadoRuleEngine: Sendable {
         guard !limited.isEmpty else { return [] }
 
         let engineCopy = self
-        return try await Task.detached(priority: .userInitiated) {
+        return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
             var sharedJSSession: LegadoJSSandbox.LegadoJSSession?
             func getSession() throws -> LegadoJSSandbox.LegadoJSSession {
                 if let existing = sharedJSSession { return existing }
@@ -315,14 +317,14 @@ struct LegadoRuleEngine: Sendable {
                     let session = try getSession()
                     let jsOutput: String
                     if split.prefix.isEmpty, let parsedJSON {
-                        jsOutput = try session.evaluate(script: split.script, jsonObject: parsedJSON)
+                        jsOutput = try session.evaluate(script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw), jsonObject: parsedJSON)
                     } else {
                         var intermediate = itemRaw
                         if !split.prefix.isEmpty {
                             intermediate = try engineCopy.evaluateRuleChainString(split.prefix, in: itemRaw)
                         }
                         jsOutput = try session.evaluate(
-                            script: split.script,
+                            script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw),
                             result: intermediate,
                             parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
                         )
@@ -398,7 +400,7 @@ struct LegadoRuleEngine: Sendable {
             }
 
             return results
-        }.value
+        }
     }
 
     private func isSimpleStaticJSONFieldRule(_ rule: String) -> Bool {
@@ -478,7 +480,7 @@ struct LegadoRuleEngine: Sendable {
         fallbackURL: String
     ) async throws -> [ChapterMeta] {
         let engineCopy = self
-        return try await Task.detached(priority: .userInitiated) {
+        return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
             var sharedJSSession: LegadoJSSandbox.LegadoJSSession?
             func getSession() throws -> LegadoJSSandbox.LegadoJSSession {
                 if let existing = sharedJSSession { return existing }
@@ -515,14 +517,14 @@ struct LegadoRuleEngine: Sendable {
                     let session = try getSession()
                     let jsOut: String
                     if split.prefix.isEmpty, let parsedJSON {
-                        jsOut = try session.evaluate(script: split.script, jsonObject: parsedJSON)
+                        jsOut = try session.evaluate(script: expandJSONPathPlaceholdersInScript(split.script, content: item), jsonObject: parsedJSON)
                     } else {
                         var intermediate = item
                         if !split.prefix.isEmpty {
                             intermediate = try engineCopy.evaluateRuleChainString(split.prefix, in: item)
                         }
                         jsOut = try session.evaluate(
-                            script: split.script,
+                            script: expandJSONPathPlaceholdersInScript(split.script, content: item),
                             result: intermediate,
                             parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
                         )
@@ -564,7 +566,7 @@ struct LegadoRuleEngine: Sendable {
                 ))
             }
             return chapters
-        }.value
+        }
     }
 
     func resolveURL(_ raw: String) -> String {
@@ -585,17 +587,19 @@ struct LegadoRuleEngine: Sendable {
     // MARK: - Static List Evaluation
 
     private func evaluateStaticList(rule rawRule: String, in content: String) throws -> [String] {
-        if rawRule.contains("||") {
-            for branch in rawRule.components(separatedBy: "||") {
+        let alternatives = splitTopLevel(rawRule, token: "||", stopAtRegex: true)
+        if alternatives.count > 1 {
+            for branch in alternatives {
                 let items = try evaluateStaticList(rule: branch.trimmingCharacters(in: .whitespaces), in: content)
                 if !items.isEmpty { return items }
             }
             return []
         }
 
-        if rawRule.contains("&&") {
+        let concatenated = splitTopLevel(rawRule, token: "&&", stopAtRegex: true)
+        if concatenated.count > 1 {
             var merged: [String] = []
-            for branch in rawRule.components(separatedBy: "&&") {
+            for branch in concatenated {
                 merged.append(contentsOf: try evaluateStaticList(rule: branch.trimmingCharacters(in: .whitespaces), in: content))
             }
             return merged
@@ -635,16 +639,18 @@ struct LegadoRuleEngine: Sendable {
     // MARK: - Combinators & Regex
 
     private func evaluateRuleChainString(_ rule: String, in content: String) throws -> String {
-        if rule.contains("||") {
-            for branch in rule.components(separatedBy: "||") {
+        let alternatives = splitTopLevel(rule, token: "||", stopAtRegex: true)
+        if alternatives.count > 1 {
+            for branch in alternatives {
                 let val = try evaluateRuleChainString(branch.trimmingCharacters(in: .whitespaces), in: content)
                 if !val.isEmpty { return val }
             }
             return ""
         }
 
-        if rule.contains("&&") {
-            let parts = try rule.components(separatedBy: "&&").map {
+        let concatenated = splitTopLevel(rule, token: "&&", stopAtRegex: true)
+        if concatenated.count > 1 {
+            let parts = try concatenated.map {
                 try evaluateRuleChainString($0.trimmingCharacters(in: .whitespaces), in: content)
             }.filter { !$0.isEmpty }
             return parts.joined(separator: "\n")
@@ -680,22 +686,91 @@ struct LegadoRuleEngine: Sendable {
     }
 
     private func splitRegexSuffix(_ rule: String) -> (base: String, pattern: String?, replacement: String?) {
-        let components = rule.components(separatedBy: "##")
-        guard components.count >= 2 else {
-            return (rule, nil, nil)
+        let parts = splitTopLevel(rule, token: "##", maximumSplits: 1)
+        guard parts.count > 1 else { return (rule, nil, nil) }
+        let suffix = splitTopLevel(parts[1], token: "##", maximumSplits: 1, recognizeQuotes: false)
+        return (parts[0].trimmingCharacters(in: .whitespaces), suffix[0], suffix.count > 1 ? suffix[1] : "")
+    }
+
+    /// Rule combinators have meaning only outside quoted selectors/predicates and balanced
+    /// groups. A regex suffix consumes the rest of its branch; replacement text is opaque.
+    private func splitTopLevel(_ text: String, token: String, stopAtRegex: Bool = false, maximumSplits: Int = .max, recognizeQuotes: Bool = true) -> [String] {
+        var parts: [String] = []
+        var start = text.startIndex
+        var cursor = start
+        var stack: [Character] = []
+        var quote: Character?
+        var escaped = false
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            if escaped { escaped = false }
+            else if ch == "\\" { escaped = true }
+            else if let activeQuote = quote { if ch == activeQuote { quote = nil } }
+            else if recognizeQuotes && (ch == "'" || ch == "\"") { quote = ch }
+            else if stack.isEmpty && stopAtRegex && text[cursor...].hasPrefix("##") { break }
+            else if stack.isEmpty && text[cursor...].hasPrefix(token) {
+                parts.append(String(text[start..<cursor]))
+                cursor = text.index(cursor, offsetBy: token.count)
+                start = cursor
+                if parts.count == maximumSplits { break }
+                continue
+            }
+            else if ch == "[" || ch == "(" || ch == "{" { stack.append(ch) }
+            else if ch == "]" || ch == ")" || ch == "}" { if !stack.isEmpty { stack.removeLast() } }
+            cursor = text.index(after: cursor)
         }
-        let base = components[0].trimmingCharacters(in: .whitespaces)
-        let pattern = components[1]
-        let replacement = components.count >= 3 ? components[2] : ""
-        return (base, pattern, replacement)
+        parts.append(String(text[start...]))
+        return parts
     }
 
     func applyRegex(pattern: String, replacement: String, to input: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
             return input
         }
-        let range = NSRange(location: 0, length: (input as NSString).length)
-        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: replacement)
+        let source = input as NSString
+        let matches = regex.matches(in: input, range: NSRange(location: 0, length: source.length))
+        var output = ""
+        var end = 0
+        for match in matches {
+            output += source.substring(with: NSRange(location: end, length: match.range.location - end))
+            var index = replacement.startIndex
+            while index < replacement.endIndex {
+                let ch = replacement[index]
+                let next = replacement.index(after: index)
+                if ch == "\\", next < replacement.endIndex {
+                    output.append(replacement[next])
+                    index = replacement.index(after: next)
+                    continue
+                }
+                if ch == "$", next < replacement.endIndex {
+                    if replacement[next] == "$" {
+                        output.append("$")
+                        index = replacement.index(after: next)
+                        continue
+                    }
+                    var cursor = next
+                    var group = 0
+                    var valid: (Int, String.Index)?
+                    while cursor < replacement.endIndex, let digit = replacement[cursor].wholeNumberValue, digit < 10 {
+                        guard group <= (Int.max - digit) / 10 else { break }
+                        group = group * 10 + digit
+                        cursor = replacement.index(after: cursor)
+                        if group < match.numberOfRanges { valid = (group, cursor) }
+                        else { break }
+                    }
+                    if let (group, cursor) = valid {
+                        let range = match.range(at: group)
+                        if range.location != NSNotFound { output += source.substring(with: range) }
+                        index = cursor
+                        continue
+                    }
+                }
+                output.append(ch)
+                index = next
+            }
+            end = NSMaxRange(match.range)
+        }
+        return output + source.substring(from: end)
     }
 
     // MARK: - JS Extraction & Template Expansion
@@ -722,54 +797,141 @@ struct LegadoRuleEngine: Sendable {
         return nil
     }
 
-    private func expandJSONPathPlaceholdersInScript(_ script: String, content: String) -> String {
-        guard script.contains("{{$.") || script.contains("{{@json:") else { return script }
-        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmedContent.hasPrefix("{") || trimmedContent.hasPrefix("[") else { return script }
-        guard let regex = try? NSRegularExpression(pattern: #"\{\{(\$\.[^}]+|@json:[^}]+)\}\}"#) else {
-            return script
-        }
-        let ns = script as NSString
-        let matches = regex.matches(in: script, range: NSRange(location: 0, length: ns.length))
+    private enum InterpolationMode { case code, quoted(Character), lineComment, blockComment, regex }
+
+    private func expandJSONPathPlaceholdersInScript(_ script: String, content: String) throws -> String {
+        guard script.contains("{{"), let data = content.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data),
+              let regex = try? NSRegularExpression(pattern: #"\{\{(\$\.[^}]+|@json:[^}]+)\}\}"#) else { return script }
+        let matches = regex.matches(in: script, range: NSRange(script.startIndex..., in: script))
         guard !matches.isEmpty else { return script }
-        var out = script
-        for match in matches.reversed() {
-            guard match.numberOfRanges >= 2,
-                  let fullRange = Range(match.range, in: out),
-                  let exprRange = Range(match.range(at: 1), in: out) else { continue }
-            let expr = String(out[exprRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let path = stripPrefix(expr, prefixes: ["@json:", "json:"])
-            let val = evaluateJSONPathString(rule: path, in: content)
-            // Remote data must become a JS literal, never executable source. JSON numbers,
-            // booleans and containers are valid expressions already; everything else is quoted.
-            let literal: String
-            // Preserve bare JSON scalars (0, true, null) as valid JS expressions.
-            // Quote strings later; arrays/objects have their own valid literal syntax.
-            if let data = val.data(using: .utf8),
-               let any = try? JSONSerialization.jsonObject(with: data),
-               any is [Any] || any is [String: Any],
-               (try? JSONSerialization.data(withJSONObject: any)) != nil {
-                literal = val
-            } else if Double(val) != nil || val == "true" || val == "false" || val == "null" {
-                literal = val
-            } else {
-                var escaped = ""
-                for scalar in val.unicodeScalars {
-                    switch scalar {
-                    case "\\": escaped += "\\\\"
-                    case "\"": escaped += "\\\""
-                    case "\n": escaped += "\\n"
-                    case "\r": escaped += "\\r"
-                    case "\u{2028}": escaped += "\\u2028"
-                    case "\u{2029}": escaped += "\\u2029"
-                    default: escaped.unicodeScalars.append(scalar)
+        let table = "__legadoData_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        var values: [Any] = []
+        var replacements: [String.Index: (String.Index, String)] = [:]
+        var insertions: [String.Index: String] = [:]
+        struct Literal { let start: String.Index; var interpolated = false }
+        var literals: [Literal] = []
+        var mode = InterpolationMode.code
+        var escaped = false
+        var regexClass = false
+        var canEndExpression = false
+        var templateDepths: [Int] = []
+
+        // This lexer selects context; JSC remains the parser. Remote text is NEVER emitted
+        // here: even an unsupported/ambiguous rule can only reference a fixed data slot.
+        func scan(_ text: Substring) {
+            var index = text.startIndex
+            while index < text.endIndex {
+                let ch = text[index]
+                let next = text.index(after: index)
+                switch mode {
+                case .lineComment:
+                    if ch == "\n" || ch == "\r" { mode = .code }
+                case .blockComment:
+                    if ch == "*", next < text.endIndex, text[next] == "/" {
+                        mode = .code; index = text.index(after: next); continue
                     }
+                case .quoted(let quote):
+                    if escaped { escaped = false }
+                    else if ch == "\\" { escaped = true }
+                    else if ch == quote {
+                        if let literal = literals.popLast(), literal.interpolated {
+                            insertions[literal.start, default: ""] += "("
+                            insertions[next, default: ""] += ")"
+                        }
+                        mode = .code; canEndExpression = true
+                    } else if quote == "`", ch == "$", next < text.endIndex, text[next] == "{" {
+                        templateDepths.append(0); mode = .code; canEndExpression = false
+                        index = text.index(after: next); continue
+                    }
+                case .regex:
+                    if escaped { escaped = false }
+                    else if ch == "\\" { escaped = true }
+                    else if ch == "[" { regexClass = true }
+                    else if ch == "]" { regexClass = false }
+                    else if ch == "/" && !regexClass { mode = .code; canEndExpression = true }
+                case .code:
+                    if ch == "/", next < text.endIndex, text[next] == "/" {
+                        mode = .lineComment; index = text.index(after: next); continue
+                    }
+                    if ch == "/", next < text.endIndex, text[next] == "*" {
+                        mode = .blockComment; index = text.index(after: next); continue
+                    }
+                    if ch == "'" || ch == "\"" || ch == "`" {
+                        literals.append(Literal(start: index)); mode = .quoted(ch); escaped = false
+                    } else if ch == "/" {
+                        if !canEndExpression { mode = .regex; regexClass = false; escaped = false }
+                        else { canEndExpression = false }
+                    } else if ch == "{" {
+                        if !templateDepths.isEmpty { templateDepths[templateDepths.count - 1] += 1 }
+                        canEndExpression = false
+                    } else if ch == "}", let depth = templateDepths.last {
+                        if depth == 0 { templateDepths.removeLast(); mode = .quoted("`") }
+                        else { templateDepths[templateDepths.count - 1] -= 1 }
+                        canEndExpression = true
+                    } else if ch.isLetter || ch == "_" || ch == "$" || ch.isNumber {
+                        var end = next
+                        while end < text.endIndex, text[end].isLetter || text[end].isNumber || text[end] == "_" || text[end] == "$" { end = text.index(after: end) }
+                        let word = String(text[index..<end])
+                        canEndExpression = !["return", "throw", "case", "typeof", "void", "delete", "new", "in", "instanceof", "yield", "await"].contains(word)
+                        index = end; continue
+                    } else if !ch.isWhitespace { canEndExpression = ch == ")" || ch == "]" || ch == "}" }
                 }
-                literal = "\"\(escaped)\""
+                index = next
             }
-            out.replaceSubrange(fullRange, with: literal)
         }
-        return out
+
+        var cursor = script.startIndex
+        for match in matches {
+            guard let full = Range(match.range, in: script), let expr = Range(match.range(at: 1), in: script) else { continue }
+            scan(script[cursor..<full.lowerBound])
+            let path = stripPrefix(String(script[expr]), prefixes: ["@json:", "json:"])
+            let resolved = resolveJSONPath(path, in: root)
+            let value: Any
+            if resolved.count == 1 { value = resolved[0] }
+            else if resolved.isEmpty { value = "" }
+            else { value = resolved }
+            let reference = "\(table)[\(values.count)]"
+            switch mode {
+            case .code:
+                values.append(value)
+                replacements[full.lowerBound] = (full.upperBound, "(" + reference + ")")
+                canEndExpression = true
+            case .quoted(let quote):
+                var start = full.lowerBound
+                if escaped { start = script.index(before: start); escaped = false }
+                values.append((value as? String) ?? jsonScriptLiteral(value))
+                if !literals.isEmpty { literals[literals.count - 1].interpolated = true }
+                replacements[start] = (full.upperBound, "\(quote) + \(reference) + \(quote)")
+            case .lineComment, .blockComment:
+                scan(script[full])
+            case .regex:
+                throw BookProviderError.parseError("正则字面量中的 JSONPath 模板不受支持，请使用 RegExp({{...}})")
+            }
+            cursor = full.upperBound
+        }
+        scan(script[cursor...])
+        var output = ""
+        cursor = script.startIndex
+        while cursor < script.endIndex {
+            output += insertions[cursor] ?? ""
+            if let (end, replacement) = replacements[cursor] { output += replacement; cursor = end }
+            else { output.append(script[cursor]); cursor = script.index(after: cursor) }
+        }
+        output += insertions[script.endIndex] ?? ""
+        guard !values.isEmpty else { return output }
+        // JSON.parse consumes a JSON STRING literal in a known context. Its result is
+        // bound once; no remote quote, control, template expansion or identifier is source.
+        return "const \(table) = JSON.parse(\(jsonScriptLiteral(jsonScriptLiteral(values))));\n" + output
+    }
+
+    private func jsonScriptLiteral(_ value: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys]),
+              let literal = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return literal.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+            .replacingOccurrences(of: "<", with: "\\u003c")
+            .replacingOccurrences(of: ">", with: "\\u003e")
     }
 
     private func expandTemplates(
@@ -1245,9 +1407,12 @@ struct LegadoRuleEngine: Sendable {
         var idx = start
         var depth = 0
         var quote: Character?
+        var escaped = false
         while idx < text.endIndex {
             let ch = text[idx]
-            if let q = quote {
+            if escaped { escaped = false }
+            else if ch == "\\" { escaped = true }
+            else if let q = quote {
                 if ch == q { quote = nil }
             } else {
                 if ch == "'" || ch == "\"" {
@@ -1277,19 +1442,26 @@ struct LegadoRuleEngine: Sendable {
     }
 
     private func matchesJSONPredicate(_ predicate: String, item: Any) -> Bool {
-        let trimmed = predicate.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains("||") {
-            return trimmed.components(separatedBy: "||").contains { matchesJSONPredicate($0, item: item) }
+        var trimmed = predicate.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasPrefix("("), trimmed.hasSuffix(")"),
+              splitTopLevel(String(trimmed.dropFirst()), token: ")", maximumSplits: 1).last == "" {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if trimmed.contains("&&") {
-            return trimmed.components(separatedBy: "&&").allSatisfy { matchesJSONPredicate($0, item: item) }
+        let alternatives = splitTopLevel(trimmed, token: "||")
+        if alternatives.count > 1 {
+            return alternatives.contains { matchesJSONPredicate($0, item: item) }
+        }
+        let conjunctions = splitTopLevel(trimmed, token: "&&")
+        if conjunctions.count > 1 {
+            return conjunctions.allSatisfy { matchesJSONPredicate($0, item: item) }
         }
 
         let operators = ["==", "!=", ">=", "<=", ">", "<"]
         for op in operators {
-            if let range = trimmed.range(of: op) {
-                let lhs = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let rhs = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let operands = splitTopLevel(trimmed, token: op, maximumSplits: 1)
+            if operands.count == 2 {
+                let lhs = operands[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                let rhs = operands[1].trimmingCharacters(in: .whitespacesAndNewlines)
                 let lhsVal = resolveFilterOperand(lhs, item: item)
                 let rhsVal = resolveFilterOperand(rhs, item: item)
                 return compareFilterValues(lhsVal, rhsVal, op: op)

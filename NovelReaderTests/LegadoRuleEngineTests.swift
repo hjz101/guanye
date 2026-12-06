@@ -137,6 +137,7 @@ final class LegadoRuleEngineTests: XCTestCase {
         let source = LegadoBookSource(
             bookSourceUrl: "demo-aggregator-5.0",
             bookSourceName: "聚合测试源",
+            enabledCookieJar: true,
             jsLib: """
             function getServer() {
                 return source.getVariable() || 'https://api.demo.local';
@@ -182,7 +183,7 @@ final class LegadoRuleEngineTests: XCTestCase {
         let b64 = Data(payloadJSON.utf8).base64EncodedString()
         let dataURLSpec = "data:;base64,\(b64),{\"type\":\"qingtian\"}"
 
-        let resp = try await LegadoNetwork.fetch(urlSpec: dataURLSpec, baseUrl: source.bookSourceUrl, store: isolatedStore)
+        let resp = try await LegadoNetwork.fetch(urlSpec: dataURLSpec, baseUrl: source.bookSourceUrl, store: isolatedStore, sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
         XCTAssertEqual(resp.statusCode, 200)
 
         let varBag = LegadoVarBag()

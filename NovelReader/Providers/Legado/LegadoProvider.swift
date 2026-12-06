@@ -33,7 +33,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
     let store: LegadoRuntimeStore
     let session: URLSession
 
-    init(source: LegadoBookSource, store: LegadoRuntimeStore = .shared, session: URLSession = .shared) {
+    init(source: LegadoBookSource, store: LegadoRuntimeStore = .shared, session: URLSession = LegadoNetwork.session) {
         self.source = source
         self.store = store
         self.session = session
@@ -91,7 +91,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
             keyword: keyword,
             page: page,
             store: store,
-            session: session
+            session: session,
+            sourceKey: source.bookSourceUrl,
+            enabledCookieJar: source.enabledCookieJar
         )
 
         let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
@@ -257,7 +259,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
             sourceHeaderJSON: resolvedHeader,
             page: page,
             store: store,
-            session: session
+            session: session,
+            sourceKey: source.bookSourceUrl,
+            enabledCookieJar: source.enabledCookieJar
         )
 
         guard let rule = source.ruleExplore ?? source.ruleSearch else {
@@ -311,7 +315,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 baseUrl: source.bookSourceUrl,
                 sourceHeaderJSON: resolvedHeader,
                 store: store,
-                session: session
+                session: session,
+                sourceKey: source.bookSourceUrl,
+                enabledCookieJar: source.enabledCookieJar
             )
             let infoEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
                 source: source,
@@ -354,7 +360,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 baseUrl: source.bookSourceUrl,
                 sourceHeaderJSON: resolvedHeader,
                 store: store,
-                session: session
+                session: session,
+                sourceKey: source.bookSourceUrl,
+                enabledCookieJar: source.enabledCookieJar
             )
             htmlBody = tocResp.body
             finalURL = tocResp.finalURL
@@ -408,7 +416,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
             baseUrl: source.bookSourceUrl,
             sourceHeaderJSON: resolvedHeader,
             store: store,
-            session: session
+            session: session,
+            sourceKey: source.bookSourceUrl,
+            enabledCookieJar: source.enabledCookieJar
         )
 
         let bookSnapshot = LegadoJSBookSnapshot(
@@ -479,7 +489,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
             baseUrl: source.bookSourceUrl,
             sourceHeaderJSON: resolvedHeader,
             store: store,
-            session: session
+            session: session,
+            sourceKey: source.bookSourceUrl,
+            enabledCookieJar: source.enabledCookieJar
         )
 
         let bookSnapshot = LegadoJSBookSnapshot(

@@ -10,6 +10,12 @@ struct LegadoHTTPResponse: Sendable {
 /// Parses Legado 3.0 URL specs (`url,{"method":"POST","body":"...","charset":"gbk","headers":{...}}`),
 /// handles virtual `data:;base64,...` URLs, and performs HTTP requests with automatic CookieJar & UTF-8/GBK decoding.
 enum LegadoNetwork {
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
     static let defaultUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     struct RequestOption: Sendable {
@@ -26,8 +32,9 @@ enum LegadoNetwork {
         keyword: String = "",
         page: Int = 1,
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared,
-        sourceKey: String? = nil
+        session: URLSession = LegadoNetwork.session,
+        sourceKey: String,
+        enabledCookieJar: Bool
     ) async throws -> LegadoHTTPResponse {
         let (rawURL, option) = parseURLSpec(urlSpec)
 
@@ -37,7 +44,7 @@ enum LegadoNetwork {
             return LegadoHTTPResponse(finalURL: rawURL, body: hexPayload, statusCode: 200, headers: [:])
         }
 
-        let request = try buildURLRequest(
+        let prepared = try buildURLRequest(
             rawURL: rawURL,
             option: option,
             baseUrl: baseUrl,
@@ -45,11 +52,13 @@ enum LegadoNetwork {
             keyword: keyword,
             page: page,
             store: store,
-            sourceKey: sourceKey
+            sourceKey: sourceKey,
+            enabledCookieJar: enabledCookieJar
         )
-
-        let (data, response) = try await session.data(for: request)
-        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey)
+        let request = prepared.request
+        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
+        let (data, response) = try await session.data(for: request, delegate: delegate)
+        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar)
     }
 
     /// Synchronous bridge for `java.ajax()` / `java.connect()` invoked on background JS worker threads.
@@ -60,9 +69,12 @@ enum LegadoNetwork {
         keyword: String = "",
         page: Int = 1,
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared,
-        sourceKey: String? = nil
+        session: URLSession = LegadoNetwork.session,
+        sourceKey: String,
+        enabledCookieJar: Bool
     ) throws -> LegadoHTTPResponse {
+        let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 45)
+        try execution.check()
         let (rawURL, option) = parseURLSpec(urlSpec)
 
         if rawURL.lowercased().hasPrefix("data:") {
@@ -70,7 +82,7 @@ enum LegadoNetwork {
             return LegadoHTTPResponse(finalURL: rawURL, body: hexPayload, statusCode: 200, headers: [:])
         }
 
-        let request = try buildURLRequest(
+        let prepared = try buildURLRequest(
             rawURL: rawURL,
             option: option,
             baseUrl: baseUrl,
@@ -78,8 +90,11 @@ enum LegadoNetwork {
             keyword: keyword,
             page: page,
             store: store,
-            sourceKey: sourceKey
+            sourceKey: sourceKey,
+            enabledCookieJar: enabledCookieJar
         )
+        var request = prepared.request
+        request.timeoutInterval = min(request.timeoutInterval, execution.remaining)
 
         final class SyncResultBox: @unchecked Sendable {
             var data: Data?
@@ -89,19 +104,17 @@ enum LegadoNetwork {
 
         let box = SyncResultBox()
         let semaphore = DispatchSemaphore(value: 0)
+        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
         let task = session.dataTask(with: request) { data, response, error in
             box.data = data
             box.response = response
             box.error = error
             semaphore.signal()
         }
+        task.delegate = delegate
         task.resume()
-
-        let waitResult = semaphore.wait(timeout: .now() + 45)
-        if waitResult == .timedOut {
-            task.cancel()
-            throw BookProviderError.networkError("请求超时：\(request.url?.absoluteString ?? rawURL)")
-        }
+        defer { task.cancel() }
+        try withExtendedLifetime(delegate) { try execution.wait(semaphore, maximum: 45) }
         if let err = box.error {
             throw err
         }
@@ -109,7 +122,7 @@ enum LegadoNetwork {
             throw BookProviderError.networkError("未收到服务器响应")
         }
 
-        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey)
+        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar)
     }
 
     /// Legado encodes `data:;base64,<b64>` into lowercase hex bytes so scripts decode via `java.hexDecodeToString(result)`.
@@ -139,8 +152,9 @@ enum LegadoNetwork {
         keyword: String,
         page: Int,
         store: LegadoRuntimeStore,
-        sourceKey: String? = nil
-    ) throws -> URLRequest {
+        sourceKey: String,
+        enabledCookieJar: Bool
+    ) throws -> (request: URLRequest, explicitCookie: String?) {
         let charsetName = option?.charset?.lowercased() ?? "utf-8"
         let encodedKey = encodeKeyword(keyword, charset: charsetName)
 
@@ -154,6 +168,7 @@ enum LegadoNetwork {
         }
 
         var request = URLRequest(url: targetURL)
+        request.httpShouldHandleCookies = false
         request.httpMethod = (option?.method ?? "GET").uppercased()
         request.timeoutInterval = 45
         request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
@@ -166,8 +181,9 @@ enum LegadoNetwork {
             }
         }
 
-        // Inject stored cookies unless explicitly overridden by option.headers
-        let savedCookie = store.getCookie(for: targetURL.absoluteString, sourceKey: sourceKey)
+        var explicitCookie = request.value(forHTTPHeaderField: "Cookie")
+        // Inject stored cookies unless explicitly overridden by configured headers.
+        let savedCookie = enabledCookieJar ? store.requestCookieHeader(for: targetURL.absoluteString, sourceKey: sourceKey) : ""
         if !savedCookie.isEmpty && request.value(forHTTPHeaderField: "Cookie") == nil {
             request.setValue(savedCookie, forHTTPHeaderField: "Cookie")
         }
@@ -176,6 +192,7 @@ enum LegadoNetwork {
             for (k, v) in headers {
                 if !v.isEmpty {
                     request.setValue(v, forHTTPHeaderField: k)
+                    if k.caseInsensitiveCompare("Cookie") == .orderedSame { explicitCookie = v }
                 }
             }
         }
@@ -194,7 +211,7 @@ enum LegadoNetwork {
             }
         }
 
-        return request
+        return (request, explicitCookie)
     }
 
     private static func processResponse(
@@ -203,13 +220,14 @@ enum LegadoNetwork {
         fallbackURL: URL,
         option: RequestOption?,
         store: LegadoRuntimeStore,
-        sourceKey: String? = nil
+        sourceKey: String,
+        enabledCookieJar: Bool
     ) throws -> LegadoHTTPResponse {
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的 HTTP 响应")
         }
         let finalURL = http.url ?? fallbackURL
-        store.captureResponseCookies(from: http, url: finalURL, sourceKey: sourceKey)
+        if enabledCookieJar { store.captureResponseCookies(from: http, url: finalURL, sourceKey: sourceKey) }
 
         var headerMap: [String: String] = [:]
         for (k, v) in http.allHeaderFields {
@@ -223,6 +241,39 @@ enum LegadoNetwork {
             statusCode: http.statusCode,
             headers: headerMap
         )
+    }
+
+    private final class CookieRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let store: LegadoRuntimeStore
+        let sourceKey: String
+        let enabled: Bool
+        let initialURL: URL
+        let explicitCookie: String?
+        init(store: LegadoRuntimeStore, sourceKey: String, enabled: Bool, initialURL: URL, explicitCookie: String?) {
+            self.store = store
+            self.sourceKey = sourceKey
+            self.enabled = enabled
+            self.initialURL = initialURL
+            self.explicitCookie = explicitCookie
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            if enabled, let url = response.url { store.captureResponseCookies(from: response, url: url, sourceKey: sourceKey) }
+            var redirected = request
+            redirected.httpShouldHandleCookies = false
+            // Re-evaluate Domain/Path/Secure for every hop. A copied Cookie header must
+            // never carry a host-only cookie to a redirected host or a different path.
+            redirected.setValue(nil, forHTTPHeaderField: "Cookie")
+            if let url = request.url {
+                let initialPort = initialURL.port ?? (initialURL.scheme?.lowercased() == "https" ? 443 : 80)
+                let targetPort = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
+                let sameOrigin = initialURL.scheme?.lowercased() == url.scheme?.lowercased()
+                    && initialURL.host?.lowercased() == url.host?.lowercased() && initialPort == targetPort
+                let value = sameOrigin ? explicitCookie : nil
+                let cookie = value ?? (enabled ? store.requestCookieHeader(for: url.absoluteString, sourceKey: sourceKey) : "")
+                if !cookie.isEmpty { redirected.setValue(cookie, forHTTPHeaderField: "Cookie") }
+            }
+            completionHandler(redirected)
+        }
     }
 
     static func parseURLSpec(_ spec: String) -> (url: String, option: RequestOption?) {

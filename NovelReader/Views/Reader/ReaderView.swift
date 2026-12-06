@@ -10,6 +10,7 @@ struct ReaderView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
@@ -42,7 +43,8 @@ struct ReaderView: View {
     @State private var brightnessHUDValue: CGFloat? = nil
     @State private var dragStartBrightness: CGFloat? = nil
     @State private var brightnessHideTask: Task<Void, Never>?
-    @State private var sessionStartDate: Date = .now
+    @State private var readingRecorder = ReadingIntervalRecorder()
+    @State private var isReaderVisible = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -51,8 +53,12 @@ struct ReaderView: View {
     var body: some View {
         readerRootStage
             .onAppear {
-                sessionStartDate = .now
+                isReaderVisible = true
+                updateReadingSession()
                 UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
+            }
+            .onChange(of: shouldTrackReading) { _, _ in
+                updateReadingSession()
             }
             .onChange(of: settings.keepScreenAwake) { _, awake in
                 UIApplication.shared.isIdleTimerDisabled = awake
@@ -286,6 +292,7 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
+            isReaderVisible = false
             if themeManager.activeBookOverrideID == book.id {
                 themeManager.activeBookOverrideID = nil
             }
@@ -1587,6 +1594,7 @@ struct ReaderView: View {
 
     private func launchDetectedAudioStream(_ stream: LegadoProvider.ResolvedAudioStream, vm: ReaderViewModel) {
         guard !showAudioPlayer else { return }
+        recordReadingSession()
         volumeMonitor.stop()
         ttsPlayer.startAudioBook(
             book: book,
@@ -1597,10 +1605,12 @@ struct ReaderView: View {
             settings: settings,
             apiConfig: apiConfig.snapshot
         )
+        updateReadingSession()
         showAudioPlayer = true
     }
 
     private func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
+        recordReadingSession()
         bindTTSChapterSync(vm: vm)
         ttsPlayer.startBookPlayback(
             book: book,
@@ -1613,6 +1623,7 @@ struct ReaderView: View {
             apiConfigSnapshot: apiConfig.snapshot,
             startingAt: paragraphIndex
         )
+        updateReadingSession()
         volumeMonitor.stop()
     }
 
@@ -1682,17 +1693,27 @@ struct ReaderView: View {
         }
     }
 
+    private var shouldTrackReading: Bool {
+        isReaderVisible && scenePhase == .active && !ttsPlayer.wantsPlayback && !ttsPlayer.isPrivacyLocked
+    }
+
+    private func updateReadingSession() {
+        if shouldTrackReading {
+            readingRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+        } else {
+            recordReadingSession()
+        }
+    }
+
     private func recordReadingSession() {
-        let elapsed = Int(Date().timeIntervalSince(sessionStartDate))
-        guard elapsed >= 5 else { return }
-        let session = ReadingSession(
-            bookID: book.id,
-            bookTitle: book.title,
-            durationSeconds: min(elapsed, 6 * 3600),
-            recordedAt: .now,
-            startedAt: sessionStartDate
-        )
-        modelContext.insert(session)
+        let now = Date.now
+        let records = readingRecorder.finish(at: now, minimumSeconds: 5)
+        guard !records.isEmpty else { return }
+        for record in records {
+            modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
+                dayKey: record.dayKey, durationSeconds: record.durationSeconds,
+                recordedAt: now, startedAt: record.startedAt))
+        }
         try? modelContext.save()
     }
 }

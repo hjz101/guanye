@@ -15,6 +15,142 @@ final class LocalEPUBProviderTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempRoot)
     }
 
+    private func archive(_ entries: [(String, Data)], name: String = UUID().uuidString) throws -> URL {
+        let url = tempRoot.appendingPathComponent(name + ".epub")
+        let zip = try Archive(url: url, accessMode: .create)
+        for (path, data) in entries {
+            try zip.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { position, size in
+                data.subdata(in: Int(position)..<min(data.count, Int(position) + size))
+            }
+        }
+        return url
+    }
+
+    func testNestedNavigationAndPercentEncodedPackagePaths() async throws {
+        for navIsNCX in [false, true] {
+            let container = "<container><rootfiles><rootfile full-path='OPS/My%20Book.opf'/></rootfiles></container>"
+            let opf = "<package><metadata><title>测试</title></metadata><manifest><item id='nav' href='Nav/toc.\(navIsNCX ? "ncx" : "xhtml")' media-type='\(navIsNCX ? "application/x-dtbncx+xml" : "application/xhtml+xml")' properties='\(navIsNCX ? "" : "nav")'/><item id='ch' href='Text/ch%201.xhtml' media-type='application/xhtml+xml'/></manifest><spine toc='nav'><itemref idref='ch'/></spine></package>"
+            let nav = navIsNCX ? "<ncx><navMap><navPoint><navLabel><text>目录中的章节名</text></navLabel><content src='../Text/ch%201.xhtml#body'/></navPoint></navMap></ncx>" : "<html><body><nav><a href='../Text/ch%201.xhtml#body'>目录中的章节名</a></nav></body></html>"
+            let url = try archive([("META-INF/container.xml", Data(container.utf8)), ("OPS/My Book.opf", Data(opf.utf8)), ("OPS/Nav/toc.\(navIsNCX ? "ncx" : "xhtml")", Data(nav.utf8)), ("OPS/Text/ch 1.xhtml", Data("<html><body><p>可读正文</p></body></html>".utf8))])
+            let provider = LocalEPUBProvider(storageRoot: tempRoot)
+            let imported = try provider.importFile(from: url)
+            XCTAssertEqual(imported.chapters.first?.title, "目录中的章节名")
+            XCTAssertEqual(imported.chapters.first?.url, "OPS/Text/ch 1.xhtml")
+            let book = BookDescriptor(id: imported.bookID, title: imported.title, sourceType: .localEPUB, sourceIdentifier: imported.bookID.uuidString)
+            let content = try await provider.fetchContent(for: book, chapter: XCTUnwrap(imported.chapters.first))
+            XCTAssertEqual(content, "可读正文")
+        }
+    }
+
+    func testFailedExtractionAndCompressionBombLeaveNoExtractedFiles() throws {
+        for entries in [[("early.txt", Data("partial".utf8))], [("bomb.txt", Data(repeating: 65, count: 2 * 1024 * 1024))]] {
+            let bookID = UUID()
+            let url = try archive(entries)
+            XCTAssertThrowsError(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url, bookID: bookID))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: LocalFileStorage.epubExtractDirectory(for: bookID, root: tempRoot).path))
+        }
+    }
+
+    func testChecksumFailureAfterEarlierEntryRemovesPartialExtraction() throws {
+        let url = try archive([("early.txt", Data("already extracted".utf8)), ("bad.txt", Data("checksum mismatch".utf8))])
+        var bytes = try Data(contentsOf: url)
+        let signature = Data([0x50, 0x4b, 0x01, 0x02])
+        let first = try XCTUnwrap(bytes.range(of: signature))
+        let second = try XCTUnwrap(bytes.range(of: signature, in: first.upperBound..<bytes.count))
+        bytes.replaceSubrange((second.lowerBound + 16)..<(second.lowerBound + 20), with: [0, 0, 0, 0])
+        try bytes.write(to: url)
+        let bookID = UUID()
+        XCTAssertThrowsError(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url, bookID: bookID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: LocalFileStorage.epubExtractDirectory(for: bookID, root: tempRoot).path))
+    }
+
+    func testValidEPUBWithExcessiveCompressionOrEntryCountIsRejected() throws {
+        let valid: [(String, Data)] = [
+            ("META-INF/container.xml", Data("<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>".utf8)),
+            ("book.opf", Data("<package><manifest><item id='ch' href='ch.xhtml'/></manifest><spine><itemref idref='ch'/></spine></package>".utf8)),
+            ("ch.xhtml", Data("<p>正常正文</p>".utf8))
+        ]
+        for extra in [[("bomb.txt", Data(repeating: 65, count: 2 * 1024 * 1024))], (0..<10_000).map { ("small/\($0).txt", Data()) }] {
+            let url = try archive(valid + extra)
+            let bookID = UUID()
+            XCTAssertThrowsError(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url, bookID: bookID))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: LocalFileStorage.epubExtractDirectory(for: bookID, root: tempRoot).path))
+        }
+        XCTAssertEqual(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: archive(valid)).chapters.count, 1)
+    }
+
+    func testDeclaredSingleFileAndTotalUncompressedBudgetsArePreflighted() throws {
+        for sizes: [UInt32] in [[65 * 1024 * 1024], Array(repeating: 64 * 1024 * 1024, count: 5)] {
+            let package: [(String, Data)] = [
+                ("META-INF/container.xml", Data("<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>".utf8)),
+                ("book.opf", Data("<package><manifest><item id='ch' href='ch.xhtml'/></manifest><spine><itemref idref='ch'/></spine></package>".utf8)),
+                ("ch.xhtml", Data("<p>正常正文</p>".utf8))
+            ]
+            let url = try archive(sizes.indices.map { ("file\($0).bin", Data([65])) } + package)
+            var bytes = try Data(contentsOf: url)
+            var cursor = 0
+            for size in sizes {
+                let signature = Data([0x50, 0x4b, 0x01, 0x02])
+                let range = try XCTUnwrap(bytes.range(of: signature, in: cursor..<bytes.count))
+                // Hand-crafted central-directory sizes make preflight testable without allocating hundreds of MB.
+                var compressed = UInt32(1024 * 1024).littleEndian
+                var uncompressed = size.littleEndian
+                withUnsafeBytes(of: &compressed) { bytes.replaceSubrange((range.lowerBound + 20)..<(range.lowerBound + 24), with: $0) }
+                withUnsafeBytes(of: &uncompressed) { bytes.replaceSubrange((range.lowerBound + 24)..<(range.lowerBound + 28), with: $0) }
+                cursor = range.upperBound
+            }
+            try bytes.write(to: url)
+            XCTAssertThrowsError(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url)) { error in
+                guard case BookProviderError.invalidEPUB = error else { return XCTFail("Budget was not checked before extraction: \(error)") }
+            }
+        }
+    }
+
+    func testLyingUncompressedSizeCannotBypassZIPBudgets() throws {
+        let url = try archive([
+            ("bomb.txt", Data(repeating: 65, count: 2 * 1024 * 1024)),
+            ("META-INF/container.xml", Data("<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>".utf8)),
+            ("book.opf", Data("<package><manifest><item id='ch' href='ch.xhtml'/></manifest><spine><itemref idref='ch'/></spine></package>".utf8)),
+            ("ch.xhtml", Data("<p>正常正文</p>".utf8))
+        ])
+        var bytes = try Data(contentsOf: url)
+        let central = try XCTUnwrap(bytes.range(of: Data([0x50, 0x4b, 0x01, 0x02])))
+        bytes.replaceSubrange((central.lowerBound + 24)..<(central.lowerBound + 28), with: [1, 0, 0, 0])
+        try bytes.write(to: url)
+        let bookID = UUID()
+        XCTAssertThrowsError(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url, bookID: bookID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: LocalFileStorage.epubExtractDirectory(for: bookID, root: tempRoot).path))
+    }
+
+    func testEncodedContainerAndManifestTraversalAreRejectedAndCleaned() throws {
+        for (containerPath, chapterPath) in [("%2e%2e/outside.opf", "ch.xhtml"), ("book.opf", "%2e%2e/outside.xhtml")] {
+            let url = try archive([
+                ("META-INF/container.xml", Data("<container><rootfiles><rootfile full-path='\(containerPath)'/></rootfiles></container>".utf8)),
+                ("book.opf", Data("<package><manifest><item id='ch' href='\(chapterPath)'/></manifest><spine><itemref idref='ch'/></spine></package>".utf8))
+            ])
+            let bookID = UUID()
+            XCTAssertThrowsError(try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url, bookID: bookID))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: LocalFileStorage.epubExtractDirectory(for: bookID, root: tempRoot).path))
+        }
+    }
+
+    func testChapterCannotEscapeIntoSiblingDirectoryOrSymlink() async throws {
+        let bookID = UUID()
+        let root = LocalFileStorage.epubExtractDirectory(for: bookID, root: tempRoot)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let sibling = root.deletingLastPathComponent().appendingPathComponent("epub-secret", isDirectory: true)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        try Data("<p>secret</p>".utf8).write(to: sibling.appendingPathComponent("secret.xhtml"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: sibling)
+        let book = BookDescriptor(id: bookID, title: "test", sourceType: .localEPUB, sourceIdentifier: bookID.uuidString)
+        for path in ["../epub-secret/secret.xhtml", "link/secret.xhtml"] {
+            do {
+                _ = try await LocalEPUBProvider(storageRoot: tempRoot).fetchContent(for: book, chapter: ChapterMeta(index: 0, title: "bad", url: path))
+                XCTFail("Read outside EPUB sandbox: \(path)")
+            } catch { }
+        }
+    }
+
     func testImportAndReadMinimalEPUB() async throws {
         let epubSourceDir = tempRoot.appendingPathComponent("raw_epub", isDirectory: true)
         try FileManager.default.createDirectory(at: epubSourceDir.appendingPathComponent("META-INF"), withIntermediateDirectories: true)

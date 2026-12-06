@@ -21,11 +21,17 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         if FileManager.default.fileExists(atPath: extractDir.path) {
             try FileManager.default.removeItem(at: extractDir)
         }
+        var imported = false
+        defer {
+            if !imported { try? FileManager.default.removeItem(at: extractDir) }
+        }
+        let archive = try preflightArchive(at: sourceURL, destination: extractDir)
         try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
-        try FileManager.default.unzipItem(at: sourceURL, to: extractDir)
+        try extractArchive(archive, to: extractDir)
 
         let parsed = try parseExtractedEPUB(at: extractDir, fallbackTitle: sourceURL.deletingPathExtension().lastPathComponent)
 
+        imported = true
         return ImportedLocalBook(
             bookID: bookID,
             title: parsed.title,
@@ -47,10 +53,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
 
     func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String {
         let extractDir = LocalFileStorage.epubExtractDirectory(for: book.id, root: storageRoot)
-        let fileURL = extractDir.appendingPathComponent(chapter.url).standardizedFileURL
-        guard fileURL.path.hasPrefix(extractDir.standardizedFileURL.path) else {
-            throw BookProviderError.invalidEPUB("非法章节路径")
-        }
+        let fileURL = try sandboxedURL(chapter.url, relativeTo: extractDir, root: extractDir, percentEncoded: false)
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             throw BookProviderError.fileNotFound(chapter.url)
         }
@@ -124,6 +127,78 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
 
     // MARK: - Internal EPUB Parsing
 
+    /// Metadata budgets prevent decompression bombs before ZIPFoundation writes any entry.
+    private func preflightArchive(at source: URL, destination: URL) throws -> Archive {
+        let archive = try Archive(url: source, accessMode: .read)
+        let maxFile: UInt64 = 64 * 1024 * 1024
+        let maxTotal: UInt64 = 256 * 1024 * 1024
+        var total: UInt64 = 0
+        var count = 0
+        for entry in archive {
+            count += 1
+            guard count <= 10_000, entry.type != .symlink,
+                  entry.uncompressedSize <= maxFile,
+                  entry.uncompressedSize <= maxTotal - total,
+                  entry.uncompressedSize <= 1024 * 1024 || Double(entry.uncompressedSize) <= Double(max(1, entry.compressedSize)) * 200 else {
+                throw BookProviderError.invalidEPUB("EPUB 解压资源超过安全限制或包含符号链接")
+            }
+            _ = try sandboxedURL(entry.path, relativeTo: destination, root: destination, percentEncoded: false, allowRoot: entry.type == .directory)
+            total += entry.uncompressedSize
+        }
+        return archive
+    }
+
+    /// ZIP metadata can lie. Bound each consumer before writing and verify both length and CRC32.
+    private func extractArchive(_ archive: Archive, to root: URL) throws {
+        let manager = FileManager.default
+        for entry in archive {
+            let target = try sandboxedURL(entry.path, relativeTo: root, root: root, percentEncoded: false, allowRoot: entry.type == .directory)
+            if entry.type == .directory {
+                try manager.createDirectory(at: target, withIntermediateDirectories: true)
+                continue
+            }
+            try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard !manager.fileExists(atPath: target.path), manager.createFile(atPath: target.path, contents: nil) else {
+                throw BookProviderError.invalidEPUB("EPUB 包含重复或不可写文件")
+            }
+            let file = try FileHandle(forWritingTo: target)
+            defer { try? file.close() }
+            var written: UInt64 = 0
+            let checksum = try archive.extract(entry) { chunk in
+                guard UInt64(chunk.count) <= entry.uncompressedSize - written else {
+                    throw BookProviderError.invalidEPUB("EPUB 实际解压大小超过声明值")
+                }
+                written += UInt64(chunk.count)
+                try file.write(contentsOf: chunk)
+            }
+            guard written == entry.uncompressedSize, checksum == entry.checksum else {
+                throw BookProviderError.invalidEPUB("EPUB 文件长度或校验和无效")
+            }
+        }
+    }
+
+    private func sandboxedURL(_ reference: String, relativeTo directory: URL, root: URL, percentEncoded: Bool = true, allowRoot: Bool = false) throws -> URL {
+        let path: String
+        if percentEncoded {
+            guard let components = URLComponents(string: reference), components.scheme == nil, components.host == nil,
+                  let decoded = components.percentEncodedPath.removingPercentEncoding else {
+                throw BookProviderError.invalidEPUB("非法 EPUB 链接")
+            }
+            path = decoded
+        } else {
+            path = reference
+        }
+        guard !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else {
+            throw BookProviderError.invalidEPUB("非法 EPUB 路径")
+        }
+        let url = directory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        guard url.path.hasPrefix(rootPath + "/") || (allowRoot && url.path == rootPath) else {
+            throw BookProviderError.invalidEPUB("EPUB 路径超出书籍目录")
+        }
+        return url
+    }
+
     private struct ParsedEPUB {
         let title: String
         let author: String
@@ -139,7 +214,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         }
         let containerData = try Data(contentsOf: containerURL)
         let opfRelativePath = try ContainerXMLParser.parseOPFPath(from: containerData)
-        let opfURL = rootDir.appendingPathComponent(opfRelativePath).standardizedFileURL
+        let opfURL = try sandboxedURL(opfRelativePath, relativeTo: rootDir, root: rootDir)
         guard FileManager.default.fileExists(atPath: opfURL.path) else {
             throw BookProviderError.invalidEPUB("缺少 OPF 文件：\(opfRelativePath)")
         }
@@ -147,28 +222,23 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         let opfData = try Data(contentsOf: opfURL)
         let opf = try OPFXMLParser.parse(data: opfData)
         let opfDir = opfURL.deletingLastPathComponent()
-        let rootPath = rootDir.standardizedFileURL.path
+        let rootPath = rootDir.standardizedFileURL.resolvingSymlinksInPath().path
 
-        func relativeToRoot(_ href: String) -> String {
-            let cleanHref = href.components(separatedBy: "#").first ?? href
-            let decoded = cleanHref.removingPercentEncoding ?? cleanHref
-            let full = opfDir.appendingPathComponent(decoded).standardizedFileURL.path
-            if full.hasPrefix(rootPath + "/") {
-                return String(full.dropFirst(rootPath.count + 1))
-            }
-            return decoded
+        func relativeToRoot(_ href: String, directory: URL? = nil) throws -> String {
+            let url = try sandboxedURL(href, relativeTo: directory ?? opfDir, root: rootDir)
+            return String(url.path.dropFirst(rootPath.count + 1))
         }
 
         // Parse TOC titles (prefer EPUB 3 nav, fallback to EPUB 2 NCX)
         var hrefToTitle: [String: String] = [:]
         if let navItem = opf.manifest.values.first(where: { ($0.properties ?? "").contains("nav") }) {
-            let navURL = opfDir.appendingPathComponent(navItem.href)
+            let navURL = try sandboxedURL(navItem.href, relativeTo: opfDir, root: rootDir)
             if let navHTML = try? String(contentsOf: navURL, encoding: .utf8),
                let doc = try? SwiftSoup.parse(navHTML),
                let links = try? doc.select("nav a[href]") {
                 for link in links {
                     if let href = try? link.attr("href"), let label = try? link.text().trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-                        let key = relativeToRoot(href)
+                        guard let key = try? relativeToRoot(href, directory: navURL.deletingLastPathComponent()) else { continue }
                         if hrefToTitle[key] == nil {
                             hrefToTitle[key] = label
                         }
@@ -180,11 +250,11 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         if hrefToTitle.isEmpty,
            let ncxID = opf.spineTOCId ?? opf.manifest.first(where: { $0.value.mediaType.contains("dtbncx") })?.key,
            let ncxItem = opf.manifest[ncxID] {
-            let ncxURL = opfDir.appendingPathComponent(ncxItem.href)
+            let ncxURL = try sandboxedURL(ncxItem.href, relativeTo: opfDir, root: rootDir)
             if let ncxData = try? Data(contentsOf: ncxURL) {
                 let ncxEntries = NCXXMLParser.parse(data: ncxData)
                 for (src, label) in ncxEntries {
-                    let key = relativeToRoot(src)
+                    guard let key = try? relativeToRoot(src, directory: ncxURL.deletingLastPathComponent()) else { continue }
                     if hrefToTitle[key] == nil {
                         hrefToTitle[key] = label
                     }
@@ -196,7 +266,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         var chapters: [ChapterMeta] = []
         for idref in opf.spineIDRefs {
             guard let item = opf.manifest[idref] else { continue }
-            let relPath = relativeToRoot(item.href)
+            let relPath = try relativeToRoot(item.href)
             let chapterTitle = hrefToTitle[relPath]
                 ?? extractHeadingTitle(at: rootDir.appendingPathComponent(relPath))
                 ?? "第 \(chapters.count + 1) 章"
@@ -213,9 +283,9 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
 
         var coverRelativePath: String?
         if let coverID = opf.coverItemID, let coverItem = opf.manifest[coverID] {
-            coverRelativePath = "epub/" + relativeToRoot(coverItem.href)
+            coverRelativePath = "epub/" + (try relativeToRoot(coverItem.href))
         } else if let coverItem = opf.manifest.values.first(where: { ($0.properties ?? "").contains("cover-image") }) {
-            coverRelativePath = "epub/" + relativeToRoot(coverItem.href)
+            coverRelativePath = "epub/" + (try relativeToRoot(coverItem.href))
         }
 
         return ParsedEPUB(

@@ -120,6 +120,32 @@ struct WiFiTransferView: View {
         }
     }
 
+    @MainActor
+    static func importBookSources(_ sources: [LegadoBookSource], into modelContext: ModelContext) throws -> String {
+        let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        for var src in sources {
+            src.enabled = false
+            let raw = src.toPrettyJSONString()
+            if let hit = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
+                hit.name = src.bookSourceName
+                hit.groupName = src.bookSourceGroup ?? ""
+                hit.enabled = src.enabled
+                hit.rawJSON = raw
+                hit.updatedAt = .now
+            } else {
+                modelContext.insert(BookSourceRecord(
+                    sourceURL: src.bookSourceUrl,
+                    name: src.bookSourceName,
+                    groupName: src.bookSourceGroup ?? "",
+                    enabled: src.enabled,
+                    rawJSON: raw
+                ))
+            }
+        }
+        try modelContext.save()
+        return "已导入 \(sources.count) 条书源 3.0（默认禁用，请在书源管理中审核后启用）"
+    }
+
     private func startServer() {
         let srv = WiFiTransferServer { uploaded in
             await handleUploadedFile(uploaded)
@@ -253,27 +279,7 @@ struct WiFiTransferView: View {
                     return .success(msg)
                 }
                 if let sources = try? LegadoBookSource.decodeSources(from: data) {
-                    let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
-                    for src in sources {
-                        let raw = src.toPrettyJSONString()
-                        if let hit = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
-                            hit.name = src.bookSourceName
-                            hit.groupName = src.bookSourceGroup ?? ""
-                            hit.enabled = src.enabled
-                            hit.rawJSON = raw
-                            hit.updatedAt = .now
-                        } else {
-                            modelContext.insert(BookSourceRecord(
-                                sourceURL: src.bookSourceUrl,
-                                name: src.bookSourceName,
-                                groupName: src.bookSourceGroup ?? "",
-                                enabled: src.enabled,
-                                rawJSON: raw
-                            ))
-                        }
-                    }
-                    try modelContext.save()
-                    let msg = "已导入 \(sources.count) 条书源 3.0"
+                    let msg = try Self.importBookSources(sources, into: modelContext)
                     transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                     return .success(msg)
                 } else {

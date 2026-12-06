@@ -29,6 +29,25 @@ final class LocalTXTProviderTests: XCTestCase {
         XCTAssertEqual(decodedBOM, sample)
     }
 
+    func testBig5SystemDetectionAndUTF16BOM() throws {
+        let traditional = "第一章 臺灣風景\n繁體中文小說，龍飛鳳舞，學習閱讀與夢想。"
+        let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue)))
+        XCTAssertEqual(try LocalTXTProvider.decodeText(from: XCTUnwrap(traditional.data(using: big5))), traditional)
+        for (bom, encoding) in [(Data([0xFF, 0xFE]), String.Encoding.utf16LittleEndian), (Data([0xFE, 0xFF]), .utf16BigEndian)] {
+            var bytes = bom
+            bytes.append(try XCTUnwrap(traditional.data(using: encoding)))
+            XCTAssertEqual(try LocalTXTProvider.decodeText(from: bytes), traditional)
+        }
+    }
+
+    func testHeadingsRequireLineLocalDelimiterAndKeepBlankLinesInPreviousChapter() {
+        let text = "第一章 启程\n正文\n\n第五章高校联赛即将开始\n这是一句正文。\n\n第五章 决赛\n结束"
+        let chapters = LocalTXTProvider.splitChapters(utf8Text: text)
+        XCTAssertEqual(chapters.map(\.title), ["第一章 启程", "第五章 决赛"])
+        XCTAssertEqual(chapters.last?.byteOffset, Int64("第一章 启程\n正文\n\n第五章高校联赛即将开始\n这是一句正文。\n\n".utf8.count))
+        XCTAssertEqual(LocalTXTProvider.splitChapters(utf8Text: "第一章\n正文\n第二章\n结束").map(\.title), ["第一章", "第二章"])
+    }
+
     func testSplitChaptersAndByteOffsetLazyRead() async throws {
         let novelText = """
         这是一段序言文字。

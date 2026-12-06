@@ -25,6 +25,11 @@ final class ThemeManager {
 
     private let defaults: UserDefaults
     private let storageFileURL: URL
+    private let scheduleNow: () -> Date
+    private let scheduleSleep: @MainActor (UInt64) async throws -> Void
+    @ObservationIgnored private var scheduleTask: Task<Void, Never>?
+    @ObservationIgnored private var applicationActive = false
+    @ObservationIgnored private var scheduleGeneration: UInt64 = 0
     let assetStore: ThemeAssetStore
     private var originalRecoveryData: Data?
     private var hasUnrecoveredPacks = false
@@ -51,6 +56,8 @@ final class ThemeManager {
     var autoSwitchDayNightPacks: Bool {
         didSet {
             defaults.set(autoSwitchDayNightPacks, forKey: Keys.autoSwitchDayNightPacks)
+            refreshScheduleTick()
+            reconcileScheduleTask()
         }
     }
     var dayPackID: String {
@@ -66,6 +73,8 @@ final class ThemeManager {
     var useScheduledDayNight: Bool {
         didSet {
             defaults.set(useScheduledDayNight, forKey: Keys.useScheduledDayNight)
+            refreshScheduleTick()
+            reconcileScheduleTask()
         }
     }
     /// Minutes from midnight (0...1439), default 22:00 (1320).
@@ -98,10 +107,14 @@ final class ThemeManager {
     init(
         defaults: UserDefaults = .standard,
         storageDirectory: URL? = nil,
-        assetStore: ThemeAssetStore = .shared
+        assetStore: ThemeAssetStore = .shared,
+        scheduleNow: @escaping () -> Date = { .now },
+        scheduleSleep: @escaping @MainActor (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
     ) {
         self.defaults = defaults
         self.assetStore = assetStore
+        self.scheduleNow = scheduleNow
+        self.scheduleSleep = scheduleSleep
         let dir: URL
         if let storageDirectory {
             dir = storageDirectory
@@ -177,13 +190,47 @@ final class ThemeManager {
     var effectivePreferredColorScheme: ColorScheme? {
         _ = scheduleTick
         if autoSwitchDayNightPacks && useScheduledDayNight {
-            return isScheduledNight() ? .dark : .light
+            return isScheduledNight(at: scheduleNow()) ? .dark : .light
         }
         return appearanceMode.preferredColorScheme
     }
 
     func refreshScheduleTick() {
         scheduleTick &+= 1
+    }
+
+    /// The application lifecycle owns this, including while a reader is presented.
+    func setApplicationActive(_ active: Bool) {
+        let becameActive = active && !applicationActive
+        applicationActive = active
+        if becameActive { refreshScheduleTick() }
+        reconcileScheduleTask()
+    }
+
+    private func reconcileScheduleTask() {
+        guard applicationActive, autoSwitchDayNightPacks, useScheduledDayNight else {
+            scheduleGeneration &+= 1
+            scheduleTask?.cancel()
+            scheduleTask = nil
+            return
+        }
+        guard scheduleTask == nil else { return }
+        scheduleGeneration &+= 1
+        let generation = scheduleGeneration
+        let now = scheduleNow
+        let sleep = scheduleSleep
+        scheduleTask = Task { [weak self] in
+            defer {
+                if self?.scheduleGeneration == generation { self?.scheduleTask = nil }
+            }
+            while !Task.isCancelled {
+                let seconds = now().timeIntervalSince1970
+                let delay = seconds.isFinite ? min(60, max(0.05, 60 - seconds.truncatingRemainder(dividingBy: 60))) : 60
+                do { try await sleep(UInt64(delay * 1_000_000_000)) } catch { return }
+                guard !Task.isCancelled, let self, self.scheduleGeneration == generation else { return }
+                self.refreshScheduleTick()
+            }
+        }
     }
 
     func bindTheme(_ packID: String?, for bookID: UUID) {
@@ -210,7 +257,7 @@ final class ThemeManager {
 
     /// Returns the active pack for a given Light/Dark color scheme, honoring per-book override first,
     /// then Day/Night auto-switching (system or scheduled), and finally the global active pack.
-    func effectivePack(for colorScheme: ColorScheme, at date: Date = .now) -> ThemePack {
+    func effectivePack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
         _ = scheduleTick
         if let overrideBookID = activeBookOverrideID,
            let boundID = bookThemeBindings[overrideBookID.uuidString],
@@ -218,7 +265,7 @@ final class ThemeManager {
             return boundPack
         }
         guard autoSwitchDayNightPacks else { return activePack }
-        let useNight = useScheduledDayNight ? isScheduledNight(at: date) : (colorScheme == .dark)
+        let useNight = useScheduledDayNight ? isScheduledNight(at: date ?? scheduleNow()) : (colorScheme == .dark)
         let targetID = useNight ? nightPackID : dayPackID
         return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }

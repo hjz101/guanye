@@ -12,8 +12,7 @@ struct ThemeStudioView: View {
         let url: URL
     }
 
-    @State private var editingPack: ThemePack?
-    @State private var editingSession: ThemeEditingSession?
+    @State private var editorPresentation: ThemeEditorPresentation
     @State private var previewingPack: ThemePack?
     @State private var statusBanner: String?
     @State private var exportItem: ShareableURL?
@@ -21,8 +20,9 @@ struct ThemeStudioView: View {
     @State private var storageBytes: Int64 = 0
     @State private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
 
-    init(initialExportURL: URL? = nil) {
+    init(initialExportURL: URL? = nil, editorPresentation: ThemeEditorPresentation = ThemeEditorPresentation()) {
         _exportItem = State(initialValue: initialExportURL.map { ShareableURL(url: $0) })
+        _editorPresentation = State(initialValue: editorPresentation)
     }
 
     private let galleryColumns = [
@@ -141,12 +141,12 @@ struct ThemeStudioView: View {
         .onAppear {
             storageBytes = themeManager.assetStorageBytes()
         }
-        .navigationDestination(item: $editingPack) { pack in
-            if let editingSession {
-                ThemeEditorView(pack: pack, session: editingSession)
+        .navigationDestination(item: $editorPresentation.pack) { pack in
+            if let session = editorPresentation.session {
+                ThemeEditorView(pack: pack, session: session)
             }
         }
-        .onChange(of: editingPack?.id) { _, id in
+        .onChange(of: editorPresentation.pack?.id) { _, id in
             if id == nil { finishEditing() }
         }
         .fullScreenCover(item: $previewingPack) { pack in
@@ -193,21 +193,19 @@ struct ThemeStudioView: View {
     // MARK: - Editing Session Lifecycle
 
     private func openEditor(_ pack: ThemePack) {
-        editingSession = ThemeEditingSession(pack: pack)
-        editingPack = pack
+        editorPresentation.open(pack)
     }
 
     private func finishEditing() {
-        guard let session = editingSession else { return }
-        if session.finish(using: themeManager) {
+        guard let session = editorPresentation.session else { return }
+        if editorPresentation.finish(using: themeManager) {
+            statusBanner = nil
             if themeManager.activePackID == session.draft.id {
                 settings.appSkin = session.draft.baseSkin
             }
         } else {
             statusBanner = themeManager.storageError
-            session.discard(using: themeManager)
         }
-        editingSession = nil
         storageBytes = themeManager.assetStorageBytes()
     }
 

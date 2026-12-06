@@ -165,6 +165,29 @@ struct SourceDataProtectionTests {
         #expect(store.subscriptions.first(where: { $0.id == added.id })?.lastUpdatedAt == nil)
     }
 
+    @Test func localSameURLInsertedAndSavedDuringFetchCannotBeUpsertedByResponse() async throws {
+        let context = try context()
+        let gate = SubscriptionFetchGate()
+        let store = BookSourceSubscriptionStore(defaults: defaults(), fetch: { _ in await gate.fetch() })
+        _ = store.addSubscription(name: "Test", urlString: "https://subscription.test")
+        let task = Task { await store.refreshAll(into: context, existingRecords: []) }
+        await gate.waitUntilRequested()
+        let localJSON = try source("Local rules").toPrettyJSONString()
+        let local = BookSourceRecord(sourceURL: "https://source.test", name: "My local source", enabled: false, rawJSON: localJSON)
+        context.insert(local)
+        try context.save()
+        gate.finish(try JSONEncoder().encode(source("Remote response")))
+        let result = await task.value
+        let saved = try #require(context.fetch(FetchDescriptor<BookSourceRecord>()).first)
+        #expect(try context.fetchCount(FetchDescriptor<BookSourceRecord>()) == 1)
+        #expect(saved.name == "My local source")
+        #expect(saved.rawJSON == localJSON)
+        #expect(saved.enabled == false)
+        #expect(result.insertedSources == 0)
+        #expect(result.updatedSources == 0)
+        #expect(result.skippedSources == 1)
+    }
+
     @Test func removedSubscriptionCannotInsertOrWriteTimestampAfterAwait() async throws {
         let context = try context()
         let gate = SubscriptionFetchGate()

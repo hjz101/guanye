@@ -900,7 +900,7 @@ final class TTSPlayer: NSObject {
                 let finalText = settings?.chineseScriptMode.convert(replaced) ?? replaced
 
                 book.currentChapterIndex = targetIndex
-                book.audioResumeSeconds = 0
+                book.currentCharOffset = 0
                 book.lastReadAt = .now
                 try? modelContext?.save()
 

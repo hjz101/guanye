@@ -5,6 +5,99 @@ import Testing
 
 @Suite @MainActor
 struct MediaSwitchingTests {
+    @Test func initialPayloadBelongsToItsOriginalChapterAndIsUsedOnce() async {
+        let resources = ChapterMediaResources(initial: "A initial", chapterIndex: 0)
+        var shown = ""
+        var resolved: [Int] = []
+        await resources.bootstrap(at: 1, use: { shown = $0 }, resolve: {
+            resolved.append(1); shown = "B resolved"
+        })
+        #expect(shown == "B resolved")
+        await resources.bootstrap(at: 0, use: { shown = $0 }, resolve: {
+            resolved.append(0); shown = "A resolved"
+        })
+        #expect(shown == "A resolved")
+        #expect(resolved == [1, 0], "A mismatched first bootstrap must consume the stale initial payload too")
+    }
+
+    @Test func mangaPrivacyResumeAfterLeavingInitialChapterKeepsBImages() async {
+        let a = [LegadoProvider.ResolvedMangaImage(index: 0, url: URL(string: "https://media.test/A.jpg")!, headers: [:])]
+        let b = [LegadoProvider.ResolvedMangaImage(index: 0, url: URL(string: "https://media.test/B.jpg")!, headers: [:])]
+        let resources = ChapterMediaResources(initial: a, chapterIndex: 0)
+        let loads = MediaLoadSession()
+        var shown: [LegadoProvider.ResolvedMangaImage] = []
+        var savedChapter = 0
+        var resolved: [Int] = []
+        await resources.bootstrap(at: 0, use: {
+            shown = $0; resources.commit($0, at: 0)
+        }, resolve: { Issue.record("Initial A images should be used on the first opening") })
+        #expect(shown == a)
+        resources.beginChapter()
+        let bEpoch = loads.begin()
+        await loads.load(epoch: bEpoch, resolve: { resolved.append(1); return b }, success: {
+            shown = $0; savedChapter = 1; resources.commit($0, at: 1)
+        }, failure: { _ in Issue.record("B should resolve") })
+        resources.pauseForPrivacy()
+        _ = loads.begin()
+        #expect(resources.takePrivacyResume(at: 0) == nil, "A cannot claim B's suspended images")
+        await resources.bootstrap(at: savedChapter, use: {
+            shown = $0; resources.commit($0, at: savedChapter)
+        }, resolve: {
+            resolved.append(1); shown = b; resources.commit(b, at: 1)
+        })
+        #expect(shown == b)
+        #expect(savedChapter == 1)
+        #expect(resolved.first == 1, "Leaving initial A resolves B through the chapter resolver")
+    }
+
+    @Test func videoPrivacyResumeDuringPendingCReloadsCommittedBAndRejectsLateC() async {
+        let a = LegadoProvider.ResolvedVideoStream(url: URL(string: "https://media.test/A.mp4")!, headers: [:], rawSpec: "A")
+        let b = LegadoProvider.ResolvedVideoStream(url: URL(string: "https://media.test/B.mp4")!, headers: [:], rawSpec: "B")
+        let c = LegadoProvider.ResolvedVideoStream(url: URL(string: "https://media.test/C.mp4")!, headers: [:], rawSpec: "C")
+        let resources = ChapterMediaResources(initial: a, chapterIndex: 0)
+        let loads = MediaLoadSession()
+        let pendingC = MediaResolutionGate<LegadoProvider.ResolvedVideoStream>()
+        var shown: LegadoProvider.ResolvedVideoStream?
+        var savedChapter = 0
+        var resolved: [Int] = []
+        var lateCommits = 0
+        await resources.bootstrap(at: 0, use: {
+            shown = $0; resources.commit($0, at: 0)
+        }, resolve: { Issue.record("Initial A stream should be used on first opening") })
+        resources.beginChapter()
+        let bEpoch = loads.begin()
+        await loads.load(epoch: bEpoch, resolve: { resolved.append(1); return b }, success: {
+            shown = $0; savedChapter = 1; resources.commit($0, at: 1)
+        }, failure: { _ in Issue.record("B should resolve") })
+        resources.beginChapter()
+        shown = nil
+        let cEpoch = loads.begin()
+        let cTask = Task {
+            await loads.load(epoch: cEpoch, resolve: { try await pendingC.value() }, success: {
+                lateCommits += 1; shown = $0; savedChapter = 2; resources.commit($0, at: 2)
+            }, failure: { _ in Issue.record("The old C request must be discarded") })
+        }
+        await pendingC.waitUntilStarted()
+        resources.pauseForPrivacy()
+        _ = loads.begin()
+        #expect(resources.takePrivacyResume(at: 2) == nil)
+        #expect(resources.takePrivacyResume(at: 1) == nil, "Starting C cleared B's previous live stream")
+        await resources.bootstrap(at: savedChapter, use: {
+            shown = $0; resources.commit($0, at: savedChapter)
+        }, resolve: {
+            let epoch = loads.begin()
+            await loads.load(epoch: epoch, resolve: { resolved.append(1); return b }, success: {
+                shown = $0; resources.commit($0, at: 1)
+            }, failure: { _ in Issue.record("Explicit resume should re-resolve committed B") })
+        })
+        pendingC.succeed(c)
+        await cTask.value
+        #expect(shown == b)
+        #expect(savedChapter == 1)
+        #expect(resolved == [1, 1], "Resume resolves B again instead of relabeling initial A")
+        #expect(lateCommits == 0)
+    }
+
     @Test func onlyNewestSuccessfulVideoLoadCommitsBookProgress() async throws {
         let schema = Schema([Book.self, Chapter.self])
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])

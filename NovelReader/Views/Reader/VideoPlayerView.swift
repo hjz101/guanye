@@ -25,8 +25,14 @@ struct VideoPlayerView: View {
     @Query private var sourceRecords: [BookSourceRecord]
 
     let book: Book
-    var initialStream: LegadoProvider.ResolvedVideoStream? = nil
     var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
+    @State private var resources: ChapterMediaResources<LegadoProvider.ResolvedVideoStream>
+
+    init(book: Book, initialStream: LegadoProvider.ResolvedVideoStream? = nil, chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil) {
+        self.book = book
+        self.chapterResolver = chapterResolver
+        _resources = State(initialValue: ChapterMediaResources(initial: initialStream, chapterIndex: book.currentChapterIndex))
+    }
 
     @State private var playerCoordinator = KSVideoPlayer.Coordinator()
     @State private var isAspectFill = false
@@ -56,7 +62,6 @@ struct VideoPlayerView: View {
     @State private var prefetchSourceURL: String?
     @State private var isVisible = false
     @State private var privacyRequiresPlay = false
-    @State private var privacyResumeStream: LegadoProvider.ResolvedVideoStream?
     @State private var privacyResumeSeconds: Double?
     @State private var loadPrivacyGeneration: UInt64?
 
@@ -297,7 +302,7 @@ struct VideoPlayerView: View {
             _ = loads.begin()
             reloadToken = UUID()
             activeStream = nil
-            privacyResumeStream = nil
+            resources.clear()
             privacyResumeSeconds = nil
             prefetchTask?.cancel()
             prefetchTask = nil
@@ -596,8 +601,7 @@ struct VideoPlayerView: View {
         guard !isPrivacyLocked else { return }
         privacyRequiresPlay = false
         if activeStream == nil {
-            if let stream = privacyResumeStream {
-                privacyResumeStream = nil
+            if let stream = resources.takePrivacyResume(at: currentIndex) {
                 startStream(stream, index: currentIndex, epoch: beginLoad())
                 return
             }
@@ -618,10 +622,10 @@ struct VideoPlayerView: View {
 
     private func pauseForPrivacyLock() {
         privacyRequiresPlay = true
-        if let activeStream {
-            privacyResumeStream = activeStream
+        if activeStream != nil {
             privacyResumeSeconds = currentTime
         }
+        resources.pauseForPrivacy()
         _ = loads.begin()
         reloadToken = UUID()
         activeStream = nil
@@ -740,17 +744,16 @@ struct VideoPlayerView: View {
         }
 
         guard canCommit(epoch: epoch) else { return }
-        if let initialStream {
-            startStream(initialStream, index: currentIndex, epoch: epoch)
-            return
-        }
-
-        await playEpisode(at: currentIndex)
+        await resources.bootstrap(at: currentIndex, use: { stream in
+            startStream(stream, index: currentIndex, epoch: epoch)
+        }, resolve: {
+            await playEpisode(at: currentIndex)
+        })
     }
 
     private func playEpisode(at index: Int, forceRefetch: Bool = false) async {
         guard isVisible, !isPrivacyLocked, !privacyRequiresPlay, !Task.isCancelled else { return }
-        privacyResumeStream = nil
+        resources.beginChapter()
         privacyResumeSeconds = nil
         let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON
         let cached = !forceRefetch && prefetchSourceURL == book.sourceIdentifier && prefetchSourceJSON == sourceJSON ? prefetchedStreams[index] : nil
@@ -806,6 +809,7 @@ struct VideoPlayerView: View {
 
     private func startStream(_ stream: LegadoProvider.ResolvedVideoStream, index: Int, epoch: UUID) {
         guard canCommit(epoch: epoch) else { return }
+        resources.commit(stream, at: index)
         replacePlayerCoordinator()
         activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
         activeStream = stream

@@ -26,8 +26,7 @@ struct ReaderSettingsSheet: View {
     @State private var subpage: SettingsSubpage = .main
     @State private var fontImportMessage: String?
     @State private var screenBrightness: Double = 0.5
-    @State private var editingThemePack: ThemePack?
-    @State private var editingThemeSession: ThemeEditingSession?
+    @State var themeEditorPresentation = ThemeEditorPresentation()
     @State private var themeSaveError: String?
     @State private var showHighlightRules = false
     @State private var highlightRuleStore = HighlightRuleStore.shared
@@ -178,13 +177,13 @@ struct ReaderSettingsSheet: View {
         )) { Button("知道了", role: .cancel) { themeSaveError = nil } } message: {
             Text(themeSaveError ?? "")
         }
-        .sheet(item: $editingThemePack, onDismiss: {
+        .sheet(item: $themeEditorPresentation.pack, onDismiss: {
             finishThemeEditing()
             onTypographyChanged()
         }) { pack in
             NavigationStack {
-                if let editingThemeSession {
-                    ThemeEditorView(pack: pack, session: editingThemeSession, initialSection: .paper)
+                if let session = themeEditorPresentation.session {
+                    ThemeEditorView(pack: pack, session: session, initialSection: .paper)
                 }
             }
         }
@@ -198,19 +197,14 @@ struct ReaderSettingsSheet: View {
     // MARK: - Subpage Top Bar
 
     private func openThemeEditor(_ pack: ThemePack) {
-        editingThemeSession = ThemeEditingSession(pack: pack)
-        editingThemePack = pack
+        themeEditorPresentation.open(pack)
     }
 
     private func finishThemeEditing() {
-        guard let session = editingThemeSession else { return }
-        if session.finish(using: themeManager) {
+        guard let session = themeEditorPresentation.session else { return }
+        if themeEditorPresentation.finish(using: themeManager) {
             if themeManager.activePackID == session.draft.id { settings.appSkin = session.draft.baseSkin }
-        } else {
-            themeSaveError = themeManager.storageError
-            session.discard(using: themeManager)
         }
-        editingThemeSession = nil
     }
 
     private var subpageHeader: some View {

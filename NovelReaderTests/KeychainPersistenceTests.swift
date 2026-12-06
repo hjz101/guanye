@@ -187,13 +187,14 @@ final class KeychainFixture: @unchecked Sendable {
     var calls: [String] = []
     var lastAdd: [String: Any] = [:]
     var readStatus: OSStatus?
+    var readStatuses: [String: OSStatus] = [:]
     var updateStatus: OSStatus?
     var didAdd: (@Sendable (String) -> Void)?
     var operations: KeychainHelper.Operations {
         .init(copyMatching: { [self] query in
             lock.withLock {
                 let account = query[kSecAttrAccount as String] as! String
-                let status = readStatus ?? (values[account] == nil ? errSecItemNotFound : errSecSuccess)
+                let status = readStatuses[account] ?? readStatus ?? (values[account] == nil ? errSecItemNotFound : errSecSuccess)
                 return (status, values[account] as AnyObject?)
             }
         }, update: { [self] query, attributes in

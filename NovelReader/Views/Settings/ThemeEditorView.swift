@@ -179,7 +179,7 @@ struct ThemeEditorView: View {
             // Active Editor Controls
             ScrollView {
                 VStack(spacing: 14) {
-                    if let error = photoError ?? session.importError {
+                    if let error = photoError ?? session.importError ?? themeManager.storageError {
                         Text(error)
                             .font(.caption)
                             .foregroundStyle(editorChromePalette.accent)

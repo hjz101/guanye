@@ -165,9 +165,10 @@ struct CustomAPIProvider: BookContentProvider, Sendable {
 
     private func isSameOriginAsBase(_ url: URL) -> Bool {
         guard let base = normalizedBaseURL else { return false }
+        let defaultPort = base.scheme?.lowercased() == "https" ? 443 : 80
         return url.scheme?.lowercased() == base.scheme?.lowercased()
             && url.host?.lowercased() == base.host?.lowercased()
-            && url.port == base.port
+            && (url.port ?? defaultPort) == (base.port ?? defaultPort)
     }
 
     private func sendGET(url: URL) async throws -> Data {

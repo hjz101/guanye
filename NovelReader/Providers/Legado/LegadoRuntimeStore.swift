@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import PublicSuffixList
 
 /// Thread-safe persistent store for Legado 3.0 cookies, cache, source variables, and login credentials.
 final class LegadoRuntimeStore: @unchecked Sendable {
@@ -193,6 +194,18 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     // MARK: - Cookie Store
 
+    private static func permitsDomainCookie(_ domain: String) -> Bool {
+        let normalized = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        // URL.host applies IDNA; do not interpret cookie domains as URL authorities or paths.
+        guard let url = URL(string: "https://" + normalized),
+              url.user == nil, url.password == nil, url.port == nil,
+              url.path.isEmpty, url.query == nil, url.fragment == nil,
+              let asciiDomain = url.host?.lowercased(),
+              let suffix = PublicSuffixList.parsePublicSuffix(asciiDomain)?.suffix else { return false }
+        return suffix != asciiDomain
+    }
+
     private struct CookieRecord: Codable {
         let name: String
         let value: String
@@ -204,6 +217,10 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         let expires: Date?
 
         var identity: String { domain + "\n" + path + "\n" + name }
+        // PRIVATE suffixes are cookie boundaries too; host-only cookies need no PSL check.
+        var hasValidDomain: Bool {
+            hostOnly || LegadoRuntimeStore.permitsDomainCookie(domain)
+        }
         func matches(_ url: URL) -> Bool {
             guard let host = url.host?.lowercased(),
                   host == domain || (!hostOnly && host.hasSuffix("." + domain)),
@@ -230,7 +247,9 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     private func recordsLocked(_ sourceKey: String?) -> [CookieRecord] {
         guard let data = defaults.data(forKey: cookieStorageKey(sourceKey)),
               let records = try? PropertyListDecoder().decode([CookieRecord].self, from: data) else { return [] }
-        return records.filter { $0.expires.map { $0 > Date() } ?? true }
+        let retained = records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }
+        if retained.count != records.count { saveLocked(retained, sourceKey: sourceKey) }
+        return retained
     }
     private func saveLocked(_ records: [CookieRecord], sourceKey: String?) {
         if let data = try? PropertyListEncoder().encode(records) { defaults.set(data, forKey: cookieStorageKey(sourceKey)) }
@@ -302,6 +321,8 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             let pair = part.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             if let key = pair.first { attributes[key.lowercased()] = pair.count > 1 ? String(pair[1]) : "" }
         }
+        // Foundation can discard an invalid Unicode Domain and fall back to the origin host.
+        if let domain = attributes["domain"], !Self.permitsDomainCookie(domain) { return [] }
         let now = Date()
         let requestPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
         let directory = requestPath.lastIndex(of: "/").map { String(requestPath[..<$0]) } ?? ""
@@ -314,9 +335,10 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             if let age = attributes["max-age"], let seconds = TimeInterval(age), seconds.isFinite {
                 expiry = now.addingTimeInterval(max(-1, min(seconds, 315_360_000)))
             } else { expiry = cookie.expiresDate }
-            return CookieRecord(name: cookie.name, value: cookie.value, domain: domain,
+            let record = CookieRecord(name: cookie.name, value: cookie.value, domain: domain,
                 path: path, hostOnly: attributes["domain"] == nil,
                 secure: cookie.isSecure, httpOnly: !fromScript && cookie.isHTTPOnly, expires: expiry)
+            return record.hasValidDomain ? record : nil
         }
     }
 
@@ -327,7 +349,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             domain: cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased(),
             path: cookie.path, hostOnly: !cookie.domain.hasPrefix("."), secure: cookie.isSecure,
             httpOnly: cookie.isHTTPOnly, expires: cookie.expiresDate) }
-        lock.withLock { saveLocked(records.filter { $0.expires.map { $0 > Date() } ?? true }, sourceKey: sourceKey) }
+        lock.withLock { saveLocked(records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }, sourceKey: sourceKey) }
     }
 
     // MARK: - Memory & Disk Cache

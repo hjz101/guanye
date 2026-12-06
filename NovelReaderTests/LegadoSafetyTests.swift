@@ -119,6 +119,74 @@ final class LegadoSafetyTests: XCTestCase {
         XCTAssertEqual(reloaded.requestCookieHeader(for: url.absoluteString, sourceKey: "B"), "")
     }
 
+    func testPublicSuffixDomainCookiesAreRejectedAtScriptAndResponseIngress() throws {
+        let suite = "LegadoCookiePSL.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        let rejectedDomains = ["com", "co.uk", "tenant.ck", "github.io", "CO.UK", "公司.cn", "xn--55qx5d.cn", "網絡.hk"]
+        for (index, domain) in rejectedDomains.enumerated() {
+            let source = "rejected-\(index)"
+            let url = try XCTUnwrap(URL(string: "https://evil.\(domain)/"))
+            let victim = "https://victim.\(domain)/"
+            store.setCookie("script=bad; Domain=\(domain); Path=/", for: url.absoluteString, sourceKey: source)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "network=bad; Domain=\(domain); Path=/"]))
+            store.captureResponseCookies(from: response, url: url, sourceKey: source)
+            XCTAssertEqual(store.requestCookieHeader(for: victim, sourceKey: source), "", domain)
+            XCTAssertTrue(store.allCookies(sourceKey: source).isEmpty, domain)
+        }
+        for domain in ["example.test", "www.ck", "city.kawasaki.jp", "example.xn--55qx5d.cn"] {
+            let url = try XCTUnwrap(URL(string: "https://a.\(domain)/"))
+            store.setCookie("shared=yes; Domain=\(domain); Path=/", for: url.absoluteString, sourceKey: domain)
+            XCTAssertEqual(store.requestCookieHeader(for: "https://b.\(domain)/", sourceKey: domain), "shared=yes", domain)
+        }
+        for host in ["localhost", "127.0.0.1", "github.io"] {
+            let url = "https://\(host)/"
+            store.setCookie("host=only; Path=/", for: url, sourceKey: host)
+            XCTAssertEqual(store.requestCookieHeader(for: url, sourceKey: host), "host=only", host)
+            XCTAssertEqual(store.requestCookieHeader(for: "https://sub.\(host)/", sourceKey: host), "", host)
+        }
+    }
+
+    func testBrowserCookieSynchronizationRejectsPublicSuffixDomains() throws {
+        let suite = "LegadoBrowserCookiePSL.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        let domains = [".com", ".co.uk", ".tenant.ck", ".github.io", ".CO.UK", ".公司.cn", ".網絡.hk", ".example.test", ".www.ck", ".city.kawasaki.jp", "localhost", "127.0.0.1", "github.io"]
+        let cookies = try domains.map { domain in
+            try XCTUnwrap(HTTPCookie(properties: [.name: "session", .value: "fake", .domain: domain, .path: "/"]))
+        }
+        store.synchronizeBrowserCookies(cookies, sourceKey: "A")
+        let retained = Set(store.allCookies(sourceKey: "A").map(\.domain))
+        XCTAssertEqual(retained, [".example.test", ".www.ck", ".city.kawasaki.jp", "localhost", "127.0.0.1", "github.io"])
+    }
+
+    func testPersistedPublicSuffixDomainCookiesAreRemovedOnRead() throws {
+        let suite = "LegadoPersistedCookiePSL.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        store.setCookie("safe=yes; Domain=example.test; Path=/", for: "https://a.example.test/", sourceKey: "A")
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("legado.cookie3.") })
+        let data = try XCTUnwrap(defaults.data(forKey: key))
+        var records = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]])
+        for domain in ["com", "co.uk", "tenant.ck", "github.io", "CO.UK", "公司.cn", "網絡.hk"] {
+            records.append(["name": "attack", "value": "fake", "domain": domain, "path": "/", "hostOnly": false, "secure": false, "httpOnly": false])
+        }
+        records.append(["name": "local", "value": "safe", "domain": "localhost", "path": "/", "hostOnly": true, "secure": false, "httpOnly": false])
+        defaults.set(try PropertyListSerialization.data(fromPropertyList: records, format: .binary, options: 0), forKey: key)
+        let reloaded = LegadoRuntimeStore(defaults: defaults)
+        XCTAssertEqual(reloaded.requestCookieHeader(for: "https://victim.com/", sourceKey: "A"), "")
+        XCTAssertEqual(reloaded.getCookie(for: "https://victim.github.io/", sourceKey: "A"), "")
+        XCTAssertEqual(reloaded.requestCookieHeader(for: "https://b.example.test/", sourceKey: "A"), "safe=yes")
+        XCTAssertEqual(reloaded.requestCookieHeader(for: "https://localhost/", sourceKey: "A"), "local=safe")
+        XCTAssertEqual(reloaded.allCookies(sourceKey: "A").count, 2)
+        let cleanedData = try XCTUnwrap(defaults.data(forKey: key))
+        let cleaned = try XCTUnwrap(PropertyListSerialization.propertyList(from: cleanedData, format: nil) as? [[String: Any]])
+        XCTAssertEqual(cleaned.count, 2, "The invalid records must be removed from persistence, not only hidden")
+    }
+
     func testReusableBookSessionInterpolatesEachItemInsteadOfTheEnvelope() async throws {
         let engine = LegadoRuleEngine(baseUrl: "https://safe.test")
         let rule = LegadoRuleSearch(bookList: "$.items", name: "<js>'{{$.title}}';</js>", author: nil, intro: nil, lastChapter: nil, coverUrl: nil, bookUrl: "$.url")

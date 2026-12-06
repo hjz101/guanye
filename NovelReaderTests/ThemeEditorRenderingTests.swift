@@ -60,6 +60,89 @@ final class ThemeEditorRenderingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture.root.appendingPathComponent("packs.json")), original)
     }
 
+    func testStudioNavigationExitPreservesFailedDraftAndImportedAssetThenRetries() async throws {
+        try await assertFailedParentExitCanRetry(isReaderSheet: false)
+    }
+
+    func testReaderSheetDismissalPreservesFailedDraftAndImportedAssetThenRetries() async throws {
+        try await assertFailedParentExitCanRetry(isReaderSheet: true)
+    }
+
+    private func assertFailedParentExitCanRetry(isReaderSheet: Bool) async throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let fixture = try Fixture()
+            defer { fixture.cleanup() }
+            fixture.settings.appSkin = .eInkGeek
+            let presentation = ThemeEditorPresentation()
+            let view = Group {
+                if isReaderSheet {
+                    ReaderSettingsSheet(onTypographyChanged: {}, themeEditorPresentation: presentation)
+                } else {
+                    NavigationStack { ThemeStudioView(editorPresentation: presentation) }
+                }
+            }
+            let (window, host) = try hostView(view, fixture: fixture, scheme: scheme)
+            defer { window.isHidden = true }
+            await settle()
+            presentation.open(fixture.pack)
+            await settle()
+            if isReaderSheet { XCTAssertNotNil(host.presentedViewController, "The production editor sheet must be presented") }
+            let session = try XCTUnwrap(presentation.session)
+            session.draft.name = "保留草稿与新壁纸"
+            session.draft.baseSkin = .songInk
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
+                UIColor.brown.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+            }
+            let bytes = try XCTUnwrap(image.pngData())
+            await session.importPhoto(target: .readerLight, assetStore: fixture.manager.assetStore) { bytes }.value
+            let filename = try XCTUnwrap(session.draft.readerPaper.backgroundImageFilename)
+            let file = fixture.root.appendingPathComponent("packs.json")
+            let saved = fixture.root.appendingPathComponent("before-failure.json")
+            let original = try Data(contentsOf: file)
+            try FileManager.default.moveItem(at: file, to: saved)
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+
+            // The bound navigation destination/sheet is dismissed; only the actual
+            // parent's onChange/onDismiss callback can attempt and recover this save.
+            presentation.pack = nil
+            await settle()
+            await settle()
+            XCTAssertNotNil(fixture.manager.storageError, "The production parent exit callback must attempt persistence")
+            XCTAssertTrue(presentation.session === session, "The same editable session must survive the parent exit")
+            XCTAssertFalse(session.isClosed)
+            XCTAssertEqual(presentation.pack?.id, fixture.pack.id, "A failed exit must restore editor presentation")
+            if isReaderSheet {
+                XCTAssertNotNil(host.presentedViewController, "The same production sheet must be restored")
+                XCTAssertFalse(host.presentedViewController is UIAlertController, "A parent alert must not block editor recovery")
+            }
+            XCTAssertEqual(session.draft.name, "保留草稿与新壁纸")
+            XCTAssertNotNil(fixture.manager.assetStore.fileURL(for: filename))
+            XCTAssertEqual(fixture.manager.customPacks.first?.name, fixture.pack.name)
+            XCTAssertEqual(fixture.settings.appSkin, .eInkGeek)
+            XCTAssertEqual(try Data(contentsOf: saved), original)
+            try capture(window, name: "failed-exit-\(isReaderSheet ? "reader" : "studio")-\(scheme)")
+
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.moveItem(at: saved, to: file)
+            presentation.pack = nil
+            await settle()
+            await settle()
+            XCTAssertTrue(session.isClosed)
+            XCTAssertNil(presentation.session)
+            XCTAssertNil(presentation.pack)
+            XCTAssertEqual(fixture.manager.customPacks.first?.name, "保留草稿与新壁纸")
+            XCTAssertEqual(fixture.manager.customPacks.first?.readerPaper.backgroundImageFilename, filename)
+            XCTAssertEqual(fixture.settings.appSkin, .songInk)
+            XCTAssertNotNil(fixture.manager.assetStore.fileURL(for: filename))
+            XCTAssertNil(fixture.manager.storageError)
+            try capture(window, name: "retried-exit-\(isReaderSheet ? "reader" : "studio")-\(scheme)")
+            let committed = try Data(contentsOf: file)
+            _ = presentation.finish(using: fixture.manager)
+            XCTAssertEqual(try Data(contentsOf: file), committed, "A completed parent exit is idempotent")
+        }
+    }
+
     private func hostView<V: View>(_ view: V, fixture: Fixture, scheme: ColorScheme) throws -> (UIWindow, UIViewController) {
         let root = view.environment(fixture.manager).environment(fixture.settings).environment(\.colorScheme, scheme)
         let host = UIHostingController(rootView: root)

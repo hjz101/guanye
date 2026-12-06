@@ -77,7 +77,7 @@ final class ThemeEditingSession {
         return true
     }
 
-    /// Remove only this edit session's unused files if navigation already left after a failed save.
+    /// Remove only this edit session's unused files after an explicit discard.
     func discard(using manager: ThemeManager) {
         cancelImports()
         isClosed = true
@@ -101,6 +101,30 @@ final class ThemeEditingSession {
             manager.assetStore.deleteImage(named: name)
         }
         createdAssets.formIntersection(referenced)
+    }
+}
+
+/// Owns the edit across navigation and sheet presentation callbacks.
+@Observable
+@MainActor
+final class ThemeEditorPresentation {
+    var pack: ThemePack?
+    private(set) var session: ThemeEditingSession?
+
+    func open(_ pack: ThemePack) {
+        session = ThemeEditingSession(pack: pack)
+        self.pack = pack
+    }
+
+    @discardableResult
+    func finish(using manager: ThemeManager) -> Bool {
+        guard let session else { return true }
+        guard session.finish(using: manager) else {
+            pack = session.initial
+            return false
+        }
+        self.session = nil
+        return true
     }
 }
 

@@ -688,8 +688,29 @@ struct LegadoRuleEngine: Sendable {
     private func splitRegexSuffix(_ rule: String) -> (base: String, pattern: String?, replacement: String?) {
         let parts = splitTopLevel(rule, token: "##", maximumSplits: 1)
         guard parts.count > 1 else { return (rule, nil, nil) }
-        let suffix = splitTopLevel(parts[1], token: "##", maximumSplits: 1, recognizeQuotes: false)
-        return (parts[0].trimmingCharacters(in: .whitespaces), suffix[0], suffix.count > 1 ? suffix[1] : "")
+        let base = parts[0].trimmingCharacters(in: .whitespaces)
+        let suffix = parts[1]
+        var cursor = suffix.startIndex
+        var escaped = false
+        var characterClassDepth = 0
+        var groupDepth = 0
+        while cursor < suffix.endIndex {
+            let ch = suffix[cursor]
+            if escaped { escaped = false }
+            else if ch == "\\" { escaped = true }
+            else if ch == "[" { characterClassDepth += 1 }
+            else if characterClassDepth > 0 {
+                if ch == "]" { characterClassDepth -= 1 }
+            }
+            else if ch == "(" { groupDepth += 1 }
+            else if ch == ")" { groupDepth = max(0, groupDepth - 1) }
+            else if groupDepth == 0 && suffix[cursor...].hasPrefix("##") {
+                let replacementStart = suffix.index(cursor, offsetBy: 2)
+                return (base, String(suffix[..<cursor]), String(suffix[replacementStart...]))
+            }
+            cursor = suffix.index(after: cursor)
+        }
+        return (base, suffix, "")
     }
 
     /// Rule combinators have meaning only outside quoted selectors/predicates and balanced

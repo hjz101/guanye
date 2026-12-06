@@ -147,6 +147,7 @@ final class AIReadingCompanionStore {
         static let legacyModel = "ai.companion.model"
         static let legacyAPIKeyAccount = "ai.companion.apiKey"
         static let profilesJSON = "ai.companion.profiles.v2"
+        static let legacyCredentialMigrationTarget = "ai.companion.legacyCredentialMigrationTarget.v1"
         static let activeProfileID = "ai.companion.activeProfileID"
         static let defaultMode = "ai.companion.defaultMode"
         static let contextChapterCount = "ai.companion.contextChapterCount"
@@ -224,8 +225,11 @@ final class AIReadingCompanionStore {
     func retryCredential() {
         let id = activeProfile.id
         credentials.retry(account: keychainAccount(for: id))
-        if migrationFailures.removeValue(forKey: id) != nil {
-            credentials.retry(account: Keys.legacyAPIKeyAccount)
+        if defaults.string(forKey: Keys.legacyCredentialMigrationTarget) == id {
+            migrationFailures.removeValue(forKey: id)
+            if credentials.state(account: Keys.legacyAPIKeyAccount).readFailure != nil {
+                credentials.retry(account: Keys.legacyAPIKeyAccount)
+            }
             migrateLegacyCredential(to: id)
         }
     }
@@ -274,8 +278,12 @@ final class AIReadingCompanionStore {
                 modelName: legacyModel
             )
             self.profiles = [initial]
-            migrateLegacyCredential(to: initial.id)
+            defaults.set(initial.id, forKey: Keys.legacyCredentialMigrationTarget)
             persistProfiles()
+        }
+        if let target = defaults.string(forKey: Keys.legacyCredentialMigrationTarget) {
+            if profiles.contains(where: { $0.id == target }) { migrateLegacyCredential(to: target) }
+            else { completeLegacyCredentialMigration(for: target) }
         }
 
         for profile in profiles {
@@ -291,12 +299,31 @@ final class AIReadingCompanionStore {
         "ai.companion.profile.\(profileID).apiKey"
     }
     private func migrateLegacyCredential(to profileID: String) {
-        guard credentials.state(account: keychainAccount(for: profileID)) == .notFound else { return }
+        let targetAccount = keychainAccount(for: profileID)
+        let targetState = credentials.state(account: targetAccount)
+        // A failed target read is not proof of absence. Keep eligibility on disk
+        // until a retry/restart can confirm whether copying is safe.
+        if case .failure = targetState { return }
+        guard targetState == .notFound else {
+            completeLegacyCredentialMigration(for: profileID)
+            return
+        }
         let legacyKey = credentials.value(account: Keys.legacyAPIKeyAccount)
         if let error = credentials.state(account: Keys.legacyAPIKeyAccount).readFailure {
             migrationFailures[profileID] = error
-        } else if !legacyKey.isEmpty {
-            setAPIKey(legacyKey, for: profileID)
+            return
+        }
+        if !legacyKey.isEmpty {
+            credentials.set(legacyKey, account: targetAccount, debounce: false)
+            guard credentials.state(account: targetAccount) == .saved else { return }
+        }
+        completeLegacyCredentialMigration(for: profileID)
+    }
+
+    private func completeLegacyCredentialMigration(for profileID: String) {
+        migrationFailures.removeValue(forKey: profileID)
+        if defaults.string(forKey: Keys.legacyCredentialMigrationTarget) == profileID {
+            defaults.removeObject(forKey: Keys.legacyCredentialMigrationTarget)
         }
     }
 
@@ -324,7 +351,8 @@ final class AIReadingCompanionStore {
     }
 
     func setAPIKey(_ value: String, for profileID: String, debounce: Bool = false) {
-        migrationFailures.removeValue(forKey: profileID)
+        // Explicit input (including clearing) takes ownership from legacy migration.
+        completeLegacyCredentialMigration(for: profileID)
         credentials.set(value, account: keychainAccount(for: profileID), debounce: debounce)
     }
 
@@ -358,6 +386,7 @@ final class AIReadingCompanionStore {
 
     func deleteProfile(_ id: String) {
         guard let idx = profiles.firstIndex(where: { $0.id == id }) else { return }
+        completeLegacyCredentialMigration(for: id)
         credentials.delete(account: keychainAccount(for: id))
         if case .failure = credentials.state(account: keychainAccount(for: id)) { return }
         profiles.remove(at: idx)

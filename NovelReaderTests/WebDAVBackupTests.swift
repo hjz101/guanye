@@ -4,6 +4,80 @@ import XCTest
 @testable import NovelReader
 
 final class WebDAVBackupTests: XCTestCase {
+    func testUploadMergesNewerRemoteProgressAndUsesConditionalWrite() async throws {
+        let bookID = UUID()
+        let remote = payload(bookID: bookID, chapter: 8, date: Date(timeIntervalSince1970: 200))
+        let local = payload(bookID: bookID, chapter: 2, date: Date(timeIntervalSince1970: 100))
+        let server = BackupTestServer(payload: remote)
+        let service = service(server: server)
+        try await service.uploadBackup(local)
+        let uploaded = try server.decodedPayload()
+        XCTAssertEqual(uploaded.books.first?.currentChapterIndex, 8)
+        XCTAssertEqual(server.lastCondition, "\"version-1\"")
+        XCTAssertEqual(server.historyCount, 1)
+    }
+
+    func testConcurrentUploadRetriesWithoutDroppingOtherDeviceBook() async throws {
+        let server = BackupTestServer(payload: payload(bookID: UUID(), chapter: 0, date: .now))
+        server.injectConflict = true
+        try await service(server: server).uploadBackup(payload(bookID: UUID(), chapter: 1, date: .now))
+        XCTAssertEqual(try server.decodedPayload().books.count, 3)
+        XCTAssertEqual(server.primaryPutCount, 2)
+    }
+
+    func testMissingRemoteBackupUsesCreateOnlyWrite() async throws {
+        let server = BackupTestServer(payload: nil)
+        try await service(server: server).uploadBackup(payload(bookID: UUID(), chapter: 1, date: .now))
+        XCTAssertEqual(server.lastCondition, "*")
+        XCTAssertEqual(try server.decodedPayload().books.count, 1)
+    }
+
+    func testExistingBackupWithoutStrongETagIsNeverOverwritten() async throws {
+        let server = BackupTestServer(payload: payload(bookID: UUID(), chapter: 9, date: .now))
+        server.etagEnabled = false
+        do {
+            try await service(server: server).uploadBackup(payload(bookID: UUID(), chapter: 0, date: .now))
+            XCTFail("A server without strong ETags must not accept an unguarded overwrite")
+        } catch {
+            XCTAssertEqual(server.primaryPutCount, 0)
+            XCTAssertEqual(try server.decodedPayload().books.first?.currentChapterIndex, 9)
+        }
+    }
+
+    func testRepeatedConflictsStopAfterThreeAttempts() async throws {
+        let server = BackupTestServer(payload: payload(bookID: UUID(), chapter: 9, date: .now))
+        server.alwaysConflict = true
+        do {
+            try await service(server: server).uploadBackup(payload(bookID: UUID(), chapter: 0, date: .now))
+            XCTFail("Persistent conflicts must be reported")
+        } catch {
+            XCTAssertEqual(server.primaryPutCount, 3)
+            XCTAssertEqual(try server.decodedPayload().books.count, 1)
+        }
+    }
+
+    func testHistoryWriteFailurePreservesPrimaryBackup() async throws {
+        let server = BackupTestServer(payload: payload(bookID: UUID(), chapter: 9, date: .now))
+        server.historyFails = true
+        do {
+            try await service(server: server).uploadBackup(payload(bookID: UUID(), chapter: 0, date: .now))
+            XCTFail("History failures must not permit overwriting the primary backup")
+        } catch {
+            XCTAssertEqual(server.primaryPutCount, 0)
+            XCTAssertEqual(try server.decodedPayload().books.first?.currentChapterIndex, 9)
+        }
+    }
+
+    private func payload(bookID: UUID, chapter: Int, date: Date) -> NovelReaderBackupPayload {
+        NovelReaderBackupPayload(schemaVersion: 3, exportedAt: date, books: [BookBackupDTO(id: bookID, title: bookID.uuidString, author: "作者", intro: "", sourceTypeRaw: "customAPI", sourceIdentifier: bookID.uuidString, bookURL: "https://example.test/\(bookID)", tocURL: "", coverRemoteURL: nil, currentChapterIndex: chapter, currentCharOffset: 10, totalChapters: 20, isPinned: false, shelfGroup: "", lastReadAt: date, bookmarks: [])], bookSources: [], replaceRules: [])
+    }
+
+    private func service(server: BackupTestServer) -> WebDAVSyncService {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BackupTestURLProtocol.self]
+        BackupTestURLProtocol.server = server
+        return WebDAVSyncService(config: WebDAVConfigSnapshot(serverURL: "https://backup.test", username: "u", password: "p", remoteFolder: "Books"), session: URLSession(configuration: config))
+    }
     @MainActor
     private func container(url: URL? = nil, allowsSave: Bool = true) throws -> ModelContainer {
         let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
@@ -171,4 +245,99 @@ final class WebDAVBackupTests: XCTestCase {
         let targetURL = try service.backupFileURL()
         XCTAssertEqual(targetURL.absoluteString, "https://dav.jianguoyun.com/dav/NovelReader/novelreader_backup.json")
     }
+}
+
+private final class BackupTestServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    private var version = 1
+    var injectConflict = false
+    var etagEnabled = true
+    var alwaysConflict = false
+    var historyFails = false
+    private(set) var lastCondition: String?
+    private(set) var historyCount = 0
+    private(set) var primaryPutCount = 0
+
+    init(payload: NovelReaderBackupPayload?) {
+        data = payload.flatMap { try? Self.encode($0) }
+    }
+
+    static func encode(_ payload: NovelReaderBackupPayload) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(payload)
+    }
+
+    func decodedPayload() throws -> NovelReaderBackupPayload {
+        lock.lock()
+        defer { lock.unlock() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(NovelReaderBackupPayload.self, from: data ?? Data())
+    }
+
+    func respond(_ request: URLRequest) throws -> (Int, [String: String], Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        let etag = "\"version-\(version)\""
+        if request.httpMethod == "MKCOL" { return (405, [:], Data()) }
+        if request.httpMethod == "GET" {
+            return (data == nil ? 404 : 200, etagEnabled ? ["ETag": etag] : [:], data ?? Data())
+        }
+        if request.url?.lastPathComponent != WebDAVSyncService.backupFileName {
+            historyCount += 1
+            return (historyFails ? 500 : 201, [:], Data())
+        }
+        primaryPutCount += 1
+        lastCondition = request.value(forHTTPHeaderField: "If-Match") ?? request.value(forHTTPHeaderField: "If-None-Match")
+        if alwaysConflict { return (412, [:], Data()) }
+        if injectConflict {
+            injectConflict = false
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let old = try decoder.decode(NovelReaderBackupPayload.self, from: data!)
+            var books = old.books
+            let id = UUID()
+            books.append(BookBackupDTO(id: id, title: "另一台设备刚加入的书", author: "", intro: "", sourceTypeRaw: "customAPI", sourceIdentifier: id.uuidString, bookURL: "https://example.test/\(id)", tocURL: "", coverRemoteURL: nil, currentChapterIndex: 0, currentCharOffset: 0, totalChapters: 1, isPinned: false, shelfGroup: "", lastReadAt: .now, bookmarks: []))
+            data = try Self.encode(NovelReaderBackupPayload(schemaVersion: 3, exportedAt: .now, books: books, bookSources: [], replaceRules: []))
+            version += 1
+            return (412, [:], Data())
+        }
+        if let condition = request.value(forHTTPHeaderField: "If-Match"), condition != etag { return (412, [:], Data()) }
+        if request.value(forHTTPHeaderField: "If-None-Match") == "*", data != nil { return (412, [:], Data()) }
+        if let body = request.httpBody {
+            data = body
+        } else if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var body = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                body.append(contentsOf: buffer.prefix(count))
+            }
+            data = body
+        }
+        version += 1
+        return (204, [:], Data())
+    }
+}
+
+private final class BackupTestURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var server: BackupTestServer?
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "backup.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            let (code, headers, data) = try Self.server!.respond(request)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+    override func stopLoading() {}
 }

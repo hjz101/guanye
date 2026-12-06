@@ -169,7 +169,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
     }
 }
 
-struct ReaderNoteBackupDTO: Codable, Sendable {
+struct ReaderNoteBackupDTO: Codable, Sendable, Equatable {
     let id: UUID
     let bookID: UUID
     let chapterIndex: Int
@@ -212,13 +212,13 @@ struct BookBackupDTO: Codable, Sendable {
     let currentChapterIndex: Int
     let currentCharOffset: Int
     let totalChapters: Int
-    let isPinned: Bool
-    let shelfGroup: String
+    var isPinned: Bool
+    var shelfGroup: String
     let lastReadAt: Date
-    let bookmarks: [BookmarkBackupDTO]
+    var bookmarks: [BookmarkBackupDTO]
 }
 
-struct BookmarkBackupDTO: Codable, Sendable {
+struct BookmarkBackupDTO: Codable, Sendable, Equatable {
     var id: UUID? = nil
     let chapterIndex: Int
     let chapterTitle: String
@@ -236,7 +236,7 @@ struct BookSourceBackupDTO: Codable, Sendable {
     let rawJSON: String
 }
 
-struct ReplaceRuleBackupDTO: Codable, Sendable {
+struct ReplaceRuleBackupDTO: Codable, Sendable, Equatable {
     let name: String
     let pattern: String
     let replacement: String
@@ -329,25 +329,108 @@ struct WebDAVSyncService: Sendable {
     }
 
     func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
+        try payload.validateVersion()
         try await ensureRemoteDirectory()
         let fileURL = try backupFileURL()
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(payload)
-
-        var req = authorizedRequest(url: fileURL, method: "PUT")
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = data
-
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse else {
-            throw BookProviderError.networkError("无效的上传响应")
+        // Require conditional writes so concurrent devices cannot silently overwrite one another.
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            let (remoteData, response) = try await session.data(for: authorizedRequest(url: fileURL, method: "GET"))
+            guard let http = response as? HTTPURLResponse else {
+                throw BookProviderError.networkError("无效的备份版本响应")
+            }
+            var merged = payload
+            var req = authorizedRequest(url: fileURL, method: "PUT")
+            switch http.statusCode {
+            case 404:
+                req.setValue("*", forHTTPHeaderField: "If-None-Match")
+            case 200:
+                guard let etag = http.value(forHTTPHeaderField: "ETag"),
+                      etag.hasPrefix("\""), etag.hasSuffix("\""), etag.count > 2 else {
+                    throw BookProviderError.networkError("服务器未提供强 ETag，已停止覆盖云端备份。请使用支持版本校验的 WebDAV 服务。")
+                }
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                let remote = try decoder.decode(NovelReaderBackupPayload.self, from: remoteData)
+                merged = try Self.mergeSnapshots(local: payload, remote: remote)
+                req.setValue(etag, forHTTPHeaderField: "If-Match")
+                // Five rotating minute slots bound storage without server-specific listing APIs.
+                let slot = Int(Date().timeIntervalSince1970 / 60) % 5
+                let historyURL = fileURL.deletingLastPathComponent().appendingPathComponent("novelreader_backup.history-\(slot).json")
+                var historyRequest = authorizedRequest(url: historyURL, method: "PUT")
+                historyRequest.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                historyRequest.httpBody = remoteData
+                let (_, historyResponse) = try await session.data(for: historyRequest)
+                guard let historyHTTP = historyResponse as? HTTPURLResponse,
+                      (200...299).contains(historyHTTP.statusCode) else {
+                    throw BookProviderError.networkError("无法保存历史快照，已停止覆盖云端备份")
+                }
+            default:
+                throw BookProviderError.networkError("读取云端备份失败（HTTP \(http.statusCode)）")
+            }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys]
+            req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try encoder.encode(merged)
+            let (_, uploadResponse) = try await session.data(for: req)
+            guard let uploadHTTP = uploadResponse as? HTTPURLResponse else {
+                throw BookProviderError.networkError("无效的上传响应")
+            }
+            if uploadHTTP.statusCode == 412 { continue }
+            guard (200...299).contains(uploadHTTP.statusCode) else {
+                throw BookProviderError.networkError("备份上传失败（HTTP \(uploadHTTP.statusCode)）")
+            }
+            return
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw BookProviderError.networkError("备份上传失败（HTTP \(http.statusCode)）")
+        throw BookProviderError.networkError("云端备份持续变化，已停止覆盖，请稍后重试")
+    }
+
+    static func mergeSnapshots(local: NovelReaderBackupPayload, remote: NovelReaderBackupPayload) throws -> NovelReaderBackupPayload {
+        try local.validateVersion()
+        try remote.validateVersion()
+        var books = local.books
+        for other in remote.books {
+            if let index = books.firstIndex(where: { $0.id == other.id }) {
+                let current = books[index]
+                var merged = other.lastReadAt > current.lastReadAt ? other : current
+                merged.isPinned = current.isPinned || other.isPinned
+                if merged.shelfGroup.isEmpty { merged.shelfGroup = current.shelfGroup.isEmpty ? other.shelfGroup : current.shelfGroup }
+                merged.bookmarks = current.bookmarks
+                for bookmark in other.bookmarks where !merged.bookmarks.contains(where: {
+                    if let id = bookmark.id { return $0.id == id }
+                    return $0.chapterIndex == bookmark.chapterIndex && $0.charOffset == bookmark.charOffset && $0.excerpt == bookmark.excerpt && $0.note == bookmark.note
+                }) {
+                    merged.bookmarks.append(bookmark)
+                }
+                books[index] = merged
+            } else {
+                books.append(other)
+            }
         }
+        var sources = local.bookSources
+        for source in remote.bookSources where !sources.contains(where: { $0.sourceURL == source.sourceURL }) { sources.append(source) }
+        var rules = local.replaceRules
+        for rule in remote.replaceRules where !rules.contains(rule) { rules.append(rule) }
+        var notes = local.notes
+        for note in remote.notes where !notes.contains(where: { $0.id == note.id }) { notes.append(note) }
+        var sessions = local.readingSessions
+        for session in remote.readingSessions {
+            if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+                if session.durationSeconds > sessions[index].durationSeconds { sessions[index] = session }
+            } else { sessions.append(session) }
+        }
+        var themes = local.themes ?? remote.themes
+        if let current = themes, let other = remote.themes {
+            var packs = current.customPacks
+            for pack in other.customPacks where !packs.contains(where: { $0.id == pack.id }) { packs.append(pack) }
+            themes = ThemeBackupDTO(
+                customPacks: packs, activePackID: current.activePackID,
+                bookThemeBindings: (other.bookThemeBindings ?? [:]).merging(current.bookThemeBindings ?? [:]) { _, local in local },
+                assetsBase64: (other.assetsBase64 ?? [:]).merging(current.assetsBase64 ?? [:]) { _, local in local }
+            )
+        }
+        return NovelReaderBackupPayload(schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now, books: books, bookSources: sources, replaceRules: rules, themes: themes, notes: notes, readingSessions: sessions)
     }
 
     func downloadBackup() async throws -> NovelReaderBackupPayload {
@@ -373,6 +456,7 @@ struct WebDAVSyncService: Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 20
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue(
             Self.buildBasicAuthHeader(username: config.username, password: config.password),
             forHTTPHeaderField: "Authorization"

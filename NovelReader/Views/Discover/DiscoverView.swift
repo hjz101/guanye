@@ -1977,8 +1977,8 @@ struct DiscoverHardcoverThumb: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.93, green: 0.90, blue: 0.84),
-                            Color(red: 0.83, green: 0.79, blue: 0.72)
+                            AppSkinPalette.covers.pageNear,
+                            AppSkinPalette.covers.thumbnailPageFar
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
@@ -2004,13 +2004,13 @@ struct DiscoverHardcoverThumb: View {
                 .overlay(alignment: .leading) {
                     HStack(spacing: 0) {
                         LinearGradient(
-                            colors: [Color.black.opacity(0.28), Color.clear],
+                            colors: [AppSkinPalette.covers.shade.opacity(0.28), Color.clear],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                         .frame(width: compact ? 4 : 6)
                         Rectangle()
-                            .fill(Color.white.opacity(0.20))
+                            .fill(AppSkinPalette.covers.highlight.opacity(0.20))
                             .frame(width: 0.8)
                     }
                     .allowsHitTesting(false)
@@ -2019,16 +2019,16 @@ struct DiscoverHardcoverThumb: View {
                     if let badge, !badge.isEmpty {
                         Text(badge)
                             .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppSkinPalette.covers.highlight)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 2.5)
-                            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .background(AppSkinPalette.covers.shade.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .padding(5)
                     }
                 }
         }
         .padding(.trailing, compact ? 2 : 3)
-        .shadow(color: Color.black.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
+        .shadow(color: AppSkinPalette.covers.shade.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
     }
 
     @ViewBuilder
@@ -2054,14 +2054,14 @@ struct DiscoverHardcoverThumb: View {
                 Spacer(minLength: 4)
                 Text(title)
                     .font(.bookSerif(size: compact ? 10 : 12.5, weight: .bold))
-                    .foregroundStyle(Color(red: 0.97, green: 0.94, blue: 0.89))
+                    .foregroundStyle(AppSkinPalette.covers.thumbnailTitleInk)
                     .multilineTextAlignment(.center)
                     .lineLimit(compact ? 2 : 3)
                     .padding(.horizontal, compact ? 4 : 7)
                 if !compact && !author.isEmpty {
                     Text(author)
                         .font(.system(size: 8.5))
-                        .foregroundStyle(Color.white.opacity(0.72))
+                        .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.72))
                         .lineLimit(1)
                         .padding(.horizontal, 6)
                 }
@@ -2071,19 +2071,9 @@ struct DiscoverHardcoverThumb: View {
     }
 
     private func clothColors(for seed: String) -> (top: Color, bottom: Color) {
-        let pairs: [(Color, Color)] = [
-            (Color(red: 0.20, green: 0.29, blue: 0.40), Color(red: 0.10, green: 0.16, blue: 0.25)),
-            (Color(red: 0.17, green: 0.32, blue: 0.29), Color(red: 0.09, green: 0.19, blue: 0.17)),
-            (Color(red: 0.48, green: 0.24, blue: 0.19), Color(red: 0.27, green: 0.12, blue: 0.09)),
-            (Color(red: 0.30, green: 0.24, blue: 0.40), Color(red: 0.17, green: 0.13, blue: 0.25)),
-            (Color(red: 0.36, green: 0.30, blue: 0.21), Color(red: 0.20, green: 0.16, blue: 0.11))
-        ]
-        var hash = 5381
-        for byte in seed.utf8 {
-            hash = ((hash << 5) &+ hash) &+ Int(byte)
-        }
-        return pairs[abs(hash) % pairs.count]
+        AppSkinPalette.covers.thumbnailCloth(for: seed)
     }
+
 }
 
 /// Shared book card row used by `SourceSearchView` cross-source search results.

@@ -16,6 +16,15 @@ struct InBookSearchSheet: View {
     @State private var isSearching = false
     @State private var searchedOnce = false
 
+    init(book: Book, chapters: [Chapter], initialQuery: String = "", initialMatches: [InBookSearchMatch] = [], onSelectMatch: @escaping (InBookSearchMatch) -> Void) {
+        self.book = book
+        self.chapters = chapters
+        self.onSelectMatch = onSelectMatch
+        _query = State(initialValue: initialQuery)
+        _matches = State(initialValue: initialMatches)
+        _searchedOnce = State(initialValue: !initialMatches.isEmpty)
+    }
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -23,7 +32,7 @@ struct InBookSearchSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                palette.canvasGradient.ignoresSafeArea()
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 VStack(spacing: 12) {
                     HStack(spacing: 10) {
@@ -95,9 +104,9 @@ struct InBookSearchSheet: View {
                                 .padding(.vertical, 4)
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(palette.cardSurface)
+                            .studyListRow(palette)
                         }
-                        .listStyle(.insetGrouped)
+                        .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                     }
                 }

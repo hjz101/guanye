@@ -661,7 +661,9 @@ struct CustomAPISettingsView: View {
                 Toggle("使用内置 Mock 示例数据", isOn: $apiConfig.useMockMode)
             } footer: {
                 Text("开启 Mock 模式后无需真实服务器即可在「发现」页完整体验搜索、详情、入架与在线阅读。")
+                    .foregroundStyle(palette.inkSecondary)
             }
+            .listRowBackground(palette.cardSurface)
 
             if !apiConfig.useMockMode {
                 Section("服务器配置") {
@@ -675,6 +677,7 @@ struct CustomAPISettingsView: View {
                         .autocorrectionDisabled()
                     CredentialStatusView(state: apiConfig.credentialState, palette: palette, retry: apiConfig.retryCredential)
                 }
+                .listRowBackground(palette.cardSurface)
             }
 
             Section("连通性测试") {
@@ -692,9 +695,10 @@ struct CustomAPISettingsView: View {
                 if let testStatus {
                     Text(testStatus)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.inkSecondary)
                 }
             }
+            .listRowBackground(palette.cardSurface)
 
             Section("标准 REST 接口约定") {
                 Text("""
@@ -704,9 +708,11 @@ struct CustomAPISettingsView: View {
                 GET /api/v1/chapters/{id}/comments
                 """)
                 .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.inkSecondary)
             }
+            .listRowBackground(palette.cardSurface)
         }
+        .foregroundStyle(palette.inkPrimary)
         .tint(palette.accent)
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)

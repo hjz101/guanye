@@ -133,8 +133,8 @@ struct BookSourceManagerView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .studyListRow(palette)
                 }
-                .listRowBackground(palette.cardSurface)
             }
 
             if !sources.isEmpty {
@@ -266,8 +266,8 @@ struct BookSourceManagerView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                    .studyListRow(palette)
                 }
-                .listRowBackground(palette.cardSurface)
             }
 
             // Remote Book Source Subscriptions
@@ -312,6 +312,7 @@ struct BookSourceManagerView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .studyListRow(palette)
 
                 ForEach(subscriptionStore.subscriptions) { sub in
                     HStack(spacing: 10) {
@@ -339,9 +340,9 @@ struct BookSourceManagerView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .studyListRow(palette)
                 }
             }
-            .listRowBackground(palette.cardSurface)
 
             if filteredSources.isEmpty {
                 ContentUnavailableView(
@@ -421,7 +422,7 @@ struct BookSourceManagerView: View {
                                 .tint(palette.accent)
                             }
                         }
-                        .listRowBackground(palette.cardSurface)
+                        .studyListRow(palette)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 modelContext.delete(record)
@@ -434,7 +435,7 @@ struct BookSourceManagerView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("书源 3.0 管理")
@@ -536,7 +537,7 @@ struct BookSourceManagerView: View {
         case .healthy(let ms, _):
             Text("\(ms)ms")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppSkinPalette.covers.highlight)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(palette.accent, in: Capsule())

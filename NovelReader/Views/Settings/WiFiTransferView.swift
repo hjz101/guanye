@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct WiFiTransferView: View {
+    private let startsServer: Bool
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
@@ -14,6 +15,11 @@ struct WiFiTransferView: View {
     @State private var copiedHint = false
     @State private var transferLogs: [String] = []
     @State private var sessionAudioBook: Book? = nil
+
+    init(startsServer: Bool = true, initialError: String? = nil) {
+        self.startsServer = startsServer
+        _errorMessage = State(initialValue: initialError)
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -36,9 +42,11 @@ struct WiFiTransferView: View {
                                 .foregroundStyle(palette.accent)
                         }
 
-                        Text("局域网 Wi-Fi 传书已开启")
+                        Text(serverURL != nil ? "局域网 Wi-Fi 传书已开启" : errorMessage == nil ? "正在启动局域网 Wi-Fi 传书" : "局域网 Wi-Fi 传书启动失败")
                             .font(.bookSerif(size: 20, weight: .bold))
                             .foregroundStyle(palette.inkPrimary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入 TXT、EPUB、书源、字体与 .qtheme 主题包。")
                             .font(.caption)
@@ -67,7 +75,7 @@ struct WiFiTransferView: View {
                         } else if let errorMessage {
                             Text("启动失败：\(errorMessage)")
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(palette.accent)
                         } else {
                             ProgressView("正在启动本地服务...")
                         }
@@ -110,6 +118,7 @@ struct WiFiTransferView: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .onAppear {
+            guard startsServer else { return }
             UIApplication.shared.isIdleTimerDisabled = true
             startServer()
         }

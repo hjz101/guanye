@@ -14,7 +14,7 @@ struct QuoteCardSheet: View {
     let chapterTitle: String
     var date: Date = .now
 
-    private enum CardStyle: String, CaseIterable, Identifiable {
+    enum CardStyle: String, CaseIterable, Identifiable {
         case currentTheme = "当前主题"
         case warmLinen = "暖麻宣纸"
         case parchment = "羊皮古卷"
@@ -55,17 +55,17 @@ struct QuoteCardSheet: View {
                 isDark: isDark
             )
         case .warmLinen:
-            let ink = Color(red: 0.17, green: 0.135, blue: 0.10)
-            return ResolvedCardPalette(bg: Color(red: 0.965, green: 0.945, blue: 0.90), ink: ink, muted: ink.opacity(0.56), accent: Color(red: 0.72, green: 0.24, blue: 0.17), texture: .xuanPaper, artwork: .none, isDark: false)
+            let material = AppSkinPalette.QuotePaperColors.warmLinen
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .xuanPaper, artwork: .none, isDark: false)
         case .parchment:
-            let ink = Color(red: 0.21, green: 0.145, blue: 0.095)
-            return ResolvedCardPalette(bg: Color(red: 0.945, green: 0.895, blue: 0.805), ink: ink, muted: ink.opacity(0.56), accent: Color(red: 0.72, green: 0.24, blue: 0.17), texture: .parchment, artwork: .none, isDark: false)
+            let material = AppSkinPalette.QuotePaperColors.parchment
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .parchment, artwork: .none, isDark: false)
         case .celadon:
-            let ink = Color(red: 0.12, green: 0.18, blue: 0.15)
-            return ResolvedCardPalette(bg: Color(red: 0.92, green: 0.95, blue: 0.925), ink: ink, muted: ink.opacity(0.56), accent: Color(red: 0.18, green: 0.42, blue: 0.34), texture: .xuanPaper, artwork: .none, isDark: false)
+            let material = AppSkinPalette.QuotePaperColors.celadon
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .xuanPaper, artwork: .none, isDark: false)
         case .walnutNight:
-            let ink = Color(red: 0.93, green: 0.90, blue: 0.85)
-            return ResolvedCardPalette(bg: Color(red: 0.115, green: 0.10, blue: 0.09), ink: ink, muted: ink.opacity(0.56), accent: Color(red: 0.85, green: 0.46, blue: 0.32), texture: .kraft, artwork: .none, isDark: true)
+            let material = AppSkinPalette.QuotePaperColors.walnutNight
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .kraft, artwork: .none, isDark: true)
         }
     }
 
@@ -73,6 +73,16 @@ struct QuoteCardSheet: View {
     @State private var shareImage: UIImage?
     @State private var showShareSheet = false
     @State private var feedbackText: String?
+
+    init(excerpt: String, noteText: String, bookTitle: String, author: String, chapterTitle: String, date: Date = .now, initialStyle: CardStyle = .currentTheme) {
+        self.excerpt = excerpt
+        self.noteText = noteText
+        self.bookTitle = bookTitle
+        self.author = author
+        self.chapterTitle = chapterTitle
+        self.date = date
+        _selectedStyle = State(initialValue: initialStyle)
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -210,6 +220,7 @@ struct QuoteCardSheet: View {
                     .font(.bookSerif(size: 18, weight: .regular))
                     .lineSpacing(9)
                     .foregroundStyle(resolved.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -221,6 +232,7 @@ struct QuoteCardSheet: View {
                             .font(.caption)
                             .lineSpacing(5)
                             .foregroundStyle(resolved.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 4)
                 }
@@ -249,7 +261,7 @@ struct QuoteCardSheet: View {
                     // Classic Cinnabar Square Seal ("观页")
                     Text("观页")
                         .font(.bookSerif(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.covers.highlight)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 5)
                         .background(resolved.accent, in: RoundedRectangle(cornerRadius: 4, style: .continuous))

@@ -25,8 +25,8 @@ struct ReplaceRulesView: View {
                     Text(statusBanner)
                         .font(.footnote)
                         .foregroundStyle(palette.inkSecondary)
+                        .studyListRow(palette)
                 }
-                .listRowBackground(palette.cardSurface)
             }
 
             if rules.isEmpty {
@@ -44,7 +44,7 @@ struct ReplaceRulesView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
-                .listRowBackground(palette.cardSurface)
+                .studyListRow(palette)
             } else {
                 Section("规则列表（\(rules.filter(\.isEnabled).count)/\(rules.count) 启用）") {
                     ForEach(rules) { rule in
@@ -78,7 +78,7 @@ struct ReplaceRulesView: View {
                             ))
                             .labelsHidden()
                         }
-                        .listRowBackground(palette.cardSurface)
+                        .studyListRow(palette)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 modelContext.delete(rule)
@@ -91,7 +91,8 @@ struct ReplaceRulesView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
+        .tint(palette.accent)
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("正文净化替换")
@@ -136,7 +137,7 @@ struct ReplaceRulesView: View {
             }
         }
         .sheet(isPresented: $showPasteSheet) {
-            PasteReplaceRulesSheet { text in
+            PasteReplaceRulesSheet(palette: palette) { text in
                 importRules(from: Data(text.utf8))
             }
         }
@@ -210,6 +211,7 @@ private struct AddReplaceRuleSheet: View {
 
 private struct PasteReplaceRulesSheet: View {
     @Environment(\.dismiss) private var dismiss
+    let palette: AppSkinPalette
     let onImport: (String) -> Void
     @State private var text = ""
 
@@ -218,15 +220,19 @@ private struct PasteReplaceRulesSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("粘贴 Legado 替换规则 JSON 数组或单对象")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.inkSecondary)
                     .padding(.horizontal)
                 TextEditor(text: $text)
                     .font(.caption.monospaced())
+                    .foregroundStyle(palette.inkPrimary)
+                    .scrollContentBackground(.hidden)
                     .padding(8)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary, lineWidth: 1))
+                    .studyCard(palette, cornerRadius: 10)
                     .padding(.horizontal)
             }
             .padding(.top, 12)
+            .studyCanvas(palette)
+            .tint(palette.accent)
             .navigationTitle("导入净化规则")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

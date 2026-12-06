@@ -32,6 +32,10 @@ final class AIReadingContextTests: XCTestCase {
         XCTAssertEqual(vm.aiReadContextText, first)
         vm.markAIParagraphVisible(9999)
         XCTAssertEqual(vm.aiReadContextText, first)
+        vm.markAIParagraphVisible(2)
+        XCTAssertEqual(vm.aiReadContextText, first + "\n未读结局")
+        await vm.loadChapter(at: 0)
+        XCTAssertTrue(vm.aiReadContextText.isEmpty)
     }
 
     func testPageBoundaryExcludesUnreadTextAndCommentSpoilers() {

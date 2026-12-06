@@ -64,7 +64,7 @@ final class ReaderViewModel {
     private var pendingJumpToLastPage: Bool = false
     private var chapterLoadGeneration: UInt64 = 0
     private var renderedChapterIndex: Int?
-    private var verticalReadThroughParagraphIndex = -1
+    private var visibleAIParagraphIndices: Set<Int> = []
     private var preloadTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
 
@@ -167,7 +167,7 @@ final class ReaderViewModel {
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
         guard chapters.indices.contains(index) else { return }
         renderedChapterIndex = nil
-        verticalReadThroughParagraphIndex = -1
+        visibleAIParagraphIndices.removeAll()
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
@@ -596,7 +596,9 @@ final class ReaderViewModel {
     var aiReadContextText: String {
         guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
         if settings.pageTurnMode == .vertical {
-            return cleanedParagraphs.prefix(verticalReadThroughParagraphIndex + 1).joined(separator: "\n")
+            return visibleAIParagraphIndices.sorted().compactMap { index in
+                cleanedParagraphs.indices.contains(index) ? cleanedParagraphs[index] : nil
+            }.joined(separator: "\n")
         }
         guard pageSlices.indices.contains(currentPageIndex) else { return "" }
         return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
@@ -604,7 +606,7 @@ final class ReaderViewModel {
 
     func markAIParagraphVisible(_ index: Int) {
         guard renderedChapterIndex == currentChapterIndex, cleanedParagraphs.indices.contains(index) else { return }
-        verticalReadThroughParagraphIndex = max(verticalReadThroughParagraphIndex, index)
+        visibleAIParagraphIndices.insert(index)
     }
 
     func turnPageForward() async {

@@ -242,9 +242,14 @@ struct AIReadingCompanionSheet: View {
     }
 
     private func buildContextExcerpt() -> String {
-        AIReadingContext.excerpt(
+        let firstChapter = max(0, currentChapterIndex - max(0, min(8, store.contextChapterCount) - 1))
+        // Filter metadata before accessing cached text, which may fault large chapters into memory.
+        let previousChapters = book.sortedChapters.filter {
+            selectedMode != .chapterSummary && $0.index >= firstChapter && $0.index < currentChapterIndex
+        }
+        return AIReadingContext.excerpt(
             mode: selectedMode,
-            chapters: book.sortedChapters.map { .init(index: $0.index, title: $0.title, text: $0.cachedContent ?? "") },
+            chapters: previousChapters.map { .init(index: $0.index, title: $0.title, text: $0.cachedContent ?? "") },
             currentChapterIndex: currentChapterIndex, currentChapterTitle: currentChapterTitle,
             currentReadText: currentChapterText, chapterCount: store.contextChapterCount
         )

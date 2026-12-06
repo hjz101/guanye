@@ -10,8 +10,8 @@ final class ReadingSession {
     var dayKey: String
     var durationSeconds: Int
     var recordedAt: Date
-    /// Session start is the authoritative duration window; `dayKey` follows it so reading
-    /// across midnight is credited to the day the session began.
+    /// Start of this day's portion of an interval. Cross-midnight windows are split
+    /// by ReadingIntervalRecorder before insertion.
     var startedAt: Date?
 
     init(
@@ -31,6 +31,74 @@ final class ReadingSession {
         self.durationSeconds = durationSeconds
         self.recordedAt = recordedAt
         self.startedAt = anchor
+    }
+}
+
+struct RecordedReadingInterval: Sendable {
+    let bookID: UUID
+    let bookTitle: String
+    let startedAt: Date
+    let dayKey: String
+    let durationSeconds: Int
+}
+
+/// Captures book ownership when output begins. Suspending excludes synthesis/network
+/// gaps while preserving the threshold across successive short spoken paragraphs.
+struct ReadingIntervalRecorder {
+    private struct Window {
+        let bookID: UUID
+        let bookTitle: String
+        let start: Date
+        let end: Date
+    }
+    private var active: (bookID: UUID, bookTitle: String, start: Date)?
+    private var completed: [Window] = []
+
+    mutating func begin(bookID: UUID, bookTitle: String, at date: Date) {
+        guard active == nil, completed.first.map({ $0.bookID == bookID }) ?? true else { return }
+        active = (bookID, bookTitle, date)
+    }
+
+    mutating func suspend(at date: Date) {
+        guard let window = active else { return }
+        active = nil
+        if date > window.start {
+            completed.append(Window(bookID: window.bookID, bookTitle: window.bookTitle, start: window.start, end: date))
+        }
+    }
+
+    mutating func finish(at date: Date, minimumSeconds: Int, calendar: Calendar = .current) -> [RecordedReadingInterval] {
+        suspend(at: date)
+        let windows = completed
+        completed = []
+        let total = windows.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) }
+        guard total >= Double(minimumSeconds) else { return [] }
+        var remaining = min(total, 6 * 3600)
+        var elapsed = 0.0
+        var allocated = 0
+        var result: [RecordedReadingInterval] = []
+        for window in windows where remaining > 0 {
+            let seconds = min(remaining, window.end.timeIntervalSince(window.start))
+            let end = window.start.addingTimeInterval(seconds)
+            var cursor = window.start
+            while cursor < end {
+                let midnight = calendar.dateInterval(of: .day, for: cursor)?.end ?? end
+                let segmentEnd = min(end, midnight)
+                guard segmentEnd > cursor else { break }
+                elapsed += segmentEnd.timeIntervalSince(cursor)
+                let cumulative = Int(min(elapsed, 6 * 3600))
+                let duration = cumulative - allocated
+                if duration > 0 {
+                    result.append(RecordedReadingInterval(bookID: window.bookID, bookTitle: window.bookTitle,
+                        startedAt: cursor, dayKey: ReadingStatsCalculator.dayKey(for: cursor, calendar: calendar),
+                        durationSeconds: duration))
+                }
+                allocated = cumulative
+                cursor = segmentEnd
+            }
+            remaining -= seconds
+        }
+        return result
     }
 }
 

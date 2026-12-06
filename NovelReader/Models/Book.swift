@@ -108,6 +108,8 @@ final class Book {
     var currentCharOffset: Int
     /// Resume position in seconds for audio books; kept separate from text character offsets.
     var audioResumeSeconds: Int = 0
+    /// nil identifies a persisted record from before explicit audio progress migration.
+    var audioProgressVersion: Int? = nil
     var totalChapters: Int
     var unreadUpdateCount: Int = 0
     var isPinned: Bool = false
@@ -123,7 +125,12 @@ final class Book {
 
     var sourceType: BookSourceType {
         get { BookSourceType(rawValue: sourceTypeRaw) ?? .localTXT }
-        set { sourceTypeRaw = newValue.rawValue }
+        set {
+            // Remember the old record's meaning before automatic media detection
+            // changes a known text source into an audio source.
+            migrateLegacyAudioProgressIfNeeded()
+            sourceTypeRaw = newValue.rawValue
+        }
     }
 
     var isAudioBook: Bool {
@@ -186,6 +193,7 @@ final class Book {
         currentChapterIndex: Int = 0,
         currentCharOffset: Int = 0,
         audioResumeSeconds: Int = 0,
+        audioProgressVersion: Int? = 1,
         totalChapters: Int = 0,
         addedAt: Date = .now,
         lastReadAt: Date = .now
@@ -203,8 +211,19 @@ final class Book {
         self.currentChapterIndex = currentChapterIndex
         self.currentCharOffset = currentCharOffset
         self.audioResumeSeconds = audioResumeSeconds
+        self.audioProgressVersion = audioProgressVersion
         self.totalChapters = totalChapters
         self.addedAt = addedAt
         self.lastReadAt = lastReadAt
+    }
+
+    func migrateLegacyAudioProgressIfNeeded() {
+        guard audioProgressVersion == nil else { return }
+        // Only these source types historically stored seconds in currentCharOffset.
+        // A text/aggregate record is marked examined before any later type conversion.
+        if sourceType.isAudio, audioResumeSeconds == 0, currentCharOffset > 0 {
+            audioResumeSeconds = currentCharOffset
+        }
+        audioProgressVersion = 1
     }
 }

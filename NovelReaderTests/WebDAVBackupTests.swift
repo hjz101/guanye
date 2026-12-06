@@ -220,6 +220,7 @@ final class WebDAVBackupTests: XCTestCase {
                     currentChapterIndex: 4,
                     currentCharOffset: 320,
                     audioResumeSeconds: 45,
+                    audioProgressVersion: 1,
                     totalChapters: 20,
                     isPinned: true,
                     shelfGroup: "古风",
@@ -255,6 +256,8 @@ final class WebDAVBackupTests: XCTestCase {
         XCTAssertEqual(decoded.books.count, 1)
         XCTAssertEqual(decoded.books[0].shelfGroup, "古风")
         XCTAssertEqual(decoded.books[0].bookmarks.count, 1)
+        XCTAssertEqual(decoded.books[0].audioResumeSeconds, 45)
+        XCTAssertEqual(decoded.books[0].audioProgressVersion, 1)
         XCTAssertEqual(decoded.bookSources.count, 1)
         XCTAssertEqual(decoded.replaceRules.count, 1)
 
@@ -273,6 +276,57 @@ final class WebDAVBackupTests: XCTestCase {
         let safe = sanitizedAIErrorText(raw, apiKey: "sk-abcdefghijklmnopqrstuvwxyz012345")
         XCTAssertFalse(safe.contains("sk-abcdefghijklmnopqrstuvwxyz012345"))
         XCTAssertTrue(safe.contains("[REDACTED]"))
+    }
+
+    func testAudioProgressBackupCompatibilityKeepsExplicitZeroAndKnownTextOffsets() throws {
+        let cases: [(BookSourceType, Int?, Int?, Int)] = [
+            (.legadoAudio, nil, nil, 83),
+            (.localAudio, nil, nil, 83),
+            (.legadoAudio, 0, nil, 0),
+            (.legadoAudio, 35, nil, 35),
+            (.legadoAudio, nil, 1, 0),
+            (.legadoSource, nil, nil, 0),
+            (.localTXT, nil, nil, 0)
+        ]
+        for (source, seconds, version, expected) in cases {
+            let original = progressDTO(source: source, seconds: seconds, version: version)
+            let decoded = try JSONDecoder().decode(BookBackupDTO.self, from: JSONEncoder().encode(original))
+            XCTAssertEqual(decoded.restoredAudioResumeSeconds, expected)
+            XCTAssertEqual(decoded.currentCharOffset, 83)
+        }
+    }
+
+    @MainActor
+    func testRestoreUsesBackupSourceMeaningAndDoesNotMigrateTwice() throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+        let id = UUID()
+        let existing = Book(id: id, title: "进度", sourceType: .legadoAudio, currentCharOffset: 999,
+                            lastReadAt: .distantPast)
+        context.insert(existing)
+        func restore(_ dto: BookBackupDTO) {
+            let payload = NovelReaderBackupPayload(schemaVersion: 1, exportedAt: .now, books: [dto], bookSources: [], replaceRules: [])
+            _ = WebDAVSyncService.mergeRestore(payload, into: context)
+        }
+        // The current model may have been auto-detected as audio since this text backup.
+        restore(progressDTO(id: id, source: .legadoSource, seconds: nil, version: nil))
+        XCTAssertEqual(existing.audioResumeSeconds, 0)
+        XCTAssertEqual(existing.currentCharOffset, 83)
+        XCTAssertEqual(existing.audioProgressVersion, 1)
+        restore(progressDTO(id: id, source: .legadoAudio, seconds: nil, version: nil))
+        XCTAssertEqual(existing.audioResumeSeconds, 83)
+        restore(progressDTO(id: id, source: .legadoAudio, seconds: 0, version: 1))
+        existing.migrateLegacyAudioProgressIfNeeded()
+        XCTAssertEqual(existing.audioResumeSeconds, 0)
+        XCTAssertEqual(existing.audioProgressVersion, 1)
+    }
+
+    private func progressDTO(id: UUID = UUID(), source: BookSourceType, seconds: Int?, version: Int?) -> BookBackupDTO {
+        BookBackupDTO(id: id, title: "进度", author: "", intro: "", sourceTypeRaw: source.rawValue,
+            sourceIdentifier: "source", bookURL: "book", tocURL: "", coverRemoteURL: nil,
+            currentChapterIndex: 0, currentCharOffset: 83, audioResumeSeconds: seconds, audioProgressVersion: version,
+            totalChapters: 2, isPinned: false, shelfGroup: "", lastReadAt: .now, bookmarks: [])
     }
 }
 

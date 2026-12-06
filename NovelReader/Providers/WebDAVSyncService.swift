@@ -181,11 +181,19 @@ struct BookBackupDTO: Codable, Sendable {
     let currentChapterIndex: Int
     let currentCharOffset: Int
     let audioResumeSeconds: Int?
+    let audioProgressVersion: Int?
     let totalChapters: Int
     let isPinned: Bool
     let shelfGroup: String
     let lastReadAt: Date
     let bookmarks: [BookmarkBackupDTO]
+
+    var restoredAudioResumeSeconds: Int {
+        if let audioResumeSeconds { return audioResumeSeconds }
+        guard audioProgressVersion == nil,
+              BookSourceType(rawValue: sourceTypeRaw)?.isAudio == true else { return 0 }
+        return max(0, currentCharOffset)
+    }
 }
 
 struct BookmarkBackupDTO: Codable, Sendable {
@@ -469,7 +477,8 @@ struct WebDAVSyncService: Sendable {
         let rules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
 
         let bookDTOs = books.map { b in
-            BookBackupDTO(
+            b.migrateLegacyAudioProgressIfNeeded()
+            return BookBackupDTO(
                 id: b.id,
                 title: b.title,
                 author: b.author,
@@ -482,6 +491,7 @@ struct WebDAVSyncService: Sendable {
                 currentChapterIndex: b.currentChapterIndex,
                 currentCharOffset: b.currentCharOffset,
                 audioResumeSeconds: b.audioResumeSeconds,
+                audioProgressVersion: b.audioProgressVersion,
                 totalChapters: b.totalChapters,
                 isPinned: b.isPinned,
                 shelfGroup: b.shelfGroup,
@@ -583,9 +593,8 @@ struct WebDAVSyncService: Sendable {
                 if dto.lastReadAt >= existing.lastReadAt {
                     existing.currentChapterIndex = dto.currentChapterIndex
                     existing.currentCharOffset = dto.currentCharOffset
-                    if let audioResumeSeconds = dto.audioResumeSeconds {
-                        existing.audioResumeSeconds = audioResumeSeconds
-                    }
+                    existing.audioResumeSeconds = dto.restoredAudioResumeSeconds
+                    existing.audioProgressVersion = 1
                     existing.lastReadAt = dto.lastReadAt
                 }
                 existing.isPinned = existing.isPinned || dto.isPinned
@@ -611,7 +620,8 @@ struct WebDAVSyncService: Sendable {
                     coverRemoteURL: dto.coverRemoteURL,
                     currentChapterIndex: dto.currentChapterIndex,
                     currentCharOffset: dto.currentCharOffset,
-                    audioResumeSeconds: dto.audioResumeSeconds ?? 0,
+                    audioResumeSeconds: dto.restoredAudioResumeSeconds,
+                    audioProgressVersion: 1,
                     totalChapters: dto.totalChapters,
                     lastReadAt: dto.lastReadAt
                 )

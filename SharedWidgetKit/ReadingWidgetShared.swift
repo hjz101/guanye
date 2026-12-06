@@ -27,15 +27,19 @@ enum ReadingWidgetSnapshotStore {
         UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
     }
 
-    static func save(_ books: [WidgetBookSnapshot]) {
+    static func save(
+        _ books: [WidgetBookSnapshot],
+        defaults: UserDefaults? = nil,
+        reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    ) {
         let limited = Array(books.prefix(3))
         guard let data = try? JSONEncoder().encode(limited) else { return }
-        sharedDefaults().set(data, forKey: WidgetAppGroup.snapshotKey)
-        WidgetCenter.shared.reloadAllTimelines()
+        (defaults ?? sharedDefaults()).set(data, forKey: WidgetAppGroup.snapshotKey)
+        reload()
     }
 
-    static func load() -> [WidgetBookSnapshot] {
-        guard let data = sharedDefaults().data(forKey: WidgetAppGroup.snapshotKey),
+    static func load(defaults: UserDefaults? = nil) -> [WidgetBookSnapshot] {
+        guard let data = (defaults ?? sharedDefaults()).data(forKey: WidgetAppGroup.snapshotKey),
               let decoded = try? JSONDecoder().decode([WidgetBookSnapshot].self, from: data) else {
             return []
         }

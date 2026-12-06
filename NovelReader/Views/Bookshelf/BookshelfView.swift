@@ -40,6 +40,7 @@ struct BookshelfView: View {
     @State private var showBatchGroupAlert = false
     @State private var batchGroupInput = ""
     @State private var showBatchDeleteConfirm = false
+    @State private var widgetPublisher = ReadingWidgetSnapshotPublisher()
     private struct ExportedFileItem: Identifiable {
         let id = UUID()
         let url: URL
@@ -225,12 +226,7 @@ struct BookshelfView: View {
                     exportedFileItem = nil
                 }
             }
-            .onAppear {
-                syncBookshelfToWidget()
-            }
-            .onChange(of: books.count) { _, _ in
-                syncBookshelfToWidget()
-            }
+            .modifier(ReadingWidgetSnapshotModifier(books: books, publisher: widgetPublisher))
             .overlay {
                 if isProcessingImport {
                     ProgressView("正在装帧入架...")
@@ -1213,43 +1209,6 @@ struct BookshelfView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private func syncBookshelfToWidget() {
-        let recent = books
-            .sorted { $0.lastReadAt > $1.lastReadAt }
-            .prefix(3)
-        let snapshots: [WidgetBookSnapshot] = recent.map { book in
-            let chapterTitle: String = {
-                let sorted = book.sortedChapters
-                guard sorted.indices.contains(book.currentChapterIndex) else { return "" }
-                return sorted[book.currentChapterIndex].title
-            }()
-            var thumbData: Data? = nil
-            if let rel = book.coverLocalPath {
-                let url = LocalFileStorage.booksRootDirectory
-                    .appendingPathComponent(book.id.uuidString, isDirectory: true)
-                    .appendingPathComponent(rel)
-                if let img = UIImage(contentsOfFile: url.path) {
-                    let target = CGSize(width: 120, height: 168)
-                    let rendered = UIGraphicsImageRenderer(size: target).image { _ in
-                        img.draw(in: CGRect(origin: .zero, size: target))
-                    }
-                    thumbData = rendered.jpegData(compressionQuality: 0.65)
-                }
-            }
-            return WidgetBookSnapshot(
-                id: book.id.uuidString,
-                title: book.title,
-                author: book.author,
-                chapterTitle: chapterTitle,
-                progress: book.readingProgress,
-                isAudio: book.isAudioBook,
-                updatedAt: book.lastReadAt,
-                coverJPEGData: thumbData
-            )
-        }
-        ReadingWidgetSnapshotStore.save(snapshots)
     }
 
     private func deleteBook(_ book: Book) {

@@ -109,6 +109,27 @@ func sanitizedAIErrorText(_ raw: String, apiKey: String) -> String {
     return String(text.prefix(240))
 }
 
+/// Keep protocol decisions separate from the redacted, shortened text shown to users.
+struct AICompanionHTTPError: LocalizedError {
+    enum Kind { case requiresResponses, other }
+    let statusCode: Int
+    let kind: Kind
+    let safeDescription: String
+    var errorDescription: String? { safeDescription }
+
+    init(statusCode: Int, data: Data, apiKey: String, operation: String) {
+        self.statusCode = statusCode
+        let raw = String(decoding: data, as: UTF8.self)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let error = json?["error"] as? [String: Any]
+        let identifiers = [error?["code"] as? String, error?["type"] as? String].compactMap { $0 }
+        let message = error?["message"] as? String ?? raw
+        let classification = (identifiers + [message]).joined(separator: "\n").lowercased()
+        kind = classification.contains("chat_completions_disabled") || classification.contains("/v1/responses") || classification.contains("responses api") ? .requiresResponses : .other
+        safeDescription = "\(operation)（HTTP \(statusCode)）：\(sanitizedAIErrorText(raw, apiKey: apiKey))"
+    }
+}
+
 /// Multi-profile, multi-protocol AI Reading Companion store (OpenAI Chat, OpenAI Responses, Anthropic Claude, Gemini Native).
 @Observable
 @MainActor
@@ -127,6 +148,7 @@ final class AIReadingCompanionStore {
     }
 
     private let defaults: UserDefaults
+    private let session: URLSession
 
     var profiles: [AICompanionProfile] = []
     var activeProfileID: String {
@@ -195,8 +217,9 @@ final class AIReadingCompanionStore {
             && !apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, session: URLSession = .shared) {
         self.defaults = defaults
+        self.session = session
         self.activeProfileID = defaults.string(forKey: Keys.activeProfileID) ?? ""
 
         if let rawMode = defaults.string(forKey: Keys.defaultMode),
@@ -569,13 +592,9 @@ final class AIReadingCompanionStore {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errText = sanitizedAIErrorText(
-                String(data: data.prefix(240), encoding: .utf8) ?? "",
-                apiKey: key
-            )
-            throw NSError(domain: "AICompanion", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "获取模型列表失败（HTTP \(http.statusCode)）：\(errText)"])
+            throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: key, operation: "获取模型列表失败")
         }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -614,11 +633,10 @@ final class AIReadingCompanionStore {
                 userPrompt: userPrompt,
                 maxTokens: maxTokens
             )
-        } catch let err as NSError {
+        } catch let err as AICompanionHTTPError {
             // Auto-fallback to OpenAI Responses API when a relay disables `/v1/chat/completions`
-            let msg = err.localizedDescription.lowercased()
             if profile.apiProtocol == .openAIChatCompletions,
-               (msg.contains("chat_completions_disabled") || msg.contains("/v1/responses") || msg.contains("responses api")) {
+               err.kind == .requiresResponses {
                 let reply = try await performSingleProtocolRequest(
                     profile: profile,
                     proto: .openAIResponses,
@@ -706,13 +724,9 @@ final class AIReadingCompanionStore {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errText = sanitizedAIErrorText(
-                String(data: data.prefix(360), encoding: .utf8) ?? "",
-                apiKey: apiKey
-            )
-            throw NSError(domain: "AICompanion", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "接口返回 HTTP \(http.statusCode)：\(errText)"])
+            throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: apiKey, operation: "接口返回错误")
         }
 
         guard let text = Self.extractResponseText(from: data, protocol: proto), !text.isEmpty else {

@@ -64,7 +64,7 @@ final class ReaderViewModel {
     private var pendingJumpToLastPage: Bool = false
     private var chapterLoadGeneration: UInt64 = 0
     private var renderedChapterIndex: Int?
-    private var visibleAIParagraphIndices: Set<Int> = []
+    private var visibleAIParagraphs: [Int: String] = [:]
     private var preloadTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
 
@@ -167,7 +167,7 @@ final class ReaderViewModel {
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
         guard chapters.indices.contains(index) else { return }
         renderedChapterIndex = nil
-        visibleAIParagraphIndices.removeAll()
+        visibleAIParagraphs.removeAll()
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
@@ -596,17 +596,22 @@ final class ReaderViewModel {
     var aiReadContextText: String {
         guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
         if settings.pageTurnMode == .vertical {
-            return visibleAIParagraphIndices.sorted().compactMap { index in
-                cleanedParagraphs.indices.contains(index) ? cleanedParagraphs[index] : nil
+            let paragraphs = cleanedParagraphs
+            return visibleAIParagraphs.keys.sorted().compactMap { index in
+                guard paragraphs.indices.contains(index),
+                      visibleAIParagraphs[index] == paragraphs[index] else { return nil }
+                return paragraphs[index]
             }.joined(separator: "\n")
         }
         guard pageSlices.indices.contains(currentPageIndex) else { return "" }
         return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
     }
 
-    func markAIParagraphVisible(_ index: Int) {
-        guard renderedChapterIndex == currentChapterIndex, cleanedParagraphs.indices.contains(index) else { return }
-        visibleAIParagraphIndices.insert(index)
+    func markAIParagraphVisible(_ index: Int, text: String) {
+        let paragraphs = cleanedParagraphs
+        guard renderedChapterIndex == currentChapterIndex, paragraphs.indices.contains(index),
+              paragraphs[index] == text else { return }
+        visibleAIParagraphs[index] = text
     }
 
     func turnPageForward() async {

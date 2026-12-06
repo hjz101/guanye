@@ -28,14 +28,20 @@ final class AIReadingContextTests: XCTestCase {
         XCTAssertFalse(vm.aiReadContextText.contains("未读结局"))
         settings.pageTurnMode = .vertical
         XCTAssertTrue(vm.aiReadContextText.isEmpty)
-        vm.markAIParagraphVisible(0)
+        vm.markAIParagraphVisible(0, text: first)
         XCTAssertEqual(vm.aiReadContextText, first)
-        vm.markAIParagraphVisible(9999)
+        vm.markAIParagraphVisible(9999, text: first)
         XCTAssertEqual(vm.aiReadContextText, first)
-        vm.markAIParagraphVisible(2)
+        vm.markAIParagraphVisible(2, text: "未读结局")
         XCTAssertEqual(vm.aiReadContextText, first + "\n未读结局")
         await vm.loadChapter(at: 0)
         XCTAssertTrue(vm.aiReadContextText.isEmpty)
+        vm.markAIParagraphVisible(0, text: first)
+        vm.addQuickReplaceRule(for: first)
+        XCTAssertEqual(vm.cleanedParagraphs.count, 2)
+        XCTAssertTrue(vm.aiReadContextText.isEmpty, "Purification must not transfer visibility to a different paragraph")
+        vm.markAIParagraphVisible(0, text: first)
+        XCTAssertTrue(vm.aiReadContextText.isEmpty, "Stale visibility callbacks must not mark changed content as displayed")
     }
 
     func testPageBoundaryExcludesUnreadTextAndCommentSpoilers() {

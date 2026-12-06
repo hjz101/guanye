@@ -887,7 +887,7 @@ struct ReaderView: View {
             HStack(alignment: .bottom, spacing: 6) {
                 Text(styledParagraph)
                     .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible { vm.markAIParagraphVisible(idx) }
+                        if visible { vm.markAIParagraphVisible(idx, text: para) }
                     }
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)

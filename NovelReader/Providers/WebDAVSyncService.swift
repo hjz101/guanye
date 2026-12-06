@@ -173,6 +173,7 @@ struct BookBackupDTO: Codable, Sendable {
     let coverRemoteURL: String?
     let currentChapterIndex: Int
     let currentCharOffset: Int
+    let audioResumeSeconds: Int?
     let totalChapters: Int
     let isPinned: Bool
     let shelfGroup: String
@@ -384,6 +385,7 @@ struct WebDAVSyncService: Sendable {
                 coverRemoteURL: b.coverRemoteURL,
                 currentChapterIndex: b.currentChapterIndex,
                 currentCharOffset: b.currentCharOffset,
+                audioResumeSeconds: b.audioResumeSeconds,
                 totalChapters: b.totalChapters,
                 isPinned: b.isPinned,
                 shelfGroup: b.shelfGroup,
@@ -485,6 +487,9 @@ struct WebDAVSyncService: Sendable {
                 if dto.lastReadAt >= existing.lastReadAt {
                     existing.currentChapterIndex = dto.currentChapterIndex
                     existing.currentCharOffset = dto.currentCharOffset
+                    if let audioResumeSeconds = dto.audioResumeSeconds {
+                        existing.audioResumeSeconds = audioResumeSeconds
+                    }
                     existing.lastReadAt = dto.lastReadAt
                 }
                 existing.isPinned = existing.isPinned || dto.isPinned
@@ -510,6 +515,7 @@ struct WebDAVSyncService: Sendable {
                     coverRemoteURL: dto.coverRemoteURL,
                     currentChapterIndex: dto.currentChapterIndex,
                     currentCharOffset: dto.currentCharOffset,
+                    audioResumeSeconds: dto.audioResumeSeconds ?? 0,
                     totalChapters: dto.totalChapters,
                     lastReadAt: dto.lastReadAt
                 )

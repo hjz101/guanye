@@ -106,6 +106,8 @@ final class Book {
 
     var currentChapterIndex: Int
     var currentCharOffset: Int
+    /// Resume position in seconds for audio books; kept separate from text character offsets.
+    var audioResumeSeconds: Int = 0
     var totalChapters: Int
     var unreadUpdateCount: Int = 0
     var isPinned: Bool = false
@@ -183,6 +185,7 @@ final class Book {
         coverRemoteURL: String? = nil,
         currentChapterIndex: Int = 0,
         currentCharOffset: Int = 0,
+        audioResumeSeconds: Int = 0,
         totalChapters: Int = 0,
         addedAt: Date = .now,
         lastReadAt: Date = .now
@@ -199,6 +202,7 @@ final class Book {
         self.coverRemoteURL = coverRemoteURL
         self.currentChapterIndex = currentChapterIndex
         self.currentCharOffset = currentCharOffset
+        self.audioResumeSeconds = audioResumeSeconds
         self.totalChapters = totalChapters
         self.addedAt = addedAt
         self.lastReadAt = lastReadAt

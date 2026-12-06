@@ -1691,7 +1691,9 @@ struct ReaderView: View {
         let session = ReadingSession(
             bookID: book.id,
             bookTitle: book.title,
-            durationSeconds: elapsed
+            durationSeconds: min(elapsed, 6 * 3600),
+            recordedAt: .now,
+            startedAt: sessionStartDate
         )
         modelContext.insert(session)
         try? modelContext.save()

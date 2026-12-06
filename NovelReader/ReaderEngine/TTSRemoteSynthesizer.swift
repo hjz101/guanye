@@ -403,8 +403,11 @@ enum TTSRemoteSynthesizer {
         do {
             return try await performEdgeTTSAttempt(text: text, voice: voice, rateMultiplier: rateMultiplier, session: session)
         } catch {
-            // One retry after clock-skew correction (if 403 returned a Server Date header)
-            if let nsErr = error as NSError?, nsErr.code != NSURLErrorCancelled {
+            // Only retry clock-skew/403 failures once; propagate cancellation and timeouts immediately.
+            if !Task.isCancelled,
+               let nsErr = error as NSError?,
+               nsErr.code != NSURLErrorCancelled,
+               nsErr.code != NSURLErrorTimedOut {
                 return try await performEdgeTTSAttempt(text: text, voice: voice, rateMultiplier: rateMultiplier, session: session)
             }
             throw error

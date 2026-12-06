@@ -24,6 +24,7 @@ final class WebDAVBackupTests: XCTestCase {
                     coverRemoteURL: nil,
                     currentChapterIndex: 4,
                     currentCharOffset: 320,
+                    audioResumeSeconds: 45,
                     totalChapters: 20,
                     isPinned: true,
                     shelfGroup: "古风",

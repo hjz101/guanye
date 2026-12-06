@@ -43,6 +43,7 @@ final class TTSPlayer: NSObject {
     private let synthesizer = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
     private var previewAudioPlayer: AVAudioPlayer?
+    private var previewSpeechDelegate: PreviewSpeechDelegate?
     private var streamPlayer: AVPlayer?
     private var streamTimeObserver: Any?
     private var streamEndObserver: NSObjectProtocol?
@@ -351,9 +352,14 @@ final class TTSPlayer: NSObject {
             } else {
                 utt.voice = AVSpeechSynthesisVoice(language: "zh-CN")
             }
+            let previewDelegate = PreviewSpeechDelegate { [weak self] in
+                Task { @MainActor in self?.previewAudioPlayer = nil }
+            }
+            previewSpeechDelegate = previewDelegate
             isStoppingIntentionally = true
             synthesizer.stopSpeaking(at: .immediate)
             isStoppingIntentionally = false
+            synthesizer.delegate = previewDelegate
             synthesizer.speak(utt)
             return "已使用系统离线语音试听（\(selectedSystemVoiceName)）"
         }
@@ -482,7 +488,7 @@ final class TTSPlayer: NSObject {
         chapters = sorted
 
         let targetIdx = chapterIndex ?? book.currentChapterIndex
-        let startSec = resumeSeconds ?? (chapterIndex == nil ? Double(max(0, book.currentCharOffset)) : 0)
+        let startSec = resumeSeconds ?? (chapterIndex == nil ? Double(max(0, book.audioResumeSeconds)) : 0)
 
         if sorted.isEmpty && book.sourceType == .legadoAudio {
             isLoadingChapter = true
@@ -728,7 +734,7 @@ final class TTSPlayer: NSObject {
                 let finalText = settings?.chineseScriptMode.convert(replaced) ?? replaced
 
                 book.currentChapterIndex = targetIndex
-                book.currentCharOffset = 0
+                book.audioResumeSeconds = 0
                 book.lastReadAt = .now
                 try? modelContext?.save()
 
@@ -740,7 +746,9 @@ final class TTSPlayer: NSObject {
                 }
                 self.currentParagraphIndex = 0
                 self.onChapterSynced?(book.id, targetIndex)
-                self.speakParagraph(at: 0)
+                if self.isActive && !self.isPaused {
+                    self.speakParagraph(at: 0)
+                }
             } catch {
                 if Task.isCancelled { return }
                 self.isLoadingChapter = false
@@ -936,6 +944,9 @@ final class TTSPlayer: NSObject {
     }
 
     private func speakWithSystemVoice(text: String) {
+        // A preview may have temporarily replaced the delegate; main playback always owns it.
+        previewSpeechDelegate = nil
+        synthesizer.delegate = self
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = Float(Self.utteranceRate(forMultiplier: rateMultiplier))
         utterance.pitchMultiplier = 1.0
@@ -1156,7 +1167,7 @@ final class TTSPlayer: NSObject {
         lastPersistedAudioSecond = -1
 
         book.currentChapterIndex = targetIndex
-        book.currentCharOffset = Int(max(0, effectiveStartSec))
+        book.audioResumeSeconds = Int(max(0, effectiveStartSec))
         book.lastReadAt = .now
         try? boundModelContext?.save()
 
@@ -1286,7 +1297,7 @@ final class TTSPlayer: NSObject {
         }
         lastPersistedAudioSecond = sec
         book.currentChapterIndex = currentChapterIndex
-        book.currentCharOffset = sec
+        book.audioResumeSeconds = sec
         book.lastReadAt = .now
         try? boundModelContext?.save()
     }
@@ -1324,7 +1335,13 @@ final class TTSPlayer: NSObject {
         Self.audioSessionQueue.async {
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .spokenAudio, options: [.allowBluetoothA2DP])
-            try? session.setActive(true)
+            do {
+                try session.setActive(true)
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.errorMessage = "音频会话激活失败：\(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -1502,7 +1519,9 @@ final class TTSPlayer: NSObject {
         let elapsed = Int(Date().timeIntervalSince(start))
         guard elapsed >= 15, let book = activeBook, let modelContext = boundModelContext else { return }
         let clamped = min(elapsed, 6 * 3600)
-        let session = ReadingSession(bookID: book.id, bookTitle: book.title, durationSeconds: clamped)
+        let session = ReadingSession(
+            bookID: book.id, bookTitle: book.title, durationSeconds: clamped, startedAt: start
+        )
         modelContext.insert(session)
         try? modelContext.save()
     }
@@ -1676,7 +1695,13 @@ final class TTSPlayer: NSObject {
         case .ended:
             if wasPlayingBeforeInterruption && opts.contains(.shouldResume) && isActive && !isPlaying {
                 wasPlayingBeforeInterruption = false
-                togglePlayPause()
+                configureAudioSession()
+                Self.audioSessionQueue.async { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.isActive, !self.isPlaying else { return }
+                        self.togglePlayPause()
+                    }
+                }
             }
         @unknown default:
             break
@@ -1887,6 +1912,19 @@ final class TTSPlayer: NSObject {
         center.skipForwardCommand.removeTarget(nil)
         center.skipBackwardCommand.removeTarget(nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+}
+
+private final class PreviewSpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
+    let onFinish: () -> Void
+    init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        onFinish()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        onFinish()
     }
 }
 

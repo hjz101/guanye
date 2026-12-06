@@ -88,7 +88,6 @@ final class AudioEpisodeCache: @unchecked Sendable {
 
         let task = Task<URL?, Error> { [weak self] in
             guard let self else { return nil }
-            defer { self.lock.withLock { _ = self.inFlight.removeValue(forKey: key) } }
 
             var request = URLRequest(url: stream.url)
             for (k, v) in stream.headers {
@@ -128,7 +127,18 @@ final class AudioEpisodeCache: @unchecked Sendable {
         }
 
         lock.withLock { inFlight[key] = task }
-        return try await task.value
+        do {
+            let result = try await task.value
+            lock.withLock {
+                if inFlight[key] == task { inFlight.removeValue(forKey: key) }
+            }
+            return result
+        } catch {
+            lock.withLock {
+                if inFlight[key] == task { inFlight.removeValue(forKey: key) }
+            }
+            throw error
+        }
     }
 
     func diskCacheSizeBytes() -> Int64 {

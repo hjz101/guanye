@@ -10,21 +10,27 @@ final class ReadingSession {
     var dayKey: String
     var durationSeconds: Int
     var recordedAt: Date
+    /// Session start is the authoritative duration window; `dayKey` follows it so reading
+    /// across midnight is credited to the day the session began.
+    var startedAt: Date?
 
     init(
         id: UUID = UUID(),
         bookID: UUID,
         bookTitle: String,
-        dayKey: String = ReadingStatsCalculator.dayKey(for: .now),
+        dayKey: String? = nil,
         durationSeconds: Int,
-        recordedAt: Date = .now
+        recordedAt: Date = .now,
+        startedAt: Date? = nil
     ) {
         self.id = id
         self.bookID = bookID
         self.bookTitle = bookTitle
-        self.dayKey = dayKey
+        let anchor = startedAt ?? recordedAt
+        self.dayKey = dayKey ?? ReadingStatsCalculator.dayKey(for: anchor)
         self.durationSeconds = durationSeconds
         self.recordedAt = recordedAt
+        self.startedAt = anchor
     }
 }
 

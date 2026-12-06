@@ -103,11 +103,6 @@ final class BookSourceSubscriptionStore {
         isRefreshing = true
         defer { isRefreshing = false }
         let requestedSubscriptions = subscriptions
-        // Historical duplicates are retained; the first supplied record is the merge target.
-        var byURL: [String: BookSourceRecord] = [:]
-        for record in existingRecords where byURL[record.sourceURL] == nil {
-            byURL[record.sourceURL] = record
-        }
         var okSubs = 0
         var failSubs = 0
         var inserted = 0
@@ -128,6 +123,18 @@ final class BookSourceSubscriptionStore {
                 let decoded = try LegadoBookSource.decodeSources(from: data)
                 var seenURLs: Set<String> = []
                 let uniqueSources = decoded.filter { seenURLs.insert($0.bookSourceUrl).inserted }
+                // The caller's snapshot predates the fetch. Re-read saved and pending local
+                // sources before merging so a concurrent insert cannot become a unique upsert.
+                let currentRecords = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
+                let currentIDs = Set(currentRecords.map(\.persistentModelID))
+                var byURL: [String: BookSourceRecord] = [:]
+                // Historical duplicates retain the first supplied, still-present merge target.
+                for record in existingRecords where currentIDs.contains(record.persistentModelID) && byURL[record.sourceURL] == nil {
+                    byURL[record.sourceURL] = record
+                }
+                for record in currentRecords where byURL[record.sourceURL] == nil {
+                    byURL[record.sourceURL] = record
+                }
                 var nextBaseline = appliedJSON[subscription.id.uuidString] ?? [:]
                 var insertedRecords: [BookSourceRecord] = []
                 var previousValues: [(BookSourceRecord, String, String, String, Date)] = []

@@ -5,69 +5,76 @@ import UIKit
 /// Lightweight memory + disk image cache for manga pages with custom Legado anti-hotlink headers.
 final class MangaImageCache: @unchecked Sendable {
     static let shared = MangaImageCache()
+    private let memory = NSCache<NSString, UIImage>()
+    private let flights = SharedMediaFlights<UIImage>()
+    private let disk: MediaDiskStore
+    private let session: URLSession
 
-    private let memCache = NSCache<NSString, UIImage>()
-    private let diskDir: URL
-
-    private init() {
-        memCache.countLimit = 60
-        memCache.totalCostLimit = 128 * 1024 * 1024
+    init(directory: URL? = nil, session: URLSession = .shared) {
+        self.session = session
+        memory.countLimit = 60
+        memory.totalCostLimit = 128 * 1024 * 1024
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        diskDir = caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)
-        try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+        disk = MediaDiskStore(directory: directory ?? caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)) { $0.pathExtension == "img" }
     }
 
-    func cachedImage(for url: URL) -> UIImage? {
-        let key = cacheKey(for: url)
-        if let hit = memCache.object(forKey: key as NSString) {
-            return hit
-        }
-        let fileURL = diskDir.appendingPathComponent(key)
-        guard let data = try? Data(contentsOf: fileURL),
-              let img = UIImage(data: data) else {
-            return nil
-        }
-        memCache.setObject(img, forKey: key as NSString, cost: data.count)
-        return img
-    }
-
-    func fetchImage(_ item: LegadoProvider.ResolvedMangaImage) async throws -> UIImage {
-        if let hit = cachedImage(for: item.url) {
-            return hit
-        }
+    private func request(for item: LegadoProvider.ResolvedMangaImage) -> URLRequest {
         var request = URLRequest(url: item.url, timeoutInterval: 25)
-        for (k, v) in item.headers {
-            request.setValue(v, forHTTPHeaderField: k)
-        }
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
+        for key in item.headers.keys.sorted() { request.setValue(item.headers[key], forHTTPHeaderField: key) }
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue(
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
                 forHTTPHeaderField: "User-Agent"
             )
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw NSError(domain: "MangaImageCache", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "图片加载失败（HTTP \(http.statusCode)）"])
-        }
-        guard let img = UIImage(data: data) else {
-            throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
-        }
-        let key = cacheKey(for: item.url)
-        memCache.setObject(img, forKey: key as NSString, cost: data.count)
-        let fileURL = diskDir.appendingPathComponent(key)
-        try? data.write(to: fileURL, options: .atomic)
-        return img
+        return request
     }
 
-    private func cacheKey(for url: URL) -> String {
-        let raw = url.absoluteString
-        var hash: UInt64 = 14695981039346656037
-        for byte in raw.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1099511628211
+    func cacheKey(for item: LegadoProvider.ResolvedMangaImage) -> String { mediaRequestKey(request(for: item)) }
+    func memoryImage(for item: LegadoProvider.ResolvedMangaImage) -> UIImage? { memory.object(forKey: cacheKey(for: item) as NSString) }
+
+    func fetchImage(_ item: LegadoProvider.ResolvedMangaImage) async throws -> UIImage {
+        try Task.checkCancellation()
+        let request = request(for: item)
+        let key = mediaRequestKey(request)
+        if let image = memory.object(forKey: key as NSString) { return image }
+        return try await flights.value(for: key) { [self] token in
+            try token.check()
+            if let image = memory.object(forKey: key as NSString) { return image }
+            let file = disk.directory.appendingPathComponent(key + ".img")
+            if let data = disk.read(file) {
+                if let image = Self.decode(data) {
+                    try token.commit { memory.setObject(image, forKey: key as NSString, cost: data.count) }
+                    return image
+                }
+                try token.commit { disk.remove(file) }
+            }
+            let (data, response) = try await session.data(for: request)
+            try token.check()
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NSError(domain: "MangaImageCache", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "图片加载失败（HTTP \(http.statusCode)）"])
+            }
+            guard let image = Self.decode(data) else {
+                throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
+            }
+            try token.commit {
+                _ = try? disk.write(data, to: file)
+                memory.setObject(image, forKey: key as NSString, cost: data.count)
+            }
+            return image
         }
-        return String(format: "m_%016llx.img", hash)
+    }
+
+    private static func decode(_ data: Data) -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        return image.preparingForDisplay() ?? image
+    }
+
+    func clearCache() {
+        flights.clear { memory.removeAllObjects(); disk.clear() }
     }
 }
 
@@ -597,13 +604,13 @@ private struct MangaPageTileView: View {
                 .background(palette.cardSurface.opacity(0.6))
             }
         }
-        .task(id: item.id) {
+        .task(id: MangaImageCache.shared.cacheKey(for: item)) {
             await load()
         }
     }
 
     private func load() async {
-        if let hit = MangaImageCache.shared.cachedImage(for: item.url) {
+        if let hit = MangaImageCache.shared.memoryImage(for: item) {
             loadedImage = hit
             loadError = nil
             return

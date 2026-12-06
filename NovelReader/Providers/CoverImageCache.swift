@@ -15,21 +15,23 @@ final class CoverImageCache: @unchecked Sendable {
         return cache
     }()
 
-    private let session: URLSession = {
+    private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 20
         config.httpMaximumConnectionsPerHost = 6
         config.urlCache = nil // Managed explicitly on disk below
         return URLSession(configuration: config)
-    }()
+    }
+    private let session: URLSession
 
-    private let lock = NSLock()
-    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    private let flights = SharedMediaFlights<UIImage?>()
+    private let disk: MediaDiskStore
 
     let cacheDirectory: URL
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, session: URLSession? = nil) {
+        self.session = session ?? Self.makeSession()
         if let directory {
             self.cacheDirectory = directory
         } else {
@@ -37,7 +39,7 @@ final class CoverImageCache: @unchecked Sendable {
                 ?? FileManager.default.temporaryDirectory
             self.cacheDirectory = base.appendingPathComponent("NovelReader/CoverImages", isDirectory: true)
         }
-        try? FileManager.default.createDirectory(at: self.cacheDirectory, withIntermediateDirectories: true)
+        disk = MediaDiskStore(directory: cacheDirectory) { $0.pathExtension == "img" }
     }
 
     // MARK: - URL Normalization (handles Legado `,{"headers":{...}}` & `//host/...`)
@@ -101,84 +103,71 @@ final class CoverImageCache: @unchecked Sendable {
             }
         }
 
-        return ParsedCoverRequest(url: url, headers: headers, cacheKey: url.absoluteString)
+        var request = URLRequest(url: url)
+        for key in headers.keys.sorted() { request.setValue(headers[key], forHTTPHeaderField: key) }
+        request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        let effectiveHeaders = request.allHTTPHeaderFields ?? [:]
+        return ParsedCoverRequest(url: url, headers: effectiveHeaders, cacheKey: mediaRequestKey(request))
     }
 
     // MARK: - Cache Lookup & Loading
 
-    func memoryImage(for rawURL: String) -> UIImage? {
-        guard let parsed = Self.parseCoverRequest(rawURL) else { return nil }
+    func memoryImage(for rawURL: String, referer: String? = nil) -> UIImage? {
+        guard let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
         return memoryCache.object(forKey: parsed.cacheKey as NSString)
     }
 
     func loadImage(for rawURL: String, referer: String? = nil) async -> UIImage? {
-        guard let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
+        guard !Task.isCancelled, let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
         let key = parsed.cacheKey
-
-        if let cached = memoryCache.object(forKey: key as NSString) {
-            return cached
-        }
-
-        // Deduplicate concurrent fetches for the same URL
-        let existingTask: Task<UIImage?, Never>? = lock.withLock { inFlight[key] }
-        if let existingTask {
-            return await existingTask.value
-        }
-
-        let task = Task<UIImage?, Never> { [weak self] in
-            guard let self else { return nil }
-            defer {
-                self.lock.withLock { _ = self.inFlight.removeValue(forKey: key) }
+        if let cached = memoryCache.object(forKey: key as NSString) { return cached }
+        return try? await flights.value(for: key) { [self] token in
+            try token.check()
+            if let cached = memoryCache.object(forKey: key as NSString) { return cached }
+            let fileURL = diskURL(for: key)
+            if let data = disk.read(fileURL) {
+                if let image = Self.decode(data) {
+                    try token.commit { storeInMemory(image, forKey: key) }
+                    return image
+                }
+                try token.commit { disk.remove(fileURL) }
             }
-
-            let fileURL = self.diskURL(for: key)
-
-            // 1. Disk hit
-            if let data = try? Data(contentsOf: fileURL),
-               let img = UIImage(data: data) {
-                self.storeInMemory(img, forKey: key)
-                return img
+            for stripReferer in [false, true] {
+                try token.check()
+                if let fetched = try await fetchRemoteImage(parsed: parsed, stripReferer: stripReferer) {
+                    try token.commit {
+                        _ = try? disk.write(fetched.data, to: fileURL)
+                        storeInMemory(fetched.image, forKey: key)
+                    }
+                    return fetched.image
+                }
             }
-
-            // 2. Network fetch (with anti-hotlink headers; retry once without Referer on 403/decode fail)
-            if let fetched = await self.fetchRemoteImage(parsed: parsed, stripReferer: false) {
-                try? fetched.data.write(to: fileURL, options: .atomic)
-                self.storeInMemory(fetched.image, forKey: key)
-                return fetched.image
-            }
-
-            if let retry = await self.fetchRemoteImage(parsed: parsed, stripReferer: true) {
-                try? retry.data.write(to: fileURL, options: .atomic)
-                self.storeInMemory(retry.image, forKey: key)
-                return retry.image
-            }
-
             return nil
         }
-
-        lock.withLock { inFlight[key] = task }
-        return await task.value
     }
 
-    private func fetchRemoteImage(parsed: ParsedCoverRequest, stripReferer: Bool) async -> (image: UIImage, data: Data)? {
+    private static func decode(_ data: Data) -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        return image.preparingForDisplay() ?? image
+    }
+
+    private func fetchRemoteImage(parsed: ParsedCoverRequest, stripReferer: Bool) async throws -> (image: UIImage, data: Data)? {
         var request = URLRequest(url: parsed.url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        for (k, v) in parsed.headers {
-            if stripReferer && k.caseInsensitiveCompare("Referer") == .orderedSame { continue }
-            request.setValue(v, forHTTPHeaderField: k)
+        request.httpShouldHandleCookies = false
+        for (key, value) in parsed.headers {
+            if stripReferer && key.caseInsensitiveCompare("Referer") == .orderedSame { continue }
+            request.setValue(value, forHTTPHeaderField: key)
         }
-        request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-
         do {
             let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                return nil
-            }
-            guard !data.isEmpty, data.count <= 12 * 1024 * 1024, let img = UIImage(data: data) else {
-                return nil
-            }
-            return (img, data)
+            try Task.checkCancellation()
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { return nil }
+            guard !data.isEmpty, data.count <= 12 * 1024 * 1024, let image = Self.decode(data) else { return nil }
+            try Task.checkCancellation()
+            return (image, data)
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             return nil
         }
     }
@@ -196,27 +185,15 @@ final class CoverImageCache: @unchecked Sendable {
 
     // MARK: - Storage Accounting & Cleanup
 
-    func diskCacheSizeBytes() -> Int64 {
-        guard let enumerator = FileManager.default.enumerator(
-            at: cacheDirectory,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return 0 }
-
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
-                total += Int64(size)
-            }
-        }
-        return total
-    }
+    func diskCacheSizeBytes() -> Int64 { disk.sizeBytes() }
 
     func clearCache() {
-        memoryCache.removeAllObjects()
-        try? FileManager.default.removeItem(at: cacheDirectory)
-        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        flights.clear {
+            memoryCache.removeAllObjects()
+            disk.clear()
+        }
     }
+
 }
 
 /// Drop-in cached replacement for SwiftUI `AsyncImage` on book covers.
@@ -228,12 +205,16 @@ struct CachedCoverImage<Placeholder: View>: View {
     @State private var loadedImage: UIImage?
     @State private var loadedKey: String = ""
 
+    private var requestKey: String {
+        urlString.flatMap { CoverImageCache.parseCoverRequest($0, fallbackReferer: referer)?.cacheKey } ?? ""
+    }
+
     private var activeImage: UIImage? {
         guard let urlString, !urlString.isEmpty else { return nil }
-        if loadedKey == urlString, let loadedImage {
+        if loadedKey == requestKey, let loadedImage {
             return loadedImage
         }
-        return CoverImageCache.shared.memoryImage(for: urlString)
+        return CoverImageCache.shared.memoryImage(for: urlString, referer: referer)
     }
 
     var body: some View {
@@ -246,21 +227,22 @@ struct CachedCoverImage<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: urlString ?? "") {
+        .task(id: requestKey) {
+            let key = requestKey
             guard let urlString, !urlString.isEmpty else {
                 loadedImage = nil
                 loadedKey = ""
                 return
             }
-            if let mem = CoverImageCache.shared.memoryImage(for: urlString) {
+            if let mem = CoverImageCache.shared.memoryImage(for: urlString, referer: referer) {
                 loadedImage = mem
-                loadedKey = urlString
+                loadedKey = key
                 return
             }
             let img = await CoverImageCache.shared.loadImage(for: urlString, referer: referer)
             guard !Task.isCancelled else { return }
             loadedImage = img
-            loadedKey = urlString
+            loadedKey = key
         }
     }
 }

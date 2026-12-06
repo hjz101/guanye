@@ -45,6 +45,7 @@ final class TTSPlayer: NSObject {
     private var previewAudioPlayer: AVAudioPlayer?
     private var previewSpeechDelegate: PreviewSpeechDelegate?
     private var streamPlayer: AVPlayer?
+    private var cachedAudioFile: AudioEpisodeCache.PlaybackFile?
     private var streamTimeObserver: Any?
     private var streamEndObserver: NSObjectProtocol?
     private var streamStatusObservation: NSKeyValueObservation?
@@ -60,6 +61,7 @@ final class TTSPlayer: NSObject {
     private var batchEpisodeCacheTask: Task<Void, Never>? = nil
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
     nonisolated(unsafe) private var routeChangeObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var episodeCacheObserver: NSObjectProtocol?
     private let defaults: UserDefaults
 
     // MARK: - Playback State
@@ -315,6 +317,9 @@ final class TTSPlayer: NSObject {
         super.init()
         synthesizer.delegate = self
         installAudioSessionObservers()
+        episodeCacheObserver = NotificationCenter.default.addObserver(forName: AudioEpisodeCache.didChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshCachedEpisodeIndices() }
+        }
     }
 
     deinit {
@@ -322,6 +327,9 @@ final class TTSPlayer: NSObject {
             NotificationCenter.default.removeObserver(obs)
         }
         if let obs = routeChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = episodeCacheObserver {
             NotificationCenter.default.removeObserver(obs)
         }
     }
@@ -1149,9 +1157,10 @@ final class TTSPlayer: NSObject {
 
         currentChapterIndex = targetIndex
         currentChapterTitle = chapter.title
-        let localCachedURL = (book.sourceType == .legadoAudio)
-            ? AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: chapter.index)
+        cachedAudioFile = (book.sourceType == .legadoAudio)
+            ? AudioEpisodeCache.shared.playbackFile(bookID: book.id, chapterIndex: chapter.index)
             : nil
+        let localCachedURL = cachedAudioFile?.url
         isCurrentEpisodeCached = (book.sourceType == .localAudio || localCachedURL != nil)
         currentExcerpt = isCurrentEpisodeCached ? "正在加载已缓存音频..." : "正在解析音频流..."
         isLoadingChapter = true
@@ -1265,6 +1274,7 @@ final class TTSPlayer: NSObject {
                 }
             } catch {
                 if Task.isCancelled { return }
+                self.cachedAudioFile = nil
                 self.isLoadingChapter = false
                 self.isPlaying = false
                 self.errorMessage = "音频加载失败：\(error.localizedDescription)"
@@ -1316,6 +1326,7 @@ final class TTSPlayer: NSObject {
         streamPlayer?.pause()
         streamPlayer?.replaceCurrentItem(with: nil)
         streamPlayer = nil
+        cachedAudioFile = nil
         currentChapterBaseOffset = 0
         currentChapterEndOffset = nil
     }
@@ -1347,6 +1358,14 @@ final class TTSPlayer: NSObject {
 
     // MARK: - Voice Boost, Episode Offline Caching & Timestamped Audio Notes
 
+    private func refreshCachedEpisodeIndices() {
+        guard let book = activeBook, book.sourceType == .legadoAudio else { return }
+        cachedEpisodeIndices = AudioEpisodeCache.shared.cachedIndices(for: book.id)
+        if chapters.indices.contains(currentChapterIndex) {
+            isCurrentEpisodeCached = cachedEpisodeIndices.contains(chapters[currentChapterIndex].index)
+        }
+    }
+
     private func applyVoiceBoostToActiveStream() {
         guard let item = streamPlayer?.currentItem else { return }
         if !voiceBoostEnabled {
@@ -1367,7 +1386,7 @@ final class TTSPlayer: NSObject {
         guard chapters.indices.contains(nextIdx) else { return }
         let nextChapter = chapters[nextIdx]
         if AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: nextChapter.index) != nil {
-            cachedEpisodeIndices.insert(nextChapter.index)
+            refreshCachedEpisodeIndices()
             return
         }
 
@@ -1394,7 +1413,8 @@ final class TTSPlayer: NSObject {
                     chapterIndex: meta.index,
                     stream: resolved
                 ), savedURL.isFileURL {
-                    self?.cachedEpisodeIndices.insert(meta.index)
+                    guard self?.activeBook?.id == bookID, !Task.isCancelled else { return }
+                    self?.refreshCachedEpisodeIndices()
                 }
             } catch {
                 // Silent background prefetch failure
@@ -1445,10 +1465,7 @@ final class TTSPlayer: NSObject {
                        chapterIndex: meta.index,
                        stream: stream
                    ), saved.isFileURL {
-                    self.cachedEpisodeIndices.insert(meta.index)
-                    if meta.index == self.currentChapterIndex {
-                        self.isCurrentEpisodeCached = true
-                    }
+                    if self.activeBook?.id == bookID { self.refreshCachedEpisodeIndices() }
                 }
                 self.episodeCacheCompleted += 1
             }
@@ -1736,8 +1753,8 @@ final class TTSPlayer: NSObject {
             sourceImage = UIImage(contentsOfFile: localURL.path)
         }
         if sourceImage == nil, let remote = book.coverRemoteURL, !remote.isEmpty {
-            sourceImage = CoverImageCache.shared.memoryImage(for: remote)
-            if sourceImage == nil, let parsed = CoverImageCache.parseCoverRequest(remote) {
+            sourceImage = CoverImageCache.shared.memoryImage(for: remote, referer: book.sourceIdentifier)
+            if sourceImage == nil, let parsed = CoverImageCache.parseCoverRequest(remote, fallbackReferer: book.sourceIdentifier) {
                 let diskURL = CoverImageCache.shared.diskURL(for: parsed.cacheKey)
                 if let data = try? Data(contentsOf: diskURL) {
                     sourceImage = UIImage(data: data)

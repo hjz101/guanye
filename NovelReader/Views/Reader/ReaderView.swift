@@ -42,7 +42,7 @@ struct ReaderView: View {
     @State private var showAICompanion = false
     @State private var showHighlightRules = false
     @State private var aiCompanionInitialQuery: String = ""
-    @State private var activeCommentAnchor: CommentAnchor?
+    @State private var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State private var selectedParagraph: SelectedParagraph? = nil
     @State private var quoteCardParagraph: SelectedParagraph? = nil
     @State private var quickToast: String? = nil
@@ -471,13 +471,13 @@ struct ReaderView: View {
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
-        .sheet(item: $activeCommentAnchor) { anchor in
+        .sheet(item: $activeCommentSelection) { selection in
             if let vm = viewModel {
                 ChapterCommentsSheet(
                     chapterTitle: vm.currentChapterTitle,
-                    anchorID: anchor.id,
+                    anchorID: selection.anchor.id,
                     chapterGodHighlights: vm.chapterGodHighlights,
-                    localNotes: vm.localNotes(for: anchor.paragraphIndex).map {
+                    localNotes: vm.localNotes(for: selection.anchor.paragraphIndex).map {
                         ChapterCommentsSheet.LocalNoteRow(
                             id: $0.id,
                             content: $0.content,
@@ -486,22 +486,15 @@ struct ReaderView: View {
                         )
                     },
                     onAddLocalNote: { content in
-                        guard let current = vm.chapterComments.anchors.first(where: { $0.id == anchor.id }) else { return }
-                        vm.addLocalNote(
-                            paragraphIndex: current.paragraphIndex,
-                            excerpt: current.previewText,
-                            content: content
-                        )
-                        if let refreshed = vm.chapterComments.anchors.first(where: { $0.id == anchor.id }) {
-                            activeCommentAnchor = refreshed
-                        }
+                        vm.submitLocalNote(content, for: selection)
                     },
                     onDeleteLocalNote: { noteID in
+                        guard vm.commentAnchor(for: selection) != nil else { return }
                         guard let note = vm.currentChapterLocalNotes.first(where: { $0.id == noteID }) else { return }
                         vm.deleteLocalNote(note)
                     },
-                    commentAnchorProvider: { id in
-                        vm.chapterComments.anchors.first { $0.id == id }
+                    commentAnchorProvider: { _ in
+                        vm.commentAnchor(for: selection)
                     }
                 )
             }
@@ -611,7 +604,7 @@ struct ReaderView: View {
                     onSelectCommentAnchor: { anchorID in
                         selectedParagraph = nil
                         if let anchor = vm.chapterComments.anchor(withID: anchorID) {
-                            activeCommentAnchor = anchor
+                            activeCommentSelection = vm.commentSelection(for: anchor)
                         }
                     },
                     onLongPressParagraph: { paraIdx in
@@ -780,7 +773,7 @@ struct ReaderView: View {
 
                 // Chapter-level 本章说 card
                 Button {
-                    activeCommentAnchor = vm.chapterCommentAnchor()
+                    activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
                 } label: {
                     let chapterAnchor = vm.chapterCommentAnchor()
                     HStack(spacing: 8) {
@@ -946,7 +939,7 @@ struct ReaderView: View {
                             Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
                         }
                         Button {
-                            activeCommentAnchor = vm.paragraphCommentAnchor(for: idx, paragraphText: para)
+                            activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
                         } label: {
                             Label("写段评 / 查看批注", systemImage: "text.bubble")
                         }
@@ -966,7 +959,7 @@ struct ReaderView: View {
 
                 if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
                     Button {
-                        activeCommentAnchor = anchor
+                        activeCommentSelection = vm.commentSelection(for: anchor)
                     } label: {
                         verticalCommentBubble(
                             count: anchor.count,
@@ -984,7 +977,7 @@ struct ReaderView: View {
             if !gods.isEmpty {
                 ForEach(gods) { god in
                     Button {
-                        activeCommentAnchor = god
+                        activeCommentSelection = vm.commentSelection(for: god)
                     } label: {
                         verticalGodCommentCard(
                             text: god.previewText,
@@ -1267,7 +1260,7 @@ struct ReaderView: View {
                         badgeCount: vm.totalChapterCommentCount
                     ) {
                         showHUD = false
-                        activeCommentAnchor = vm.chapterCommentAnchor()
+                        activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
                     }
                     Spacer()
                     hudActionButton(
@@ -1426,7 +1419,7 @@ struct ReaderView: View {
 
                     paragraphActionPill(title: "写段评", icon: "text.bubble") {
                         selectedParagraph = nil
-                        activeCommentAnchor = vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text)
+                        activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))
                     }
 
                     paragraphActionPill(title: "复制", icon: "doc.on.doc") {

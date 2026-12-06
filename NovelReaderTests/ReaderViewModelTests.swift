@@ -5,6 +5,51 @@ import Testing
 
 @MainActor
 struct ReaderViewModelTests {
+    @Test func firstLocalNotesSaveThroughTheCommentSheetSubmissionEntry() async throws {
+        for source in [BookSourceType.localTXT, .localEPUB] {
+            for paragraphIndex in [-1, 0] {
+                let fixture = try ReaderFixture(sourceType: source, includeInitialNote: false) { _ in
+                    ParsedStructuredChapter(plainText: "第一段正文。\n第二段正文。", comments: .empty)
+                }
+                defer { fixture.cleanDefaults() }
+                await fixture.vm.loadChapter(at: 0)
+                #expect(fixture.vm.chapterComments.anchors.isEmpty)
+                let anchor = paragraphIndex == -1 ? fixture.vm.chapterCommentAnchor()
+                    : fixture.vm.paragraphCommentAnchor(for: 0, paragraphText: "第一段正文。")
+                let selection = fixture.vm.commentSelection(for: anchor)
+                #expect(fixture.vm.commentAnchor(for: selection)?.paragraphIndex == paragraphIndex)
+                fixture.vm.submitLocalNote("  首次批注  ", for: selection)
+                let saved = try fixture.context.fetch(FetchDescriptor<LocalReaderNote>())
+                #expect(saved.count == 1)
+                #expect(saved.first?.chapterIndex == 0)
+                #expect(saved.first?.paragraphIndex == paragraphIndex)
+                #expect(saved.first?.content == "首次批注")
+                #expect(fixture.vm.commentAnchor(for: selection)?.count == 1)
+                await fixture.vm.loadChapter(at: 0)
+                #expect(fixture.vm.localNotes(for: paragraphIndex).map(\.content) == ["首次批注"])
+            }
+        }
+    }
+
+    @Test func oldCommentSheetCannotWriteToAnotherChapterOrAfterReturning() async throws {
+        let fixture = try ReaderFixture { _ in
+            ParsedStructuredChapter(plainText: "第一段正文。", comments: .empty)
+        }
+        defer { fixture.cleanDefaults() }
+        await fixture.vm.loadChapter(at: 0)
+        let selection = fixture.vm.commentSelection(for: fixture.vm.paragraphCommentAnchor(for: 0, paragraphText: "第一段正文。"))
+        await fixture.vm.loadChapter(at: 1)
+        fixture.vm.addLocalNote(paragraphIndex: 0, excerpt: "新章节", content: "B 的批注")
+        #expect(fixture.vm.commentAnchor(for: selection) == nil)
+        fixture.vm.submitLocalNote("旧 sheet 的迟到提交", for: selection)
+        #expect(fixture.vm.localNotes(for: 0).map(\.content) == ["B 的批注"])
+        await fixture.vm.loadChapter(at: 0)
+        #expect(fixture.vm.commentAnchor(for: selection) == nil)
+        fixture.vm.submitLocalNote("返回 A 后的旧提交", for: selection)
+        #expect(fixture.vm.localNotes(for: 0).map(\.content) == ["Original note"])
+        #expect(try fixture.context.fetchCount(FetchDescriptor<LocalReaderNote>()) == 2)
+    }
+
     @Test func searchSkipsMatchingTitleAndCommentBeforeItsBodyHit() async throws {
         let body = "春天\n" + String(repeating: "前面的正文没有目标词，翻过这些书页才能到达命中段。\n", count: 60) + "春天正文 TARGET"
         let fixture = try ReaderFixture { _ in
@@ -202,18 +247,21 @@ private enum ReaderFixtureError: Error { case unavailable }
 @MainActor
 private final class ReaderFixture {
     let vm: ReaderViewModel
+    let context: ModelContext
     private let defaults: UserDefaults
     private let suite = "ReaderViewModelTests.\(UUID().uuidString)"
 
-    init(sourceType: BookSourceType = .localTXT, resolver: @escaping @MainActor (Chapter) async throws -> ParsedStructuredChapter) throws {
+    init(sourceType: BookSourceType = .localTXT, includeInitialNote: Bool = true, resolver: @escaping @MainActor (Chapter) async throws -> ParsedStructuredChapter) throws {
         defaults = UserDefaults(suiteName: suite)!
         let settings = ReaderSettingsStore(defaults: defaults)
         let container = try ModelContainer(for: Book.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let context = ModelContext(container)
+        context = ModelContext(container)
         let book = Book(title: "Transaction", sourceType: sourceType, sourceIdentifier: "https://source.test", totalChapters: 3)
         context.insert(book)
         book.chapters = (0..<3).map { Chapter(index: $0, title: "Chapter \($0)", cachedContent: "Cached neighbor", book: book) }
-        context.insert(LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 0, paragraphExcerpt: "A", content: "Original note", bookTitle: book.title, chapterTitle: "Chapter 0"))
+        if includeInitialNote {
+            context.insert(LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 0, paragraphExcerpt: "A", content: "Original note", bookTitle: book.title, chapterTitle: "Chapter 0"))
+        }
         try context.save()
         vm = ReaderViewModel(book: book, modelContext: context, settings: settings, chapterResolver: resolver)
         vm.viewportSize = CGSize(width: 320, height: 480)

@@ -817,6 +817,47 @@ final class ReaderViewModel {
 
     // MARK: - Paragraph / God / Chapter Comments & Local Notes
 
+    struct CommentSelection: Identifiable {
+        let anchor: CommentAnchor
+        let chapterID: UUID?
+        let chapterGeneration: UInt64
+        var id: String { anchor.id }
+    }
+
+    func commentSelection(for anchor: CommentAnchor) -> CommentSelection {
+        CommentSelection(
+            anchor: anchor,
+            chapterID: chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].id : nil,
+            chapterGeneration: chapterLoadGeneration
+        )
+    }
+
+    func commentAnchor(for selection: CommentSelection) -> CommentAnchor? {
+        guard selection.chapterGeneration == chapterLoadGeneration,
+              chapters.indices.contains(currentChapterIndex),
+              selection.chapterID == chapters[currentChapterIndex].id,
+              !isPrivacyLocked else { return nil }
+        if let anchor = chapterComments.anchors.first(where: { $0.id == selection.anchor.id }) {
+            return anchor
+        }
+        let anchor = selection.anchor
+        guard anchor.remoteURL == nil else { return nil }
+        if anchor.kind == .chapter, anchor.paragraphIndex == -1,
+           anchor.id == "local-chapter-\(currentChapterIndex)" {
+            return chapterCommentAnchor()
+        }
+        if anchor.kind == .paragraph, cleanedParagraphs.indices.contains(anchor.paragraphIndex),
+           anchor.id == "local-para-\(anchor.paragraphIndex)" {
+            return paragraphCommentAnchor(for: anchor.paragraphIndex, paragraphText: cleanedParagraphs[anchor.paragraphIndex])
+        }
+        return nil
+    }
+
+    func submitLocalNote(_ content: String, for selection: CommentSelection) {
+        guard let anchor = commentAnchor(for: selection) else { return }
+        addLocalNote(paragraphIndex: anchor.paragraphIndex, excerpt: anchor.previewText, content: content)
+    }
+
     var cleanedParagraphs: [String] {
         currentChapterText
             .replacingOccurrences(of: "\r\n", with: "\n")

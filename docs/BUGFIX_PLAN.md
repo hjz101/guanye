@@ -65,6 +65,14 @@
 - 实际源码受控 RED：旧实现 Update 失败路径为 Delete→Add、丢失旧值；修复后仅 Update 且保留旧值。日志 `/tmp/nr-task9c-keychain-red.log`、`/tmp/nr-task9c-keychain-green.log`，不操作真实钥匙串。
 - 正常签名定向验证 48 项 XCTest 全部通过：Keychain 12、AI 网络 3、Legado 33。日志 `/tmp/nr-task9c-keychain-focused.log`；结果 `/tmp/nr-dd-b7/Logs/Test/Test-NovelReader-2026.12.06_14-35-42-+0800.xcresult`。新增状态提示沿用 AppSkinPalette；双模式渲染留待 Task 9C 集成验证，不把本轮自动回归当作视觉验收。
 
+### Task 9C-2 — AI 请求取消与配置归属（2026-12-06）
+
+- sheet 以请求代次持有并取消真实 Task；关闭、替换或取消后的成功、错误和 finalizer 均不能写回新请求状态，CancellationError/URLError.cancelled 不显示接口错误。
+- 点击时快照原配置、密钥、指令和问题上下文。Responses fallback 只在原配置与密钥仍未改变时更新原 profile，不修改后来选中的配置；网络返回、fallback 和自动写回前检查取消。
+- 章节上下文仅生成有效的已读索引；空书、负索引和过期索引退回当前正文，不再构造反向闭区间。
+- 正常签名 baseline RED 确认切换配置及原配置被编辑后的错误协议写回（3 项测试中 2 项失败、3 个断言）；日志 `/tmp/nr-task9c-ai-red.log`。原上下文循环源码探针以 stale index 触发 range fatal error（exit 133），日志 `/tmp/nr-task9c-context-red.log`。
+- 正常签名 GREEN：AI 生命周期 9、现有 AI 网络 3、Keychain 12，共 24 项 XCTest、0 失败（exit 0）。日志 `/tmp/nr-task9c-ai-green.log`；结果 `/tmp/nr-dd-b7/Logs/Test/Test-NovelReader-2026.12.06_15-00-14-+0800.xcresult`。本轮未改 AI 界面布局。
+
 ## Task 10: 规则导入、定时主题与视觉验收
 
 范围：B5、P1-21、竖排规则性能、阅读器日夜 HUD 和原报告列出的视觉红线。

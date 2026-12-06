@@ -16,9 +16,8 @@ struct AIReadingCompanionSheet: View {
     @State private var store = AIReadingCompanionStore.shared
     @State private var selectedMode: AICompanionMode = .recap
     @State private var queryText: String = ""
-    @State private var resultText: String = ""
-    @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var requestState = AICompanionRequestState()
+    @State private var configurationError: String?
     @State private var showConfig = false
 
     private var palette: AppSkinPalette {
@@ -166,22 +165,22 @@ struct AIReadingCompanionSheet: View {
 
                     // Trigger Button
                     Button {
-                        Task { await runCompanion() }
+                        runCompanion()
                     } label: {
                         HStack(spacing: 8) {
-                            if isLoading {
+                            if requestState.isLoading {
                                 ProgressView().tint(palette.primaryButtonFg)
                             } else {
                                 Image(systemName: "sparkles")
                             }
-                            Text(isLoading ? "正在梳理已读内容…" : "开始「\(selectedMode.rawValue)」")
+                            Text(requestState.isLoading ? "正在梳理已读内容…" : "开始「\(selectedMode.rawValue)」")
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .disabled(isLoading)
+                    .disabled(requestState.isLoading)
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
 
-                    if let errorMessage {
+                    if let errorMessage = configurationError ?? requestState.errorMessage {
                         Text(errorMessage)
                             .font(.caption)
                             .foregroundStyle(palette.accent)
@@ -190,7 +189,7 @@ struct AIReadingCompanionSheet: View {
                             .studyCard(palette, cornerRadius: 12, elevated: true)
                     }
 
-                    if !resultText.isEmpty {
+                    if !requestState.resultText.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("伴读结果（仅基于前 \(currentChapterIndex + 1) 章）")
@@ -198,7 +197,7 @@ struct AIReadingCompanionSheet: View {
                                     .foregroundStyle(palette.accent)
                                 Spacer()
                                 Button {
-                                    UIPasteboard.general.string = resultText
+                                    UIPasteboard.general.string = requestState.resultText
                                 } label: {
                                     Label("复制", systemImage: "doc.on.doc")
                                         .font(.caption2)
@@ -207,7 +206,7 @@ struct AIReadingCompanionSheet: View {
                                 .buttonStyle(.plain)
                             }
 
-                            Text(resultText)
+                            Text(requestState.resultText)
                                 .font(.bookSerif(size: 15, weight: .regular))
                                 .lineSpacing(6)
                                 .foregroundStyle(palette.inkPrimary)
@@ -224,7 +223,10 @@ struct AIReadingCompanionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        requestState.cancel()
+                        dismiss()
+                    }
                         .foregroundStyle(palette.accent)
                 }
             }
@@ -240,7 +242,10 @@ struct AIReadingCompanionSheet: View {
                 }
             }
             .onSubmit { store.flushCredentials() }
-            .onDisappear { store.flushCredentials() }
+            .onDisappear {
+                requestState.cancel()
+                store.flushCredentials()
+            }
         }
     }
 
@@ -250,10 +255,8 @@ struct AIReadingCompanionSheet: View {
         }
         // Gather up to `store.contextChapterCount` recent read/cached chapters (strictly <= currentChapterIndex to guarantee zero spoilers!)
         let sorted = book.sortedChapters
-        let lookback = max(0, store.contextChapterCount - 1)
-        let startIdx = max(0, currentChapterIndex - lookback)
         var chunks: [String] = []
-        for idx in startIdx...min(currentChapterIndex, max(0, sorted.count - 1)) {
+        for idx in aiCompanionContextIndices(currentIndex: currentChapterIndex, chapterCount: sorted.count, lookbackCount: store.contextChapterCount) {
             if idx == currentChapterIndex {
                 chunks.append("【\(currentChapterTitle)】\n\(String(currentChapterText.prefix(2600)))")
             } else if sorted.indices.contains(idx), let cached = sorted[idx].cachedContent, !cached.isEmpty {
@@ -266,27 +269,31 @@ struct AIReadingCompanionSheet: View {
         return chunks.joined(separator: "\n\n")
     }
 
-    private func runCompanion() async {
-        guard store.isConfigured else {
-            showConfig = true
-            errorMessage = "请先展开上方配置填写 API Key 与接口地址"
-            return
-        }
-        isLoading = true
-        errorMessage = nil
+    private func runCompanion() {
+        requestState.cancel()
+        configurationError = nil
         do {
+            let configuration = try store.captureRequestConfiguration()
+            let mode = selectedMode
+            let query = queryText
             let excerpt = buildContextExcerpt()
-            resultText = try await store.ask(
-                mode: selectedMode,
-                bookTitle: book.title,
-                author: book.author,
-                currentChapterTitle: currentChapterTitle,
-                contextExcerpt: excerpt,
-                userQuery: queryText
-            )
+            let title = book.title
+            let author = book.author
+            let chapterTitle = currentChapterTitle
+            requestState.start {
+                try await store.ask(
+                    mode: mode,
+                    bookTitle: title,
+                    author: author,
+                    currentChapterTitle: chapterTitle,
+                    contextExcerpt: excerpt,
+                    userQuery: query,
+                    configuration: configuration
+                )
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            showConfig = true
+            configurationError = error.localizedDescription
         }
-        isLoading = false
     }
 }

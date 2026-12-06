@@ -130,6 +130,12 @@ struct AICompanionHTTPError: LocalizedError {
     }
 }
 
+struct AICompanionRequestConfiguration: Sendable {
+    let profile: AICompanionProfile
+    let apiKey: String
+    let customInstruction: String
+}
+
 /// Multi-profile, multi-protocol AI Reading Companion store (OpenAI Chat, OpenAI Responses, Anthropic Claude, Gemini Native).
 @Observable
 @MainActor
@@ -567,8 +573,10 @@ final class AIReadingCompanionStore {
         author: String,
         currentChapterTitle: String,
         contextExcerpt: String,
-        userQuery: String = ""
+        userQuery: String = "",
+        configuration: AICompanionRequestConfiguration? = nil
     ) async throws -> String {
+        let configuration = try configuration ?? captureRequestConfiguration()
         let prompt = Self.buildPrompt(
             mode: mode,
             bookTitle: bookTitle,
@@ -576,9 +584,9 @@ final class AIReadingCompanionStore {
             currentChapterTitle: currentChapterTitle,
             contextExcerpt: contextExcerpt,
             userQuery: userQuery,
-            customInstruction: customInstruction
+            customInstruction: configuration.customInstruction
         )
-        return try await sendRequest(systemPrompt: prompt.system, userPrompt: prompt.user, maxTokens: nil)
+        return try await sendRequest(systemPrompt: prompt.system, userPrompt: prompt.user, maxTokens: nil, configuration: configuration)
     }
 
     func testConnection() async throws -> String {
@@ -590,6 +598,7 @@ final class AIReadingCompanionStore {
     }
 
     func fetchAvailableModels() async throws -> [String] {
+        try Task.checkCancellation()
         let profile = activeProfile
         if let error = credentialState(for: profile.id).readFailure { throw error }
         let key = apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -612,7 +621,9 @@ final class AIReadingCompanionStore {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
 
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: key, operation: "获取模型列表失败")
         }
@@ -637,16 +648,23 @@ final class AIReadingCompanionStore {
         return sorted
     }
 
-    private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?) async throws -> String {
+    func captureRequestConfiguration() throws -> AICompanionRequestConfiguration {
         let profile = activeProfile
         if let error = credentialState(for: profile.id).readFailure { throw error }
         let key = apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
             throw NSError(domain: "AICompanion", code: 2, userInfo: [NSLocalizedDescriptionKey: "请先填写 API Key"])
         }
+        return AICompanionRequestConfiguration(profile: profile, apiKey: key, customInstruction: customInstruction)
+    }
 
+    private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?, configuration: AICompanionRequestConfiguration? = nil) async throws -> String {
+        try Task.checkCancellation()
+        let configuration = try configuration ?? captureRequestConfiguration()
+        let profile = configuration.profile
+        let key = configuration.apiKey
         do {
-            return try await performSingleProtocolRequest(
+            let reply = try await performSingleProtocolRequest(
                 profile: profile,
                 proto: profile.apiProtocol,
                 apiKey: key,
@@ -654,7 +672,10 @@ final class AIReadingCompanionStore {
                 userPrompt: userPrompt,
                 maxTokens: maxTokens
             )
+            try Task.checkCancellation()
+            return reply
         } catch let err as AICompanionHTTPError {
+            try Task.checkCancellation()
             // Auto-fallback to OpenAI Responses API when a relay disables `/v1/chat/completions`
             if profile.apiProtocol == .openAIChatCompletions,
                err.kind == .requiresResponses {
@@ -667,7 +688,13 @@ final class AIReadingCompanionStore {
                     maxTokens: maxTokens
                 )
                 // Automatically switch this profile's protocol to `.openAIResponses` so subsequent calls succeed directly!
-                mutateActiveProfile { $0.apiProtocol = .openAIResponses }
+                try Task.checkCancellation()
+                if let index = profiles.firstIndex(where: { $0 == profile }),
+                   credentialState(for: profile.id).readFailure == nil,
+                   apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines) == key {
+                    profiles[index].apiProtocol = .openAIResponses
+                    persistProfiles()
+                }
                 return reply
             }
             throw err
@@ -745,7 +772,9 @@ final class AIReadingCompanionStore {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: apiKey, operation: "接口返回错误")
         }

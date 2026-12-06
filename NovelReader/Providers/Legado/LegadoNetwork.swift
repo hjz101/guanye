@@ -26,7 +26,8 @@ enum LegadoNetwork {
         keyword: String = "",
         page: Int = 1,
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        sourceKey: String? = nil
     ) async throws -> LegadoHTTPResponse {
         let (rawURL, option) = parseURLSpec(urlSpec)
 
@@ -43,11 +44,12 @@ enum LegadoNetwork {
             sourceHeaderJSON: sourceHeaderJSON,
             keyword: keyword,
             page: page,
-            store: store
+            store: store,
+            sourceKey: sourceKey
         )
 
         let (data, response) = try await session.data(for: request)
-        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store)
+        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey)
     }
 
     /// Synchronous bridge for `java.ajax()` / `java.connect()` invoked on background JS worker threads.
@@ -58,7 +60,8 @@ enum LegadoNetwork {
         keyword: String = "",
         page: Int = 1,
         store: LegadoRuntimeStore = .shared,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        sourceKey: String? = nil
     ) throws -> LegadoHTTPResponse {
         let (rawURL, option) = parseURLSpec(urlSpec)
 
@@ -74,7 +77,8 @@ enum LegadoNetwork {
             sourceHeaderJSON: sourceHeaderJSON,
             keyword: keyword,
             page: page,
-            store: store
+            store: store,
+            sourceKey: sourceKey
         )
 
         final class SyncResultBox: @unchecked Sendable {
@@ -105,7 +109,7 @@ enum LegadoNetwork {
             throw BookProviderError.networkError("未收到服务器响应")
         }
 
-        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store)
+        return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey)
     }
 
     /// Legado encodes `data:;base64,<b64>` into lowercase hex bytes so scripts decode via `java.hexDecodeToString(result)`.
@@ -134,7 +138,8 @@ enum LegadoNetwork {
         sourceHeaderJSON: String?,
         keyword: String,
         page: Int,
-        store: LegadoRuntimeStore
+        store: LegadoRuntimeStore,
+        sourceKey: String? = nil
     ) throws -> URLRequest {
         let charsetName = option?.charset?.lowercased() ?? "utf-8"
         let encodedKey = encodeKeyword(keyword, charset: charsetName)
@@ -162,7 +167,7 @@ enum LegadoNetwork {
         }
 
         // Inject stored cookies unless explicitly overridden by option.headers
-        let savedCookie = store.getCookie(for: targetURL.absoluteString)
+        let savedCookie = store.getCookie(for: targetURL.absoluteString, sourceKey: sourceKey)
         if !savedCookie.isEmpty && request.value(forHTTPHeaderField: "Cookie") == nil {
             request.setValue(savedCookie, forHTTPHeaderField: "Cookie")
         }
@@ -197,13 +202,14 @@ enum LegadoNetwork {
         response: URLResponse,
         fallbackURL: URL,
         option: RequestOption?,
-        store: LegadoRuntimeStore
+        store: LegadoRuntimeStore,
+        sourceKey: String? = nil
     ) throws -> LegadoHTTPResponse {
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的 HTTP 响应")
         }
         let finalURL = http.url ?? fallbackURL
-        store.captureResponseCookies(from: http, url: finalURL)
+        store.captureResponseCookies(from: http, url: finalURL, sourceKey: sourceKey)
 
         var headerMap: [String: String] = [:]
         for (k, v) in http.allHeaderFields {

@@ -12,6 +12,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     private enum Prefix {
         static let cookie = "legado.cookie."
+        static let cookieV2 = "legado.cookie2."
         static let variable = "legado.sourceVar."
         static let runtimeVar = "legado.runtimeVar."
         static let bookVariable = "legado.bookVar."
@@ -153,49 +154,52 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     // MARK: - Cookie Store
 
-    func getCookie(for urlString: String) -> String {
+    /// Cookies are scoped by book source: a source can no longer read or inject another source's session.
+    func getCookie(for urlString: String, sourceKey: String? = nil) -> String {
         lock.lock()
         defer { lock.unlock() }
-        let domainKey = cookieDomainKey(for: urlString)
-        if let direct = defaults.string(forKey: Prefix.cookie + domainKey), !direct.isEmpty {
-            return direct
-        }
-        // Fallback to root domain (e.g. sub.example.com -> example.com)
-        let parts = domainKey.split(separator: ".")
-        if parts.count > 2 {
-            let rootDomain = parts.suffix(2).joined(separator: ".")
-            return defaults.string(forKey: Prefix.cookie + rootDomain) ?? ""
-        }
-        return ""
+        return cookieValueLocked(for: urlString, sourceKey: sourceKey)
     }
 
-    func setCookie(_ cookieString: String, for urlString: String) {
+    private func cookieValueLocked(for urlString: String, sourceKey: String?) -> String {
+        let domainKey = cookieDomainKey(for: urlString)
+        let prefix = cookiePrefix(for: sourceKey)
+        return defaults.string(forKey: prefix + domainKey) ?? ""
+    }
+
+    func setCookie(_ cookieString: String, for urlString: String, sourceKey: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         let domainKey = cookieDomainKey(for: urlString)
+        let prefix = cookiePrefix(for: sourceKey)
         let merged = mergeCookieHeader(
-            existing: defaults.string(forKey: Prefix.cookie + domainKey) ?? "",
+            existing: defaults.string(forKey: prefix + domainKey) ?? "",
             incoming: cookieString
         )
-        defaults.set(merged, forKey: Prefix.cookie + domainKey)
+        defaults.set(merged, forKey: prefix + domainKey)
     }
 
-    func replaceCookie(_ cookieString: String, for urlString: String) {
+    func replaceCookie(_ cookieString: String, for urlString: String, sourceKey: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         let domainKey = cookieDomainKey(for: urlString)
-        defaults.set(cookieString, forKey: Prefix.cookie + domainKey)
+        defaults.set(cookieString, forKey: cookiePrefix(for: sourceKey) + domainKey)
     }
 
-    func removeCookie(for urlString: String) {
+    func removeCookie(for urlString: String, sourceKey: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         let domainKey = cookieDomainKey(for: urlString)
-        defaults.removeObject(forKey: Prefix.cookie + domainKey)
+        defaults.removeObject(forKey: cookiePrefix(for: sourceKey) + domainKey)
     }
 
-    func getCookieValue(for urlString: String, key: String) -> String {
-        let cookieStr = getCookie(for: urlString)
+    private func cookiePrefix(for sourceKey: String?) -> String {
+        guard let sourceKey, !sourceKey.isEmpty else { return Prefix.cookieV2 }
+        return Prefix.cookieV2 + normalizedKey(sourceKey) + "."
+    }
+
+    func getCookieValue(for urlString: String, key: String, sourceKey: String? = nil) -> String {
+        let cookieStr = getCookie(for: urlString, sourceKey: sourceKey)
         for pair in cookieStr.split(separator: ";") {
             let trimmed = pair.trimmingCharacters(in: .whitespaces)
             guard let eq = trimmed.firstIndex(of: "=") else { continue }
@@ -207,12 +211,15 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         return ""
     }
 
-    func captureResponseCookies(from response: HTTPURLResponse, url: URL) {
+    func captureResponseCookies(from response: HTTPURLResponse, url: URL, sourceKey: String? = nil) {
         guard let headers = response.allHeaderFields as? [String: String] else { return }
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
         guard !cookies.isEmpty else { return }
-        let headerString = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-        setCookie(headerString, for: url.absoluteString)
+        // HttpOnly cookies are valid for requests but must not be exposed to JS callers.
+        let headerString = cookies.filter { !$0.isHTTPOnly }
+            .map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        guard !headerString.isEmpty else { return }
+        setCookie(headerString, for: url.absoluteString, sourceKey: sourceKey)
     }
 
     // MARK: - Memory & Disk Cache
@@ -301,6 +308,8 @@ struct LegadoBrowserRequest: Identifiable, Sendable {
     let url: String
     let title: String
     let htmlContent: String?
+    /// Book source whose cookies this browser session belongs to.
+    var sourceKey: String? = nil
 }
 
 struct LegadoBrowserResult: Sendable {
@@ -319,7 +328,7 @@ final class LegadoUIBridge {
 
     private var toastDismissTask: Task<Void, Never>?
     private var browserCompletion: ((LegadoBrowserResult) -> Void)?
-    private var browserCompletionByID: [Int: (LegadoBrowserResult) -> Void] = [:]
+    private var activeBrowserRequestID: Int?
     private var browserRequestID = 0
 
     func showToast(_ message: String, long: Bool = false) {
@@ -350,32 +359,30 @@ final class LegadoUIBridge {
         recentLogs.removeAll()
     }
 
-    func openBrowser(url: String, title: String, htmlContent: String? = nil, onComplete: ((LegadoBrowserResult) -> Void)? = nil) -> Int {
+    func openBrowser(url: String, title: String, htmlContent: String? = nil, sourceKey: String? = nil, onComplete: ((LegadoBrowserResult) -> Void)? = nil) -> Int {
         browserRequestID += 1
         let requestID = browserRequestID
-        if let onComplete {
-            browserCompletionByID[requestID] = onComplete
-        }
+        // Only one browser request is visible at a time. Superseding a request invalidates
+        // its callback so a stale waiter cannot receive another request's result.
         browserCompletion = onComplete
-        activeBrowserRequest = LegadoBrowserRequest(url: url, title: title, htmlContent: htmlContent)
+        activeBrowserRequestID = requestID
+        activeBrowserRequest = LegadoBrowserRequest(url: url, title: title, htmlContent: htmlContent, sourceKey: sourceKey)
         return requestID
     }
 
     /// Cancels a pending await callback when its JS waiter times out.
     func cancelBrowserRequest(_ requestID: Int) {
-        browserCompletionByID.removeValue(forKey: requestID)
+        guard activeBrowserRequestID == requestID else { return }
+        browserCompletion = nil
+        activeBrowserRequestID = nil
+        activeBrowserRequest = nil
     }
 
     func finishBrowser(result: LegadoBrowserResult) {
         let cb = browserCompletion
         browserCompletion = nil
-        // Deliver to the most recent waiter, then to any stale ones (each callback once).
-        let byID = browserCompletionByID.sorted { $0.key > $1.key }
-        browserCompletionByID.removeAll()
+        activeBrowserRequestID = nil
         activeBrowserRequest = nil
         cb?(result)
-        for (_, callback) in byID {
-            callback(result)
-        }
     }
 }

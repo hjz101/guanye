@@ -169,7 +169,12 @@ final class LegadoRuleEngineTests: XCTestCase {
         )
         XCTAssertEqual(actionOutput, "saved:苹果")
         XCTAssertEqual(isolatedStore.getSourceVariable(sourceKey: "demo-aggregator-5.0"), "https://node1.demo.local")
-        XCTAssertEqual(isolatedStore.getCookieValue(for: "https://node1.demo.local", key: "qttoken"), "abc123")
+        XCTAssertEqual(
+            isolatedStore.getCookieValue(
+                for: "https://node1.demo.local", key: "qttoken", sourceKey: source.bookSourceUrl
+            ),
+            "abc123"
+        )
         XCTAssertFalse(isolatedStore.getDiskCache(key: "token_enc").isEmpty)
 
         // Verify `data:;base64,...,{"type":"qingtian"}` -> hex -> `java.hexDecodeToString(result)` -> suffix `$.content`
@@ -290,6 +295,28 @@ final class LegadoRuleEngineTests: XCTestCase {
         )
         XCTAssertTrue(jsOut.hasPrefix("OK:"), "Unexpected 3DES JS output: \(jsOut)")
         XCTAssertEqual(jsOut, "OK:\(encrypted)")
+    }
+
+    func testCookiesAreIsolatedPerSourceAndHiddenFromJS() throws {
+        let suite = "LegadoCookieTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        store.setCookie("session=sourceA", for: "https://a.example.com", sourceKey: "sourceA")
+        store.setCookie("session=sourceB", for: "https://a.example.com", sourceKey: "sourceB")
+        XCTAssertEqual(store.getCookie(for: "https://a.example.com", sourceKey: "sourceA"), "session=sourceA")
+        XCTAssertEqual(store.getCookie(for: "https://a.example.com", sourceKey: "sourceB"), "session=sourceB")
+        XCTAssertNotEqual(
+            store.getCookie(for: "https://b.example.com", sourceKey: "sourceA"),
+            "session=sourceA"
+        )
+
+        let response = HTTPURLResponse(
+            url: URL(string: "https://a.example.com")!, statusCode: 200, httpVersion: nil,
+            headerFields: ["Set-Cookie": "httponly=secret; HttpOnly; Path=/"]
+        )!
+        store.captureResponseCookies(from: response, url: URL(string: "https://a.example.com")!, sourceKey: "sourceA")
+        XCTAssertFalse(store.getCookie(for: "https://a.example.com", sourceKey: "sourceA").contains("httponly"))
     }
 
     func testTimeFormatClampsOutOfRangeTimestamps() throws {

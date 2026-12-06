@@ -76,12 +76,7 @@ struct LegadoWebViewSheet: View {
         }
         for (domain, pairs) in grouped {
             let cookieStr = pairs.joined(separator: "; ")
-            LegadoRuntimeStore.shared.setCookie(cookieStr, for: "https://\(domain)")
-            let parts = domain.split(separator: ".")
-            if parts.count > 2 {
-                let rootDomain = parts.suffix(2).joined(separator: ".")
-                LegadoRuntimeStore.shared.setCookie(cookieStr, for: "https://\(rootDomain)")
-            }
+            LegadoRuntimeStore.shared.setCookie(cookieStr, for: "https://\(domain)", sourceKey: request.sourceKey)
         }
 
         let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
@@ -116,7 +111,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             webView.loadHTMLString(html, baseURL: base)
         } else if let url = URL(string: request.url) {
             // Pre-seed stored cookies for target host before loading
-            let storedCookie = LegadoRuntimeStore.shared.getCookie(for: request.url)
+            let storedCookie = LegadoRuntimeStore.shared.getCookie(for: request.url, sourceKey: request.sourceKey)
             var urlReq = URLRequest(url: url)
             if !storedCookie.isEmpty {
                 urlReq.setValue(storedCookie, forHTTPHeaderField: "Cookie")

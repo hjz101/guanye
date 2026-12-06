@@ -373,9 +373,9 @@ enum LegadoJSSandbox {
             let javaGetCookieFn: @convention(block) (String, JSValue?) -> String = { url, keyVal in
                 let key = LegadoJSSandbox.jsValueToString(keyVal)
                 if !key.isEmpty {
-                    return config.store.getCookieValue(for: url, key: key)
+                    return config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)
                 }
-                return config.store.getCookie(for: url)
+                return config.store.getCookie(for: url, sourceKey: sourceKey)
             }
             let symmetricCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
                 let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
@@ -463,7 +463,7 @@ enum LegadoJSSandbox {
                 let sem = DispatchSemaphore(value: 0)
                 nonisolated(unsafe) var requestID = 0
                 Task { @MainActor in
-                    requestID = LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title) { res in
+                    requestID = LegadoUIBridge.shared.openBrowser(url: url, title: title.isEmpty ? "浏览器验证" : title, sourceKey: sourceKey) { res in
                         box.result = res
                         sem.signal()
                     }
@@ -573,19 +573,19 @@ enum LegadoJSSandbox {
 
             // 4. Bind `cookie` bridge
             let cookieGetFn: @convention(block) (String) -> String = { url in
-                config.store.getCookie(for: url)
+                config.store.getCookie(for: url, sourceKey: sourceKey)
             }
             let cookieSetFn: @convention(block) (String, String) -> Void = { url, c in
-                config.store.setCookie(c, for: url)
+                config.store.setCookie(c, for: url, sourceKey: sourceKey)
             }
             let cookieReplaceFn: @convention(block) (String, String) -> Void = { url, c in
-                config.store.replaceCookie(c, for: url)
+                config.store.replaceCookie(c, for: url, sourceKey: sourceKey)
             }
             let cookieRemoveFn: @convention(block) (String) -> Void = { url in
-                config.store.removeCookie(for: url)
+                config.store.removeCookie(for: url, sourceKey: sourceKey)
             }
             let cookieGetKeyFn: @convention(block) (String, String) -> String = { url, key in
-                config.store.getCookieValue(for: url, key: key)
+                config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)
             }
             let cookieObj: [String: Any] = [
                 "getCookie": cookieGetFn,

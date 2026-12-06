@@ -3,6 +3,24 @@ import ZIPFoundation
 
 /// Exports any cached online or local book into a clean UTF-8 `.txt` or valid EPUB 3 (`.epub`) file.
 enum BookExportService {
+    private static var temporaryExportRoot: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("NovelReaderExports", isDirectory: true)
+    }
+
+    private static func outputURL(title: String, extension ext: String, directory: URL?) throws -> URL {
+        let name = sanitizedFilename(title)
+        if let directory {
+            return directory.appendingPathComponent("\(name)-\(UUID().uuidString).\(ext)")
+        }
+        let folder = temporaryExportRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("\(name).\(ext)")
+    }
+
+    private static func cleanupFailedExport(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        cleanupExportedFile(at: url)
+    }
     struct ExportChapter: Sendable {
         let index: Int
         let title: String
@@ -78,21 +96,20 @@ enum BookExportService {
             lines.append("")
         }
 
-        let safeName = sanitizedFilename(title)
-        let dir = outputDirectory ?? FileManager.default.temporaryDirectory
-        let url = dir.appendingPathComponent("\(safeName).txt")
+        let url = try outputURL(title: title, extension: "txt", directory: outputDirectory)
         let data = Data(lines.joined(separator: "\n").utf8)
-        try data.write(to: url, options: .atomic)
+        do { try data.write(to: url, options: .atomic) }
+        catch { cleanupFailedExport(at: url); throw error }
         return url
     }
 
     /// Removes a temporary file previously produced by exportTXT/exportEPUB after sharing.
-    /// Only files inside the temporary directory are removed; caller-supplied output directories are untouched.
+    /// Only this service's private temporary export directories are owned by sharing.
     static func cleanupExportedFile(at url: URL) {
-        let tempRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
-        let resolved = url.resolvingSymlinksInPath().path
-        guard resolved.hasPrefix(tempRoot + "/") else { return }
-        try? FileManager.default.removeItem(at: url)
+        let root = temporaryExportRoot.resolvingSymlinksInPath()
+        let folder = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        guard folder.deletingLastPathComponent() == root, UUID(uuidString: folder.lastPathComponent) != nil else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 
     /// Exports chapters into a standards-compliant EPUB 3 (`.epub`) archive with TOC (`nav.xhtml` + `toc.ncx`) and optional cover.
@@ -106,12 +123,9 @@ enum BookExportService {
     ) throws -> URL {
         guard !chapters.isEmpty else { throw ExportError.noCachedChapters }
 
-        let safeName = sanitizedFilename(title)
-        let dir = outputDirectory ?? FileManager.default.temporaryDirectory
-        let destURL = dir.appendingPathComponent("\(safeName).epub")
-        if FileManager.default.fileExists(atPath: destURL.path) {
-            try FileManager.default.removeItem(at: destURL)
-        }
+        let destURL = try outputURL(title: title, extension: "epub", directory: outputDirectory)
+        var completed = false
+        defer { if !completed { cleanupFailedExport(at: destURL) } }
 
         let archive = try Archive(url: destURL, accessMode: .create)
         let bookUUID = UUID().uuidString
@@ -269,6 +283,7 @@ enum BookExportService {
         """
         try addEntry(path: "OEBPS/content.opf", data: Data(contentOPF.utf8))
 
+        completed = true
         return destURL
     }
 

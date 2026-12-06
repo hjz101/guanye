@@ -66,5 +66,16 @@ final class WebDAVBackupTests: XCTestCase {
         let service = WebDAVSyncService(config: cfg)
         let targetURL = try service.backupFileURL()
         XCTAssertEqual(targetURL.absoluteString, "https://dav.jianguoyun.com/dav/NovelReader/novelreader_backup.json")
+        let httpURL = WebDAVConfigSnapshot(serverURL: "http://dav.example.com/dav", username: "u", password: "p", remoteFolder: "")
+        XCTAssertThrowsError(try WebDAVSyncService(config: httpURL).folderURL())
+    }
+
+    func testSanitizedAIErrorTextRedactsCredentials() {
+        let raw = """
+        {"error":"Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345, x-api-key: sk-abcdefghijklmnopqrstuvwxyz012345"}
+        """
+        let safe = sanitizedAIErrorText(raw, apiKey: "sk-abcdefghijklmnopqrstuvwxyz012345")
+        XCTAssertFalse(safe.contains("sk-abcdefghijklmnopqrstuvwxyz012345"))
+        XCTAssertTrue(safe.contains("[REDACTED]"))
     }
 }

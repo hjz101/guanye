@@ -237,8 +237,9 @@ struct WebDAVSyncService: Sendable {
         guard !config.serverURL.isEmpty,
               let base = URL(string: config.serverURL.hasSuffix("/") ? config.serverURL : config.serverURL + "/"),
               let scheme = base.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            throw BookProviderError.notConfigured("请填写有效的 WebDAV 服务器地址（如 https://dav.jianguoyun.com/dav/）")
+              // Basic credentials must not be sent in cleartext.
+              scheme == "https" else {
+            throw BookProviderError.notConfigured("请填写有效的 HTTPS WebDAV 服务器地址（如 https://dav.jianguoyun.com/dav/）")
         }
         guard !config.username.isEmpty, !config.password.isEmpty else {
             throw BookProviderError.notConfigured("请填写 WebDAV 账号与应用密码")
@@ -295,16 +296,37 @@ struct WebDAVSyncService: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(payload)
 
-        var req = authorizedRequest(url: fileURL, method: "PUT")
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = data
-
-        let (_, response) = try await session.data(for: req)
+        var req = authorizedRequest(url: fileURL, method: "GET")
+        req.setValue("0", forHTTPHeaderField: "Depth")
+        let (remoteData, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw BookProviderError.networkError("备份上传失败（HTTP \(http.statusCode)）")
+        // Conditional PUT: refuse to overwrite a backup changed by another device.
+        // Servers that return ETag/Last-Modified enable conflict detection; those that do not
+        // (404 or bare 200) still allow the upload.
+        if (200...299).contains(http.statusCode) {
+            if let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
+                req.setValue(etag, forHTTPHeaderField: "If-Match")
+            } else if let lastModified = http.value(forHTTPHeaderField: "Last-Modified"), !lastModified.isEmpty {
+                req.setValue(lastModified, forHTTPHeaderField: "If-Unmodified-Since")
+            }
+        }
+        _ = remoteData
+
+        req.httpMethod = "PUT"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+
+        let (_, putResponse) = try await session.data(for: req)
+        guard let putHTTP = putResponse as? HTTPURLResponse else {
+            throw BookProviderError.networkError("无效的上传响应")
+        }
+        guard putHTTP.statusCode != 412, putHTTP.statusCode != 428 else {
+            throw BookProviderError.networkError("云端备份已被其他设备更新，已取消覆盖以避免数据丢失")
+        }
+        guard (200...299).contains(putHTTP.statusCode) else {
+            throw BookProviderError.networkError("备份上传失败（HTTP \(putHTTP.statusCode)）")
         }
     }
 

@@ -92,6 +92,23 @@ struct AICompanionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Server error bodies may echo request headers. Scrub credential-shaped text before showing it in the UI.
+func sanitizedAIErrorText(_ raw: String, apiKey: String) -> String {
+    var text = raw
+    if !apiKey.isEmpty {
+        text = text.replacingOccurrences(of: apiKey, with: "[REDACTED]")
+    }
+    let patterns = [
+        #"(?i)Bearer\s+[A-Za-z0-9._~+/=-]{8,}"#,
+        #"(?i)(x-api-key|x-goog-api-key|api[_-]?key)[\s:=\" ]{1,4}[A-Za-z0-9._~+/=-]{8,}"#,
+        #"\b(sk|ghp|gho|ghu|ghs|ghr)-[A-Za-z0-9_-]{16,}\b"#
+    ]
+    for pattern in patterns {
+        text = text.replacingOccurrences(of: pattern, with: "[REDACTED]", options: .regularExpression)
+    }
+    return String(text.prefix(240))
+}
+
 /// Multi-profile, multi-protocol AI Reading Companion store (OpenAI Chat, OpenAI Responses, Anthropic Claude, Gemini Native).
 @Observable
 @MainActor
@@ -554,7 +571,10 @@ final class AIReadingCompanionStore {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errText = String(data: data.prefix(240), encoding: .utf8) ?? ""
+            let errText = sanitizedAIErrorText(
+                String(data: data.prefix(240), encoding: .utf8) ?? "",
+                apiKey: key
+            )
             throw NSError(domain: "AICompanion", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "获取模型列表失败（HTTP \(http.statusCode)）：\(errText)"])
         }
 
@@ -688,7 +708,10 @@ final class AIReadingCompanionStore {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            let errText = String(data: data.prefix(360), encoding: .utf8) ?? ""
+            let errText = sanitizedAIErrorText(
+                String(data: data.prefix(360), encoding: .utf8) ?? "",
+                apiKey: apiKey
+            )
             throw NSError(domain: "AICompanion", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "接口返回 HTTP \(http.statusCode)：\(errText)"])
         }
 

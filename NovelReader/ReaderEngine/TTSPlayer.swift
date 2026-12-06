@@ -851,6 +851,7 @@ final class TTSPlayer: NSObject {
         chapterLoadTask?.cancel()
         chapterLoadEpoch &+= 1
         let loadEpoch = chapterLoadEpoch
+        let loadPrivacyGeneration = privacyGeneration
         finishPreview(result: .failure(CancellationError()), restorePlayback: false)
         cancelActiveSpeechOutputs()
 
@@ -877,7 +878,9 @@ final class TTSPlayer: NSObject {
                     book: book,
                     chapter: targetChapter,
                     modelContext: modelContext,
-                    apiConfigSnapshot: apiConfig
+                    apiConfigSnapshot: apiConfig,
+                    requestEpoch: loadEpoch,
+                    requestPrivacyGeneration: loadPrivacyGeneration
                 )
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
 
@@ -1236,12 +1239,14 @@ final class TTSPlayer: NSObject {
         book: Book,
         chapter: Chapter,
         modelContext: ModelContext?,
-        apiConfigSnapshot: CustomAPISettingsSnapshot
+        apiConfigSnapshot: CustomAPISettingsSnapshot,
+        requestEpoch: Int,
+        requestPrivacyGeneration: UInt64
     ) async throws -> String {
-        if let loadChapterText = environment.loadChapterText {
-            return try await loadChapterText(book, chapter)
-        }
-        if let cached = chapter.cachedContent, !cached.isEmpty {
+        guard !Task.isCancelled, chapterLoadEpoch == requestEpoch,
+              privacyGeneration == requestPrivacyGeneration, !isPrivacyLocked,
+              activeBook?.id == book.id else { throw CancellationError() }
+        if environment.loadChapterText == nil, let cached = chapter.cachedContent, !cached.isEmpty {
             return cached
         }
 
@@ -1254,32 +1259,47 @@ final class TTSPlayer: NSObject {
             byteLength: chapter.byteLength
         )
 
-        switch book.sourceType {
-        case .localTXT:
-            return try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
-        case .localEPUB:
-            return try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
-        case .localAudio:
-            throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
-        case .customAPI:
-            let content = try await CustomAPIProvider(config: apiConfigSnapshot).fetchContent(for: descriptor, chapter: meta)
+        let sourceType = book.sourceType
+        let content: String
+        if let loadChapterText = environment.loadChapterText {
+            content = try await loadChapterText(book, chapter)
+        } else {
+            switch sourceType {
+            case .localTXT:
+                content = try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
+            case .localEPUB:
+                content = try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
+            case .localAudio:
+                throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
+            case .customAPI:
+                content = try await CustomAPIProvider(config: apiConfigSnapshot).fetchContent(for: descriptor, chapter: meta)
+            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
+                let sourceURL = book.sourceIdentifier
+                let query = FetchDescriptor<BookSourceRecord>(
+                    predicate: #Predicate { $0.sourceURL == sourceURL }
+                )
+                guard let record = try? modelContext?.fetch(query).first,
+                      let source = record.parsedSource else {
+                    throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
+                }
+                let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
+                content = parsed.plainText
+            }
+        }
+
+        // Providers can finish after cancellation. Validate the original request before
+        // any SwiftData mutation, including a transient lock that has already unlocked.
+        guard !Task.isCancelled, chapterLoadEpoch == requestEpoch,
+              privacyGeneration == requestPrivacyGeneration, !isPrivacyLocked,
+              activeBook?.id == book.id else { throw CancellationError() }
+        switch sourceType {
+        case .customAPI, .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
             chapter.cachedContent = content
             try? modelContext?.save()
-            return content
-        case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
-            let sourceURL = book.sourceIdentifier
-            let query = FetchDescriptor<BookSourceRecord>(
-                predicate: #Predicate { $0.sourceURL == sourceURL }
-            )
-            guard let record = try? modelContext?.fetch(query).first,
-                  let source = record.parsedSource else {
-                throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
-            }
-            let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
-            chapter.cachedContent = parsed.plainText
-            try? modelContext?.save()
-            return parsed.plainText
+        default:
+            break
         }
+        return content
     }
 
     // MARK: - AVPlayer Real Audio Stream Pipeline

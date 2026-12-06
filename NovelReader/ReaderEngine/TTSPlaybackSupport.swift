@@ -143,6 +143,7 @@ struct TTSPlaybackEnvironment {
     var previewSpeech: any TTSSpeechOutput = NativeTTSSpeechOutput()
     var makeClip: (Data) throws -> any TTSAudioClip = { try NativeTTSAudioClip(data: $0) }
     var makeStream: (AVPlayerItem) -> AVPlayer = { AVPlayer(playerItem: $0) }
+    /// Replaces the provider fetch while retaining the request checkpoint and cache commit path.
     var loadChapterText: (@MainActor (Book, Chapter) async throws -> String)?
     var synthesize: (String, Double, TTSEngineConfigSnapshot) async throws -> Data = {
         try await TTSRemoteSynthesizer.synthesize(text: $0, rateMultiplier: $1, config: $2)

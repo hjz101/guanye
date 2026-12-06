@@ -179,6 +179,53 @@ struct PlaybackLifecycleTests {
         #expect(h.previewSpeech.texts.isEmpty)
     }
 
+    @Test func privacyUnlockRejectsRemoteCacheCommitAndExplicitPlayCachesFreshResult() async throws {
+        let h = try PlaybackHarness(holdChapterLoad: true)
+        defer { h.player.stop() }
+        h.book.sourceType = .customAPI
+        h.chapters[1].cachedContent = nil
+        h.startText()
+        await h.wait { h.player.isPlaying }
+        h.player.jumpToChapter(at: 1)
+        await h.wait { h.chapterLoad.requests == 1 }
+        h.player.setPrivacyLocked(true)
+        h.player.setPrivacyLocked(false)
+        h.chapterLoad.resolve()
+        await h.wait { h.chapterLoad.completions == 1 }
+        await h.drain()
+        #expect(h.chapters[1].cachedContent == nil, "A late remote result must not write through the production cache commit point")
+        #expect(h.player.paragraphs.isEmpty)
+        h.player.togglePlayPause()
+        await h.wait { h.chapterLoad.requests == 2 }
+        h.chapterLoad.resolve()
+        await h.wait { h.player.isPlaying }
+        #expect(h.chapters[1].cachedContent == "第二章正文", "A fresh explicit request may cache the same chapter")
+        #expect(h.player.paragraphs.last == "第二章正文")
+    }
+
+    @Test func switchingBookRejectsOldRemoteCacheCommit() async throws {
+        let h = try PlaybackHarness(holdChapterLoad: true)
+        defer { h.player.stop() }
+        h.book.sourceType = .customAPI
+        h.chapters[1].cachedContent = nil
+        h.startText()
+        await h.wait { h.player.isPlaying }
+        h.player.jumpToChapter(at: 1)
+        await h.wait { h.chapterLoad.requests == 1 }
+        let nextBook = Book(title: "B", sourceType: .localTXT)
+        let nextChapter = Chapter(index: 0, title: "B第一章", url: "0", book: nextBook)
+        h.context.insert(nextBook); h.context.insert(nextChapter)
+        h.player.startBookPlayback(book: nextBook, chapters: [nextChapter], chapterIndex: 0,
+            chapterTitle: nextChapter.title, text: "B的正文", modelContext: h.context,
+            settings: h.settings, apiConfigSnapshot: h.api)
+        h.chapterLoad.resolve()
+        await h.wait { h.chapterLoad.completions == 1 }
+        await h.drain()
+        #expect(h.chapters[1].cachedContent == nil)
+        #expect(h.player.activeBook?.id == nextBook.id)
+        #expect(h.player.paragraphs.last == "B的正文")
+    }
+
     @Test func pauseDuringRemoteSynthesisRejectsLateAudio() async throws {
         let h = try PlaybackHarness(remote: true, holdSynthesis: true)
         defer { h.player.stop() }
@@ -571,10 +618,13 @@ private final class ControlledSynthesis {
 @MainActor
 private final class ControlledChapterLoad {
     var requests = 0
+    var completions = 0
     private var pending: [CheckedContinuation<String, Never>] = []
     func load() async -> String {
         requests += 1
-        return await withCheckedContinuation { pending.append($0) }
+        let result = await withCheckedContinuation { pending.append($0) }
+        completions += 1
+        return result
     }
     func resolve() {
         if !pending.isEmpty { pending.removeFirst().resume(returning: "第二章正文") }

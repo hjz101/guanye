@@ -709,16 +709,23 @@ struct WebDAVSyncService: Sendable {
             }
         }
 
-        var noteIDs = Set(existingNotes.map(\.id))
+        var notesByID = Dictionary(existingNotes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var notesAdded = 0
-        for note in payload.notes where noteIDs.insert(note.id).inserted {
-            modelContext.insert(LocalReaderNote(id: note.id, bookID: bookIDMapping[note.bookID] ?? note.bookID, chapterIndex: note.chapterIndex, paragraphIndex: note.paragraphIndex, paragraphExcerpt: note.paragraphExcerpt, content: note.content, highlightColorHex: note.highlightColorHex, bookTitle: note.bookTitle, chapterTitle: note.chapterTitle, createdAt: note.createdAt))
-            notesAdded += 1
+        for note in payload.notes {
+            if let existing = notesByID[note.id] {
+                if let bookID = bookIDMapping[note.bookID] { existing.bookID = bookID }
+            } else {
+                let record = LocalReaderNote(id: note.id, bookID: bookIDMapping[note.bookID] ?? note.bookID, chapterIndex: note.chapterIndex, paragraphIndex: note.paragraphIndex, paragraphExcerpt: note.paragraphExcerpt, content: note.content, highlightColorHex: note.highlightColorHex, bookTitle: note.bookTitle, chapterTitle: note.chapterTitle, createdAt: note.createdAt)
+                modelContext.insert(record)
+                notesByID[note.id] = record
+                notesAdded += 1
+            }
         }
         var sessionsByID = Dictionary(existingSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var sessionsAdded = 0
         for session in payload.readingSessions {
             if let existing = sessionsByID[session.id] {
+                if let bookID = bookIDMapping[session.bookID] { existing.bookID = bookID }
                 existing.durationSeconds = max(existing.durationSeconds, session.durationSeconds)
             } else {
                 let record = ReadingSession(id: session.id, bookID: bookIDMapping[session.bookID] ?? session.bookID, bookTitle: session.bookTitle, dayKey: session.dayKey, durationSeconds: max(0, session.durationSeconds), recordedAt: session.recordedAt)
@@ -779,7 +786,7 @@ struct WebDAVSyncService: Sendable {
             if let bindings = themeBackup.bookThemeBindings {
                 for (bookKey, packID) in bindings {
                     if let uuid = UUID(uuidString: bookKey) {
-                        themeManager.bindTheme(packID, for: uuid)
+                        themeManager.bindTheme(packID, for: bookIDMapping[uuid] ?? uuid)
                     }
                 }
             }

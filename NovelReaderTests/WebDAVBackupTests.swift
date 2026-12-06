@@ -137,16 +137,42 @@ final class WebDAVBackupTests: XCTestCase {
     @MainActor
     func testLocalBookRestoreReportsMissingFileAndKeepsItsNotes() throws {
         let source = try container()
+        let suite = "test.backup.reimport.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let themes = ThemeManager(defaults: defaults, storageDirectory: directory)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
         let book = Book(title: "本地藏书", sourceType: .localTXT, bookURL: "local.txt")
         source.mainContext.insert(book)
         source.mainContext.insert(LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 0, content: "保留批注", bookTitle: book.title))
+        source.mainContext.insert(ReadingSession(bookID: book.id, bookTitle: book.title, dayKey: "2026-12-06", durationSeconds: 120))
+        let pack = themes.duplicatePack(ThemePack.builtInPacks[0], name: "本地书主题")
+        themes.bindTheme(pack.id, for: book.id)
         try source.mainContext.save()
-        let payload = try WebDAVSyncService.buildPayload(from: source.mainContext)
+        let payload = try WebDAVSyncService.buildPayload(from: source.mainContext, themeManager: themes)
         let destination = try container()
-        let summary = try WebDAVSyncService.mergeRestore(payload, into: destination.mainContext)
+        let summary = try WebDAVSyncService.mergeRestore(payload, into: destination.mainContext, themeManager: themes)
         XCTAssertEqual(summary.localBooksRequiringImport, ["本地藏书"])
         XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<Book>()), 0)
         XCTAssertEqual(try destination.mainContext.fetch(FetchDescriptor<LocalReaderNote>()).first?.content, "保留批注")
+        let reimported = Book(title: "本地藏书", sourceType: .localTXT, bookURL: "local.txt")
+        destination.mainContext.insert(reimported)
+        let note = try XCTUnwrap(destination.mainContext.fetch(FetchDescriptor<LocalReaderNote>()).first)
+        note.content = "恢复后在本机编辑"
+        let session = try XCTUnwrap(destination.mainContext.fetch(FetchDescriptor<ReadingSession>()).first)
+        session.durationSeconds = 150
+        try destination.mainContext.save()
+        _ = try WebDAVSyncService.mergeRestore(payload, into: destination.mainContext, themeManager: themes)
+        XCTAssertEqual(note.bookID, reimported.id)
+        XCTAssertEqual(note.content, "恢复后在本机编辑")
+        XCTAssertEqual(session.bookID, reimported.id)
+        XCTAssertEqual(session.durationSeconds, 150)
+        XCTAssertEqual(themes.boundThemePackID(for: reimported.id), pack.id)
+        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<LocalReaderNote>()), 1)
+        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<ReadingSession>()), 1)
     }
 
     func testLegacyBackupWithoutNewCollectionsStillDecodes() throws {

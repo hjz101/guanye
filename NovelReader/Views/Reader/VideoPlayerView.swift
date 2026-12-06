@@ -19,11 +19,14 @@ struct VideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     @Query private var sourceRecords: [BookSourceRecord]
 
     let book: Book
     var initialStream: LegadoProvider.ResolvedVideoStream? = nil
+    var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
 
     @State private var playerCoordinator = KSVideoPlayer.Coordinator()
     @State private var isAspectFill = false
@@ -52,8 +55,14 @@ struct VideoPlayerView: View {
     @State private var prefetchSourceJSON: String?
     @State private var prefetchSourceURL: String?
     @State private var isVisible = false
+    @State private var privacyRequiresPlay = false
+    @State private var privacyResumeStream: LegadoProvider.ResolvedVideoStream?
+    @State private var privacyResumeSeconds: Double?
+    @State private var loadPrivacyGeneration: UInt64?
 
     private let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
+
+    private var isPrivacyLocked: Bool { appPrivacyLocked || ttsPlayer.isPrivacyLocked }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -66,7 +75,7 @@ struct VideoPlayerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AppSkinPalette.media.canvas.ignoresSafeArea()
 
             // 1. KSPlayer Full-Bleed Hardware/FFmpeg Video Canvas
             if let stream = activeStream {
@@ -80,13 +89,24 @@ struct VideoPlayerView: View {
                         if total.isFinite && total > 0 { totalTime = total }
                     }
                     .onStateChanged { layer, state in
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
+                        if isPrivacyLocked || privacyRequiresPlay {
+                            if state == .readyToPlay || state == .bufferFinished { layer.pause() }
+                            return
+                        }
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else {
+                            if state == .readyToPlay || state == .bufferFinished { layer.pause() }
+                            return
+                        }
                         switch state {
                         case .preparing, .buffering:
                             isBuffering = true
                         case .readyToPlay, .bufferFinished:
                             isBuffering = false
                             isPlaying = true
+                            if let seconds = privacyResumeSeconds {
+                                privacyResumeSeconds = nil
+                                itemCoordinator.seek(time: seconds)
+                            }
                             layer.player.contentMode = isAspectFill ? .scaleAspectFill : .scaleAspectFit
                             layer.player.playbackRate = isBoostSpeedActive ? 2.0 : playbackRate
                         case .paused:
@@ -154,18 +174,30 @@ struct VideoPlayerView: View {
             }
 
             // 2. Buffering / Error Overlays
-            if let errorMessage {
+            if privacyRequiresPlay {
+                VStack(spacing: 14) {
+                    Text("视频播放已暂停")
+                        .font(.bookSerif(size: 18, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                    Button("继续视频") {
+                        togglePlayPause()
+                    }
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                    .disabled(isPrivacyLocked)
+                }
+            } else if let errorMessage {
                 VStack(spacing: 14) {
                     Image(systemName: "play.slash.fill")
                         .font(.system(size: 40))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.8))
                     Text(errorMessage)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
                     HStack(spacing: 12) {
                         Button("重试当前集") {
+                            privacyRequiresPlay = false
                             Task { await playEpisode(at: currentIndex, forceRefetch: true) }
                         }
                         .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
@@ -177,10 +209,10 @@ struct VideoPlayerView: View {
                                 reloadCurrentStreamWithNewOptions()
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppSkinPalette.media.ink)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .background(.white.opacity(0.18), in: Capsule())
+                            .background(AppSkinPalette.media.controlSurface.opacity(0.18), in: Capsule())
                         }
                     }
                 }
@@ -188,10 +220,10 @@ struct VideoPlayerView: View {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
-                        .tint(.white)
+                        .tint(AppSkinPalette.media.ink)
                     Text(activeStream == nil ? "正在解析视频流…" : "KSPlayer 缓冲中…")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.85))
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
@@ -204,10 +236,10 @@ struct VideoPlayerView: View {
                 VStack {
                     Label("2.0× 快进中 · 松手恢复", systemImage: "forward.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(.black.opacity(0.65), in: Capsule())
+                        .background(AppSkinPalette.media.scrim.opacity(0.65), in: Capsule())
                         .padding(.top, 58)
                     Spacer()
                 }
@@ -216,10 +248,10 @@ struct VideoPlayerView: View {
                 VStack {
                     Text(gestureToast)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(.black.opacity(0.68), in: Capsule())
+                        .background(AppSkinPalette.media.scrim.opacity(0.68), in: Capsule())
                         .padding(.top, 58)
                     Spacer()
                 }
@@ -247,13 +279,26 @@ struct VideoPlayerView: View {
         .task {
             guard !Task.isCancelled else { return }
             isVisible = true
+            guard !isPrivacyLocked else {
+                privacyRequiresPlay = true
+                isBuffering = false
+                return
+            }
             await bootstrap()
+        }
+        .onChange(of: isPrivacyLocked, initial: true) { _, locked in
+            if locked { pauseForPrivacyLock() }
+        }
+        .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+            pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
             _ = loads.begin()
             reloadToken = UUID()
             activeStream = nil
+            privacyResumeStream = nil
+            privacyResumeSeconds = nil
             prefetchTask?.cancel()
             prefetchTask = nil
             prefetchedStreams.removeAll()
@@ -271,20 +316,20 @@ struct VideoPlayerView: View {
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppSkinPalette.media.ink)
                     .frame(width: 36, height: 36)
-                    .background(.black.opacity(0.42), in: Circle())
+                    .background(AppSkinPalette.media.scrim.opacity(0.42), in: Circle())
             }
             .buttonStyle(.plain)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title)
                     .font(.bookSerif(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppSkinPalette.media.ink)
                     .lineLimit(1)
                 Text("\(currentEpisodeTitle) · 第 \(currentIndex + 1)/\(max(1, chapters.count)) 集")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.78))
                     .lineLimit(1)
             }
 
@@ -298,9 +343,9 @@ struct VideoPlayerView: View {
             } label: {
                 Image(systemName: isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppSkinPalette.media.ink)
                     .frame(width: 34, height: 34)
-                    .background(.black.opacity(0.42), in: Circle())
+                    .background(AppSkinPalette.media.scrim.opacity(0.42), in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("切换画面填充比例")
@@ -325,10 +370,10 @@ struct VideoPlayerView: View {
             } label: {
                 Text(kernelPreference == .ffmpeg ? "FFmpeg" : "KS内核")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppSkinPalette.media.ink)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.black.opacity(0.45), in: Capsule())
+                    .background(AppSkinPalette.media.scrim.opacity(0.45), in: Capsule())
             }
         }
         .padding(.horizontal, 14)
@@ -336,7 +381,7 @@ struct VideoPlayerView: View {
         .padding(.bottom, 16)
         .background(
             LinearGradient(
-                colors: [.black.opacity(0.72), .clear],
+                colors: [AppSkinPalette.media.scrim.opacity(0.72), .clear],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -350,7 +395,7 @@ struct VideoPlayerView: View {
             HStack(spacing: 8) {
                 Text(Self.formatClock(isScrubbing ? scrubValue : currentTime))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.85))
                     .frame(width: 42, alignment: .leading)
 
                 Slider(
@@ -374,7 +419,7 @@ struct VideoPlayerView: View {
 
                 Text(Self.formatClock(totalTime))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.75))
                     .frame(width: 42, alignment: .trailing)
             }
 
@@ -385,31 +430,35 @@ struct VideoPlayerView: View {
                 } label: {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 19, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.media.ink)
                         .frame(width: 36, height: 36)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "暂停视频" : "继续视频")
+                .accessibilityIdentifier("video-play-pause")
 
                 Button {
                     if currentIndex > 0 {
+                        privacyRequiresPlay = false
                         Task { await playEpisode(at: currentIndex - 1) }
                     }
                 } label: {
                     Image(systemName: "backward.end.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(currentIndex > 0 ? .white : .white.opacity(0.35))
+                        .foregroundStyle(currentIndex > 0 ? AppSkinPalette.media.ink : AppSkinPalette.media.ink.opacity(0.35))
                 }
                 .disabled(currentIndex <= 0)
                 .buttonStyle(.plain)
 
                 Button {
                     if currentIndex + 1 < chapters.count {
+                        privacyRequiresPlay = false
                         Task { await playEpisode(at: currentIndex + 1) }
                     }
                 } label: {
                     Image(systemName: "forward.end.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(currentIndex + 1 < chapters.count ? .white : .white.opacity(0.35))
+                        .foregroundStyle(currentIndex + 1 < chapters.count ? AppSkinPalette.media.ink : AppSkinPalette.media.ink.opacity(0.35))
                 }
                 .disabled(currentIndex + 1 >= chapters.count)
                 .buttonStyle(.plain)
@@ -435,10 +484,10 @@ struct VideoPlayerView: View {
                 } label: {
                     Text(String(format: "%.2gx", playbackRate))
                         .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(.white.opacity(0.16), in: Capsule())
+                        .background(AppSkinPalette.media.controlSurface.opacity(0.16), in: Capsule())
                 }
 
                 // Episode Drawer Button
@@ -447,7 +496,7 @@ struct VideoPlayerView: View {
                 } label: {
                     Label("选集", systemImage: "list.bullet")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(palette.accent.opacity(0.88), in: Capsule())
@@ -457,14 +506,14 @@ struct VideoPlayerView: View {
 
             Text("上下滑切集 · 左右滑快进退 · 长按 2× 倍速")
                 .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(AppSkinPalette.media.ink.opacity(0.5))
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 16)
         .background(
             LinearGradient(
-                colors: [.clear, .black.opacity(0.80)],
+                colors: [.clear, AppSkinPalette.media.scrim.opacity(0.80)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -482,6 +531,7 @@ struct VideoPlayerView: View {
                         let isCurrent = (idx == currentIndex)
                         Button {
                             showEpisodesSheet = false
+                            privacyRequiresPlay = false
                             Task { await playEpisode(at: idx) }
                         } label: {
                             Text(ch.title)
@@ -543,6 +593,17 @@ struct VideoPlayerView: View {
     }
 
     private func togglePlayPause() {
+        guard !isPrivacyLocked else { return }
+        privacyRequiresPlay = false
+        if activeStream == nil {
+            if let stream = privacyResumeStream {
+                privacyResumeStream = nil
+                startStream(stream, index: currentIndex, epoch: beginLoad())
+                return
+            }
+            Task { await bootstrap() }
+            return
+        }
         guard let layer = playerCoordinator.playerLayer else { return }
         if isPlaying {
             layer.pause()
@@ -553,6 +614,35 @@ struct VideoPlayerView: View {
             isPlaying = true
             showToast("继续播放")
         }
+    }
+
+    private func pauseForPrivacyLock() {
+        privacyRequiresPlay = true
+        if let activeStream {
+            privacyResumeStream = activeStream
+            privacyResumeSeconds = currentTime
+        }
+        _ = loads.begin()
+        reloadToken = UUID()
+        activeStream = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchedStreams.removeAll()
+        playerCoordinator.resetPlayer()
+        isPlaying = false
+        isBuffering = false
+        isBoostSpeedActive = false
+    }
+
+    private func beginLoad() -> UUID {
+        loadPrivacyGeneration = ttsPlayer.privacyGeneration
+        return loads.begin()
+    }
+
+    private func canCommit(epoch: UUID) -> Bool {
+        isVisible && !isPrivacyLocked && !privacyRequiresPlay
+            && loadPrivacyGeneration == ttsPlayer.privacyGeneration
+            && loads.isCurrent(epoch) && !Task.isCancelled
     }
 
     private func handleSwipe(_ direction: UISwipeGestureRecognizer.Direction, epoch: UUID, token: UUID) {
@@ -591,7 +681,7 @@ struct VideoPlayerView: View {
     }
 
     private func reloadCurrentStreamWithNewOptions() {
-        guard let stream = activeStream else { return }
+        guard let stream = activeStream, canCommit(epoch: loads.epoch) else { return }
         isBuffering = true
         isBoostSpeedActive = false
         activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
@@ -615,18 +705,23 @@ struct VideoPlayerView: View {
     }
 
     private func bootstrap() async {
-        let epoch = loads.begin()
+        guard isVisible, !isPrivacyLocked, !privacyRequiresPlay, !Task.isCancelled else { return }
+        let epoch = beginLoad()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
 
         chapters = book.sortedChapters
         currentIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
 
-        if chapters.isEmpty, let provider = resolveProvider() {
+        let fetchChapters = chapterResolver ?? resolveProvider().map { provider in
+            { (descriptor: BookDescriptor) in try await provider.fetchChapters(for: descriptor) }
+        }
+        if chapters.isEmpty, let fetchChapters {
             var failed = false
             await loads.load(epoch: epoch, resolve: {
-                try await provider.fetchChapters(for: BookDescriptor(book: book))
+                try await fetchChapters(BookDescriptor(book: book))
             }, success: { metas in
+                guard canCommit(epoch: epoch) else { return }
                 for m in metas {
                     let ch = Chapter(index: m.index, title: m.title, url: m.url, book: book)
                     modelContext.insert(ch)
@@ -636,14 +731,15 @@ struct VideoPlayerView: View {
                 chapters = book.sortedChapters
                 currentIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
             }, failure: { error in
+                guard canCommit(epoch: epoch) else { return }
                 failed = true
                 errorMessage = "选集列表加载失败：\(error.localizedDescription)"
                 isBuffering = false
             })
-            guard !failed, loads.isCurrent(epoch), !Task.isCancelled else { return }
+            guard !failed, canCommit(epoch: epoch) else { return }
         }
 
-        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
+        guard canCommit(epoch: epoch) else { return }
         if let initialStream {
             startStream(initialStream, index: currentIndex, epoch: epoch)
             return
@@ -653,10 +749,12 @@ struct VideoPlayerView: View {
     }
 
     private func playEpisode(at index: Int, forceRefetch: Bool = false) async {
-        guard isVisible, !Task.isCancelled else { return }
+        guard isVisible, !isPrivacyLocked, !privacyRequiresPlay, !Task.isCancelled else { return }
+        privacyResumeStream = nil
+        privacyResumeSeconds = nil
         let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON
         let cached = !forceRefetch && prefetchSourceURL == book.sourceIdentifier && prefetchSourceJSON == sourceJSON ? prefetchedStreams[index] : nil
-        let epoch = loads.begin()
+        let epoch = beginLoad()
         prefetchTask?.cancel()
         prefetchTask = nil
         prefetchedStreams.removeAll()
@@ -696,17 +794,18 @@ struct VideoPlayerView: View {
         }, success: { stream in
             startStream(stream, index: index, epoch: epoch)
         }, failure: { error in
+            guard canCommit(epoch: epoch) else { return }
             isBuffering = false
             errorMessage = error.localizedDescription
         })
     }
 
     private func isCurrentItem(epoch: UUID, token: UUID) -> Bool {
-        isVisible && loads.isCurrent(epoch) && reloadToken == token && activeStream != nil
+        canCommit(epoch: epoch) && reloadToken == token && activeStream != nil
     }
 
     private func startStream(_ stream: LegadoProvider.ResolvedVideoStream, index: Int, epoch: UUID) {
-        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
+        guard canCommit(epoch: epoch) else { return }
         replacePlayerCoordinator()
         activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
         activeStream = stream
@@ -723,7 +822,7 @@ struct VideoPlayerView: View {
     private func scheduleNextEpisodePrefetch(epoch: UUID) {
         prefetchTask?.cancel()
         let nextIdx = currentIndex + 1
-        guard chapters.indices.contains(nextIdx),
+        guard canCommit(epoch: epoch), chapters.indices.contains(nextIdx),
               prefetchedStreams[nextIdx] == nil,
               let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON,
               let provider = resolveProvider() else { return }
@@ -735,7 +834,7 @@ struct VideoPlayerView: View {
 
         prefetchTask = Task {
             if let stream = try? await provider.fetchVideoStream(for: descriptor, chapter: meta) {
-                guard !Task.isCancelled, loads.isCurrent(epoch),
+                guard canCommit(epoch: epoch),
                       book.sourceIdentifier == sourceURL,
                       sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON == sourceJSON else { return }
                 prefetchSourceJSON = sourceJSON

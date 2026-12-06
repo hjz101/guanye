@@ -451,7 +451,7 @@ final class ReaderViewModel {
         let pageIdx = isNext ? 0 : (slices.count - 1)
         let slice = slices[pageIdx]
         guard NSMaxRange(slice.range) <= attr.length else { return }
-        let pageAttr = attr.attributedSubstring(from: slice.range)
+        let pageAttr = TextPaginator.pageAttributedSubstring(from: attr, range: slice.range)
         let pct = Double(targetIndex + 1) / Double(max(1, chapters.count)) * 100
         let preview = AdjacentPagePreview(
             chapterIndex: targetIndex,
@@ -687,7 +687,7 @@ final class ReaderViewModel {
 
     func updateViewportSize(_ size: CGSize) {
         guard size.width.isFinite, size.height.isFinite, size.width > 40, size.height > 80 else { return }
-        if abs(size.width - viewportSize.width) > 1 || abs(size.height - viewportSize.height) > 1 {
+        if abs(size.width - viewportSize.width) > 0.5 || abs(size.height - viewportSize.height) > 0.5 {
             viewportSize = size
             repaginate(preservingOffset: true)
         }

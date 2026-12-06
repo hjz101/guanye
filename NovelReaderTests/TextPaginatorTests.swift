@@ -1,5 +1,7 @@
 import CoreGraphics
+import CoreText
 import Foundation
+import SwiftUI
 import UIKit
 import XCTest
 @testable import NovelReader
@@ -243,5 +245,155 @@ final class TextPaginatorTests: XCTestCase {
         let backToTrad = ChineseScriptMode.traditional.convert("简体中文小说")
         XCTAssertEqual(backToTrad, "簡體中文小說")
         XCTAssertEqual(ChineseScriptMode.original.convert(traditional), traditional)
+    }
+
+    func testEveryPageSliceFitsCompletelyInsideCoreTextDrawRectWithoutSwallowingTrailingCharacters() {
+        let longParagraph = String(repeating: "长安秋夜微凉，朱雀街上的灯笼一盏接一盏亮起，行人脚步渐稀，唯有书肆檐角风铃轻响。", count: 6)
+        let body = (1...18).map { "第\($0)段：" + longParagraph }.joined(separator: "\n")
+        let comments = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "p2", paragraphIndex: 2, kind: .paragraph, count: 14, previewText: "热评"),
+            CommentAnchor(id: "g4", paragraphIndex: 4, kind: .godComment, count: 1, previewText: "这一段描写氛围绝佳，伏笔藏得很深。"),
+            CommentAnchor(id: "ch", paragraphIndex: -1, kind: .chapter, count: 8, previewText: "")
+        ])
+
+        for fontSize in [CGFloat(16), CGFloat(19), CGFloat(22)] {
+            let config = ReaderTypographyConfig(
+                fontFamily: .songti,
+                fontSize: fontSize,
+                lineSpacing: 10,
+                paragraphSpacing: 14,
+                horizontalMargin: 22,
+                verticalInsetTop: 58,
+                verticalInsetBottom: 46,
+                firstLineIndentEnabled: true,
+                textAlignment: .justified,
+                theme: .paper
+            )
+            let viewport = CGSize(width: 390, height: 750)
+            let fullAttr = TextPaginator.buildAttributedChapter(
+                title: "第十二章 朱雀街的灯笼",
+                content: body,
+                config: config,
+                comments: comments,
+                showComments: true
+            )
+            let slices = TextPaginator.paginate(attributedText: fullAttr, pageSize: viewport, config: config)
+            XCTAssertGreaterThan(slices.count, 3)
+
+            let drawRect = TextPaginator.textRenderRect(in: viewport, config: config)
+            let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+            let fullNS = fullAttr.string as NSString
+            var sawContinuationPage = false
+
+            for slice in slices {
+                let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+                if slice.range.location > 0 {
+                    let prev = fullNS.character(at: slice.range.location - 1)
+                    if prev != 0x0A && prev != 0x0D {
+                        sawContinuationPage = true
+                        let style = pageAttr.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+                        XCTAssertEqual(style?.firstLineHeadIndent ?? 0, 0, "Mid-paragraph continuation page must not add a spurious first-line indent")
+                    }
+                }
+                let framesetter = CTFramesetterCreateWithAttributedString(pageAttr)
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: pageAttr.length), path, nil)
+                let visible = CTFrameGetVisibleStringRange(frame)
+                XCTAssertEqual(
+                    visible.length,
+                    slice.range.length,
+                    "Page \(slice.pageIndex) (fontSize=\(fontSize)) swallowed \(slice.range.length - visible.length) trailing UTF-16 code units"
+                )
+            }
+            XCTAssertTrue(sawContinuationPage, "Fixture should exercise mid-paragraph page breaks at fontSize=\(fontSize)")
+        }
+    }
+
+    @MainActor
+    func testHostedPageControllerWithSafeAreaInsetsReportsExactAvailableSizeAndDrawsZeroClippedChars() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+
+        let longParagraph = String(repeating: "细雨打湿了青石板，书斋里的油灯摇曳不定，纸页翻动时发出沙沙轻响。", count: 5)
+        let body = (1...14).map { "第\($0)段：" + longParagraph }.joined(separator: "\n")
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            firstLineIndentEnabled: true,
+            textAlignment: .justified,
+            theme: .paper
+        )
+        let fullAttr = TextPaginator.buildAttributedChapter(title: "第一章 雨夜书斋", content: body, config: config)
+
+        var reportedSize: CGSize?
+        let initialSlices = TextPaginator.paginate(attributedText: fullAttr, pageSize: CGSize(width: 390, height: 700), config: config)
+        let representable = ReaderPageViewControllerRepresentable(
+            transitionStyle: .scroll,
+            bookTitle: "测试书",
+            chapterTitle: "第一章 雨夜书斋",
+            chapterProgressText: "10%",
+            fullAttributedText: fullAttr,
+            slices: initialSlices,
+            currentPageIndex: 0,
+            config: config,
+            renderToken: UUID(),
+            onPageChanged: { _ in },
+            onRequestNextChapter: {},
+            onRequestPreviousChapter: {},
+            onToggleHUD: {},
+            onAvailableViewportSizeChanged: { size in
+                reportedSize = size
+            }
+        )
+        let host = UIHostingController(rootView: representable.ignoresSafeArea())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for _ in 0..<40 {
+            if reportedSize != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let availableSize = try XCTUnwrap(reportedSize, "ReaderHostPageViewController must report real UIKit safe-area-adjusted viewport size")
+        let expectedSafeHeight = window.bounds.height - window.safeAreaInsets.top - window.safeAreaInsets.bottom
+        XCTAssertEqual(availableSize.height, expectedSafeHeight, accuracy: 1.0)
+
+        let slices = TextPaginator.paginate(attributedText: fullAttr, pageSize: availableSize, config: config)
+        XCTAssertGreaterThan(slices.count, 1)
+
+        // Render page 0 and page 1 (a continuation page) inside the real window with live safeAreaInsets.
+        for pageIdx in [0, 1] {
+            let slice = slices[pageIdx]
+            let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+            let pageVC = ReaderPageContentViewController(
+                pageIndex: pageIdx,
+                pageCount: slices.count,
+                bookTitle: "测试书",
+                chapterTitle: "第一章 雨夜书斋",
+                chapterProgressText: "10%",
+                pageAttributedText: pageAttr,
+                config: config
+            )
+            window.rootViewController = pageVC
+            pageVC.view.frame = window.bounds
+            pageVC.view.setNeedsLayout()
+            pageVC.view.layoutIfNeeded()
+            _ = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            XCTAssertEqual(
+                pageVC.renderedVisibleStringLength,
+                slice.range.length,
+                "Rendered page \(pageIdx) inside live UIWindow must draw 100% of slice.range without clipping the last paragraph"
+            )
+        }
     }
 }

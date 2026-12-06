@@ -563,72 +563,78 @@ struct ReaderView: View {
         if settings.pageTurnMode == .vertical {
             verticalScrollReader(vm: vm)
         } else {
-            GeometryReader { geo in
-                let safeSize = CGSize(
-                    width: geo.size.width,
-                    height: max(80, geo.size.height - geo.safeAreaInsets.top - geo.safeAreaInsets.bottom)
-                )
-                ReaderPageViewControllerRepresentable(
-                    transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
-                    bookTitle: book.title,
-                    chapterTitle: vm.currentChapterTitle,
-                    chapterProgressText: vm.chapterProgressText,
-                    fullAttributedText: vm.fullAttributedText,
-                    slices: vm.pageSlices,
-                    currentPageIndex: vm.currentPageIndex,
-                    config: settings.typographyConfig(forBookTitle: book.title),
-                    renderToken: vm.renderToken,
-                    hasPreviousChapter: vm.hasPreviousChapter,
-                    hasNextChapter: vm.hasNextChapter,
-                    previousChapterLastPage: vm.previousChapterLastPage,
-                    nextChapterFirstPage: vm.nextChapterFirstPage,
-                    tapPagingLayout: settings.tapPagingLayout,
-                    highlightedParagraphIndex: selectedParagraph?.index,
-                    paragraphHighlights: vm.paragraphHighlights,
-                    ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
-                    onPageChanged: { index in
-                        selectedParagraph = nil
-                        vm.handlePageChanged(to: index)
-                    },
-                    onRequestNextChapter: {
-                        selectedParagraph = nil
-                        Task { await vm.goToNextChapter() }
-                    },
-                    onRequestPreviousChapter: {
-                        selectedParagraph = nil
-                        Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
-                    },
-                    onToggleHUD: {
-                        toggleOrDismissHUD()
-                    },
-                    onSelectCommentAnchor: { anchorID in
-                        selectedParagraph = nil
-                        if let anchor = vm.chapterComments.anchor(withID: anchorID) {
-                            activeCommentSelection = vm.commentSelection(for: anchor)
+            ZStack {
+                // Safe-area probe (not ignoring safe area) supplies the initial pagination height immediately.
+                GeometryReader { safeGeo in
+                    Color.clear
+                        .onAppear {
+                            vm.updateViewportSize(safeGeo.size)
                         }
-                    },
-                    onLongPressParagraph: { paraIdx in
-                        let paras = vm.cleanedParagraphs
-                        guard paras.indices.contains(paraIdx) else { return }
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            showHUD = false
-                            showSettings = false
-                            selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
+                        .onChange(of: safeGeo.size) { _, newSize in
+                            vm.updateViewportSize(newSize)
                         }
-                    }
-                )
-                .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
-                .background(settings.effectiveBackgroundColor)
-                .clipped()
-                .id(settings.pageTurnMode)
-                .onAppear {
-                    vm.updateViewportSize(safeSize)
                 }
-                .onChange(of: safeSize) { _, newSize in
-                    vm.updateViewportSize(newSize)
+
+                GeometryReader { geo in
+                    ReaderPageViewControllerRepresentable(
+                        transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
+                        bookTitle: book.title,
+                        chapterTitle: vm.currentChapterTitle,
+                        chapterProgressText: vm.chapterProgressText,
+                        fullAttributedText: vm.fullAttributedText,
+                        slices: vm.pageSlices,
+                        currentPageIndex: vm.currentPageIndex,
+                        config: settings.typographyConfig(forBookTitle: book.title),
+                        renderToken: vm.renderToken,
+                        hasPreviousChapter: vm.hasPreviousChapter,
+                        hasNextChapter: vm.hasNextChapter,
+                        previousChapterLastPage: vm.previousChapterLastPage,
+                        nextChapterFirstPage: vm.nextChapterFirstPage,
+                        tapPagingLayout: settings.tapPagingLayout,
+                        highlightedParagraphIndex: selectedParagraph?.index,
+                        paragraphHighlights: vm.paragraphHighlights,
+                        ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
+                        onPageChanged: { index in
+                            selectedParagraph = nil
+                            vm.handlePageChanged(to: index)
+                        },
+                        onRequestNextChapter: {
+                            selectedParagraph = nil
+                            Task { await vm.goToNextChapter() }
+                        },
+                        onRequestPreviousChapter: {
+                            selectedParagraph = nil
+                            Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                        },
+                        onToggleHUD: {
+                            toggleOrDismissHUD()
+                        },
+                        onSelectCommentAnchor: { anchorID in
+                            selectedParagraph = nil
+                            if let anchor = vm.chapterComments.anchor(withID: anchorID) {
+                                activeCommentSelection = vm.commentSelection(for: anchor)
+                            }
+                        },
+                        onLongPressParagraph: { paraIdx in
+                            let paras = vm.cleanedParagraphs
+                            guard paras.indices.contains(paraIdx) else { return }
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                showHUD = false
+                                showSettings = false
+                                selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
+                            }
+                        },
+                        onAvailableViewportSizeChanged: { availableSize in
+                            vm.updateViewportSize(availableSize)
+                        }
+                    )
+                    .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
+                    .background(settings.effectiveBackgroundColor)
+                    .clipped()
+                    .id(settings.pageTurnMode)
                 }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
     }
 

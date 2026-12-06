@@ -536,6 +536,41 @@ enum TextPaginator {
         return slices
     }
 
+    /// Extracts a single page's attributed text while keeping exact CoreText line-breaking semantics
+    /// when a paragraph continues from the previous page (no spurious first-line indent or top spacing).
+    static func pageAttributedSubstring(
+        from attributedText: NSAttributedString,
+        range: NSRange
+    ) -> NSAttributedString {
+        guard range.location >= 0, range.length > 0, NSMaxRange(range) <= attributedText.length else {
+            return NSAttributedString()
+        }
+        let slice = NSMutableAttributedString(attributedString: attributedText.attributedSubstring(from: range))
+        if range.location > 0 {
+            let fullNS = attributedText.string as NSString
+            let prevChar = fullNS.character(at: range.location - 1)
+            if prevChar != 0x0A && prevChar != 0x0D {
+                let sliceNS = slice.string as NSString
+                let firstBreak = sliceNS.rangeOfCharacter(from: .newlines)
+                let firstParaLen = firstBreak.location == NSNotFound ? sliceNS.length : firstBreak.location
+                if firstParaLen > 0 {
+                    let firstParaRange = NSRange(location: 0, length: firstParaLen)
+                    slice.enumerateAttribute(.paragraphStyle, in: firstParaRange, options: []) { value, attrRange, _ in
+                        guard let style = value as? NSParagraphStyle,
+                              style.firstLineHeadIndent != 0 || style.paragraphSpacingBefore != 0,
+                              let mutable = style.mutableCopy() as? NSMutableParagraphStyle else {
+                            return
+                        }
+                        mutable.firstLineHeadIndent = 0
+                        mutable.paragraphSpacingBefore = 0
+                        slice.addAttribute(.paragraphStyle, value: mutable, range: attrRange)
+                    }
+                }
+            }
+        }
+        return slice
+    }
+
     private static func hasValidTypography(_ config: ReaderTypographyConfig) -> Bool {
         let title = config.chapterTitleStyle
         let values = [config.fontSize, config.lineSpacing, config.paragraphSpacing,

@@ -318,6 +318,11 @@ final class ReaderPageContentViewController: UIViewController {
         renderView?.ttsSpokenParagraphIndex = index
     }
 
+    /// Number of UTF-16 code units actually drawn by CoreText in the latest layout pass (for verification tests).
+    var renderedVisibleStringLength: Int {
+        renderView?.renderedVisibleStringLength ?? 0
+    }
+
     /// Hit-tests whether a tap in this view controller's coordinate space landed on an inline comment anchor.
     func commentAnchorID(at pointInView: CGPoint) -> String? {
         guard let renderView else { return nil }
@@ -410,6 +415,11 @@ private final class CoreTextPageView: UIView {
     private var lastCTFrame: CTFrame?
     private var lastDrawRect: CGRect = .zero
     private var lastSafeTop: CGFloat = 0
+
+    var renderedVisibleStringLength: Int {
+        guard let frame = lastCTFrame else { return 0 }
+        return CTFrameGetVisibleStringRange(frame).length
+    }
 
     var highlightedParagraphIndex: Int? = nil {
         didSet {
@@ -935,6 +945,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     let onToggleHUD: () -> Void
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
+    var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -945,11 +956,16 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             ? [.interPageSpacing: 12]
             : [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
 
-        let pvc = UIPageViewController(
+        let pvc = ReaderHostPageViewController(
             transitionStyle: transitionStyle,
             navigationOrientation: .horizontal,
             options: options
         )
+        pvc.onAvailableSizeChanged = { [weak coord = context.coordinator] size in
+            Task { @MainActor in
+                coord?.parent.onAvailableViewportSizeChanged?(size)
+            }
+        }
         pvc.dataSource = context.coordinator
         pvc.delegate = context.coordinator
         pvc.isDoubleSided = (transitionStyle == .pageCurl)
@@ -1045,7 +1061,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             let sliceText: NSAttributedString
             if parent.slices.indices.contains(safeIndex),
                NSMaxRange(parent.slices[safeIndex].range) <= parent.fullAttributedText.length {
-                sliceText = parent.fullAttributedText.attributedSubstring(from: parent.slices[safeIndex].range)
+                sliceText = TextPaginator.pageAttributedSubstring(
+                    from: parent.fullAttributedText,
+                    range: parent.slices[safeIndex].range
+                )
             } else {
                 sliceText = parent.fullAttributedText
             }
@@ -1370,6 +1389,36 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             } else {
                 parent.onRequestNextChapter()
             }
+        }
+    }
+}
+
+/// Reports the exact UIKit safe-area-adjusted page bounds (`bounds.height - safeAreaInsets.top - safeAreaInsets.bottom`)
+/// so `TextPaginator.paginate` always matches `CoreTextPageView.draw(_:)` pixel-for-pixel.
+private final class ReaderHostPageViewController: UIPageViewController {
+    var onAvailableSizeChanged: ((CGSize) -> Void)?
+    private var lastReportedSize: CGSize = .zero
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        reportAvailableSizeIfNeeded()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        reportAvailableSizeIfNeeded()
+    }
+
+    private func reportAvailableSizeIfNeeded() {
+        let insets = view.safeAreaInsets
+        let available = CGSize(
+            width: view.bounds.width,
+            height: max(80, view.bounds.height - insets.top - insets.bottom)
+        )
+        guard available.width > 40, available.height > 80 else { return }
+        if abs(available.width - lastReportedSize.width) > 0.5 || abs(available.height - lastReportedSize.height) > 0.5 {
+            lastReportedSize = available
+            onAvailableSizeChanged?(available)
         }
     }
 }

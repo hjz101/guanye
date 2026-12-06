@@ -124,6 +124,7 @@ struct AIReadingCompanionSheet: View {
                                 .autocorrectionDisabled()
                                 .padding(10)
                                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            CredentialStatusView(state: store.credentialState, palette: palette, retry: store.retryCredential)
 
                             TextField("模型名（如 gpt-4o-mini / deepseek-chat）", text: $store.modelName)
                                 .font(.caption)
@@ -238,6 +239,8 @@ struct AIReadingCompanionSheet: View {
                     showConfig = true
                 }
             }
+            .onSubmit { store.flushCredentials() }
+            .onDisappear { store.flushCredentials() }
         }
     }
 

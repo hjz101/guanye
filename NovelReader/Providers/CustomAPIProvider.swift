@@ -171,6 +171,7 @@ struct CustomAPIProvider: BookContentProvider, Sendable {
     }
 
     private func sendGET(url: URL) async throws -> Data {
+        if let error = config.credentialFailure { throw error }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15

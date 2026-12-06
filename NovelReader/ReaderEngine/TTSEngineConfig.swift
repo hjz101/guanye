@@ -380,6 +380,7 @@ struct TTSEngineConfigSnapshot: Sendable {
     let openAIResponseFormat: String
     let customHTTP: CustomHTTPTTSConfig
     let autoFallbackToSystem: Bool
+    var credentialFailure: CredentialFailure? = nil
 }
 
 @Observable
@@ -400,6 +401,7 @@ final class TTSEngineConfigStore {
     }
 
     private let defaults: UserDefaults
+    private let credentials: CredentialVault
 
     var activeEngine: TTSEngineKind {
         didSet { defaults.set(activeEngine.rawValue, forKey: Keys.activeEngine) }
@@ -414,8 +416,12 @@ final class TTSEngineConfigStore {
     }
 
     var openAIAPIKey: String {
-        didSet { KeychainHelper.save(openAIAPIKey, account: Keys.apiKeyAccount) }
+        get { credentials.value(account: Keys.apiKeyAccount) }
+        set { credentials.set(newValue, account: Keys.apiKeyAccount) }
     }
+    var credentialState: CredentialState { credentials.state(account: Keys.apiKeyAccount) }
+    func retryCredential() { credentials.retry(account: Keys.apiKeyAccount) }
+    func flushCredentials() { credentials.flush(account: Keys.apiKeyAccount) }
 
     var openAIModel: String {
         didSet { defaults.set(openAIModel, forKey: Keys.openAIModel) }
@@ -463,12 +469,12 @@ final class TTSEngineConfigStore {
     /// Runtime list of online Edge voices (starts with curated built-ins, can be refreshed online).
     var edgeVoices: [EdgeVoicePreset] = EdgeVoicePreset.builtInChinese
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, credentials: CredentialVault = .shared) {
         self.defaults = defaults
+        self.credentials = credentials
         self.activeEngine = TTSEngineKind(rawValue: defaults.string(forKey: Keys.activeEngine) ?? "") ?? .system
         self.edgeVoiceID = defaults.string(forKey: Keys.edgeVoiceID) ?? EdgeVoicePreset.builtInChinese[0].id
         self.openAIBaseURL = defaults.string(forKey: Keys.openAIBaseURL) ?? "https://api.openai.com/v1"
-        self.openAIAPIKey = KeychainHelper.read(account: Keys.apiKeyAccount)
         self.openAIModel = defaults.string(forKey: Keys.openAIModel) ?? "gpt-4o-mini-tts"
         self.openAIVoice = defaults.string(forKey: Keys.openAIVoice) ?? "nova"
         self.openAIResponseFormat = defaults.string(forKey: Keys.openAIFormat) ?? "mp3"
@@ -520,7 +526,8 @@ final class TTSEngineConfigStore {
             openAIVoice: openAIVoice,
             openAIResponseFormat: openAIResponseFormat,
             customHTTP: customHTTP,
-            autoFallbackToSystem: autoFallbackToSystem
+            autoFallbackToSystem: autoFallbackToSystem,
+            credentialFailure: credentialState.readFailure
         )
     }
 

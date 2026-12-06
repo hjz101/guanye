@@ -57,6 +57,14 @@
 - 订阅历史重复 sourceURL 不崩溃，刷新保留用户手改 rawJSON/enabled。
 - 添加覆盖真实取消、乱序完成、缓存淘汰和数据保护的必要回归测试；验证并提交。
 
+### Task 9C-1 — Keychain 状态与编辑防抖（2026-12-06）
+
+- 读取区分缺失、有效值与 OSStatus 错误（含损坏 UTF-8/类型）；写入先 Update，仅不存在才 Add，清空 Delete，失败保留已有凭据。错误只带操作与状态码，不含账号、值或请求内容。
+- 设置页即时保留内存输入，按账号 450ms 合并编辑；提交、离开和后台 flush。状态可见并可显式重试；删除 AI 配置先撤销 pending，失败保留配置以便重试。程序性 Legado 登录同步保存并保证读你所写，不等待主线程防抖。
+- AI、WebDAV、Custom API、OpenAI TTS 与 Legado JS 请求在读取失败时给真实凭据错误；旧凭据迁移仅在目标确认不存在时进行。
+- 实际源码受控 RED：旧实现 Update 失败路径为 Delete→Add、丢失旧值；修复后仅 Update 且保留旧值。日志 `/tmp/nr-task9c-keychain-red.log`、`/tmp/nr-task9c-keychain-green.log`，不操作真实钥匙串。
+- 正常签名定向验证 48 项 XCTest 全部通过：Keychain 12、AI 网络 3、Legado 33。日志 `/tmp/nr-task9c-keychain-focused.log`；结果 `/tmp/nr-dd-b7/Logs/Test/Test-NovelReader-2026.12.06_14-35-42-+0800.xcresult`。新增状态提示沿用 AppSkinPalette；双模式渲染留待 Task 9C 集成验证，不把本轮自动回归当作视觉验收。
+
 ## Task 10: 规则导入、定时主题与视觉验收
 
 范围：B5、P1-21、竖排规则性能、阅读器日夜 HUD 和原报告列出的视觉红线。

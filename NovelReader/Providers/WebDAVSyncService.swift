@@ -7,6 +7,7 @@ struct WebDAVConfigSnapshot: Sendable {
     let username: String
     let password: String
     let remoteFolder: String
+    var credentialFailure: CredentialFailure? = nil
 }
 
 @Observable
@@ -24,6 +25,7 @@ final class WebDAVConfigStore {
     }
 
     private let defaults: UserDefaults
+    private let credentials: CredentialVault
 
     var serverURL: String {
         didSet { defaults.set(serverURL, forKey: Keys.serverURL) }
@@ -32,8 +34,12 @@ final class WebDAVConfigStore {
         didSet { defaults.set(username, forKey: Keys.username) }
     }
     var password: String {
-        didSet { KeychainHelper.save(password, account: Keys.passwordAccount) }
+        get { credentials.value(account: Keys.passwordAccount) }
+        set { credentials.set(newValue, account: Keys.passwordAccount) }
     }
+    var credentialState: CredentialState { credentials.state(account: Keys.passwordAccount) }
+    func retryCredential() { credentials.retry(account: Keys.passwordAccount) }
+    func flushCredentials() { credentials.flush(account: Keys.passwordAccount) }
     var remoteFolder: String {
         didSet { defaults.set(remoteFolder, forKey: Keys.remoteFolder) }
     }
@@ -57,11 +63,11 @@ final class WebDAVConfigStore {
             && !password.isEmpty
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, credentials: CredentialVault = .shared) {
         self.defaults = defaults
+        self.credentials = credentials
         self.serverURL = defaults.string(forKey: Keys.serverURL) ?? "https://dav.jianguoyun.com/dav/"
         self.username = defaults.string(forKey: Keys.username) ?? ""
-        self.password = KeychainHelper.read(account: Keys.passwordAccount)
         let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
         self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? false
@@ -74,7 +80,8 @@ final class WebDAVConfigStore {
             serverURL: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+            credentialFailure: credentialState.readFailure
         )
     }
 }
@@ -300,6 +307,7 @@ struct WebDAVSyncService: Sendable {
     }
 
     func folderURL() throws -> URL {
+        if let error = config.credentialFailure { throw error }
         guard !config.serverURL.isEmpty,
               let base = URL(string: config.serverURL.hasSuffix("/") ? config.serverURL : config.serverURL + "/"),
               let scheme = base.scheme?.lowercased(),

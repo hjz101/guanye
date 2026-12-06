@@ -6,6 +6,7 @@ struct CustomAPISettingsSnapshot: Sendable {
     let bearerToken: String
     let useMockMode: Bool
     let isEnabled: Bool
+    var credentialFailure: CredentialFailure? = nil
 }
 
 @Observable
@@ -19,13 +20,18 @@ final class CustomAPIConfigStore {
     }
 
     private let defaults: UserDefaults
+    private let credentials: CredentialVault
 
     var baseURL: String {
         didSet { defaults.set(baseURL, forKey: Keys.baseURL) }
     }
     var bearerToken: String {
-        didSet { KeychainHelper.save(bearerToken, account: Keys.tokenAccount) }
+        get { credentials.value(account: Keys.tokenAccount) }
+        set { credentials.set(newValue, account: Keys.tokenAccount) }
     }
+    var credentialState: CredentialState { credentials.state(account: Keys.tokenAccount) }
+    func retryCredential() { credentials.retry(account: Keys.tokenAccount) }
+    func flushCredentials() { credentials.flush(account: Keys.tokenAccount) }
     var useMockMode: Bool {
         didSet { defaults.set(useMockMode, forKey: Keys.useMock) }
     }
@@ -33,10 +39,10 @@ final class CustomAPIConfigStore {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, credentials: CredentialVault = .shared) {
         self.defaults = defaults
+        self.credentials = credentials
         self.baseURL = defaults.string(forKey: Keys.baseURL) ?? ""
-        self.bearerToken = KeychainHelper.read(account: Keys.tokenAccount)
         self.useMockMode = defaults.object(forKey: Keys.useMock) as? Bool ?? true
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
     }
@@ -46,7 +52,8 @@ final class CustomAPIConfigStore {
             baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
             bearerToken: bearerToken.trimmingCharacters(in: .whitespacesAndNewlines),
             useMockMode: useMockMode,
-            isEnabled: isEnabled
+            isEnabled: isEnabled,
+            credentialFailure: credentialState.readFailure
         )
     }
 }

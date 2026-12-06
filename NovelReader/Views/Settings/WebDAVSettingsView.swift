@@ -30,6 +30,7 @@ struct WebDAVSettingsView: View {
                 SecureField("应用密码（存于系统钥匙串）", text: $configStore.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                CredentialStatusView(state: configStore.credentialState, palette: palette, retry: configStore.retryCredential)
 
                 TextField("远程备份目录", text: $configStore.remoteFolder)
                     .textInputAutocapitalization(.never)
@@ -109,6 +110,8 @@ struct WebDAVSettingsView: View {
         .navigationTitle("WebDAV 备份同步")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onSubmit { configStore.flushCredentials() }
+        .onDisappear { configStore.flushCredentials() }
     }
 
     private func runTest() async {

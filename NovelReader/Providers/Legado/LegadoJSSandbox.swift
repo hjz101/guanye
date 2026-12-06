@@ -548,23 +548,33 @@ enum LegadoJSSandbox {
                 config.store.setSourceVariable(str, sourceKey: sourceKey)
                 return str
             }
-            let getLoginInfoFn: @convention(block) () -> String = {
+            let getLoginInfoFn: @convention(block) () -> String = { [weak context] in
                 let info = config.store.getLoginInfoJSON(sourceKey: sourceKey)
+                if let error = config.store.credentialState(sourceKey: sourceKey).readFailure, let context {
+                    context.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: context)
+                }
                 return info.isEmpty ? "{}" : info
             }
-            let getLoginInfoMapFn: @convention(block) () -> [String: String] = {
-                config.store.getLoginInfoMap(sourceKey: sourceKey)
+            let getLoginInfoMapFn: @convention(block) () -> [String: String] = { [weak context] in
+                let map = config.store.getLoginInfoMap(sourceKey: sourceKey)
+                if let error = config.store.credentialState(sourceKey: sourceKey).readFailure, let context {
+                    context.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: context)
+                }
+                return map
             }
             let putLoginInfoFn: @convention(block) (JSValue?) -> Bool = { val in
                 let str = LegadoJSSandbox.jsValueToString(val)
-                config.store.putLoginInfo(str, sourceKey: sourceKey)
-                return true
+                return config.store.putLoginInfo(str, sourceKey: sourceKey).isSuccess
             }
             let removeLoginInfoFn: @convention(block) () -> Void = {
                 config.store.removeLoginInfo(sourceKey: sourceKey)
             }
-            let getLoginHeaderFn: @convention(block) () -> String = {
-                config.store.getLoginHeader(sourceKey: sourceKey)
+            let getLoginHeaderFn: @convention(block) () -> String = { [weak context] in
+                let header = config.store.getLoginHeader(sourceKey: sourceKey)
+                if let error = config.store.credentialState(sourceKey: sourceKey).readFailure, let context {
+                    context.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: context)
+                }
+                return header
             }
             let putLoginHeaderFn: @convention(block) (JSValue?) -> Void = { val in
                 config.store.putLoginHeader(LegadoJSSandbox.jsValueToString(val), sourceKey: sourceKey)
@@ -574,12 +584,14 @@ enum LegadoJSSandbox {
             }
             let getSourceKeyFn: @convention(block) () -> String = { sourceKey }
 
+            let savedLoginMap = config.store.getLoginInfoMap(sourceKey: sourceKey)
+            if let error = config.store.credentialState(sourceKey: sourceKey).readFailure { throw error }
             let sourceObj: [String: Any] = [
                 "getVariable": getSourceVarFn,
                 "setVariable": setSourceVarFn,
                 "getLoginInfo": getLoginInfoFn,
                 "getLoginInfoMap": getLoginInfoMapFn,
-                "loginInfoMap": config.store.getLoginInfoMap(sourceKey: sourceKey),
+                "loginInfoMap": savedLoginMap,
                 "putLoginInfo": putLoginInfoFn,
                 "removeLoginInfo": removeLoginInfoFn,
                 "getLoginHeader": getLoginHeaderFn,

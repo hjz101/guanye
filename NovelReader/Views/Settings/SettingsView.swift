@@ -673,6 +673,7 @@ struct CustomAPISettingsView: View {
                     SecureField("Bearer Token（可选，存于系统钥匙串）", text: $apiConfig.bearerToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    CredentialStatusView(state: apiConfig.credentialState, palette: palette, retry: apiConfig.retryCredential)
                 }
             }
 
@@ -712,6 +713,8 @@ struct CustomAPISettingsView: View {
         .navigationTitle("自有后端 API")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onSubmit { apiConfig.flushCredentials() }
+        .onDisappear { apiConfig.flushCredentials() }
     }
 
     private func runTest() async {

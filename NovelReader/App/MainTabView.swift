@@ -159,6 +159,7 @@ struct MainTabView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
+                CredentialVault.shared.flush()
                 if settings.appLockEnabled {
                     lockManager.lockIfNeeded(enabled: true)
                 }

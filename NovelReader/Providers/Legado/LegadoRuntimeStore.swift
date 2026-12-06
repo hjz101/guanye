@@ -8,6 +8,9 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private let defaults: UserDefaults
+    private let keychain: KeychainHelper.Operations
+    private var credentialStates: [String: CredentialState] = [:]
+    private var failedCredentialWrites: [String: String] = [:]
     private var memoryCache: [String: String] = [:]
 
     private enum Prefix {
@@ -22,8 +25,9 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         static let loginHeaderKeychain = "legado.loginHeader."
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, keychain: KeychainHelper.Operations = .system) {
         self.defaults = defaults
+        self.keychain = keychain
     }
 
     // MARK: - Device Identity (app-scoped random UUID, no hardware ID tracking)
@@ -70,7 +74,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func getLoginInfoJSON(sourceKey: String) -> String {
         lock.lock()
         defer { lock.unlock() }
-        return KeychainHelper.read(account: Prefix.loginKeychain + normalizedKey(sourceKey))
+        return readCredentialLocked(account: Prefix.loginKeychain + normalizedKey(sourceKey))
     }
 
     func getLoginInfoMap(sourceKey: String) -> [String: String] {
@@ -86,34 +90,69 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         return result
     }
 
-    func putLoginInfo(_ json: String, sourceKey: String) {
+    @discardableResult
+    func putLoginInfo(_ json: String, sourceKey: String) -> KeychainWriteResult {
         lock.lock()
         defer { lock.unlock() }
-        KeychainHelper.save(json, account: Prefix.loginKeychain + normalizedKey(sourceKey))
+        return saveCredentialLocked(json, account: Prefix.loginKeychain + normalizedKey(sourceKey))
     }
 
-    func removeLoginInfo(sourceKey: String) {
+    @discardableResult
+    func removeLoginInfo(sourceKey: String) -> KeychainWriteResult {
         lock.lock()
         defer { lock.unlock() }
-        KeychainHelper.save("", account: Prefix.loginKeychain + normalizedKey(sourceKey))
+        return saveCredentialLocked("", account: Prefix.loginKeychain + normalizedKey(sourceKey))
     }
 
     func getLoginHeader(sourceKey: String) -> String {
         lock.lock()
         defer { lock.unlock() }
-        return KeychainHelper.read(account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
+        return readCredentialLocked(account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
     }
 
-    func putLoginHeader(_ header: String, sourceKey: String) {
+    @discardableResult
+    func putLoginHeader(_ header: String, sourceKey: String) -> KeychainWriteResult {
         lock.lock()
         defer { lock.unlock() }
-        KeychainHelper.save(header, account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
+        return saveCredentialLocked(header, account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
     }
 
-    func removeLoginHeader(sourceKey: String) {
+    @discardableResult
+    func removeLoginHeader(sourceKey: String) -> KeychainWriteResult {
         lock.lock()
         defer { lock.unlock() }
-        KeychainHelper.save("", account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
+        return saveCredentialLocked("", account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
+    }
+
+    func credentialState(sourceKey: String) -> CredentialState {
+        lock.withLock {
+            let accounts = [Prefix.loginKeychain, Prefix.loginHeaderKeychain].map { $0 + normalizedKey(sourceKey) }
+            let states = accounts.compactMap { credentialStates[$0] }
+            if let failure = states.first(where: { if case .failure = $0 { return true }; return false }) { return failure }
+            return states.contains(.saved) ? .saved : .notFound
+        }
+    }
+    func retryCredentials(sourceKey: String) {
+        lock.withLock {
+            for prefix in [Prefix.loginKeychain, Prefix.loginHeaderKeychain] {
+                let account = prefix + normalizedKey(sourceKey)
+                if let value = failedCredentialWrites[account] { _ = saveCredentialLocked(value, account: account) }
+                else { _ = readCredentialLocked(account: account) }
+            }
+        }
+    }
+    private func readCredentialLocked(account: String) -> String {
+        if let value = failedCredentialWrites[account] { return value }
+        let result = KeychainHelper.read(account: account, operations: keychain)
+        credentialStates[account] = result.state
+        return result.stringValue
+    }
+    private func saveCredentialLocked(_ value: String, account: String) -> KeychainWriteResult {
+        let result = KeychainHelper.save(value, account: account, operations: keychain)
+        credentialStates[account] = result.state(value: value)
+        if result.isSuccess { failedCredentialWrites.removeValue(forKey: account) }
+        else { failedCredentialWrites[account] = value }
+        return result
     }
 
     // MARK: - Book Variable

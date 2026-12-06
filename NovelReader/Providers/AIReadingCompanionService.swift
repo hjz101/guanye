@@ -20,7 +20,7 @@ enum AICompanionMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .recap: return "基于最近已读章节梳理主线脉络，严防剧透"
         case .characterLookup: return "根据已读内容速查人物身份、阵营与近期动向"
-        case .chapterSummary: return "提炼当前章节核心冲突、关键信息与伏笔"
+        case .chapterSummary: return "仅总结本章已显示的正文，不引用后续内容"
         }
     }
 }
@@ -420,7 +420,7 @@ final class AIReadingCompanionStore {
                 taskLine = "请根据以下已读章节内容，重点速查「\(trimmedQuery)」的身份背景、与主角关系及近期相关事件。如片段中未提及请如实说明。"
             }
         case .chapterSummary:
-            taskLine = "请提炼当前章节《\(currentChapterTitle)》的核心事件、人物变化与值得留意的伏笔。"
+            taskLine = "请仅根据本章《\(currentChapterTitle)》已显示的正文片段提炼事件和人物变化，不推断本章后续情节。"
         }
 
         let user = """

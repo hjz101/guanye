@@ -63,6 +63,8 @@ final class ReaderViewModel {
     /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
     private var pendingJumpToLastPage: Bool = false
     private var chapterLoadGeneration: UInt64 = 0
+    private var renderedChapterIndex: Int?
+    private var verticalReadThroughParagraphIndex = -1
     private var preloadTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
 
@@ -164,6 +166,8 @@ final class ReaderViewModel {
 
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
         guard chapters.indices.contains(index) else { return }
+        renderedChapterIndex = nil
+        verticalReadThroughParagraphIndex = -1
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
@@ -239,6 +243,7 @@ final class ReaderViewModel {
             baseChapterComments = structured.comments
             reloadLocalNotesAndMergeComments()
             currentCharOffset = max(0, targetCharOffset)
+            renderedChapterIndex = index
             repaginate(preservingOffset: !jumpToLastPage)
             if jumpToLastPage, !pageSlices.isEmpty {
                 currentPageIndex = pageSlices.count - 1
@@ -584,6 +589,20 @@ final class ReaderViewModel {
         currentPageIndex = pageIndex
         currentCharOffset = pageSlices[pageIndex].range.location
         saveProgress()
+    }
+
+    var aiReadContextText: String {
+        guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
+        if settings.pageTurnMode == .vertical {
+            return cleanedParagraphs.prefix(verticalReadThroughParagraphIndex + 1).joined(separator: "\n")
+        }
+        guard pageSlices.indices.contains(currentPageIndex) else { return "" }
+        return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
+    }
+
+    func markAIParagraphVisible(_ index: Int) {
+        guard renderedChapterIndex == currentChapterIndex, cleanedParagraphs.indices.contains(index) else { return }
+        verticalReadThroughParagraphIndex = max(verticalReadThroughParagraphIndex, index)
     }
 
     func turnPageForward() async {

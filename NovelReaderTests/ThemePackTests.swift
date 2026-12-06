@@ -17,7 +17,7 @@ struct ThemePackTests {
         let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
         #expect(manager.allPacks.count == 6)
 
-        var custom = manager.duplicatePack(ThemePack.builtInPacks[0], name: "长安夜雨主题")
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "长安夜雨主题")
         custom.chrome.accentHex = "#2A6F5B"
         custom.chrome.cardCornerRadius = 14
         custom.chrome.cardOpacity = 0.85
@@ -259,12 +259,12 @@ struct ThemePackTests {
         }
         let origWallpaper = try store.saveImage(from: img.pngData()!)
 
-        var original = manager.duplicatePack(ThemePack.builtInPacks[0], name: "原始主题")
+        var original = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "原始主题")
         original.chrome.backgroundImageFilename = origWallpaper
         manager.updatePack(original)
 
         // Cloning must deep-copy the wallpaper file to a distinct filename
-        let clone = manager.duplicatePack(original, name: "副本主题")
+        let clone = try manager.duplicatePack(original, name: "副本主题")
         let cloneWallpaper = clone.chrome.backgroundImageFilename
         #expect(cloneWallpaper != nil)
         #expect(cloneWallpaper != origWallpaper)
@@ -299,7 +299,7 @@ struct ThemePackTests {
         #expect(manager.effectivePack(for: .dark).id == "builtin.pineSmokeNight")
 
         // Share code export -> import round-trip with surrounding chat prose
-        var custom = manager.duplicatePack(ThemePack.builtInPacks[3], name: "竹林听雨")
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[3], name: "竹林听雨")
         custom.readerPaper.texture = .parchment
         custom.readerPaper.linkPaperColors = true
         custom.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue] = ThemeIconOverride(symbolName: "book.closed.fill")
@@ -459,7 +459,7 @@ struct ThemePackTests {
         #expect(rendered.contains("✦15"))
 
         // 5. Round-trip share code with new headerFooter, shelfPlankStyle, dockStyle, typographyPreset
-        var custom = manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精装")
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精装")
         custom.chrome.shelfPlankStyle = .frostedGlass
         custom.chrome.dockStyle = .compactIcons
         custom.headerFooter = ReaderHeaderFooterConfig(
@@ -532,7 +532,7 @@ struct ThemePackTests {
 
         let storeA = ThemeAssetStore(directoryURL: assetDirA)
         let managerA = ThemeManager(defaults: defaultsA, storageDirectory: dirA, assetStore: storeA)
-        var custom = managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步古籍")
+        var custom = try managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步古籍")
         custom.readerPaper.backdropArtwork = .classicDoubleFrame
         custom.chrome.coverlessBookStyle = .threadBound
         custom.chrome.audiobookStageStyle = .vinylStudio

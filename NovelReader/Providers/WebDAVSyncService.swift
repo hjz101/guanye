@@ -716,7 +716,9 @@ struct WebDAVSyncService: Sendable {
                     }
                 }
                 pack.iconOverrides = icons
-                themeManager.updatePack(pack, pruneOrphans: false)
+                guard themeManager.updatePack(pack, pruneOrphans: false) else {
+                    throw themeManager.persistenceFailure
+                }
                 themesMerged += 1
             }
 

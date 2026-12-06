@@ -13,6 +13,7 @@ struct ThemeStudioView: View {
     }
 
     @State private var editingPack: ThemePack?
+    @State private var editingSession: ThemeEditingSession?
     @State private var statusBanner: String?
     @State private var exportItem: ShareableURL?
     @State private var packPendingDelete: ThemePack?
@@ -36,9 +37,11 @@ struct ThemeStudioView: View {
                 VStack(spacing: 10) {
                     Button {
                         let basePack = themeManager.effectivePack(for: colorScheme)
-                        let created = themeManager.duplicatePack(basePack, name: "我的书房主题 \(themeManager.customPacks.count + 1)")
-                        settings.appSkin = created.baseSkin
-                        editingPack = created
+                        do {
+                            let created = try themeManager.duplicatePack(basePack, name: "我的书房主题 \(themeManager.customPacks.count + 1)")
+                            settings.appSkin = created.baseSkin
+                            openEditor(created)
+                        } catch { statusBanner = error.localizedDescription }
                     } label: {
                         Label("新建自定义主题", systemImage: "plus")
                             .frame(maxWidth: .infinity)
@@ -95,6 +98,15 @@ struct ThemeStudioView: View {
                     .studyCard(palette, cornerRadius: 14, elevated: true)
                 }
 
+                if let warning = themeManager.storageError ?? themeManager.storageWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .studyCard(palette, cornerRadius: 14)
+                }
+
                 // 3. Custom Theme Packs
                 if !themeManager.customPacks.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
@@ -142,7 +154,10 @@ struct ThemeStudioView: View {
             storageBytes = themeManager.assetStorageBytes()
         }
         .navigationDestination(item: $editingPack) { pack in
-            ThemeEditorView(pack: pack)
+            if let editingSession { ThemeEditorView(pack: pack, session: editingSession) }
+        }
+        .onChange(of: editingPack?.id) { _, id in
+            if id == nil { finishEditing() }
         }
         .sheet(item: $exportItem) { item in
             ShareActivitySheet(activityItems: [item.url]) {
@@ -159,11 +174,12 @@ struct ThemeStudioView: View {
             presenting: packPendingDelete
         ) { target in
             Button("删除", role: .destructive) {
-                withAnimation {
-                    themeManager.deletePack(target.id)
+                if themeManager.deletePack(target.id) {
                     storageBytes = themeManager.assetStorageBytes()
+                    statusBanner = "已删除主题「\(target.name)」"
+                } else {
+                    statusBanner = themeManager.storageError
                 }
-                statusBanner = "已删除主题「\(target.name)」并清理关联素材"
                 packPendingDelete = nil
             }
             Button("取消", role: .cancel) {
@@ -172,6 +188,23 @@ struct ThemeStudioView: View {
         } message: { target in
             Text("「\(target.name)」及其专属壁纸、自定义图标将被永久移除，无法撤销。")
         }
+    }
+
+    private func openEditor(_ pack: ThemePack) {
+        editingSession = ThemeEditingSession(pack: pack)
+        editingPack = pack
+    }
+
+    private func finishEditing() {
+        guard let session = editingSession else { return }
+        if session.finish(using: themeManager) {
+            if themeManager.activePackID == session.draft.id { settings.appSkin = session.draft.baseSkin }
+        } else {
+            statusBanner = themeManager.storageError
+            session.discard(using: themeManager)
+        }
+        editingSession = nil
+        storageBytes = themeManager.assetStorageBytes()
     }
 
     // MARK: - Appearance & Day/Night Auto-Switch Card
@@ -516,7 +549,7 @@ struct ThemeStudioView: View {
             HStack(spacing: 14) {
                 if !pack.isBuiltIn {
                     Button {
-                        editingPack = pack
+                        openEditor(pack)
                     } label: {
                         Label("定制编辑", systemImage: "slider.horizontal.3")
                             .font(.caption.weight(.semibold))
@@ -526,13 +559,15 @@ struct ThemeStudioView: View {
                 }
 
                 Button {
-                    let cloned = themeManager.duplicatePack(pack)
-                    settings.appSkin = cloned.baseSkin
-                    if cloned.readerPaper.linkPaperColors {
-                        settings.followThemePaperColors = true
-                    }
-                    storageBytes = themeManager.assetStorageBytes()
-                    editingPack = cloned
+                    do {
+                        let cloned = try themeManager.duplicatePack(pack)
+                        settings.appSkin = cloned.baseSkin
+                        if cloned.readerPaper.linkPaperColors {
+                            settings.followThemePaperColors = true
+                        }
+                        storageBytes = themeManager.assetStorageBytes()
+                        openEditor(cloned)
+                    } catch { statusBanner = error.localizedDescription }
                 } label: {
                     Label(pack.isBuiltIn ? "复制改造" : "复制副本", systemImage: "doc.on.doc")
                         .font(.caption.weight(.medium))

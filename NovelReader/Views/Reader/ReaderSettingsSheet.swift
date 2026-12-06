@@ -27,6 +27,8 @@ struct ReaderSettingsSheet: View {
     @State private var fontImportMessage: String?
     @State private var screenBrightness: Double = 0.5
     @State private var editingThemePack: ThemePack?
+    @State private var editingThemeSession: ThemeEditingSession?
+    @State private var themeSaveError: String?
     @State private var showHighlightRules = false
     @State private var highlightRuleStore = HighlightRuleStore.shared
 
@@ -170,11 +172,20 @@ struct ReaderSettingsSheet: View {
                 screenBrightness = Double(screen.brightness)
             }
         }
+        .alert("主题未保存", isPresented: Binding(
+            get: { themeSaveError != nil },
+            set: { if !$0 { themeSaveError = nil } }
+        )) { Button("知道了", role: .cancel) { themeSaveError = nil } } message: {
+            Text(themeSaveError ?? "")
+        }
         .sheet(item: $editingThemePack, onDismiss: {
+            finishThemeEditing()
             onTypographyChanged()
         }) { pack in
             NavigationStack {
-                ThemeEditorView(pack: pack, initialSection: .paper)
+                if let editingThemeSession {
+                    ThemeEditorView(pack: pack, session: editingThemeSession, initialSection: .paper)
+                }
             }
         }
         .sheet(isPresented: $showHighlightRules, onDismiss: {
@@ -185,6 +196,22 @@ struct ReaderSettingsSheet: View {
     }
 
     // MARK: - Subpage Top Bar
+
+    private func openThemeEditor(_ pack: ThemePack) {
+        editingThemeSession = ThemeEditingSession(pack: pack)
+        editingThemePack = pack
+    }
+
+    private func finishThemeEditing() {
+        guard let session = editingThemeSession else { return }
+        if session.finish(using: themeManager) {
+            if themeManager.activePackID == session.draft.id { settings.appSkin = session.draft.baseSkin }
+        } else {
+            themeSaveError = themeManager.storageError
+            session.discard(using: themeManager)
+        }
+        editingThemeSession = nil
+    }
 
     private var subpageHeader: some View {
         HStack {
@@ -500,11 +527,13 @@ struct ReaderSettingsSheet: View {
                     Button {
                         let current = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
                         if current.isBuiltIn {
-                            let cloned = themeManager.duplicatePack(current, name: "\(current.name) · 定制")
-                            settings.appSkin = cloned.baseSkin
-                            editingThemePack = cloned
+                            do {
+                                let cloned = try themeManager.duplicatePack(current, name: "\(current.name) · 定制")
+                                settings.appSkin = cloned.baseSkin
+                                openThemeEditor(cloned)
+                            } catch { themeSaveError = error.localizedDescription }
                         } else {
-                            editingThemePack = current
+                            openThemeEditor(current)
                         }
                     } label: {
                         VStack(spacing: 2) {

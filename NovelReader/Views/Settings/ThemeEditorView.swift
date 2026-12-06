@@ -1,19 +1,14 @@
 import PhotosUI
 import SwiftUI
 
-/// Theme numbers come from user-editable JSON; never let an unbounded Double trap Int().
-private func themeSafeInt(_ value: Double, fallback: Int = 0, min: Int = -1_000_000, max: Int = 1_000_000) -> Int {
-    guard value.isFinite else { return fallback }
-    return Swift.max(min, Swift.min(max, Int(value.rounded())))
-}
-
 struct ThemeEditorView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
     private let initialSnapshot: ThemePack
-    @State private var draft: ThemePack
+    @State private var session: ThemeEditingSession
     @State private var previewMode: PreviewMode = .reader
     @State private var previewAppearance: ColorScheme?
     @State private var activeSection: EditorSection
@@ -41,10 +36,15 @@ struct ThemeEditorView: View {
         var id: String { rawValue }
     }
 
-    init(pack: ThemePack, initialSection: EditorSection = .chrome) {
+    init(
+        pack: ThemePack, session: ThemeEditingSession, initialSection: EditorSection = .chrome,
+        previewAppearance: ColorScheme? = nil, showFullscreenPreview: Bool = false
+    ) {
         self.initialSnapshot = pack
-        _draft = State(initialValue: pack)
+        _session = State(initialValue: session)
         _activeSection = State(initialValue: initialSection)
+        _previewAppearance = State(initialValue: previewAppearance)
+        _showFullscreenPreview = State(initialValue: showFullscreenPreview)
     }
 
     private var effectivePreviewScheme: ColorScheme {
@@ -56,11 +56,11 @@ struct ThemeEditorView: View {
     }
 
     private var previewPalette: AppSkinPalette {
-        AppSkinPalette.palette(for: draft, colorScheme: effectivePreviewScheme)
+        AppSkinPalette.palette(for: session.draft, colorScheme: effectivePreviewScheme)
     }
 
     private var editorChromePalette: AppSkinPalette {
-        AppSkinPalette.palette(for: draft, colorScheme: colorScheme)
+        AppSkinPalette.palette(for: session.draft, colorScheme: colorScheme)
     }
 
     var body: some View {
@@ -155,8 +155,8 @@ struct ThemeEditorView: View {
             // Active Editor Controls
             ScrollView {
                 VStack(spacing: 14) {
-                    if let photoError {
-                        Text(photoError)
+                    if let error = photoError ?? session.importError {
+                        Text(error)
                             .font(.caption)
                             .foregroundStyle(editorChromePalette.accent)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -205,14 +205,18 @@ struct ThemeEditorView: View {
             }
         }
         .studyCanvas(editorChromePalette)
-        .navigationTitle(draft.name.isEmpty ? "定制主题" : draft.name)
+        .navigationTitle(session.draft.name.isEmpty ? "定制主题" : session.draft.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if draft != initialSnapshot {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("完成") { if commitEdits() { dismiss() } }
+                    .foregroundStyle(editorChromePalette.accent)
+            }
+            if session.draft != initialSnapshot {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("还原") {
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            draft = initialSnapshot
+                            session.restore(using: themeManager)
                         }
                         feedbackNotice = "已还原为本次打开时的主题配置"
                     }
@@ -222,40 +226,34 @@ struct ThemeEditorView: View {
             }
         }
         .hidesMainDock()
-        .onChange(of: draft) { _, newValue in
-            themeManager.updatePack(newValue, pruneOrphans: false)
-            if themeManager.activePackID == newValue.id {
-                settings.appSkin = newValue.baseSkin
-            }
-        }
-        .onDisappear {
-            themeManager.pruneUnreferencedAssets()
-        }
         .onChange(of: globalPhotoItem) { _, item in
-            Task { await importPhoto(item, target: .global) }
+            importPhoto(item, target: .global)
         }
         .onChange(of: readerPhotoItem) { _, item in
-            Task { await importPhoto(item, target: .readerLight) }
+            importPhoto(item, target: .readerLight)
         }
         .onChange(of: readerDarkPhotoItem) { _, item in
-            Task { await importPhoto(item, target: .readerDark) }
+            importPhoto(item, target: .readerDark)
         }
         .sheet(item: $editingIconSlot) { slot in
             IconSlotPickerSheet(
                 slot: slot,
                 palette: editorChromePalette,
-                currentOverride: draft.iconOverrides[slot.rawValue]
+                currentOverride: session.draft.iconOverrides[slot.rawValue],
+                assetStore: themeManager.assetStore,
+                onCreatedAsset: { session.recordCreatedAsset($0) }
             ) { newOverride in
+                guard !session.isClosed else { return }
                 if let newOverride {
-                    draft.iconOverrides[slot.rawValue] = newOverride
+                    session.draft.iconOverrides[slot.rawValue] = newOverride
                 } else {
-                    draft.iconOverrides.removeValue(forKey: slot.rawValue)
+                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
                 }
             }
         }
         .fullScreenCover(isPresented: $showFullscreenPreview) {
             ThemeFullscreenReaderPreview(
-                pack: draft,
+                pack: session.draft,
                 initialIsDark: previewIsDark
             )
         }
@@ -265,17 +263,17 @@ struct ThemeEditorView: View {
 
     private var liveReaderPreviewCard: some View {
         let cfg = settings.typographyConfig
-        let titleStyle = draft.chapterTitle
-        let cStyle = draft.commentStyle
+        let titleStyle = session.draft.chapterTitle
+        let cStyle = session.draft.commentStyle
         let paperBgColor: Color = {
-            if let linked = draft.readerPaper.resolvedPaperHexPair(isDark: previewIsDark),
+            if let linked = session.draft.readerPaper.resolvedPaperHexPair(isDark: previewIsDark),
                let ui = UIColor(hexString: linked.backgroundHex) {
                 return Color(uiColor: ui)
             }
             return previewIsDark ? ReaderTheme.dark.backgroundColor : ReaderTheme.paper.backgroundColor
         }()
         let paperTextColor: Color = {
-            if let linked = draft.readerPaper.resolvedPaperHexPair(isDark: previewIsDark),
+            if let linked = session.draft.readerPaper.resolvedPaperHexPair(isDark: previewIsDark),
                let ui = UIColor(hexString: linked.textHex) {
                 return Color(uiColor: ui)
             }
@@ -283,7 +281,7 @@ struct ThemeEditorView: View {
         }()
         let defaultAccent = previewPalette.accent
         let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? paperTextColor
-        let dialogueColor = draft.readerPaper.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let dialogueColor = session.draft.readerPaper.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
         let bubbleAlpha = min(max(cStyle.bubbleOpacity, 0.35), 1.0)
         let bubbleText = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent)
             .opacity(bubbleAlpha)
@@ -292,7 +290,7 @@ struct ThemeEditorView: View {
         let bubbleBorder = (cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? bubbleText.opacity(0.55))
             .opacity(bubbleAlpha)
         let radius = CGFloat(min(max(cStyle.bubbleCornerRadius, 3), 12))
-        let resolvedBgFilename = draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
+        let resolvedBgFilename = session.draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
         let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
         let titleFontSize = min(22, 14 + CGFloat(titleStyle.sizeDelta))
         let titleUIFont = titleStyle.fontFamily?.uiFont(size: titleFontSize, weight: titleWeight)
@@ -300,7 +298,7 @@ struct ThemeEditorView: View {
         let splitHeading = titleStyle.splitChapterNumber
             ? ChapterTitleThemeConfig.splitHeading("第一章 朱雀街的灯笼")
             : (kicker: nil as String?, mainTitle: "第一章 朱雀街的灯笼")
-        let hf = draft.headerFooter
+        let hf = session.draft.headerFooter
         let marginTextColor = paperTextColor.opacity(min(max(hf.opacity, 0.2), 0.95))
         let bubbleLabel = cStyle.bubbleShowIcon ? "✦28" : "28"
         let bubbleFontSize = max(9.5, 14.5 * CGFloat(min(max(cStyle.bubbleFontScale, 0.58), 0.92)))
@@ -327,9 +325,9 @@ struct ThemeEditorView: View {
 
         return ZStack {
             paperBgColor
-            if let img = ThemeAssetStore.shared.blurredImage(named: resolvedBgFilename, radius: draft.readerPaper.backgroundBlur) {
+            if let img = themeManager.assetStore.blurredImage(named: resolvedBgFilename, radius: session.draft.readerPaper.backgroundBlur) {
                 GeometryReader { geo in
-                    if draft.readerPaper.backgroundTileMode {
+                    if session.draft.readerPaper.backgroundTileMode {
                         Image(uiImage: img)
                             .resizable(resizingMode: .tile)
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -342,18 +340,18 @@ struct ThemeEditorView: View {
                             .clipped()
                     }
                 }
-                paperBgColor.opacity(min(max(draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
+                paperBgColor.opacity(min(max(session.draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
             }
-            if draft.readerPaper.texture != .none {
+            if session.draft.readerPaper.texture != .none {
                 ProceduralPaperTextureView(
-                    texture: draft.readerPaper.texture,
-                    intensity: draft.readerPaper.textureIntensity,
+                    texture: session.draft.readerPaper.texture,
+                    intensity: session.draft.readerPaper.textureIntensity,
                     isDark: previewIsDark
                 )
             }
-            if draft.readerPaper.backdropArtwork != .none {
+            if session.draft.readerPaper.backdropArtwork != .none {
                 ReaderBackdropArtworkView(
-                    artwork: draft.readerPaper.backdropArtwork,
+                    artwork: session.draft.readerPaper.backdropArtwork,
                     accentColor: defaultAccent,
                     inkColor: paperTextColor,
                     isDark: previewIsDark
@@ -520,7 +518,7 @@ struct ThemeEditorView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(draft.name.isEmpty ? "我的书房" : draft.name)
+                    Text(session.draft.name.isEmpty ? "我的书房" : session.draft.name)
                         .font(.bookSerif(size: 18, weight: .bold))
                         .foregroundStyle(previewPalette.inkPrimary)
                     Spacer()
@@ -529,19 +527,19 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("卡片圆角 \(themeSafeInt(draft.chrome.cardCornerRadius))pt")
+                        Text("卡片圆角 \(themeSafeInt(session.draft.chrome.cardCornerRadius))pt")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(previewPalette.inkPrimary)
-                        Text("不透明度 \(themeSafeInt(draft.chrome.cardOpacity * 100))% · 图标 \(draft.iconOverrides.count) 处定制")
+                        Text("不透明度 \(themeSafeInt(session.draft.chrome.cardOpacity * 100))% · 图标 \(session.draft.iconOverrides.count) 处定制")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(previewPalette.inkMuted)
                     }
                     Spacer()
                     HStack(spacing: 12) {
-                        ThemeSlotIconView(slot: .tabBookshelf, size: 15, explicitPack: draft)
-                        ThemeSlotIconView(slot: .tabDiscover, size: 15, explicitPack: draft)
-                        ThemeSlotIconView(slot: .readerComments, size: 15, explicitPack: draft)
-                        ThemeSlotIconView(slot: .tabSettings, size: 15, explicitPack: draft)
+                        ThemeSlotIconView(slot: .tabBookshelf, size: 15, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .tabDiscover, size: 15, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .readerComments, size: 15, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .tabSettings, size: 15, explicitPack: session.draft)
                     }
                     .foregroundStyle(previewPalette.accent)
                 }
@@ -561,8 +559,10 @@ struct ThemeEditorView: View {
     // MARK: - Section 1: Global Chrome & Background
 
     private var chromeControls: some View {
-        let lightBase = AppSkinPalette.palette(for: draft.baseSkin, colorScheme: .light)
-        let darkBase = AppSkinPalette.palette(for: draft.baseSkin, colorScheme: .dark)
+        let lightBase = AppSkinPalette.palette(for: session.draft.baseSkin, colorScheme: .light)
+        let darkBase = AppSkinPalette.palette(for: session.draft.baseSkin, colorScheme: .dark)
+        let globalPhotoTitle = session.draft.chrome.backgroundImageFilename == nil ? "从相册选择全局背景图" : "更换全局背景图"
+        let pickerPalette = editorChromePalette
 
         return VStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
@@ -570,19 +570,19 @@ struct ThemeEditorView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(editorChromePalette.inkMuted)
 
-                TextField("主题名称", text: $draft.name)
+                TextField("主题名称", text: $session.draft.name)
                     .font(.subheadline)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                TextField("主题简介（可选）", text: $draft.tagline)
+                TextField("主题简介（可选）", text: $session.draft.tagline)
                     .font(.caption)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                Picker("基底风格", selection: $draft.baseSkin) {
+                Picker("基底风格", selection: $session.draft.baseSkin) {
                     ForEach(AppSkinKind.allCases) { skin in
                         Text(skin.displayName).tag(skin)
                     }
@@ -604,11 +604,11 @@ struct ThemeEditorView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(CuratedThemePalette.presets) { preset in
-                            let isMatched = (draft.chrome.accentHex == preset.lightAccentHex && draft.chrome.canvasTintHex == preset.lightCanvasHex)
+                            let isMatched = (session.draft.chrome.accentHex == preset.lightAccentHex && session.draft.chrome.canvasTintHex == preset.lightCanvasHex)
                             Button {
                                 withAnimation(.easeInOut(duration: 0.18)) {
-                                    preset.apply(to: &draft, includeReaderPaper: true)
-                                    draft.readerPaper.linkPaperColors = true
+                                    preset.apply(to: &session.draft, includeReaderPaper: true)
+                                    session.draft.readerPaper.linkPaperColors = true
                                 }
                                 feedbackNotice = "已套用「\(preset.name)」日/夜双态配色及联动纸色"
                             } label: {
@@ -656,13 +656,13 @@ struct ThemeEditorView: View {
                 }
                 optionalColorPickerRow(
                     title: "浅色强调色",
-                    hex: $draft.chrome.accentHex,
+                    hex: $session.draft.chrome.accentHex,
                     fallbackColor: lightBase.accent
                 )
                 Divider().opacity(0.35)
                 optionalColorPickerRow(
                     title: "浅色画布底色",
-                    hex: $draft.chrome.canvasTintHex,
+                    hex: $session.draft.chrome.canvasTintHex,
                     fallbackColor: lightBase.canvasTop
                 )
 
@@ -676,13 +676,13 @@ struct ThemeEditorView: View {
                 }
                 optionalColorPickerRow(
                     title: "深色强调色",
-                    hex: $draft.chrome.darkAccentHex,
+                    hex: $session.draft.chrome.darkAccentHex,
                     fallbackColor: darkBase.accent
                 )
                 Divider().opacity(0.35)
                 optionalColorPickerRow(
                     title: "深色画布底色",
-                    hex: $draft.chrome.darkCanvasTintHex,
+                    hex: $session.draft.chrome.darkCanvasTintHex,
                     fallbackColor: darkBase.canvasTop
                 )
             }
@@ -695,9 +695,9 @@ struct ThemeEditorView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    if draft.chrome.backgroundImageFilename != nil {
+                    if session.draft.chrome.backgroundImageFilename != nil {
                         Button("清除") {
-                            draft.chrome.backgroundImageFilename = nil
+                            session.clearPhoto(.global)
                         }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(editorChromePalette.accent)
@@ -706,18 +706,18 @@ struct ThemeEditorView: View {
 
                 PhotosPicker(selection: $globalPhotoItem, matching: .images) {
                     Label(
-                        draft.chrome.backgroundImageFilename == nil ? "从相册选择全局背景图" : "更换全局背景图",
+                        globalPhotoTitle,
                         systemImage: "photo.on.rectangle.angled"
                     )
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(editorChromePalette.accent)
+                    .foregroundStyle(pickerPalette.accent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(editorChromePalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(pickerPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
-                if let filename = draft.chrome.backgroundImageFilename,
-                   let img = ThemeAssetStore.shared.image(named: filename) {
+                if let filename = session.draft.chrome.backgroundImageFilename,
+                   let img = themeManager.assetStore.image(named: filename) {
                     Button {
                         applyExtractedColors(from: img, sourceLabel: "全局壁纸")
                     } label: {
@@ -730,25 +730,25 @@ struct ThemeEditorView: View {
                     }
                     .buttonStyle(.plain)
 
-                    labeledSlider("背景模糊", valueText: "\(themeSafeInt(draft.chrome.backgroundBlur)) pt") {
-                        Slider(value: $draft.chrome.backgroundBlur, in: 0...24, step: 1)
+                    labeledSlider("背景模糊", valueText: "\(themeSafeInt(session.draft.chrome.backgroundBlur)) pt") {
+                        Slider(value: $session.draft.chrome.backgroundBlur, in: 0...24, step: 1)
                             .tint(editorChromePalette.accent)
                     }
-                    labeledSlider("蒙层压暗（保可读性）", valueText: "\(themeSafeInt(draft.chrome.backgroundOverlayOpacity * 100))%") {
-                        Slider(value: $draft.chrome.backgroundOverlayOpacity, in: 0.15...0.90, step: 0.05)
+                    labeledSlider("蒙层压暗（保可读性）", valueText: "\(themeSafeInt(session.draft.chrome.backgroundOverlayOpacity * 100))%") {
+                        Slider(value: $session.draft.chrome.backgroundOverlayOpacity, in: 0.15...0.90, step: 0.05)
                             .tint(editorChromePalette.accent)
                     }
                 }
 
                 Divider().opacity(0.35)
 
-                labeledSlider("卡片圆角", valueText: "\(themeSafeInt(draft.chrome.cardCornerRadius)) pt") {
-                    Slider(value: $draft.chrome.cardCornerRadius, in: 8...26, step: 2)
+                labeledSlider("卡片圆角", valueText: "\(themeSafeInt(session.draft.chrome.cardCornerRadius)) pt") {
+                    Slider(value: $session.draft.chrome.cardCornerRadius, in: 8...26, step: 2)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(draft.chrome.cardOpacity * 100))%") {
-                    Slider(value: $draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
+                labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(session.draft.chrome.cardOpacity * 100))%") {
+                    Slider(value: $session.draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
             }
@@ -763,9 +763,9 @@ struct ThemeEditorView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
                     ForEach(ShelfPlankStyle.allCases) { plank in
-                        let selected = (draft.chrome.shelfPlankStyle == plank)
+                        let selected = (session.draft.chrome.shelfPlankStyle == plank)
                         Button {
-                            draft.chrome.shelfPlankStyle = plank
+                            session.draft.chrome.shelfPlankStyle = plank
                         } label: {
                             Text(plank.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -793,9 +793,9 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 8) {
                     ForEach(DockChromeStyle.allCases) { style in
-                        let selected = (draft.chrome.dockStyle == style)
+                        let selected = (session.draft.chrome.dockStyle == style)
                         Button {
-                            draft.chrome.dockStyle = style
+                            session.draft.chrome.dockStyle = style
                         } label: {
                             Text(style.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -823,9 +823,9 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 8) {
                     ForEach(CoverlessBookStyle.allCases) { style in
-                        let selected = (draft.chrome.coverlessBookStyle == style)
+                        let selected = (session.draft.chrome.coverlessBookStyle == style)
                         Button {
-                            draft.chrome.coverlessBookStyle = style
+                            session.draft.chrome.coverlessBookStyle = style
                         } label: {
                             Text(style.displayName)
                                 .font(.caption2.weight(selected ? .semibold : .regular))
@@ -855,9 +855,9 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 8) {
                     ForEach(AudiobookStageStyle.allCases) { style in
-                        let selected = (draft.chrome.audiobookStageStyle == style)
+                        let selected = (session.draft.chrome.audiobookStageStyle == style)
                         Button {
-                            draft.chrome.audiobookStageStyle = style
+                            session.draft.chrome.audiobookStageStyle = style
                         } label: {
                             Text(style.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -883,9 +883,9 @@ struct ThemeEditorView: View {
             // Optional Theme-Bundled Typography Preset
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(isOn: Binding(
-                    get: { draft.typographyPreset != nil },
+                    get: { session.draft.typographyPreset != nil },
                     set: { enabled in
-                        draft.typographyPreset = enabled ? settings.currentTypographyPreset() : nil
+                        session.draft.typographyPreset = enabled ? settings.currentTypographyPreset() : nil
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -899,7 +899,7 @@ struct ThemeEditorView: View {
                 }
                 .tint(editorChromePalette.accent)
 
-                if let preset = draft.typographyPreset {
+                if let preset = session.draft.typographyPreset {
                     HStack {
                         Text("\(preset.fontFamily.displayName) · \(Int(preset.fontSize))pt · 行距 \(Int(preset.lineSpacing)) · 边距 \(Int(preset.horizontalMargin))")
                             .font(.system(size: 11, design: .monospaced))
@@ -907,7 +907,7 @@ struct ThemeEditorView: View {
                             .lineLimit(1)
                         Spacer()
                         Button("更新为当前排版") {
-                            draft.typographyPreset = settings.currentTypographyPreset()
+                            session.draft.typographyPreset = settings.currentTypographyPreset()
                             feedbackNotice = "已捕获当前阅读排版参数"
                         }
                         .font(.caption2.weight(.semibold))
@@ -926,7 +926,10 @@ struct ThemeEditorView: View {
     // MARK: - Section 2: Reader Paper Texture, Linked Colors & Wallpaper
 
     private var paperControls: some View {
-        VStack(spacing: 12) {
+        let lightPhotoTitle = session.draft.readerPaper.backgroundImageFilename == nil ? "日间壁纸" : "更换日间图"
+        let darkPhotoTitle = session.draft.readerPaper.darkBackgroundImageFilename == nil ? "夜间壁纸" : "更换夜间图"
+        let pickerPalette = editorChromePalette
+        return VStack(spacing: 12) {
             // Built-in procedural paper texture
             VStack(alignment: .leading, spacing: 10) {
                 Text("内置程序化纸纹（零图片体积 · 120Hz 流畅）")
@@ -935,10 +938,10 @@ struct ThemeEditorView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
                     ForEach(ReaderPaperTexture.allCases) { tex in
-                        let selected = (draft.readerPaper.texture == tex)
+                        let selected = (session.draft.readerPaper.texture == tex)
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
-                                draft.readerPaper.texture = tex
+                                session.draft.readerPaper.texture = tex
                             }
                         } label: {
                             Text(tex.displayName)
@@ -959,9 +962,9 @@ struct ThemeEditorView: View {
                     }
                 }
 
-                if draft.readerPaper.texture != .none {
-                    labeledSlider("纸纹清晰度", valueText: "\(themeSafeInt(draft.readerPaper.textureIntensity * 100))%") {
-                        Slider(value: $draft.readerPaper.textureIntensity, in: 0.15...1.0, step: 0.05)
+                if session.draft.readerPaper.texture != .none {
+                    labeledSlider("纸纹清晰度", valueText: "\(themeSafeInt(session.draft.readerPaper.textureIntensity * 100))%") {
+                        Slider(value: $session.draft.readerPaper.textureIntensity, in: 0.15...1.0, step: 0.05)
                             .tint(editorChromePalette.accent)
                     }
                 }
@@ -974,10 +977,10 @@ struct ThemeEditorView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
                     ForEach(ReaderBackdropArtwork.allCases) { art in
-                        let selected = (draft.readerPaper.backdropArtwork == art)
+                        let selected = (session.draft.readerPaper.backdropArtwork == art)
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
-                                draft.readerPaper.backdropArtwork = art
+                                session.draft.readerPaper.backdropArtwork = art
                             }
                         } label: {
                             Text(art.displayName)
@@ -1003,7 +1006,7 @@ struct ThemeEditorView: View {
 
             // Linked Reader Paper Colors
             VStack(alignment: .leading, spacing: 10) {
-                Toggle(isOn: $draft.readerPaper.linkPaperColors) {
+                Toggle(isOn: $session.draft.readerPaper.linkPaperColors) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("联动阅读正文纸张配色")
                             .font(.subheadline.weight(.semibold))
@@ -1014,52 +1017,52 @@ struct ThemeEditorView: View {
                     }
                 }
                 .tint(editorChromePalette.accent)
-                .onChange(of: draft.readerPaper.linkPaperColors) { _, enabled in
+                .onChange(of: session.draft.readerPaper.linkPaperColors) { _, enabled in
                     if enabled {
-                        if draft.readerPaper.lightBackgroundHex == nil { draft.readerPaper.lightBackgroundHex = "#F6EFE2" }
-                        if draft.readerPaper.lightTextHex == nil { draft.readerPaper.lightTextHex = "#2C241B" }
-                        if draft.readerPaper.darkBackgroundHex == nil { draft.readerPaper.darkBackgroundHex = "#181512" }
-                        if draft.readerPaper.darkTextHex == nil { draft.readerPaper.darkTextHex = "#CEC5B8" }
+                        if session.draft.readerPaper.lightBackgroundHex == nil { session.draft.readerPaper.lightBackgroundHex = "#F6EFE2" }
+                        if session.draft.readerPaper.lightTextHex == nil { session.draft.readerPaper.lightTextHex = "#2C241B" }
+                        if session.draft.readerPaper.darkBackgroundHex == nil { session.draft.readerPaper.darkBackgroundHex = "#181512" }
+                        if session.draft.readerPaper.darkTextHex == nil { session.draft.readerPaper.darkTextHex = "#CEC5B8" }
                     }
                 }
 
-                if draft.readerPaper.linkPaperColors {
+                if session.draft.readerPaper.linkPaperColors {
                     Divider().opacity(0.35)
                     optionalColorPickerRow(
                         title: "日间纸张底色",
-                        hex: $draft.readerPaper.lightBackgroundHex,
+                        hex: $session.draft.readerPaper.lightBackgroundHex,
                         fallbackColor: ReaderTheme.paper.backgroundColor
                     )
                     optionalColorPickerRow(
                         title: "日间正文墨色",
-                        hex: $draft.readerPaper.lightTextHex,
+                        hex: $session.draft.readerPaper.lightTextHex,
                         fallbackColor: ReaderTheme.paper.textColor
                     )
                     contrastAuditBanner(
                         modeLabel: "日间",
-                        bgHex: draft.readerPaper.lightBackgroundHex ?? "#F6EFE2",
-                        textHex: draft.readerPaper.lightTextHex ?? "#2C241B"
+                        bgHex: session.draft.readerPaper.lightBackgroundHex ?? "#F6EFE2",
+                        textHex: session.draft.readerPaper.lightTextHex ?? "#2C241B"
                     ) { fixedHex in
-                        draft.readerPaper.lightTextHex = fixedHex
+                        session.draft.readerPaper.lightTextHex = fixedHex
                         feedbackNotice = "已优化日间护眼正文墨色（对比度 ≥ 7:1）"
                     }
                     Divider().opacity(0.35)
                     optionalColorPickerRow(
                         title: "夜间纸张底色",
-                        hex: $draft.readerPaper.darkBackgroundHex,
+                        hex: $session.draft.readerPaper.darkBackgroundHex,
                         fallbackColor: ReaderTheme.dark.backgroundColor
                     )
                     optionalColorPickerRow(
                         title: "夜间正文墨色",
-                        hex: $draft.readerPaper.darkTextHex,
+                        hex: $session.draft.readerPaper.darkTextHex,
                         fallbackColor: ReaderTheme.dark.textColor
                     )
                     contrastAuditBanner(
                         modeLabel: "夜间",
-                        bgHex: draft.readerPaper.darkBackgroundHex ?? "#181512",
-                        textHex: draft.readerPaper.darkTextHex ?? "#CEC5B8"
+                        bgHex: session.draft.readerPaper.darkBackgroundHex ?? "#181512",
+                        textHex: session.draft.readerPaper.darkTextHex ?? "#CEC5B8"
                     ) { fixedHex in
-                        draft.readerPaper.darkTextHex = fixedHex
+                        session.draft.readerPaper.darkTextHex = fixedHex
                         feedbackNotice = "已优化夜间护眼正文墨色（对比度 ≥ 7:1）"
                     }
                 }
@@ -1074,10 +1077,10 @@ struct ThemeEditorView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    if draft.readerPaper.backgroundImageFilename != nil || draft.readerPaper.darkBackgroundImageFilename != nil {
+                    if session.draft.readerPaper.backgroundImageFilename != nil || session.draft.readerPaper.darkBackgroundImageFilename != nil {
                         Button("清除全部") {
-                            draft.readerPaper.backgroundImageFilename = nil
-                            draft.readerPaper.darkBackgroundImageFilename = nil
+                            session.clearPhoto(.readerLight)
+                            session.clearPhoto(.readerDark)
                         }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(editorChromePalette.accent)
@@ -1091,32 +1094,32 @@ struct ThemeEditorView: View {
                 HStack(spacing: 8) {
                     PhotosPicker(selection: $readerPhotoItem, matching: .images) {
                         Label(
-                            draft.readerPaper.backgroundImageFilename == nil ? "日间壁纸" : "更换日间图",
+                            lightPhotoTitle,
                             systemImage: "sun.max.fill"
                         )
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.accent)
+                        .foregroundStyle(pickerPalette.accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(editorChromePalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(pickerPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
 
                     PhotosPicker(selection: $readerDarkPhotoItem, matching: .images) {
                         Label(
-                            draft.readerPaper.darkBackgroundImageFilename == nil ? "夜间壁纸" : "更换夜间图",
+                            darkPhotoTitle,
                             systemImage: "moon.stars.fill"
                         )
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.inkPrimary)
+                        .foregroundStyle(pickerPalette.inkPrimary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(pickerPalette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                 }
 
-                let activePreviewFilename = draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
+                let activePreviewFilename = session.draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
                 if let filename = activePreviewFilename,
-                   let img = ThemeAssetStore.shared.image(named: filename) {
+                   let img = themeManager.assetStore.image(named: filename) {
                     Button {
                         applyExtractedColors(from: img, sourceLabel: "阅读壁纸")
                     } label: {
@@ -1129,17 +1132,17 @@ struct ThemeEditorView: View {
                     }
                     .buttonStyle(.plain)
 
-                    labeledSlider("护眼蒙层浓度", valueText: "\(themeSafeInt(draft.readerPaper.backgroundOverlayOpacity * 100))%") {
-                        Slider(value: $draft.readerPaper.backgroundOverlayOpacity, in: 0.15...0.92, step: 0.05)
+                    labeledSlider("护眼蒙层浓度", valueText: "\(themeSafeInt(session.draft.readerPaper.backgroundOverlayOpacity * 100))%") {
+                        Slider(value: $session.draft.readerPaper.backgroundOverlayOpacity, in: 0.15...0.92, step: 0.05)
                             .tint(editorChromePalette.accent)
                     }
 
-                    labeledSlider("壁纸柔焦模糊", valueText: "\(themeSafeInt(draft.readerPaper.backgroundBlur)) pt") {
-                        Slider(value: $draft.readerPaper.backgroundBlur, in: 0...20, step: 1)
+                    labeledSlider("壁纸柔焦模糊", valueText: "\(themeSafeInt(session.draft.readerPaper.backgroundBlur)) pt") {
+                        Slider(value: $session.draft.readerPaper.backgroundBlur, in: 0...20, step: 1)
                             .tint(editorChromePalette.accent)
                     }
 
-                    Toggle(isOn: $draft.readerPaper.backgroundTileMode) {
+                    Toggle(isOn: $session.draft.readerPaper.backgroundTileMode) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("无缝纹理平铺模式")
                                 .font(.caption.weight(.semibold))
@@ -1151,7 +1154,7 @@ struct ThemeEditorView: View {
                     }
                     .tint(editorChromePalette.accent)
 
-                    if draft.readerPaper.backgroundOverlayOpacity < 0.35 {
+                    if session.draft.readerPaper.backgroundOverlayOpacity < 0.35 {
                         Label("蒙层过低可能影响复杂图片上的正文对比度，建议保持 45% 以上。", systemImage: "exclamationmark.triangle.fill")
                             .font(.caption2)
                             .foregroundStyle(editorChromePalette.accent)
@@ -1169,7 +1172,7 @@ struct ThemeEditorView: View {
 
                 optionalColorPickerRow(
                     title: "对话引号独立染色",
-                    hex: $draft.readerPaper.dialogueColorHex,
+                    hex: $session.draft.readerPaper.dialogueColorHex,
                     fallbackColor: editorChromePalette.accent
                 )
 
@@ -1181,9 +1184,9 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 8) {
                     ForEach(TTSHighlightStyle.allCases) { style in
-                        let selected = (draft.readerPaper.ttsHighlightStyle == style)
+                        let selected = (session.draft.readerPaper.ttsHighlightStyle == style)
                         Button {
-                            draft.readerPaper.ttsHighlightStyle = style
+                            session.draft.readerPaper.ttsHighlightStyle = style
                         } label: {
                             Text(style.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -1205,7 +1208,7 @@ struct ThemeEditorView: View {
 
                 optionalColorPickerRow(
                     title: "跟读高亮独立配色",
-                    hex: $draft.readerPaper.ttsHighlightHex,
+                    hex: $session.draft.readerPaper.ttsHighlightHex,
                     fallbackColor: editorChromePalette.accent
                 )
             }
@@ -1224,7 +1227,7 @@ struct ThemeEditorView: View {
                         .font(.subheadline)
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    Picker("对齐", selection: $draft.chapterTitle.alignment) {
+                    Picker("对齐", selection: $session.draft.chapterTitle.alignment) {
                         ForEach(ChapterTitleAlignment.allCases) { align in
                             Text(align.displayName).tag(align)
                         }
@@ -1235,7 +1238,7 @@ struct ThemeEditorView: View {
 
                 Divider().opacity(0.35)
 
-                Toggle(isOn: $draft.chapterTitle.splitChapterNumber) {
+                Toggle(isOn: $session.draft.chapterTitle.splitChapterNumber) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("章号与标题自动分行")
                             .font(.subheadline.weight(.medium))
@@ -1249,7 +1252,7 @@ struct ThemeEditorView: View {
 
                 Divider().opacity(0.35)
 
-                Toggle(isOn: $draft.chapterTitle.dropCapEnabled) {
+                Toggle(isOn: $session.draft.chapterTitle.dropCapEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("章首首字下沉放大")
                             .font(.subheadline.weight(.medium))
@@ -1268,7 +1271,7 @@ struct ThemeEditorView: View {
                         .font(.subheadline)
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    Picker("标题字体", selection: $draft.chapterTitle.fontFamily) {
+                    Picker("标题字体", selection: $session.draft.chapterTitle.fontFamily) {
                         Text("跟随正文").tag(Optional<ReaderFontFamily>.none)
                         ForEach(ReaderFontFamily.allCases) { family in
                             Text(family.displayName).tag(Optional(family))
@@ -1278,7 +1281,7 @@ struct ThemeEditorView: View {
                     .tint(editorChromePalette.accent)
                 }
 
-                Toggle("标题字重加粗", isOn: $draft.chapterTitle.isBold)
+                Toggle("标题字重加粗", isOn: $session.draft.chapterTitle.isBold)
                     .font(.subheadline)
                     .foregroundStyle(editorChromePalette.inkPrimary)
                     .tint(editorChromePalette.accent)
@@ -1291,9 +1294,9 @@ struct ThemeEditorView: View {
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(ChapterTitleDecoration.allCases) { dec in
-                        let selected = (draft.chapterTitle.decoration == dec)
+                        let selected = (session.draft.chapterTitle.decoration == dec)
                         Button {
-                            draft.chapterTitle.decoration = dec
+                            session.draft.chapterTitle.decoration = dec
                         } label: {
                             Text(dec.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -1317,18 +1320,18 @@ struct ThemeEditorView: View {
             .studyCard(editorChromePalette)
 
             VStack(spacing: 12) {
-                labeledSlider("标题相对正文字号", valueText: "+\(themeSafeInt(draft.chapterTitle.sizeDelta)) pt") {
-                    Slider(value: $draft.chapterTitle.sizeDelta, in: 2...12, step: 1)
+                labeledSlider("标题相对正文字号", valueText: "+\(themeSafeInt(session.draft.chapterTitle.sizeDelta)) pt") {
+                    Slider(value: $session.draft.chapterTitle.sizeDelta, in: 2...12, step: 1)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("标题上方留白", valueText: "\(themeSafeInt(draft.chapterTitle.topSpacing)) pt") {
-                    Slider(value: $draft.chapterTitle.topSpacing, in: 0...40, step: 2)
+                labeledSlider("标题上方留白", valueText: "\(themeSafeInt(session.draft.chapterTitle.topSpacing)) pt") {
+                    Slider(value: $session.draft.chapterTitle.topSpacing, in: 0...40, step: 2)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("标题下方留白", valueText: "\(themeSafeInt(draft.chapterTitle.bottomSpacing)) pt") {
-                    Slider(value: $draft.chapterTitle.bottomSpacing, in: 10...36, step: 2)
+                labeledSlider("标题下方留白", valueText: "\(themeSafeInt(session.draft.chapterTitle.bottomSpacing)) pt") {
+                    Slider(value: $session.draft.chapterTitle.bottomSpacing, in: 10...36, step: 2)
                         .tint(editorChromePalette.accent)
                 }
 
@@ -1336,7 +1339,7 @@ struct ThemeEditorView: View {
 
                 optionalColorPickerRow(
                     title: "标题独立文字色",
-                    hex: $draft.chapterTitle.colorHex,
+                    hex: $session.draft.chapterTitle.colorHex,
                     fallbackColor: settings.effectiveTextColor
                 )
             }
@@ -1356,9 +1359,9 @@ struct ThemeEditorView: View {
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(CommentBubbleStyle.allCases) { style in
-                        let selected = (draft.commentStyle.bubbleStyle == style)
+                        let selected = (session.draft.commentStyle.bubbleStyle == style)
                         Button {
-                            draft.commentStyle.bubbleStyle = style
+                            session.draft.commentStyle.bubbleStyle = style
                         } label: {
                             Text(style.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -1378,27 +1381,27 @@ struct ThemeEditorView: View {
                     }
                 }
 
-                if draft.commentStyle.bubbleStyle == .capsule || draft.commentStyle.bubbleStyle == .stamp {
-                    labeledSlider("气泡圆角", valueText: "\(themeSafeInt(draft.commentStyle.bubbleCornerRadius)) pt") {
-                        Slider(value: $draft.commentStyle.bubbleCornerRadius, in: 3...12, step: 1)
+                if session.draft.commentStyle.bubbleStyle == .capsule || session.draft.commentStyle.bubbleStyle == .stamp {
+                    labeledSlider("气泡圆角", valueText: "\(themeSafeInt(session.draft.commentStyle.bubbleCornerRadius)) pt") {
+                        Slider(value: $session.draft.commentStyle.bubbleCornerRadius, in: 3...12, step: 1)
                             .tint(editorChromePalette.accent)
                     }
                     .padding(.top, 4)
                 }
 
-                labeledSlider("气泡字号比例", valueText: "\(themeSafeInt(draft.commentStyle.bubbleFontScale * 100))%") {
-                    Slider(value: $draft.commentStyle.bubbleFontScale, in: 0.58...0.92, step: 0.02)
+                labeledSlider("气泡字号比例", valueText: "\(themeSafeInt(session.draft.commentStyle.bubbleFontScale * 100))%") {
+                    Slider(value: $session.draft.commentStyle.bubbleFontScale, in: 0.58...0.92, step: 0.02)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("气泡透明度", valueText: "\(themeSafeInt(draft.commentStyle.bubbleOpacity * 100))%") {
-                    Slider(value: $draft.commentStyle.bubbleOpacity, in: 0.35...1.0, step: 0.05)
+                labeledSlider("气泡透明度", valueText: "\(themeSafeInt(session.draft.commentStyle.bubbleOpacity * 100))%") {
+                    Slider(value: $session.draft.commentStyle.bubbleOpacity, in: 0.35...1.0, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
 
                 Divider().opacity(0.35)
 
-                Toggle("数字前显示装饰星标（✦）", isOn: $draft.commentStyle.bubbleShowIcon)
+                Toggle("数字前显示装饰星标（✦）", isOn: $session.draft.commentStyle.bubbleShowIcon)
                     .font(.subheadline)
                     .foregroundStyle(editorChromePalette.inkPrimary)
                     .tint(editorChromePalette.accent)
@@ -1413,8 +1416,8 @@ struct ThemeEditorView: View {
                             .foregroundStyle(editorChromePalette.inkMuted)
                     }
                     Spacer()
-                    Stepper(value: $draft.commentStyle.minHotCommentCount, in: 1...50) {
-                        Text("≥ \(draft.commentStyle.minHotCommentCount) 条")
+                    Stepper(value: $session.draft.commentStyle.minHotCommentCount, in: 1...50) {
+                        Text("≥ \(session.draft.commentStyle.minHotCommentCount) 条")
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(editorChromePalette.accent)
                     }
@@ -1427,19 +1430,19 @@ struct ThemeEditorView: View {
             VStack(spacing: 10) {
                 optionalColorPickerRow(
                     title: "气泡文字色",
-                    hex: $draft.commentStyle.bubbleTextHex,
+                    hex: $session.draft.commentStyle.bubbleTextHex,
                     fallbackColor: editorChromePalette.accent
                 )
                 Divider().opacity(0.35)
                 optionalColorPickerRow(
                     title: "气泡底色",
-                    hex: $draft.commentStyle.bubbleFillHex,
+                    hex: $session.draft.commentStyle.bubbleFillHex,
                     fallbackColor: editorChromePalette.accent.opacity(0.14)
                 )
                 Divider().opacity(0.35)
                 optionalColorPickerRow(
                     title: "气泡边框色",
-                    hex: $draft.commentStyle.bubbleBorderHex,
+                    hex: $session.draft.commentStyle.bubbleBorderHex,
                     fallbackColor: editorChromePalette.accent.opacity(0.55)
                 )
             }
@@ -1453,9 +1456,9 @@ struct ThemeEditorView: View {
 
                 HStack(spacing: 8) {
                     ForEach(GodCommentCardStyle.allCases) { gStyle in
-                        let selected = (draft.commentStyle.godCommentStyle == gStyle)
+                        let selected = (session.draft.commentStyle.godCommentStyle == gStyle)
                         Button {
-                            draft.commentStyle.godCommentStyle = gStyle
+                            session.draft.commentStyle.godCommentStyle = gStyle
                         } label: {
                             Text(gStyle.displayName)
                                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -1491,18 +1494,18 @@ struct ThemeEditorView: View {
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
                     Button("恢复默认") {
-                        draft.headerFooter = .default
+                        session.draft.headerFooter = .default
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(editorChromePalette.accent)
                     .buttonStyle(.plain)
                 }
 
-                marginSlotRow("顶部左侧", selection: $draft.headerFooter.headerLeft)
+                marginSlotRow("顶部左侧", selection: $session.draft.headerFooter.headerLeft)
                 Divider().opacity(0.3)
-                marginSlotRow("顶部居中", selection: $draft.headerFooter.headerCenter)
+                marginSlotRow("顶部居中", selection: $session.draft.headerFooter.headerCenter)
                 Divider().opacity(0.3)
-                marginSlotRow("顶部右侧", selection: $draft.headerFooter.headerRight)
+                marginSlotRow("顶部右侧", selection: $session.draft.headerFooter.headerRight)
             }
             .padding(14)
             .studyCard(editorChromePalette)
@@ -1512,29 +1515,29 @@ struct ThemeEditorView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(editorChromePalette.inkPrimary)
 
-                marginSlotRow("底部左侧", selection: $draft.headerFooter.footerLeft)
+                marginSlotRow("底部左侧", selection: $session.draft.headerFooter.footerLeft)
                 Divider().opacity(0.3)
-                marginSlotRow("底部居中", selection: $draft.headerFooter.footerCenter)
+                marginSlotRow("底部居中", selection: $session.draft.headerFooter.footerCenter)
                 Divider().opacity(0.3)
-                marginSlotRow("底部右侧", selection: $draft.headerFooter.footerRight)
+                marginSlotRow("底部右侧", selection: $session.draft.headerFooter.footerRight)
             }
             .padding(14)
             .studyCard(editorChromePalette)
 
             VStack(spacing: 12) {
-                labeledSlider("页眉页脚字号", valueText: String(format: "%.1f pt", draft.headerFooter.fontSize)) {
-                    Slider(value: $draft.headerFooter.fontSize, in: 9...15, step: 0.5)
+                labeledSlider("页眉页脚字号", valueText: String(format: "%.1f pt", session.draft.headerFooter.fontSize)) {
+                    Slider(value: $session.draft.headerFooter.fontSize, in: 9...15, step: 0.5)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("页眉页脚淡隐透明度", valueText: "\(themeSafeInt(draft.headerFooter.opacity * 100))%") {
-                    Slider(value: $draft.headerFooter.opacity, in: 0.20...0.95, step: 0.05)
+                labeledSlider("页眉页脚淡隐透明度", valueText: "\(themeSafeInt(session.draft.headerFooter.opacity * 100))%") {
+                    Slider(value: $session.draft.headerFooter.opacity, in: 0.20...0.95, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
 
                 Divider().opacity(0.3)
 
-                Toggle("显示顶部书眉极细分割线", isOn: $draft.headerFooter.showHeaderDivider)
+                Toggle("显示顶部书眉极细分割线", isOn: $session.draft.headerFooter.showHeaderDivider)
                     .font(.subheadline)
                     .foregroundStyle(editorChromePalette.inkPrimary)
                     .tint(editorChromePalette.accent)
@@ -1584,9 +1587,9 @@ struct ThemeEditorView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    if !draft.iconOverrides.isEmpty {
+                    if !session.draft.iconOverrides.isEmpty {
                         Button("重置全部") {
-                            draft.iconOverrides = [:]
+                            session.draft.iconOverrides = [:]
                         }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(editorChromePalette.accent)
@@ -1596,7 +1599,7 @@ struct ThemeEditorView: View {
                 HStack(spacing: 8) {
                     ForEach(ThemeIconPackPreset.allCases) { preset in
                         Button {
-                            draft.iconOverrides = preset.overrides()
+                            session.draft.iconOverrides = preset.overrides()
                         } label: {
                             Text(preset.rawValue)
                                 .font(.caption.weight(.medium))
@@ -1627,12 +1630,12 @@ struct ThemeEditorView: View {
                     VStack(spacing: 0) {
                         let slots = ThemeIconSlot.slots(in: group)
                         ForEach(Array(slots.enumerated()), id: \.element.id) { idx, slot in
-                            let isCustomized = (draft.iconOverrides[slot.rawValue] != nil)
+                            let isCustomized = (session.draft.iconOverrides[slot.rawValue] != nil)
                             Button {
                                 editingIconSlot = slot
                             } label: {
                                 HStack(spacing: 12) {
-                                    ThemeSlotIconView(slot: slot, size: 16, weight: .semibold, explicitPack: draft)
+                                    ThemeSlotIconView(slot: slot, size: 16, weight: .semibold, explicitPack: session.draft)
                                         .foregroundStyle(editorChromePalette.accent)
                                         .frame(width: 34, height: 34)
                                         .background(editorChromePalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1675,7 +1678,7 @@ struct ThemeEditorView: View {
     }
 
     private func iconOverrideSubtitle(for slot: ThemeIconSlot) -> String {
-        guard let ov = draft.iconOverrides[slot.rawValue] else {
+        guard let ov = session.draft.iconOverrides[slot.rawValue] else {
             return "默认图标（\(slot.defaultSymbol)）"
         }
         if ov.imageFilename != nil {
@@ -1747,42 +1750,35 @@ struct ThemeEditorView: View {
             return
         }
         withAnimation(.easeInOut(duration: 0.2)) {
-            draft.chrome.accentHex = extracted.lightAccentHex
-            draft.chrome.canvasTintHex = extracted.lightCanvasHex
-            draft.chrome.darkAccentHex = extracted.darkAccentHex
-            draft.chrome.darkCanvasTintHex = extracted.darkCanvasHex
-            draft.readerPaper.lightBackgroundHex = extracted.paperLightBgHex
-            draft.readerPaper.lightTextHex = extracted.paperLightTextHex
-            draft.readerPaper.darkBackgroundHex = extracted.paperDarkBgHex
-            draft.readerPaper.darkTextHex = extracted.paperDarkTextHex
-            draft.readerPaper.linkPaperColors = true
+            session.draft.chrome.accentHex = extracted.lightAccentHex
+            session.draft.chrome.canvasTintHex = extracted.lightCanvasHex
+            session.draft.chrome.darkAccentHex = extracted.darkAccentHex
+            session.draft.chrome.darkCanvasTintHex = extracted.darkCanvasHex
+            session.draft.readerPaper.lightBackgroundHex = extracted.paperLightBgHex
+            session.draft.readerPaper.lightTextHex = extracted.paperLightTextHex
+            session.draft.readerPaper.darkBackgroundHex = extracted.paperDarkBgHex
+            session.draft.readerPaper.darkTextHex = extracted.paperDarkTextHex
+            session.draft.readerPaper.linkPaperColors = true
         }
         feedbackNotice = "已根据\(sourceLabel)自动配齐日/夜书房与正文配色"
     }
 
-    private enum PhotoImportTarget {
-        case global
-        case readerLight
-        case readerDark
-    }
-
-    private func importPhoto(_ item: PhotosPickerItem?, target: PhotoImportTarget) async {
+    private func importPhoto(_ item: PhotosPickerItem?, target: ThemeEditingSession.PhotoTarget) {
         guard let item else { return }
         photoError = nil
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self) else { return }
-            let filename = try ThemeAssetStore.shared.saveImage(from: data)
-            switch target {
-            case .global:
-                draft.chrome.backgroundImageFilename = filename
-            case .readerLight:
-                draft.readerPaper.backgroundImageFilename = filename
-            case .readerDark:
-                draft.readerPaper.darkBackgroundImageFilename = filename
-            }
-        } catch {
-            photoError = "背景图处理失败：\(error.localizedDescription)"
+        session.importPhoto(target: target, assetStore: themeManager.assetStore) {
+            try await item.loadTransferable(type: Data.self)
         }
+    }
+
+    private func commitEdits() -> Bool {
+        guard !session.isClosed else { return true }
+        guard session.finish(using: themeManager) else {
+            photoError = themeManager.storageError
+            return false
+        }
+        if themeManager.activePackID == session.draft.id { settings.appSkin = session.draft.baseSkin }
+        return true
     }
 
     @ViewBuilder
@@ -1839,6 +1835,8 @@ private struct IconSlotPickerSheet: View {
     let slot: ThemeIconSlot
     let palette: AppSkinPalette
     let currentOverride: ThemeIconOverride?
+    let assetStore: ThemeAssetStore
+    let onCreatedAsset: (String) -> Void
     let onApply: (ThemeIconOverride?) -> Void
 
     @State private var selectedSymbol: String
@@ -1847,16 +1845,22 @@ private struct IconSlotPickerSheet: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var errorMsg: String?
     @State private var iconLoadEpoch = 0
+    @State private var iconLoadTask: Task<Void, Never>?
+    @State private var isClosed = false
 
     init(
         slot: ThemeIconSlot,
         palette: AppSkinPalette,
         currentOverride: ThemeIconOverride?,
+        assetStore: ThemeAssetStore,
+        onCreatedAsset: @escaping (String) -> Void,
         onApply: @escaping (ThemeIconOverride?) -> Void
     ) {
         self.slot = slot
         self.palette = palette
         self.currentOverride = currentOverride
+        self.assetStore = assetStore
+        self.onCreatedAsset = onCreatedAsset
         self.onApply = onApply
         _selectedSymbol = State(initialValue: currentOverride?.symbolName ?? slot.defaultSymbol)
         _customImageFilename = State(initialValue: currentOverride?.imageFilename)
@@ -1864,13 +1868,14 @@ private struct IconSlotPickerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let photoTitle = customImageFilename == nil ? "选择自定义图标图片" : "更换图标图片"
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Live Preview Tile
                     HStack(spacing: 14) {
                         Group {
-                            if let img = ThemeAssetStore.shared.image(named: customImageFilename) {
+                            if let img = assetStore.image(named: customImageFilename) {
                                 Image(uiImage: img)
                                     .renderingMode(useOriginalColors ? .original : .template)
                                     .resizable()
@@ -1908,6 +1913,7 @@ private struct IconSlotPickerSheet: View {
                             ForEach(slot.suggestedSymbols, id: \.self) { sym in
                                 let isChosen = (customImageFilename == nil && selectedSymbol == sym)
                                 Button {
+                                    cancelIconImport()
                                     customImageFilename = nil
                                     selectedSymbol = sym
                                     applyCurrent()
@@ -1940,7 +1946,7 @@ private struct IconSlotPickerSheet: View {
 
                         PhotosPicker(selection: $photoItem, matching: .images) {
                             Label(
-                                customImageFilename == nil ? "选择自定义图标图片" : "更换图标图片",
+                                photoTitle,
                                 systemImage: "photo.badge.plus"
                             )
                             .font(.subheadline.weight(.medium))
@@ -1969,7 +1975,7 @@ private struct IconSlotPickerSheet: View {
 
                     if currentOverride != nil || customImageFilename != nil || selectedSymbol != slot.defaultSymbol {
                         Button(role: .destructive) {
-                            iconLoadEpoch += 1
+                            cancelIconImport(close: true)
                             onApply(nil)
                             dismiss()
                         } label: {
@@ -1989,19 +1995,24 @@ private struct IconSlotPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("完成") { cancelIconImport(close: true); dismiss() }
                         .foregroundStyle(palette.accent)
                 }
             }
             .onChange(of: photoItem) { _, item in
-                Task { await loadIconPhoto(item) }
+                cancelIconImport()
+                guard let item, !isClosed else { return }
+                let epoch = iconLoadEpoch
+                iconLoadTask = Task { await loadIconPhoto(item, epoch: epoch) }
             }
+            .onDisappear { cancelIconImport(close: true) }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
     private func applyCurrent() {
+        guard !isClosed else { return }
         if let customImageFilename {
             onApply(ThemeIconOverride(symbolName: nil, imageFilename: customImageFilename, useOriginalColors: useOriginalColors))
         } else if selectedSymbol == slot.defaultSymbol {
@@ -2011,24 +2022,29 @@ private struct IconSlotPickerSheet: View {
         }
     }
 
-    private func loadIconPhoto(_ item: PhotosPickerItem?) async {
-        guard let item else { return }
-        iconLoadEpoch += 1
-        let epoch = iconLoadEpoch
+    private func cancelIconImport(close: Bool = false) {
+        iconLoadEpoch &+= 1
+        iconLoadTask?.cancel()
+        iconLoadTask = nil
+        if close { isClosed = true }
+    }
+
+    private func loadIconPhoto(_ item: PhotosPickerItem, epoch: Int) async {
         errorMsg = nil
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
-            guard epoch == iconLoadEpoch else { return }
-            let saved = try ThemeAssetStore.shared.saveIconImage(from: data)
-            guard epoch == iconLoadEpoch else {
-                if let staleURL = ThemeAssetStore.shared.fileURL(for: saved) { try? FileManager.default.removeItem(at: staleURL) }
+            guard !Task.isCancelled, !isClosed, epoch == iconLoadEpoch else { return }
+            let saved = try assetStore.saveIconImage(from: data)
+            guard !Task.isCancelled, !isClosed, epoch == iconLoadEpoch else {
+                assetStore.deleteImage(named: saved)
                 return
             }
+            onCreatedAsset(saved)
             customImageFilename = saved
             useOriginalColors = true
             applyCurrent()
         } catch {
-            if epoch == iconLoadEpoch {
+            if !Task.isCancelled, !isClosed, epoch == iconLoadEpoch {
                 errorMsg = "图标保存失败：\(error.localizedDescription)"
             }
         }
@@ -2040,6 +2056,7 @@ private struct IconSlotPickerSheet: View {
 private struct ThemeFullscreenReaderPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
 
     let pack: ThemePack
     @State private var isDark: Bool
@@ -2096,7 +2113,7 @@ private struct ThemeFullscreenReaderPreview: View {
         ZStack {
             paperBgColor.ignoresSafeArea()
 
-            if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
+            if let img = themeManager.assetStore.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
                 GeometryReader { geo in
                     if pack.readerPaper.backgroundTileMode {
                         Image(uiImage: img)

@@ -78,6 +78,8 @@ final class ReaderSettingsStore {
     }
 
     private let defaults: UserDefaults
+    private let themeManager: ThemeManager
+    private let highlightRuleStore: HighlightRuleStore
 
     var appSkin: AppSkinKind {
         didSet { defaults.set(appSkin.rawValue, forKey: Keys.appSkin) }
@@ -161,8 +163,10 @@ final class ReaderSettingsStore {
 
     var importedFonts: [ImportedFont] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, themeManager: ThemeManager = .shared, highlightRuleStore: HighlightRuleStore = .shared) {
         self.defaults = defaults
+        self.themeManager = themeManager
+        self.highlightRuleStore = highlightRuleStore
         self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .tactileBookcraft
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
@@ -215,7 +219,7 @@ final class ReaderSettingsStore {
 
     /// Active `ThemePack` matching the reader's current Light/Dark state.
     private var readerActivePack: ThemePack {
-        ThemeManager.shared.effectivePack(for: baseIsDark ? .dark : .light)
+        themeManager.effectivePack(for: baseIsDark ? .dark : .light)
     }
 
     /// True when the active ThemePack defines linked paper colors AND the reader is following it.
@@ -252,6 +256,10 @@ final class ReaderSettingsStore {
         // The rendered decorations/highlights must match the paper actually on screen,
         // even when a light base theme links to a dark paper from a theme pack.
         effectiveBackgroundUIColor.isPerceivedDark
+    }
+
+    var readerPalette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: effectiveIsDark ? .dark : .light)
     }
 
     var effectiveBackgroundColor: Color { Color(uiColor: effectiveBackgroundUIColor) }
@@ -301,7 +309,7 @@ final class ReaderSettingsStore {
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
-            highlightRules: HighlightRuleStore.shared.enabledRules(forBookTitle: bookTitle),
+            highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),
             showFooterTimeAndBattery: showFooterTimeAndBattery
         )
     }

@@ -201,6 +201,7 @@ struct BookshelfView: View {
             }
             .fullScreenCover(item: $activeBook) { book in
                 ReaderView(book: book)
+                .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
                     .onAppear {
                         if book.unreadUpdateCount > 0 {

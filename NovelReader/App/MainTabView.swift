@@ -204,6 +204,7 @@ struct MainTabView: View {
         }
         .fullScreenCover(item: $audioReaderBook) { book in
             ReaderView(book: book)
+                .id(book.id)
         }
         .fullScreenCover(item: $deepLinkMangaBook) { book in
             MangaReaderView(book: book)

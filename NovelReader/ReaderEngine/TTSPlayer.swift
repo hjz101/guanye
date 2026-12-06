@@ -195,6 +195,18 @@ final class TTSPlayer: NSObject {
     /// Optional callback invoked when the player autonomously advances/jumps to another chapter
     /// while a ReaderView for the same book is alive on screen.
     var onChapterSynced: ((UUID, Int) -> Void)?
+    @ObservationIgnored private var chapterSyncOwner: UUID?
+
+    func setChapterSyncHandler(owner: UUID, handler: @escaping (UUID, Int) -> Void) {
+        chapterSyncOwner = owner
+        onChapterSynced = handler
+    }
+
+    func clearChapterSyncHandler(owner: UUID) {
+        guard chapterSyncOwner == owner else { return }
+        chapterSyncOwner = nil
+        onChapterSynced = nil
+    }
 
     /// Legacy callbacks for standalone usage without a bound SwiftData `Book`.
     var onChapterCompleted: (() -> Void)?

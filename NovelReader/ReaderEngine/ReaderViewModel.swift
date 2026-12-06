@@ -36,6 +36,7 @@ final class ReaderViewModel {
     /// Permanent user highlight ink hex keyed by 0-based body paragraph index.
     var paragraphHighlights: [Int: String] = [:]
     var fullAttributedText: NSAttributedString = NSAttributedString()
+    let verticalStyling = ReaderParagraphStyler()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
     var previousChapterLastPage: AdjacentPagePreview? = nil
@@ -250,6 +251,7 @@ final class ReaderViewModel {
             let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
 
             // The entire candidate is ready. No suspension occurs while committing its visible state.
+            verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
             currentChapterIndex = index
             rawChapterTitle = chapter.title
             currentChapterTitle = title
@@ -631,6 +633,7 @@ final class ReaderViewModel {
             hasPaginationError = false
         }
         fullAttributedText = attr
+        verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
         pageSlices = slices
 
         if preservingOffset {

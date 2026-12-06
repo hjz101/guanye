@@ -422,6 +422,7 @@ struct BookDetailView: View {
         }
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
+                .id(book.id)
         }
         .fullScreenCover(item: $mangaBook) { book in
             MangaReaderView(book: book)

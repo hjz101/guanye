@@ -33,6 +33,7 @@ final class BookSourceSubscriptionStore {
 
     private enum Keys {
         static let subscriptions = "legado.sourceSubscriptions.v1"
+        static let appliedJSON = "legado.sourceSubscriptions.appliedJSON.v1"
     }
 
     struct RefreshSummary: Sendable {
@@ -40,14 +41,32 @@ final class BookSourceSubscriptionStore {
         let failedSubscriptions: Int
         let insertedSources: Int
         let updatedSources: Int
+        let skippedSources: Int
+
+        static let empty = RefreshSummary(updatedSubscriptions: 0, failedSubscriptions: 0, insertedSources: 0, updatedSources: 0, skippedSources: 0)
     }
 
     private let defaults: UserDefaults
+    private let fetch: @MainActor (URL) async throws -> Data
+    private let save: (ModelContext) throws -> Void
+    private var appliedJSON: [String: [String: String]] = [:]
     var subscriptions: [BookSourceSubscription] = []
     var isRefreshing = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        fetch: @escaping @MainActor (URL) async throws -> Data = { url in
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
+            }
+            return data
+        },
+        save: @escaping (ModelContext) throws -> Void = { try $0.save() }
+    ) {
         self.defaults = defaults
+        self.fetch = fetch
+        self.save = save
         load()
     }
 
@@ -74,43 +93,63 @@ final class BookSourceSubscriptionStore {
 
     func removeSubscription(_ id: UUID) {
         subscriptions.removeAll { $0.id == id }
+        appliedJSON.removeValue(forKey: id.uuidString)
         persist()
     }
 
     /// Fetches all saved subscriptions and merges decoded `LegadoBookSource` entries by `bookSourceUrl`.
     func refreshAll(into modelContext: ModelContext, existingRecords: [BookSourceRecord]) async -> RefreshSummary {
-        guard !subscriptions.isEmpty else {
-            return RefreshSummary(updatedSubscriptions: 0, failedSubscriptions: 0, insertedSources: 0, updatedSources: 0)
-        }
+        guard !isRefreshing, !subscriptions.isEmpty else { return .empty }
         isRefreshing = true
         defer { isRefreshing = false }
-
-        var byURL: [String: BookSourceRecord] = Dictionary(uniqueKeysWithValues: existingRecords.map { ($0.sourceURL, $0) })
+        let requestedSubscriptions = subscriptions
+        // Historical duplicates are retained; the first supplied record is the merge target.
+        var byURL: [String: BookSourceRecord] = [:]
+        for record in existingRecords where byURL[record.sourceURL] == nil {
+            byURL[record.sourceURL] = record
+        }
         var okSubs = 0
         var failSubs = 0
         var inserted = 0
         var updated = 0
+        var skipped = 0
 
-        for idx in subscriptions.indices {
-            guard let url = URL(string: subscriptions[idx].urlString) else {
+        for subscription in requestedSubscriptions {
+            guard !Task.isCancelled else { break }
+            guard subscriptions.contains(where: { $0.id == subscription.id && $0.urlString == subscription.urlString }) else { continue }
+            guard let url = URL(string: subscription.urlString) else {
                 failSubs += 1
                 continue
             }
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    failSubs += 1
-                    continue
-                }
+                let data = try await fetch(url)
+                guard !Task.isCancelled else { break }
+                guard let currentIndex = subscriptions.firstIndex(where: { $0.id == subscription.id && $0.urlString == subscription.urlString }) else { continue }
                 let decoded = try LegadoBookSource.decodeSources(from: data)
-                for src in decoded {
+                var seenURLs: Set<String> = []
+                let uniqueSources = decoded.filter { seenURLs.insert($0.bookSourceUrl).inserted }
+                var nextBaseline = appliedJSON[subscription.id.uuidString] ?? [:]
+                var insertedRecords: [BookSourceRecord] = []
+                var previousValues: [(BookSourceRecord, String, String, String, Date)] = []
+                var subscriptionUpdated = 0
+                var subscriptionSkipped = 0
+                // No await between examining current JSON, applying changes and saving.
+                for src in uniqueSources {
                     let rawJSON = src.toPrettyJSONString()
                     if let existing = byURL[src.bookSourceUrl] {
+                        let baseline = nextBaseline[src.bookSourceUrl]
+                        guard existing.rawJSON == baseline || (baseline == nil && existing.rawJSON == rawJSON) else {
+                            subscriptionSkipped += 1
+                            continue
+                        }
+                        nextBaseline[src.bookSourceUrl] = rawJSON
+                        guard existing.rawJSON != rawJSON || existing.name != src.bookSourceName || existing.groupName != (src.bookSourceGroup ?? "") else { continue }
+                        previousValues.append((existing, existing.name, existing.groupName, existing.rawJSON, existing.updatedAt))
                         existing.name = src.bookSourceName
                         existing.groupName = src.bookSourceGroup ?? ""
                         existing.rawJSON = rawJSON
                         existing.updatedAt = .now
-                        updated += 1
+                        subscriptionUpdated += 1
                     } else {
                         let rec = BookSourceRecord(
                             sourceURL: src.bookSourceUrl,
@@ -121,28 +160,52 @@ final class BookSourceSubscriptionStore {
                         )
                         modelContext.insert(rec)
                         byURL[src.bookSourceUrl] = rec
-                        inserted += 1
+                        insertedRecords.append(rec)
+                        nextBaseline[src.bookSourceUrl] = rawJSON
                     }
                 }
-                subscriptions[idx].lastUpdatedAt = .now
-                subscriptions[idx].lastSourceCount = decoded.count
+                do {
+                    try save(modelContext)
+                } catch {
+                    // Restore only this batch; rollback() would discard unrelated user edits.
+                    for (record, name, group, json, date) in previousValues {
+                        record.name = name
+                        record.groupName = group
+                        record.rawJSON = json
+                        record.updatedAt = date
+                    }
+                    for record in insertedRecords {
+                        byURL.removeValue(forKey: record.sourceURL)
+                        modelContext.delete(record)
+                    }
+                    throw error
+                }
+                appliedJSON[subscription.id.uuidString] = nextBaseline
+                subscriptions[currentIndex].lastUpdatedAt = .now
+                subscriptions[currentIndex].lastSourceCount = uniqueSources.count
+                inserted += insertedRecords.count
+                updated += subscriptionUpdated
+                skipped += subscriptionSkipped
                 okSubs += 1
+                persist()
             } catch {
                 failSubs += 1
             }
         }
-
-        try? modelContext.save()
-        persist()
         return RefreshSummary(
             updatedSubscriptions: okSubs,
             failedSubscriptions: failSubs,
             insertedSources: inserted,
-            updatedSources: updated
+            updatedSources: updated,
+            skippedSources: skipped
         )
     }
 
     private func load() {
+        if let data = defaults.data(forKey: Keys.appliedJSON),
+           let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
+            appliedJSON = decoded
+        }
         guard let data = defaults.data(forKey: Keys.subscriptions),
               let decoded = try? JSONDecoder().decode([BookSourceSubscription].self, from: data) else {
             subscriptions = []
@@ -154,5 +217,8 @@ final class BookSourceSubscriptionStore {
     private func persist() {
         guard let data = try? JSONEncoder().encode(subscriptions) else { return }
         defaults.set(data, forKey: Keys.subscriptions)
+        if let data = try? JSONEncoder().encode(appliedJSON) {
+            defaults.set(data, forKey: Keys.appliedJSON)
+        }
     }
 }

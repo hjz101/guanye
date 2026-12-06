@@ -12,6 +12,21 @@ final class DiscoverExploreCache {
     var booksByKey: [String: [SearchBookResult]] = [:]
     var revision: Int = 0
 
+    @ObservationIgnored private var sourceSignatures: [String: BookSourceRuleSignature] = [:]
+
+    /// Invalidate URL-keyed results when the exact rules change, including invalid JSON.
+    @discardableResult
+    func synchronizeSources(_ signatures: [BookSourceRuleSignature]) -> Set<String> {
+        var next: [String: BookSourceRuleSignature] = [:]
+        for signature in signatures where next[signature.sourceURL] == nil {
+            next[signature.sourceURL] = signature
+        }
+        let changed = Set(sourceSignatures.keys).union(next.keys).filter { sourceSignatures[$0] != next[$0] }
+        for url in changed { invalidate(sourceURL: url, notify: false) }
+        sourceSignatures = next
+        return changed
+    }
+
     func cacheKey(sourceURL: String, kindID: String) -> String {
         "\(sourceURL)::\(kindID)"
     }
@@ -53,6 +68,13 @@ struct DiscoverView: View {
         case allAggregated
         case singleSource(String) // bookSourceUrl
         case customAPI
+    }
+
+    private struct LoadTaskSignature: Equatable {
+        let selection: SelectionMode
+        let sources: [BookSourceRuleSignature]
+        let hasCustomAPI: Bool
+        let cacheRevision: Int
     }
 
     private enum AggregatedMediaMode: String, CaseIterable, Identifiable {
@@ -169,9 +191,16 @@ struct DiscoverView: View {
         return nil
     }
 
-    private var loadTaskSignature: String {
-        let srcSig = exploreSources.map(\.bookSourceUrl).joined(separator: "|")
-        return "\(selection.hashValue)::\(srcSig)::\(hasRealCustomAPI)::\(exploreCache.revision)"
+    private var loadTaskSignature: LoadTaskSignature {
+        LoadTaskSignature(
+            selection: selection,
+            sources: enabledBookSources.map(\.discoverySignature).sorted {
+                if $0.sourceURL != $1.sourceURL { return $0.sourceURL < $1.sourceURL }
+                return $0.rawJSON < $1.rawJSON
+            },
+            hasCustomAPI: hasRealCustomAPI,
+            cacheRevision: exploreCache.revision
+        )
     }
 
     var body: some View {
@@ -221,6 +250,11 @@ struct DiscoverView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .task(id: loadTaskSignature) {
+                let changedSources = exploreCache.synchronizeSources(loadTaskSignature.sources)
+                if case .singleSource(let url) = selection, changedSources.contains(url) {
+                    focusedKind = nil
+                    singleSourceKinds = []
+                }
                 // If only 1 source exists and user hasn't picked anything else, All Aggregated still works gracefully;
                 // if a previously selected single source was disabled/deleted, fall back cleanly to `.allAggregated`.
                 if case .singleSource(let url) = selection,
@@ -1613,6 +1647,7 @@ struct DiscoverView: View {
                 kinds = cached
             } else {
                 kinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                guard !Task.isCancelled, loadGeneration == generation else { return }
                 cache.kindsBySource[source.bookSourceUrl] = kinds
             }
 
@@ -1631,6 +1666,7 @@ struct DiscoverView: View {
                 fetchedBooks = cached
             } else {
                 fetchedBooks = try await LegadoProvider(source: source).explore(urlSpec: targetKind.url, page: 1)
+                guard !Task.isCancelled, loadGeneration == generation else { return }
                 if !fetchedBooks.isEmpty {
                     cache.booksByKey[key] = fetchedBooks
                 }
@@ -1705,14 +1741,16 @@ struct DiscoverView: View {
             isLoadingSingleKinds = true
             do {
                 loadedKinds = try await LegadoProvider(source: source).fetchExploreKinds()
-                guard loadGeneration == gen else { return }
+                guard !Task.isCancelled, loadGeneration == gen else { return }
                 cache.kindsBySource[source.bookSourceUrl] = loadedKinds
                 singleSourceKinds = loadedKinds
                 isLoadingSingleKinds = false
             } catch is CancellationError {
+                guard loadGeneration == gen else { return }
                 isLoadingSingleKinds = false
                 return
             } catch {
+                guard !Task.isCancelled, loadGeneration == gen else { return }
                 isLoadingSingleKinds = false
                 singleKindsError = error.localizedDescription
                 singleSourceKinds = []
@@ -1790,7 +1828,7 @@ struct DiscoverView: View {
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
-            guard loadGeneration == generation else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             if !fetched.isEmpty {
                 cache.booksByKey[key] = fetched
             }
@@ -1842,6 +1880,7 @@ struct DiscoverView: View {
     ) async {
         let cache = DiscoverExploreCache.shared
         let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+        let generation = loadGeneration
 
         if !append && !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
             focusedBooks = cached
@@ -1853,10 +1892,11 @@ struct DiscoverView: View {
         isLoadingFocused = true
         focusedError = nil
         if !append { focusedBooks = [] }
-        defer { isLoadingFocused = false }
+        defer { if loadGeneration == generation { isLoadingFocused = false } }
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             if append {
                 let existing = Set(focusedBooks.map(\.id))
                 focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
@@ -1867,6 +1907,7 @@ struct DiscoverView: View {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             focusedError = error.localizedDescription
         }
     }

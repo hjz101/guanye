@@ -654,7 +654,7 @@ struct BookSourceManagerView: View {
 
     private func refreshSubscriptions() async {
         let summary = await subscriptionStore.refreshAll(into: modelContext, existingRecords: sources)
-        statusBanner = "订阅更新完成（成功 \(summary.updatedSubscriptions) / 失败 \(summary.failedSubscriptions)）：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条。"
+        statusBanner = "订阅更新完成（成功 \(summary.updatedSubscriptions) / 失败 \(summary.failedSubscriptions)）：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条，保留本地修改 \(summary.skippedSources) 条。"
     }
 
     private func setAllEnabled(_ enabled: Bool) {

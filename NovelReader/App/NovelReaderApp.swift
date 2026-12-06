@@ -24,33 +24,11 @@ struct NovelReaderApp: App {
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {
-            let container = try ModelContainer(for: schema, configurations: [configuration])
-            Self.invalidateLegacyProseCache(in: container)
-            return container
+            return try ModelContainer(for: schema, configurations: [configuration])
         } catch {
             fatalError("无法初始化 SwiftData ModelContainer: \(error)")
         }
     }()
-
-    /// One-time invalidation of chapter prose cached by the legacy HTML sanitizer, which dropped
-    /// text outside leaf `<p>`/`<div>` blocks. Those chapters are re-fetched on next read.
-    private static func invalidateLegacyProseCache(in container: ModelContainer) {
-        let key = "migration.proseSanitizer.v2"
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: key) else { return }
-
-        let context = ModelContext(container)
-        guard let chapters = try? context.fetch(FetchDescriptor<Chapter>()) else { return }
-        var cleared = 0
-        for chapter in chapters where chapter.cachedContent != nil {
-            guard chapter.book?.sourceType.isLegadoBacked == true else { continue }
-            chapter.cachedContent = nil
-            chapter.cachedCommentsJSON = nil
-            cleared += 1
-        }
-        if cleared > 0 { try? context.save() }
-        defaults.set(true, forKey: key)
-    }
 
     var body: some Scene {
         WindowGroup {

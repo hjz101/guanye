@@ -175,18 +175,9 @@ enum TextPaginator {
         let normalizedFirst = normalizeHeadingForMatch(firstLine)
         guard !normalizedFirst.isEmpty else { return content }
 
-        // Only a line that itself looks like a chapter heading may be treated as a duplicated title.
-        // Otherwise a real opening sentence that merely mentions the title (e.g.「风雪夜归人。」) is lost.
-        let looksLikeHeading = firstLine.range(
-            of: #"(第\s*[0-9一二三四五六七八九十百千万零两〇]+\s*[章节回卷集部篇话]|^\s*(序章|序言|楔子|引子|尾声|番外|后记)|Chapter\s*\d+)"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
-
         if normalizedFirst == normalizedTitle
-            || (looksLikeHeading && (
-                normalizedFirst.contains(normalizedTitle)
-                    || (normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4)
-            )) {
+            || (normalizedFirst.count <= normalizedTitle.count + 6 && normalizedFirst.contains(normalizedTitle))
+            || (normalizedTitle.count <= normalizedFirst.count + 6 && normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4) {
             var remaining = lines
             remaining.remove(at: firstNonEmptyIdx)
             return remaining.joined(separator: "\n")

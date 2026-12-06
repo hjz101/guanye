@@ -7,6 +7,24 @@ import Testing
 @Suite("Playback lifecycle", .serialized)
 @MainActor
 struct PlaybackLifecycleTests {
+    @Test func textChapterSwitchResetsCharacterOffsetWithoutChangingAudioResume() async throws {
+        let h = try PlaybackHarness()
+        defer { h.player.stop() }
+        h.book.currentCharOffset = 237
+        h.book.audioResumeSeconds = 83
+        h.startText()
+        h.player.togglePlayPause()
+        #expect(h.book.currentCharOffset == 237)
+        #expect(h.player.onChapterSynced == nil, "No Reader callback may repair the saved offset")
+        h.player.jumpToChapter(at: 1)
+        await h.wait { !h.player.isLoadingChapter }
+        #expect(h.player.currentChapterIndex == 1)
+        #expect(h.player.paragraphs.last == "第二章正文")
+        #expect(h.book.currentChapterIndex == 1)
+        #expect(h.book.currentCharOffset == 0)
+        #expect(h.book.audioResumeSeconds == 83)
+    }
+
     @Test func pausedTextChapterSwitchPreservesPause() async throws {
         let h = try PlaybackHarness()
         defer { h.player.stop() }

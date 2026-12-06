@@ -76,6 +76,25 @@ final class LegadoRuleEngineTests: XCTestCase {
         XCTAssertEqual(secondTitle, "书名B")
     }
 
+    func testRegexSuffixDistinguishesCharacterClassesEscapesAndGroups() throws {
+        let engine = LegadoRuleEngine(baseUrl: "https://safe.test")
+        let cases: [(pattern: String, input: String, replacement: String, expected: String)] = [
+            (#"[(]"#, "a(b", "X", "aXb"),
+            (#"[)]"#, "a)b", "X", "aXb"),
+            (#"[{}()]"#, "a(b{c", "X", "aXbXc"),
+            (#"[\[(]"#, "a[b(c", "X", "aXbXc"),
+            (#"\("#, "a(b", "X", "aXb"),
+            (#"\[(a)\]"#, "[a]", "<$1>", "<a>"),
+            (#"(a##b)"#, "a##b", "X", "X"),
+            (#"[##]+"#, "a##b", "X", "aXb"),
+            (#"[(]"#, "a(b", #"x(&&||##'")"#, #"ax(&&||##'")b"#)
+        ]
+        for item in cases {
+            let input = String(decoding: try JSONSerialization.data(withJSONObject: ["title": item.input]), as: UTF8.self)
+            XCTAssertEqual(try engine.evaluateString(rule: "$.title##\(item.pattern)##\(item.replacement)", in: input), item.expected, item.pattern)
+        }
+    }
+
     func testXPathRuleExtraction() throws {
         let html = """
         <div id="content">

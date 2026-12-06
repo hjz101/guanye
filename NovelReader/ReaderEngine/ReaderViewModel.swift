@@ -19,6 +19,7 @@ final class ReaderViewModel {
     private let modelContext: ModelContext
     private let settings: ReaderSettingsStore
     private let apiConfigSnapshot: CustomAPISettingsSnapshot
+    private let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
 
     var chapters: [Chapter] = []
     var currentChapterIndex: Int = 0
@@ -46,6 +47,8 @@ final class ReaderViewModel {
     var isLoading: Bool = false
     var errorMessage: String?
     private var isChapterLoadInFlight = false
+    private var hasPaginationError = false
+    private static let paginationErrorMessage = "正文排版失败，请调整字体或页边距后重试"
     var viewportSize: CGSize = .zero
 
     /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
@@ -61,8 +64,7 @@ final class ReaderViewModel {
     var isRefreshingTOC: Bool = false
     var tocRefreshMessage: String? = nil
 
-    /// Set to true when navigating backwards from page 0 of chapter N to last page of chapter N-1.
-    private var pendingJumpToLastPage: Bool = false
+    /// Only the latest chapter request can commit a completed candidate.
     private var chapterLoadGeneration: UInt64 = 0
     private var preloadTask: Task<Void, Never>?
     private var typographyTask: Task<Void, Never>?
@@ -72,12 +74,14 @@ final class ReaderViewModel {
         book: Book,
         modelContext: ModelContext,
         settings: ReaderSettingsStore,
-        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true),
+        chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)? = nil
     ) {
         self.book = book
         self.modelContext = modelContext
         self.settings = settings
         self.apiConfigSnapshot = apiConfigSnapshot
+        self.chapterResolver = chapterResolver
         self.chapters = book.sortedChapters
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
@@ -108,8 +112,8 @@ final class ReaderViewModel {
             }
             return
         }
-        currentChapterIndex = min(max(0, currentChapterIndex), chapters.count - 1)
-        await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset, jumpToLastPage: false)
+        let targetIndex = min(max(0, currentChapterIndex), chapters.count - 1)
+        await loadChapter(at: targetIndex, targetCharOffset: currentCharOffset, jumpToLastPage: false)
     }
 
     private func fetchMissingOnlineChapters() async {
@@ -164,37 +168,30 @@ final class ReaderViewModel {
         }
     }
 
-    func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
-        guard chapters.indices.contains(index) else { return }
+    @discardableResult
+    func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false, searchMatch: InBookSearchMatch? = nil) async -> UInt64? {
+        guard chapters.indices.contains(index) else { return nil }
         typographyTask?.cancel()
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
-        if !isInstantAvailable {
-            isLoading = true
-        }
+        isLoading = !isInstantAvailable
         isChapterLoadInFlight = true
         errorMessage = nil
-        pendingJumpToLastPage = jumpToLastPage
-
-        // Snapshot the last fully rendered state. A failed load must not leave the chapter
-        // label pointing at a chapter whose text was never loaded.
-        let previousChapterIndex = currentChapterIndex
-        let previousRawTitle = rawChapterTitle
-        let previousTitle = currentChapterTitle
-
-        currentChapterIndex = index
-        rawChapterTitle = chapter.title
-        currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
+        hasPaginationError = false
 
         do {
-            let structured = try await resolveStructuredContent(for: chapter)
-            guard generation == chapterLoadGeneration else { return }
+            let structured: ParsedStructuredChapter
+            if let chapterResolver {
+                structured = try await chapterResolver(chapter)
+            } else {
+                structured = try await resolveStructuredContent(for: chapter)
+            }
+            guard generation == chapterLoadGeneration else { return nil }
+            try Task.checkCancellation()
 
-            // Aggregate sources (`bookSourceType == 0`) can return manga images, video streams, or audio streams:
-            // detect and hand off directly to the matching native media viewer instead of showing raw HTML/URLs.
             if book.sourceType.isLegadoBacked {
                 let mangaImages = LegadoProvider.detectMangaImageURLs(
                     structured.plainText,
@@ -202,74 +199,106 @@ final class ReaderViewModel {
                     forceManga: book.isMangaBook || LegadoProvider.isSourceInMangaMode(sourceURL: book.sourceIdentifier)
                 )
                 if !mangaImages.isEmpty {
-                    chapter.cachedContent = nil
-                    book.sourceType = .legadoManga
-                    book.currentChapterIndex = index
-                    book.lastReadAt = .now
-                    try? modelContext.save()
+                    try Task.checkCancellation()
+                    commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoManga)
                     detectedMangaImages = mangaImages
-                    isLoading = false
-                    return
+                    return generation
                 }
-
                 if let videoStream = LegadoProvider.detectVideoStreamContent(
                     structured.plainText,
                     baseUrl: book.sourceIdentifier,
                     forceVideo: book.isVideoBook || LegadoProvider.isSourceInVideoMode(sourceURL: book.sourceIdentifier)
                 ) {
-                    chapter.cachedContent = nil
-                    book.sourceType = .legadoVideo
-                    book.currentChapterIndex = index
-                    book.lastReadAt = .now
-                    try? modelContext.save()
+                    try Task.checkCancellation()
+                    commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoVideo)
                     detectedVideoStream = videoStream
-                    isLoading = false
-                    return
+                    return generation
                 }
-
                 if let audioStream = LegadoProvider.detectAudioStreamContent(
                     structured.plainText,
                     baseUrl: book.sourceIdentifier
                 ) {
-                    chapter.cachedContent = nil
-                    book.sourceType = .legadoAudio
-                    book.currentChapterIndex = index
-                    book.lastReadAt = .now
-                    try? modelContext.save()
+                    try Task.checkCancellation()
+                    commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoAudio)
                     detectedAudioStream = audioStream
-                    isLoading = false
-                    return
+                    return generation
                 }
             }
 
             let stripped = TextPaginator.stripDuplicateLeadingTitle(
                 chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
             )
-            let cleaned = applyActiveReplaceRules(to: stripped.text)
+            let prepared = ChapterBodyText.prepare(
+                stripped.text, rules: activeReplaceRules(), bookTitle: book.title,
+                scriptMode: settings.chineseScriptMode, searchMatch: searchMatch
+            )
+            let cleaned = prepared.cleanedText
+            let title = settings.chineseScriptMode.convert(chapter.title)
+            let text = prepared.displayText
+            let comments = stripped.comments ?? .empty
+            let localState = localNotesAndComments(chapterIndex: index, baseComments: comments)
+            let config = settings.typographyConfig(forBookTitle: book.title)
+            let attributed = TextPaginator.buildAttributedChapter(
+                title: title, content: text, config: config,
+                comments: localState.comments, showComments: settings.showInlineComments
+            )
+            let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
+            let slices = TextPaginator.paginate(attributedText: attributed, pageSize: effectiveSize, config: config)
+            guard !slices.isEmpty else { throw BookProviderError.parseError(Self.paginationErrorMessage) }
+            try Task.checkCancellation()
+            let searchOffset = prepared.searchPosition.flatMap { ChapterBodyText.renderedOffset(for: $0, in: attributed) }
+            let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
+
+            // The entire candidate is ready. No suspension occurs while committing its visible state.
+            currentChapterIndex = index
+            rawChapterTitle = chapter.title
+            currentChapterTitle = title
             rawChapterText = cleaned
-            currentChapterText = settings.chineseScriptMode.convert(cleaned)
-            baseChapterComments = stripped.comments ?? .empty
-            reloadLocalNotesAndMergeComments()
-            currentCharOffset = max(0, targetCharOffset)
-            repaginate(preservingOffset: !jumpToLastPage)
-            if jumpToLastPage, !pageSlices.isEmpty {
-                currentPageIndex = pageSlices.count - 1
-                currentCharOffset = pageSlices[currentPageIndex].range.location
-            }
+            currentChapterText = text
+            baseChapterComments = comments
+            currentChapterLocalNotes = localState.notes
+            paragraphHighlights = localState.highlights
+            chapterComments = localState.comments
+            fullAttributedText = attributed
+            pageSlices = slices
+            currentPageIndex = page
+            currentCharOffset = slices[page].range.location
+            renderToken = UUID()
             isChapterLoadInFlight = false
+            isLoading = false
+            errorMessage = nil
+            hasPaginationError = false
             saveProgress()
-            isLoading = false
             schedulePreloadAndAdjacentPages(around: index)
+            return generation
         } catch {
-            guard generation == chapterLoadGeneration else { return }
-            currentChapterIndex = previousChapterIndex
-            rawChapterTitle = previousRawTitle
-            currentChapterTitle = previousTitle
-            pendingJumpToLastPage = false
+            guard generation == chapterLoadGeneration else { return nil }
             isChapterLoadInFlight = false
             isLoading = false
-            errorMessage = error.localizedDescription
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                errorMessage = nil
+            } else {
+                errorMessage = error.localizedDescription
+            }
+            return nil
         }
+    }
+
+    func loadSearchMatch(_ match: InBookSearchMatch) async {
+        await loadChapter(at: match.chapterIndex, searchMatch: match)
+    }
+
+    private func commitMediaHandoff(chapter: Chapter, index: Int, sourceType: BookSourceType) {
+        currentChapterIndex = index
+        rawChapterTitle = chapter.title
+        currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
+        chapter.cachedContent = nil
+        book.sourceType = sourceType
+        book.currentChapterIndex = index
+        book.lastReadAt = .now
+        isChapterLoadInFlight = false
+        isLoading = false
+        try? modelContext.save()
     }
 
     /// Quietly caches the next 2 online chapters and pre-paginates adjacent boundary pages
@@ -547,13 +576,12 @@ final class ReaderViewModel {
 
     func reloadAfterSourceSwitch() async {
         chapters = book.sortedChapters
-        currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
-        currentCharOffset = 0
-        await loadChapter(at: currentChapterIndex, targetCharOffset: 0, jumpToLastPage: false)
+        let targetIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
+        await loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false)
     }
 
     func updateViewportSize(_ size: CGSize) {
-        guard size.width > 40, size.height > 80 else { return }
+        guard size.width.isFinite, size.height.isFinite, size.width > 40, size.height > 80 else { return }
         if abs(size.width - viewportSize.width) > 1 || abs(size.height - viewportSize.height) > 1 {
             viewportSize = size
             repaginate(preservingOffset: true)
@@ -589,15 +617,23 @@ final class ReaderViewModel {
             comments: chapterComments,
             showComments: settings.showInlineComments
         )
-        fullAttributedText = attr
-
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
-        pageSlices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        guard !slices.isEmpty else {
+            if errorMessage == nil || hasPaginationError {
+                errorMessage = Self.paginationErrorMessage
+                hasPaginationError = true
+            }
+            return
+        }
+        if hasPaginationError, errorMessage == Self.paginationErrorMessage {
+            errorMessage = nil
+            hasPaginationError = false
+        }
+        fullAttributedText = attr
+        pageSlices = slices
 
-        if pendingJumpToLastPage {
-            currentPageIndex = max(0, pageSlices.count - 1)
-            pendingJumpToLastPage = false
-        } else if preservingOffset {
+        if preservingOffset {
             currentPageIndex = TextPaginator.pageIndex(forCharOffset: currentCharOffset, in: pageSlices)
         } else {
             currentPageIndex = 0
@@ -607,27 +643,6 @@ final class ReaderViewModel {
             currentCharOffset = pageSlices[currentPageIndex].range.location
         }
         renderToken = UUID()
-    }
-
-    /// Maps a raw-text search hit (needle + ordinal) into the rendered attributed string,
-    /// which includes title lines, paragraph badges and script/replacement transformations.
-    func jumpToSearchMatch(needle: String, ordinal: Int) {
-        let rendered = fullAttributedText.string as NSString
-        let converted = settings.chineseScriptMode.convert(needle)
-        guard !converted.isEmpty, rendered.length > 0 else { return }
-        var range = NSRange(location: 0, length: rendered.length)
-        var hit = NSRange(location: NSNotFound, length: 0)
-        for _ in 0...max(0, ordinal) {
-            hit = rendered.range(of: converted, options: [.caseInsensitive], range: range)
-            guard hit.location != NSNotFound else { return }
-            let next = NSMaxRange(hit)
-            if next >= rendered.length { break }
-            range = NSRange(location: next, length: rendered.length - next)
-        }
-        guard hit.location != NSNotFound else { return }
-        currentCharOffset = hit.location
-        repaginate(preservingOffset: true)
-        saveProgress()
     }
 
     func handlePageChanged(to pageIndex: Int) {
@@ -857,23 +872,29 @@ final class ReaderViewModel {
     }
 
     private func reloadLocalNotesAndMergeComments() {
+        let state = localNotesAndComments(chapterIndex: currentChapterIndex, baseComments: baseChapterComments)
+        currentChapterLocalNotes = state.notes
+        paragraphHighlights = state.highlights
+        chapterComments = state.comments
+    }
+
+    private func localNotesAndComments(
+        chapterIndex targetChapterIndex: Int,
+        baseComments: ChapterCommentsBundle
+    ) -> (notes: [LocalReaderNote], highlights: [Int: String], comments: ChapterCommentsBundle) {
         let targetBookID = book.id
-        let targetChapterIndex = currentChapterIndex
         let descriptor = FetchDescriptor<LocalReaderNote>(
             predicate: #Predicate { $0.bookID == targetBookID && $0.chapterIndex == targetChapterIndex },
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         )
         let notes = (try? modelContext.fetch(descriptor)) ?? []
-        currentChapterLocalNotes = notes
         var hiMap: [Int: String] = [:]
         for n in notes where n.paragraphIndex >= 0 && !n.highlightColorHex.isEmpty {
             if hiMap[n.paragraphIndex] == nil {
                 hiMap[n.paragraphIndex] = n.highlightColorHex
             }
         }
-        paragraphHighlights = hiMap
-
-        var mergedAnchors = baseChapterComments.anchors
+        var mergedAnchors = baseComments.anchors
         let notesByPara = Dictionary(grouping: notes, by: \.paragraphIndex)
 
         for (paraIdx, paraNotes) in notesByPara {
@@ -929,7 +950,7 @@ final class ReaderViewModel {
             }
         }
 
-        chapterComments = ChapterCommentsBundle(anchors: mergedAnchors)
+        return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
     }
 
     private func saveProgress() {
@@ -941,11 +962,12 @@ final class ReaderViewModel {
     }
 
     private func applyActiveReplaceRules(to raw: String) -> String {
+        ReplaceRuleEngine.apply(rules: activeReplaceRules(), to: raw, bookTitle: book.title)
+    }
+
+    private func activeReplaceRules() -> [ReplaceRuleSnapshot] {
         let descriptor = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
-        guard let activeRules = try? modelContext.fetch(descriptor), !activeRules.isEmpty else {
-            return raw
-        }
-        return ReplaceRuleEngine.apply(rules: activeRules.map(\.snapshot), to: raw, bookTitle: book.title)
+        return ((try? modelContext.fetch(descriptor)) ?? []).map(\.snapshot)
     }
 
     private func decodeCachedComments(from json: String?) -> ChapterCommentsBundle {

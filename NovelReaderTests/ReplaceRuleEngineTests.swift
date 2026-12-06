@@ -3,6 +3,32 @@ import XCTest
 @testable import NovelReader
 
 final class ReplaceRuleEngineTests: XCTestCase {
+    func testCanonicallyEqualReplacementStillTracksItsActualUTF16Length() {
+        let raw = "é before 目标!"
+        let target = (raw as NSString).range(of: "目标!")
+        let rule = ReplaceRuleSnapshot(name: "canonical", pattern: "é", replacement: "e\u{301}", isRegex: false, isEnabled: true, scope: "")
+        let traced = ReplaceRuleEngine.apply(rules: [rule], to: raw, bookTitle: "测试", tracking: [target])
+        XCTAssertEqual((traced.text as NSString).length, (raw as NSString).length + 1)
+        XCTAssertEqual(traced.ranges[0].range, (traced.text as NSString).range(of: "目标!"))
+        XCTAssertFalse(traced.ranges[0].wasReplaced)
+    }
+
+    func testTrackingKeepsWholeChapterRegexTemplatesLiteralRulesAndScope() throws {
+        let raw = "前缀\r\n第一段 A12\r\n第二段 目标!\n尾段目标"
+        let target = (raw as NSString).range(of: "目标!")
+        let rules = [
+            ReplaceRuleSnapshot(name: "跨CRLF模板", pattern: "A(\\d+)\\r\\n第二段", replacement: "$1 合并", isRegex: true, isEnabled: true, scope: "测试"),
+            ReplaceRuleSnapshot(name: "字面前缀", pattern: "前缀\r\n", replacement: "", isRegex: false, isEnabled: true, scope: ""),
+            ReplaceRuleSnapshot(name: "未启用", pattern: "目标", replacement: "X", isRegex: false, isEnabled: false, scope: ""),
+            ReplaceRuleSnapshot(name: "不同书籍", pattern: "目标", replacement: "X", isRegex: false, isEnabled: true, scope: "别的书")
+        ]
+        let traced = ReplaceRuleEngine.apply(rules: rules, to: raw, bookTitle: "测试", tracking: [target])
+        XCTAssertEqual(traced.text, "第一段 12 合并 目标!\n尾段目标")
+        XCTAssertEqual(traced.text, ReplaceRuleEngine.apply(rules: rules, to: raw, bookTitle: "测试"))
+        XCTAssertEqual(traced.ranges[0].range, (traced.text as NSString).range(of: "目标!"))
+        XCTAssertFalse(traced.ranges[0].wasReplaced)
+    }
+
     func testRegexLiteralScopeAndLegadoImport() throws {
         let json = """
         [

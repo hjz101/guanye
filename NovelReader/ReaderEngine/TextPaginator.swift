@@ -362,11 +362,7 @@ enum TextPaginator {
             return attributed
         }
 
-        let paragraphs = content
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let paragraphs = ChapterBodyText.paragraphs(in: content).map(\.text)
 
         guard !paragraphs.isEmpty else {
             result.append(NSAttributedString(string: "（本章暂无内容）", attributes: bodyAttrs))

@@ -1,15 +1,5 @@
 import SwiftUI
 
-struct InBookSearchMatch: Identifiable, Sendable {
-    let id = UUID()
-    let chapterIndex: Int
-    let chapterTitle: String
-    /// Ordinal of the match within its chapter (search results come from raw text).
-    let occurrenceOrdinal: Int
-    let needle: String
-    let snippet: String
-}
-
 /// Searches all local or cached chapters of the active book and jumps directly to the matching sentence offset.
 struct InBookSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -169,29 +159,10 @@ struct InBookSearchSheet: View {
                     continue
                 }
 
-                let nsText = text as NSString
-                var searchRange = NSRange(location: 0, length: nsText.length)
-                var perChapterCount = 0
-                while perChapterCount < 4, results.count < 120 {
-                    let hit = nsText.range(of: needle, options: [.caseInsensitive], range: searchRange)
-                    guard hit.location != NSNotFound else { break }
-                    let snippetStart = max(0, hit.location - 20)
-                    let snippetEnd = min(nsText.length, NSMaxRange(hit) + 45)
-                    let snippet = nsText
-                        .substring(with: NSRange(location: snippetStart, length: snippetEnd - snippetStart))
-                        .replacingOccurrences(of: "\n", with: " ")
-                    results.append(InBookSearchMatch(
-                        chapterIndex: entry.meta.index,
-                        chapterTitle: entry.meta.title,
-                        occurrenceOrdinal: perChapterCount,
-                        needle: needle,
-                        snippet: (snippetStart > 0 ? "…" : "") + snippet + (snippetEnd < nsText.length ? "…" : "")
-                    ))
-                    let nextLoc = NSMaxRange(hit)
-                    if nextLoc >= nsText.length { break }
-                    searchRange = NSRange(location: nextLoc, length: nsText.length - nextLoc)
-                    perChapterCount += 1
-                }
+                results.append(contentsOf: ChapterBodyText.searchMatches(
+                    chapterIndex: entry.meta.index, chapterTitle: entry.meta.title,
+                    content: text, needle: needle, limit: min(4, 120 - results.count)
+                ))
             }
             return results
         }.value

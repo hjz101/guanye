@@ -386,10 +386,7 @@ struct ReaderView: View {
             if let vm = viewModel {
                 InBookSearchSheet(book: book, chapters: vm.chapters) { match in
                     showHUD = false
-                    Task {
-                        await vm.loadChapter(at: match.chapterIndex)
-                        vm.jumpToSearchMatch(needle: match.needle, ordinal: match.occurrenceOrdinal)
-                    }
+                    Task { await vm.loadSearchMatch(match) }
                 }
             }
         }

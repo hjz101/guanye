@@ -74,6 +74,9 @@ final class ReaderPageContentViewController: UIViewController {
     private let chapterProgressText: String
     private let config: ReaderTypographyConfig
     private var renderView: CoreTextPageView?
+    private var pendingHighlightedParagraphIndex: Int?
+    private var pendingParagraphHighlights: [Int: String] = [:]
+    private var pendingTTSSpokenParagraphIndex: Int?
     private var timeLabels: [UILabel] = []
     private var batteryIcons: [ReaderBatteryIconView] = []
     nonisolated(unsafe) private var statusTimer: Timer?
@@ -122,6 +125,9 @@ final class ReaderPageContentViewController: UIViewController {
         renderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(renderView)
         self.renderView = renderView
+        renderView.highlightedParagraphIndex = pendingHighlightedParagraphIndex
+        renderView.paragraphHighlights = pendingParagraphHighlights
+        renderView.ttsSpokenParagraphIndex = pendingTTSSpokenParagraphIndex
 
         let hf = config.headerFooterStyle
         let marginColor = config.resolvedTextUIColor.withAlphaComponent(CGFloat(min(max(hf.opacity, 0.2), 0.95)))
@@ -298,14 +304,17 @@ final class ReaderPageContentViewController: UIViewController {
     }
 
     func setHighlightedParagraphIndex(_ index: Int?) {
+        pendingHighlightedParagraphIndex = index
         renderView?.highlightedParagraphIndex = index
     }
 
     func setParagraphHighlights(_ map: [Int: String]) {
+        pendingParagraphHighlights = map
         renderView?.paragraphHighlights = map
     }
 
     func setTTSSpokenParagraphIndex(_ index: Int?) {
+        pendingTTSSpokenParagraphIndex = index
         renderView?.ttsSpokenParagraphIndex = index
     }
 
@@ -999,14 +1008,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
-        if coord.lastRenderToken != renderToken || coord.lastDisplayedPage != safePage {
-            guard !coord.isTransitioning else { return }
-            let isSameChapter = (coord.lastRenderToken == renderToken)
-            let direction: UIPageViewController.NavigationDirection = safePage >= coord.lastDisplayedPage ? .forward : .reverse
-            let animated = isSameChapter && abs(safePage - coord.lastDisplayedPage) == 1
-            coord.lastRenderToken = renderToken
-            coord.navigate(to: safePage, direction: direction, animated: animated)
-        }
+        coord.recordDesiredNavigation(page: safePage, token: renderToken)
+        coord.applyPendingNavigationIfNeeded()
     }
 
     @MainActor
@@ -1016,6 +1019,22 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         var lastRenderToken = UUID()
         var lastDisplayedPage = 0
         var isTransitioning = false
+        private var pendingNavigation: (page: Int, token: UUID)?
+
+        func recordDesiredNavigation(page: Int, token: UUID) {
+            pendingNavigation = (page, token)
+        }
+
+        func applyPendingNavigationIfNeeded() {
+            guard !isTransitioning, let pending = pendingNavigation else { return }
+            pendingNavigation = nil
+            let isSameChapter = (lastRenderToken == pending.token)
+            if lastDisplayedPage == pending.page && isSameChapter { return }
+            lastRenderToken = pending.token
+            let direction: UIPageViewController.NavigationDirection = pending.page >= lastDisplayedPage ? .forward : .reverse
+            let animated = isSameChapter && abs(pending.page - lastDisplayedPage) == 1
+            navigate(to: pending.page, direction: direction, animated: animated)
+        }
 
         init(parent: ReaderPageViewControllerRepresentable) {
             self.parent = parent
@@ -1222,6 +1241,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             transitionCompleted completed: Bool
         ) {
             isTransitioning = false
+            applyPendingNavigationIfNeeded()
             guard completed,
                   let currentVC = pageViewController.viewControllers?.first as? ReaderPageContentViewController else {
                 return
@@ -1321,6 +1341,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 pvc.setViewControllers(controllers, direction: direction, animated: true) { [weak self] _ in
                     guard let self else { return }
                     self.isTransitioning = false
+                    self.applyPendingNavigationIfNeeded()
                     completion?()
                 }
             } else {

@@ -4,7 +4,9 @@ struct InBookSearchMatch: Identifiable, Sendable {
     let id = UUID()
     let chapterIndex: Int
     let chapterTitle: String
-    let charOffset: Int
+    /// Ordinal of the match within its chapter (search results come from raw text).
+    let occurrenceOrdinal: Int
+    let needle: String
     let snippet: String
 }
 
@@ -181,7 +183,8 @@ struct InBookSearchSheet: View {
                     results.append(InBookSearchMatch(
                         chapterIndex: entry.meta.index,
                         chapterTitle: entry.meta.title,
-                        charOffset: hit.location,
+                        occurrenceOrdinal: perChapterCount,
+                        needle: needle,
                         snippet: (snippetStart > 0 ? "…" : "") + snippet + (snippetEnd < nsText.length ? "…" : "")
                     ))
                     let nextLoc = NSMaxRange(hit)

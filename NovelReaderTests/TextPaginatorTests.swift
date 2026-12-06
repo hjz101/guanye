@@ -83,6 +83,23 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertTrue(pages.dropLast().allSatisfy { !$0.isTruncated })
     }
 
+    func testDuplicateTitleStripRemapsParagraphCommentAnchors() {
+        let content = "第一章 夜雨\n第一段正文。\n第二段正文。\n第三段正文。\n"
+        let comments = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "dup", paragraphIndex: 0, kind: .paragraph, count: 1, previewText: "第一章 夜雨"),
+            CommentAnchor(id: "first", paragraphIndex: 1, kind: .paragraph, count: 2, previewText: "第一段正文"),
+            CommentAnchor(id: "second", paragraphIndex: 2, kind: .godComment, count: 3, previewText: "第二段正文"),
+            CommentAnchor(id: "chapter", paragraphIndex: -1, kind: .chapter, count: 4, previewText: "")
+        ])
+        let result = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: "第一章 夜雨", content: content, comments: comments)
+        XCTAssertFalse(result.text.contains("第一章 夜雨"))
+        let anchors = result.comments?.anchors ?? []
+        XCTAssertTrue(anchors.contains { $0.id == "dup" && $0.paragraphIndex == 0 })
+        XCTAssertTrue(anchors.contains { $0.id == "first" && $0.paragraphIndex == 0 })
+        XCTAssertTrue(anchors.contains { $0.id == "second" && $0.paragraphIndex == 1 })
+        XCTAssertTrue(anchors.contains { $0.id == "chapter" && $0.paragraphIndex == -1 })
+    }
+
     func testCustomThemeColorsIndentAndAlignment() throws {
         let darkHex = UIColor(hexString: "#121316")
         let lightHex = UIColor(hexString: "#F5ECD7")

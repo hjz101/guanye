@@ -123,10 +123,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     }
 
     var resolvedIsDark: Bool {
-        if theme == .custom {
-            return resolvedBackgroundUIColor.isPerceivedDark
-        }
-        return theme.isDark
+        resolvedBackgroundUIColor.isPerceivedDark
     }
 
     func resolvedUIFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
@@ -198,6 +195,42 @@ enum TextPaginator {
             return remaining.joined(separator: "\n")
         }
         return content
+    }
+
+    /// Strips a duplicated leading title and remaps paragraph-based comment anchors to the
+    /// resulting text so badges attach to the same visible paragraph.
+    static func stripDuplicateLeadingTitle(
+        chapterTitle: String,
+        content: String,
+        comments: ChapterCommentsBundle?
+    ) -> (text: String, comments: ChapterCommentsBundle?) {
+        let normalizedTitle = normalizeHeadingForMatch(chapterTitle)
+        guard normalizedTitle.count >= 2 else { return (content, comments) }
+        let lines = content.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard let firstNonEmptyIdx = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return (content, comments)
+        }
+        let firstLine = lines[firstNonEmptyIdx]
+        let normalizedFirst = normalizeHeadingForMatch(firstLine)
+        guard !normalizedFirst.isEmpty else { return (content, comments) }
+        let isDuplicate = normalizedFirst == normalizedTitle
+            || (normalizedFirst.count <= normalizedTitle.count + 6 && normalizedFirst.contains(normalizedTitle))
+            || (normalizedTitle.count <= normalizedFirst.count + 6 && normalizedTitle.contains(normalizedFirst) && normalizedFirst.count >= 4)
+        guard isDuplicate else { return (content, comments) }
+
+        var remaining = lines
+        remaining.remove(at: firstNonEmptyIdx)
+        let strippedText = remaining.joined(separator: "\n")
+        guard let comments else { return (strippedText, nil) }
+        let remapped: [CommentAnchor] = comments.anchors.compactMap { anchor in
+            guard anchor.paragraphIndex > 0 else { return anchor }
+            return CommentAnchor(
+                id: anchor.id, paragraphIndex: anchor.paragraphIndex - 1, kind: anchor.kind,
+                count: anchor.count, previewText: anchor.previewText, remoteURL: anchor.remoteURL,
+                title: anchor.title, nativeComments: anchor.nativeComments
+            )
+        }
+        return (strippedText, ChapterCommentsBundle(anchors: remapped))
     }
 
     private static func normalizeHeadingForMatch(_ raw: String) -> String {

@@ -387,7 +387,8 @@ struct ReaderView: View {
                 InBookSearchSheet(book: book, chapters: vm.chapters) { match in
                     showHUD = false
                     Task {
-                        await vm.loadChapter(at: match.chapterIndex, targetCharOffset: match.charOffset, jumpToLastPage: false)
+                        await vm.loadChapter(at: match.chapterIndex)
+                        vm.jumpToSearchMatch(needle: match.needle, ordinal: match.occurrenceOrdinal)
                     }
                 }
             }
@@ -429,18 +430,33 @@ struct ReaderView: View {
             if let vm = viewModel {
                 ChapterCommentsSheet(
                     chapterTitle: vm.currentChapterTitle,
-                    anchor: anchor,
+                    anchorID: anchor.id,
                     chapterGodHighlights: vm.chapterGodHighlights,
-                    localNotes: vm.localNotes(for: anchor.paragraphIndex),
-                    onAddLocalNote: { content in
-                        vm.addLocalNote(
-                            paragraphIndex: anchor.paragraphIndex,
-                            excerpt: anchor.previewText,
-                            content: content
+                    localNotes: vm.localNotes(for: anchor.paragraphIndex).map {
+                        ChapterCommentsSheet.LocalNoteRow(
+                            id: $0.id,
+                            content: $0.content,
+                            paragraphExcerpt: $0.paragraphExcerpt,
+                            createdAt: $0.createdAt
                         )
                     },
-                    onDeleteLocalNote: { note in
+                    onAddLocalNote: { content in
+                        guard let current = vm.chapterComments.anchors.first(where: { $0.id == anchor.id }) else { return }
+                        vm.addLocalNote(
+                            paragraphIndex: current.paragraphIndex,
+                            excerpt: current.previewText,
+                            content: content
+                        )
+                        if let refreshed = vm.chapterComments.anchors.first(where: { $0.id == anchor.id }) {
+                            activeCommentAnchor = refreshed
+                        }
+                    },
+                    onDeleteLocalNote: { noteID in
+                        guard let note = vm.currentChapterLocalNotes.first(where: { $0.id == noteID }) else { return }
                         vm.deleteLocalNote(note)
+                    },
+                    commentAnchorProvider: { id in
+                        vm.chapterComments.anchors.first { $0.id == id }
                     }
                 )
             }

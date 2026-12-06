@@ -45,6 +45,7 @@ final class ReaderViewModel {
 
     var isLoading: Bool = false
     var errorMessage: String?
+    private var isChapterLoadInFlight = false
     var viewportSize: CGSize = .zero
 
     /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
@@ -64,6 +65,7 @@ final class ReaderViewModel {
     private var pendingJumpToLastPage: Bool = false
     private var chapterLoadGeneration: UInt64 = 0
     private var preloadTask: Task<Void, Never>?
+    private var typographyTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
 
     init(
@@ -164,6 +166,7 @@ final class ReaderViewModel {
 
     func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false) async {
         guard chapters.indices.contains(index) else { return }
+        typographyTask?.cancel()
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
@@ -172,8 +175,15 @@ final class ReaderViewModel {
         if !isInstantAvailable {
             isLoading = true
         }
+        isChapterLoadInFlight = true
         errorMessage = nil
         pendingJumpToLastPage = jumpToLastPage
+
+        // Snapshot the last fully rendered state. A failed load must not leave the chapter
+        // label pointing at a chapter whose text was never loaded.
+        let previousChapterIndex = currentChapterIndex
+        let previousRawTitle = rawChapterTitle
+        let previousTitle = currentChapterTitle
 
         currentChapterIndex = index
         rawChapterTitle = chapter.title
@@ -232,11 +242,13 @@ final class ReaderViewModel {
                 }
             }
 
-            let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
-            let cleaned = applyActiveReplaceRules(to: stripped)
+            let stripped = TextPaginator.stripDuplicateLeadingTitle(
+                chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
+            )
+            let cleaned = applyActiveReplaceRules(to: stripped.text)
             rawChapterText = cleaned
             currentChapterText = settings.chineseScriptMode.convert(cleaned)
-            baseChapterComments = structured.comments
+            baseChapterComments = stripped.comments ?? .empty
             reloadLocalNotesAndMergeComments()
             currentCharOffset = max(0, targetCharOffset)
             repaginate(preservingOffset: !jumpToLastPage)
@@ -244,11 +256,17 @@ final class ReaderViewModel {
                 currentPageIndex = pageSlices.count - 1
                 currentCharOffset = pageSlices[currentPageIndex].range.location
             }
+            isChapterLoadInFlight = false
             saveProgress()
             isLoading = false
             schedulePreloadAndAdjacentPages(around: index)
         } catch {
             guard generation == chapterLoadGeneration else { return }
+            currentChapterIndex = previousChapterIndex
+            rawChapterTitle = previousRawTitle
+            currentChapterTitle = previousTitle
+            pendingJumpToLastPage = false
+            isChapterLoadInFlight = false
             isLoading = false
             errorMessage = error.localizedDescription
         }
@@ -297,8 +315,10 @@ final class ReaderViewModel {
         guard let structured = try? await resolveStructuredContent(for: chapter) else { return }
         if Task.isCancelled { return }
 
-        let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapter.title, content: structured.plainText)
-        let cleaned = applyActiveReplaceRules(to: stripped)
+        let stripped = TextPaginator.stripDuplicateLeadingTitle(
+            chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
+        )
+        let cleaned = applyActiveReplaceRules(to: stripped.text)
         let displayTitle = settings.chineseScriptMode.convert(chapter.title)
         let displayText = settings.chineseScriptMode.convert(cleaned)
         let config = settings.typographyConfig(forBookTitle: book.title)
@@ -306,7 +326,7 @@ final class ReaderViewModel {
             title: displayTitle,
             content: displayText,
             config: config,
-            comments: structured.comments,
+            comments: stripped.comments,
             showComments: settings.showInlineComments
         )
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
@@ -541,13 +561,23 @@ final class ReaderViewModel {
     }
 
     func applyTypographyChange() {
+        // Debounce continuous slider changes: converting text is cheap, CoreText pagination is not.
         if !rawChapterTitle.isEmpty {
             currentChapterTitle = settings.chineseScriptMode.convert(rawChapterTitle)
         }
         if !rawChapterText.isEmpty {
             currentChapterText = settings.chineseScriptMode.convert(rawChapterText)
         }
-        repaginate(preservingOffset: true)
+        typographyTask?.cancel()
+        let generation = chapterLoadGeneration
+        typographyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, generation == self.chapterLoadGeneration else { return }
+                self.repaginate(preservingOffset: true)
+            }
+        }
     }
 
     func repaginate(preservingOffset: Bool) {
@@ -577,6 +607,27 @@ final class ReaderViewModel {
             currentCharOffset = pageSlices[currentPageIndex].range.location
         }
         renderToken = UUID()
+    }
+
+    /// Maps a raw-text search hit (needle + ordinal) into the rendered attributed string,
+    /// which includes title lines, paragraph badges and script/replacement transformations.
+    func jumpToSearchMatch(needle: String, ordinal: Int) {
+        let rendered = fullAttributedText.string as NSString
+        let converted = settings.chineseScriptMode.convert(needle)
+        guard !converted.isEmpty, rendered.length > 0 else { return }
+        var range = NSRange(location: 0, length: rendered.length)
+        var hit = NSRange(location: NSNotFound, length: 0)
+        for _ in 0...max(0, ordinal) {
+            hit = rendered.range(of: converted, options: [.caseInsensitive], range: range)
+            guard hit.location != NSNotFound else { return }
+            let next = NSMaxRange(hit)
+            if next >= rendered.length { break }
+            range = NSRange(location: next, length: rendered.length - next)
+        }
+        guard hit.location != NSNotFound else { return }
+        currentCharOffset = hit.location
+        repaginate(preservingOffset: true)
+        saveProgress()
     }
 
     func handlePageChanged(to pageIndex: Int) {
@@ -882,6 +933,7 @@ final class ReaderViewModel {
     }
 
     private func saveProgress() {
+        guard !isChapterLoadInFlight, errorMessage == nil else { return }
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         book.lastReadAt = .now

@@ -2,6 +2,63 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+/// Owns chapter identity for bootstrap and privacy-resume payloads across view reloads.
+@MainActor
+final class ChapterMediaResources<Resource> {
+    private struct Payload {
+        let chapterIndex: Int
+        let resource: Resource
+    }
+
+    private var initial: Payload?
+    private var active: Payload?
+    private var privacyResume: Payload?
+
+    init(initial: Resource?, chapterIndex: Int) {
+        self.initial = initial.map { Payload(chapterIndex: chapterIndex, resource: $0) }
+    }
+
+    func bootstrap(at index: Int, use: (Resource) -> Void, resolve: () async -> Void) async {
+        let initial = self.initial
+        self.initial = nil
+        if let initial, initial.chapterIndex == index {
+            use(initial.resource)
+            return
+        }
+        if let resumed = takePrivacyResume(at: index) {
+            use(resumed)
+            return
+        }
+        await resolve()
+    }
+
+    func beginChapter() {
+        active = nil
+        privacyResume = nil
+    }
+
+    func commit(_ resource: Resource, at index: Int) {
+        active = Payload(chapterIndex: index, resource: resource)
+    }
+
+    func pauseForPrivacy() {
+        if let active { privacyResume = active }
+        active = nil
+    }
+
+    func takePrivacyResume(at index: Int) -> Resource? {
+        guard let saved = privacyResume, saved.chapterIndex == index else { return nil }
+        privacyResume = nil
+        return saved.resource
+    }
+
+    func clear() {
+        initial = nil
+        active = nil
+        privacyResume = nil
+    }
+}
+
 /// Lightweight memory + disk image cache for manga pages with custom Legado anti-hotlink headers.
 final class MangaImageCache: @unchecked Sendable {
     static let shared = MangaImageCache()
@@ -98,8 +155,16 @@ struct MangaReaderView: View {
     @Query private var sourceRecords: [BookSourceRecord]
 
     let book: Book
-    var initialImages: [LegadoProvider.ResolvedMangaImage]? = nil
     var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
+    @State private var resources: ChapterMediaResources<[LegadoProvider.ResolvedMangaImage]>
+
+    init(book: Book, initialImages: [LegadoProvider.ResolvedMangaImage]? = nil, chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil) {
+        self.book = book
+        self.chapterResolver = chapterResolver
+        _resources = State(initialValue: ChapterMediaResources(
+            initial: initialImages.flatMap { $0.isEmpty ? nil : $0 }, chapterIndex: book.currentChapterIndex
+        ))
+    }
 
     @State private var chapters: [Chapter] = []
     @State private var loadedSections: [LoadedChapterSection] = []
@@ -266,6 +331,7 @@ struct MangaReaderView: View {
         .onDisappear {
             isVisible = false
             _ = loads.begin()
+            resources.clear()
             prefetchTask?.cancel()
             prefetchTask = nil
         }
@@ -446,6 +512,7 @@ struct MangaReaderView: View {
 
     private func pauseForPrivacyLock() {
         privacyRequiresReload = true
+        resources.pauseForPrivacy()
         _ = loads.begin()
         prefetchTask?.cancel()
         prefetchTask = nil
@@ -482,6 +549,7 @@ struct MangaReaderView: View {
 
         if currentChapterIndex != section.chapterIndex {
             currentChapterIndex = section.chapterIndex
+            resources.commit(section.images, at: section.chapterIndex)
             persistProgress(chapterIndex: section.chapterIndex)
         }
 
@@ -535,18 +603,18 @@ struct MangaReaderView: View {
         }
 
         guard canCommit(epoch: epoch) else { return }
-        if let initialImages, !initialImages.isEmpty {
+        await resources.bootstrap(at: currentChapterIndex, use: { images in
             let title = chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].title : book.title
-            commitChapter(initialImages, index: currentChapterIndex, title: title, epoch: epoch)
-            return
-        }
-
-        await jumpToChapter(currentChapterIndex)
+            commitChapter(images, index: currentChapterIndex, title: title, epoch: epoch)
+        }, resolve: {
+            await jumpToChapter(currentChapterIndex)
+        })
     }
 
     /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
     private func jumpToChapter(_ index: Int) async {
         guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
+        resources.beginChapter()
         let epoch = beginLoad()
         prefetchTask?.cancel()
         prefetchTask = nil
@@ -585,6 +653,7 @@ struct MangaReaderView: View {
 
     private func commitChapter(_ images: [LegadoProvider.ResolvedMangaImage], index: Int, title: String, epoch: UUID) {
         guard canCommit(epoch: epoch) else { return }
+        resources.commit(images, at: index)
         loadedSections = [LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)]
         currentChapterIndex = index
         visibleChapterTotalPages = images.count

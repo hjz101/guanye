@@ -98,4 +98,8 @@ xcodebuild -project NovelReader.xcodeproj -scheme NovelReader \
 - 测试通过不代表日志无告警。全量日志仍含 AVAudioSession 主线程同步调用诊断；xcresult 汇总为三条 runtime warning。另有图片解码 `-17102`、`unrecognised property key` 及模拟器/framework 消息，部分来源未确定，不将其认定为新缺陷，也不笼统归为已证明无害。既有 TTS 注解、SDK deprecated 与 pkg-config 提示未在本轮扩张修复。
 - 真机音频中断、音量键、WKWebView 实际登录及 iPad 系统分享呈现仍需对应设备验收；模拟器回归不等同于真机结论。
 - 不推断历史上已写入 profiles v2、但没有待迁移标记的安装应自动迁移：无法区分旧迁移失败与用户主动清空。这类历史歧义状态需手动重填密钥，避免旧密钥复活。
-- 本轮不宣称解决 JSC 纯 CPU 无限循环，也不把旧审查约六十项重新定义为全部关闭。未推送、未合并，原审查会话及其它 worktree 未修改。
+- 本轮不宣称解决 JSC 纯 CPU 无限循环，也不把旧审查约六十项重新定义为全部关闭。本节记录形成时未推送、未合并，原审查会话及其它 worktree 未修改。
+
+### 主工作区后续接入与重验
+
+上述评审修复已随 `7a7246620f3fed10475a35383b0cd52b601fbbc8` 进入主工作区 main。完整受测后继提交为 `e4ea348d43d557e6ac8e8a01b559b50d2aae14d6`；iPhone/iPad 各 391 项（参数化展开各 393 次）全部通过，独立模拟器构建通过，真实 iPad 系统分享呈现有新截图。精确命令、持久结果包、双模式证据、3 条音频会话 Runtime Warning 和仍未覆盖的真机/外部服务条件见 [main 当前版本验收](MAIN_ACCEPTANCE_20261206.md)。本节 370 项保留为原评审组合的历史结果，不复用为当前 main 的通过证明。

@@ -491,12 +491,12 @@ struct ThemePackTests {
         #expect(managerA.effectivePack(for: .light).id == custom.id)
         managerA.activeBookOverrideID = nil
 
-        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self])
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
         let modelConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: schema, configurations: [modelConfig])
         let ctx = ModelContext(container)
 
-        let payload = WebDAVSyncService.buildPayload(from: ctx, themeManager: managerA)
+        let payload = try WebDAVSyncService.buildPayload(from: ctx, themeManager: managerA)
         #expect(payload.themes?.customPacks.count == 1)
         #expect(payload.themes?.assetsBase64?[savedBg] != nil)
         #expect(payload.themes?.bookThemeBindings?[bookID.uuidString] == custom.id)
@@ -504,7 +504,7 @@ struct ThemePackTests {
         // Restore into a fresh ThemeManager + AssetStore (simulating a brand-new device!)
         let storeB = ThemeAssetStore(directoryURL: assetDirB)
         let managerB = ThemeManager(defaults: defaultsB, storageDirectory: dirB, assetStore: storeB)
-        let summary = WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
+        let summary = try WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
         #expect(summary.themesMerged == 1)
         let restoredPack = managerB.customPacks.first(where: { $0.id == custom.id })
         #expect(restoredPack?.readerPaper.backdropArtwork == .classicDoubleFrame)

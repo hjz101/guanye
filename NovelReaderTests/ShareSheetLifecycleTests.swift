@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UIKit
+import Vision
 import XCTest
 @testable import NovelReader
 
@@ -101,13 +102,29 @@ final class ShareSheetLifecycleTests: XCTestCase {
         let presented = try XCTUnwrap(host.presentedViewController, "Use the production parent's real SwiftUI sheet")
         XCTAssertTrue(containsActivity(presented))
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "Keep the file while sharing")
-        let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
+        // The outer SwiftUI transition can finish before the system sharing service renders.
+        // Keep a screenshot only once its actual exported-file title is visible.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        var picture = UIImage()
+        var visibleText = ""
+        repeat {
+            picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["zh-Hans", "en-US"]
+            try VNImageRequestHandler(cgImage: XCTUnwrap(picture.cgImage)).perform([request])
+            visibleText = request.results?.compactMap { $0.topCandidates(1).first?.string }
+                .joined().replacingOccurrences(of: " ", with: "") ?? ""
+            if visibleText.contains("系统分享验收") { break }
+            try await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
         let attachment = XCTAttachment(image: picture)
         attachment.name = "actual-system-share-" + url.pathExtension
         attachment.lifetime = .keepAlways
         add(attachment)
+        XCTAssertTrue(visibleText.contains("系统分享验收"), "The system share panel must visibly show its exported file: \(visibleText)")
         // Deliver the native interactive-dismissal event to SwiftUI's presentation coordinator.
         // UIKit programmatic dismiss alone does not update a SwiftUI item binding.
         let presentation = try XCTUnwrap(presented.presentationController)

@@ -59,7 +59,9 @@ final class MediaPlayerRenderingTests: XCTestCase {
             privacy.locked = false
             await settle()
             let image = try capture(window, name: "video-unlocked-awaiting-play-\(scheme)")
-            let text = try visibleText(in: image)
+            // On iPad the controls occupy a small fraction of the full screenshot.
+            // Recognize the actual center overlay at its native pixel resolution.
+            let text = try visibleText(in: image, normalizedCrop: CGRect(x: 0.2, y: 0.35, width: 0.6, height: 0.3))
             XCTAssertTrue(text.contains("视频播放已暂停"), text)
             XCTAssertTrue(text.contains("继续视频"), text)
             XCTAssertFalse(text.contains("当前作品暂无可播放剧集"), "Unlock must wait for explicit Play instead of bootstrapping the video")
@@ -114,11 +116,17 @@ final class MediaPlayerRenderingTests: XCTestCase {
     }
 
     // A hosted unit-test view has no external accessibility client. Inspect actual rendered text.
-    private func visibleText(in image: UIImage) throws -> String {
+    private func visibleText(in image: UIImage, normalizedCrop: CGRect? = nil) throws -> String {
+        var cgImage = try XCTUnwrap(image.cgImage)
+        if let crop = normalizedCrop {
+            let bounds = CGRect(x: crop.minX * CGFloat(cgImage.width), y: crop.minY * CGFloat(cgImage.height),
+                                width: crop.width * CGFloat(cgImage.width), height: crop.height * CGFloat(cgImage.height))
+            cgImage = try XCTUnwrap(cgImage.cropping(to: bounds))
+        }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
-        let handler = VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage))
+        let handler = VNImageRequestHandler(cgImage: cgImage)
         try handler.perform([request])
         return request.results?.compactMap { $0.topCandidates(1).first?.string }
             .joined().replacingOccurrences(of: " ", with: "") ?? ""

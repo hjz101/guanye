@@ -159,11 +159,11 @@ final class MediaCacheLifecycleTests: XCTestCase {
         let a = LegadoProvider.ResolvedAudioStream(url: server.url, headers: ["Cookie": "account=A"])
         let b = LegadoProvider.ResolvedAudioStream(url: server.url, headers: ["Cookie": "account=B"])
         let first = Task { try await cache.downloadEpisode(bookID: book, chapterIndex: 0, stream: a) }
-        await waitForRequests(1, from: server)
+        try await waitForRequests(1, from: server)
         let second = Task { try await cache.downloadEpisode(bookID: book, chapterIndex: 0, stream: b) }
-        await waitForRequests(2, from: server)
+        try await waitForRequests(2, from: server)
         let third = Task { try await cache.downloadEpisode(bookID: book, chapterIndex: 0, stream: a) }
-        await waitForRequests(3, from: server)
+        try await waitForRequests(3, from: server)
         XCTAssertTrue(server.requestHeader(at: 0).contains("account=A"))
         XCTAssertTrue(server.requestHeader(at: 1).contains("account=B"))
         server.respond(wav, toRequestAt: 2)
@@ -209,9 +209,9 @@ final class MediaCacheLifecycleTests: XCTestCase {
         let survivingBook = UUID()
         let stream = LegadoProvider.ResolvedAudioStream(url: server.url, headers: [:])
         let first = Task { try await cache.downloadEpisode(bookID: clearedBook, chapterIndex: 0, stream: stream) }
-        await waitForRequests(1, from: server)
+        try await waitForRequests(1, from: server)
         let second = Task { try await cache.downloadEpisode(bookID: survivingBook, chapterIndex: 0, stream: stream) }
-        await waitForRequests(2, from: server)
+        try await waitForRequests(2, from: server)
         cache.clearCache(for: clearedBook)
         do { _ = try await first.value; XCTFail("Cleared book caller succeeded") } catch { }
         await fulfillment(of: [server.cancelled], timeout: 1)
@@ -459,10 +459,14 @@ final class MediaCacheLifecycleTests: XCTestCase {
         XCTAssertEqual(a.cacheKey, b.cacheKey)
     }
 
-    private func waitForRequests(_ count: Int, from server: MediaHTTPFixture) async {
-        for _ in 0..<200 {
-            if server.requestCount >= count { return }
-            try? await Task.sleep(for: .milliseconds(10))
+    private func waitForRequests(_ count: Int, from server: MediaHTTPFixture) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while server.requestCount < count {
+            guard ContinuousClock.now < deadline else {
+                throw URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey:
+                    "HTTP fixture received \(server.requestCount) of \(count) expected requests"])
+            }
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(server.requestCount, count)
     }

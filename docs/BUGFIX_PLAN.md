@@ -146,3 +146,57 @@
 - duplicatePack 报告真实保存失败，恢复与导入失败仅清自己新建的素材；WebDAV 不能把未落盘的主题恢复当成功。
 - 正常签名验证：/tmp/nr-state-theme-render-green.log，27 XCTest + 11 Swift Testing，exit 0。渲染夹具延长转场等待后复跑 2 项，/tmp/nr-state-theme-final-render.log，exit 0。
 - 实际 UIHostingController 承载编辑器/工坊，15 张截图逐张/矩阵检查（暖亚麻、胡桃木、反向日夜预览、滑杆区域、全屏预览）；/tmp/nr-state-theme-qa/。该证据不代表手工导航/硬件验收。
+
+
+## 最终集成验收（2026-12-06）
+
+最终运行覆盖代码提交 5dc25ac；全部实现留在 hjz101/bugfix-impl，未合并、未推送。原审查目录 arapaima 仍在 c4447ab / hjz101/bugfix-session，未改动。以下是经过前序复审纠正后的覆盖记录，不能把最早批次的提交说明单独当作已解决证据。
+
+### 实现覆盖
+
+| 范围 | 最终行为与主要提交 |
+| --- | --- |
+| 数值与本地资源 | timeFormat、主题 Double 与整数格式化在转换前验证和钳制；字体重复注册/文件清理；ef5f249、82c5ee2、3b9c8a6。 |
+| 凭据外发与备份 | Bearer 限初始同源请求；WebDAV HTTPS、已应用的持久远端基线与条件写入，未知/较新/无验证版本不能被静默覆盖；AI 全文脱敏后截短；1f8939f、db3c0c0、4785d0d。 |
+| 主题数据与编辑 | 未知枚举容错，损坏数组逐包恢复并在覆盖前保存原件；草稿会话一次提交，保存失败保留草稿，迟到导图失效，不因改名改写纸色跟随；3b9c8a6。 |
+| 阅读正文与进度 | 章节候选成功后原子提交；乱序、失败与取消保留已展示章节；搜索锚定正文段落及命中范围，替换消失后回退；分页尾文保持可达；段评与转场/高亮修复；777eefe、f8ab7cc、512b2e4。 |
+| 阅读器生命周期与性能 | 三处实际入口使用书籍身份；章节样式按输入缓存、规则预编译，100 次 TTS 位置变化不重建；回调使用实例 UUID 归属，同一已加载实例再次出现时恢复绑定，不重新加载或保存；c62d2c1。 |
+| 音频与统计 | 秒数独立于文本偏移，能辨认的旧记录仅迁移一次；试听隔离、播放意图、会话激活失败、中断、暂停期间加载与旧 item 回调有门禁；Edge 取消传播且仅时钟纠偏可重试；读听区间不重叠并按本地午夜拆分；ed83998、12fabf9、1c94adc。 |
+| Legado | 固定 4 条 worker、排队取消和总 deadline，所有原生桥等待遵守剩余预算；JSONPath 值不作为脚本源码；规则顶层分隔与替换美元语义修正；书源 Cookie 元数据、启用开关、HttpOnly、重定向和隔离 WebView 全链路接线；3c6213c。纯 CPU 死循环限制见下文。 |
+| Wi-Fi 与导入 | 每次启动随机 token，Host/Origin 校验，8 连接/30 秒/80 MB 边界，拒绝不完整及不支持的请求体；端口冲突回退、原文件名和目录清理；JSON 书源默认禁用；TXT 编码/分章、EPUB 导航基准与解压限额修正；3f85bf2。 |
+| 缓存与媒体切换 | 封面、音频、漫画共享任务取消和磁盘配额；漫画磁盘读取/解码离开 MainActor，键包含 headers；旧漫画/视频回调不能污染新集，壁纸复用缓存模糊图；7a45f93、762904d、2ac63fd。 |
+| 设置与异步数据 | 解析书源缓存和订阅去重，刷新保留用户手改；Widget 同数量进度变化可刷新；Keychain 区分缺失与失败、保留旧值、防抖并显式重试；AI 请求取消与原配置归属；34151ff、3321f1b、77ae2eb、fb9c067。 |
+| 隐私入口与迟到写入 | 冷启动入口先初始化锁，深链和有界文件队列在解锁后执行，文件 scope 保留至处理结束；独立窗口遮住嵌套全屏页；同步使播放器锁定，Reader/漫画/视频及 TTS 正文缓存均核对实时锁与代次，快速锁解也不放行旧请求；解锁不自动恢复旧播放；95d0360、2acd091、e766b22、5dc25ac。 |
+| 分享与 UI | 每次导出文件独立；原生完成、拆卸和真实父页面关闭事件均清理本次文件，旧回调不关闭新分享；规则导入持久化去重；定时外观前台跨边界更新；报告所列列表、书封、引文和媒体控件使用书房 palette；5ae504a、71c7810、35c2dd1、9117167、d8b7c84、5eb0b1b。 |
+
+### 完整正常签名回归
+
+没有使用 only-testing、skip-testing 或 EXCLUDED_SOURCE_FILE_NAMES。命令为：
+
+    xcodebuild -project NovelReader.xcodeproj -scheme NovelReader -destination 'platform=iOS Simulator,id=0ABF6856-30C5-4D70-89BD-46DF1542E955' -derivedDataPath /tmp/nr-dd-b7 -jobs 2 -parallel-testing-enabled NO test
+
+- xcodebuild 退出码 0，TEST SUCCEEDED。
+- XCTest 208 项、Swift Testing 140 项，共 348 项；xcresult 汇总 Passed、0 失败、0 跳过、0 预期失败。
+- 3000 章 TOC 基准 0.073 秒（阈值 3 秒）；50 本 / 32 KB jsLib 复用基准 0.039 秒（阈值 2 秒）。
+- 日志：/tmp/nr-final-full.log。
+- 结果：/tmp/nr-dd-b7/Logs/Test/Test-NovelReader-2026.12.06_15-59-18-+0800.xcresult。
+- 前置集成回归：Reader 51 项 / 6 suites、凭据/隐私/AI/分享 39 项均通过；日志 /tmp/nr-derived-reader-final-green.log、/tmp/nr-task9c-privacy-focused.log。两处跨分支测试夹具的 throws 接口在 9b141da 适配，没有改变生产错误处理或排除测试。
+- xcresult 仍记录 3 条音频会话相关主线程性能 Runtime Warning；未据此宣称无运行时警告或已完成真机音频性能验收。
+
+### 视觉与真实呈现证据
+
+- 书房列表、书封、引文与表单：/tmp/nr-state-study-qa/，暖亚麻/胡桃木均检查。
+- 主题编辑器、反向日夜预览及全屏预览：/tmp/nr-state-theme-qa/，15 张实际承载截图。
+- Reader HUD / 搜索 / 设置 / 目录：/tmp/nr-derived-reader-final-1544/，12 张浅深纸色组合矩阵，另有换书后 B 第 2 章、隐私暂停重试截图；已检查矩阵和关键原图。
+- 视频暂停/错误、声音笔记与漫画锁定：/tmp/nr-media-acceptance-20261206/，8 张实际渲染截图。
+- 凭据状态与嵌套全屏之上的隐私锁：/tmp/nr-task9c-qa/，浅深色 4 张均检查。
+- 原生分享由真实 Bookshelf / ThemeStudio 父页面呈现，通过受控 native dismissal delegate 事件验证清理；不把此证据称为手工滑动手势验收。
+- 原报告的 HUD 配色不一致未在这轮矩阵复现；已复现的是 B 首次绑定后同一 Reader 实例消失/重现导致回调被清理且未重绑。没有证据声称旧 A 已覆盖 B 的进度。
+
+### 明确保留的限制与条件项
+
+1. 公开 JavaScriptCore API 仍不能抢占任意纯 CPU 死循环。调用方会按 deadline 返回，worker 数量有界，但无限脚本仍可占住 worker；4 条全部被占用后，执行能力要等进程重启恢复。这一项仅做了资源边界缓解，不能标为彻底修复，也没有使用私有 API。
+2. 没有已确认的 %% 文法语义，保持未实现；JS 正则字面量内的 JSONPath 插值安全拒绝，需使用 RegExp 表达式。
+3. 旧扁平 Cookie 无法恢复 HttpOnly / Secure / Path 等元数据，v3 不读取旧 jar，已有登录可能需要重新验证。历史音频秒数和文本字符偏移若已混写，也不能无歧义恢复；仅迁移可辨认记录。
+4. 真机音量键翻页、来电/Siri/蓝牙/真实音频路由、硬件生物识别、外部 Files 授权及系统切换快照尚待设备验收；受控加载、会话适配器和真实宿主窗口测试不替代这些场景。
+5. iPad 分享缺少 popover 锚点的原诊断未复现；实际系统分享面板能够呈现，因此未加推测性的锚点补丁。sourceHeader 递归和 SSE 分块 UTF-8 截断诊断也未成立，未为它们改动实现。

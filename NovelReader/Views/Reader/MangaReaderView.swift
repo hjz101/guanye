@@ -82,10 +82,11 @@ final class MangaImageCache: @unchecked Sendable {
 /// Scrolling down automatically appends the next chapter seamlessly below the current one—no tapping "Next Chapter" required.
 struct MangaReaderView: View {
     private struct LoadedChapterSection: Identifiable, Equatable {
+        let id = UUID()
+        let epoch: UUID
         let chapterIndex: Int
         let chapterTitle: String
         let images: [LegadoProvider.ResolvedMangaImage]
-        var id: Int { chapterIndex }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -112,6 +113,8 @@ struct MangaReaderView: View {
     @State private var gestureScale: CGFloat = 1.0
     @State private var scrollResetToken = UUID()
     @State private var prefetchTask: Task<Void, Never>?
+    @State private var loads = MediaLoadSession()
+    @State private var isVisible = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -229,10 +232,15 @@ struct MangaReaderView: View {
             }
         }
         .task {
+            guard !Task.isCancelled else { return }
+            isVisible = true
             await bootstrap()
         }
         .onDisappear {
+            isVisible = false
+            _ = loads.begin()
             prefetchTask?.cancel()
+            prefetchTask = nil
         }
     }
 
@@ -418,6 +426,7 @@ struct MangaReaderView: View {
     }
 
     private func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
+        guard loads.isCurrent(section.epoch), loadedSections.contains(where: { $0.id == section.id }) else { return }
         visiblePageIndex = pageIndex
         visibleChapterTotalPages = section.images.count
 
@@ -442,13 +451,16 @@ struct MangaReaderView: View {
     }
 
     private func bootstrap() async {
+        let epoch = loads.begin()
         chapters = book.sortedChapters
         currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
 
         if chapters.isEmpty, let provider = resolveProvider() {
             isLoadingInitial = true
-            do {
-                let metas = try await provider.fetchChapters(for: BookDescriptor(book: book))
+            var failed = false
+            await loads.load(epoch: epoch, resolve: {
+                try await provider.fetchChapters(for: BookDescriptor(book: book))
+            }, success: { metas in
                 for m in metas {
                     let ch = Chapter(index: m.index, title: m.title, url: m.url, book: book)
                     modelContext.insert(ch)
@@ -457,19 +469,18 @@ struct MangaReaderView: View {
                 try? modelContext.save()
                 chapters = book.sortedChapters
                 currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
-            } catch {
+            }, failure: { error in
+                failed = true
                 initialErrorMessage = "目录加载失败：\(error.localizedDescription)"
                 isLoadingInitial = false
-                return
-            }
+            })
+            guard !failed, loads.isCurrent(epoch), !Task.isCancelled else { return }
         }
 
+        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
         if let initialImages, !initialImages.isEmpty {
             let title = chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].title : book.title
-            loadedSections = [LoadedChapterSection(chapterIndex: currentChapterIndex, chapterTitle: title, images: initialImages)]
-            visibleChapterTotalPages = initialImages.count
-            isLoadingInitial = false
-            persistProgress(chapterIndex: currentChapterIndex)
+            commitChapter(initialImages, index: currentChapterIndex, title: title, epoch: epoch)
             return
         }
 
@@ -478,6 +489,14 @@ struct MangaReaderView: View {
 
     /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
     private func jumpToChapter(_ index: Int) async {
+        guard isVisible, !Task.isCancelled else { return }
+        let epoch = loads.begin()
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        loadedSections = []
+        loadingNextChapterIndex = nil
+        nextChapterError = nil
+        initialErrorMessage = nil
         guard chapters.indices.contains(index) else {
             isLoadingInitial = false
             initialErrorMessage = "当前漫画暂无可用章节"
@@ -489,37 +508,40 @@ struct MangaReaderView: View {
             return
         }
 
-        prefetchTask?.cancel()
-        prefetchTask = nil
         currentChapterIndex = index
         visiblePageIndex = 0
         zoomScale = 1.0
-        loadedSections = []
-        loadingNextChapterIndex = nil
-        nextChapterError = nil
         isLoadingInitial = true
-        initialErrorMessage = nil
-        persistProgress(chapterIndex: index)
 
         let ch = chapters[index]
         let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
-        do {
-            let resolved = try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
-            loadedSections = [LoadedChapterSection(chapterIndex: index, chapterTitle: ch.title, images: resolved)]
-            visibleChapterTotalPages = resolved.count
-            scrollResetToken = UUID()
-            isLoadingInitial = false
-            prewarmImages(Array(resolved.prefix(4)))
-        } catch {
+        await loads.load(epoch: epoch, resolve: {
+            try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+        }, success: { resolved in
+            commitChapter(resolved, index: index, title: ch.title, epoch: epoch)
+        }, failure: { error in
             initialErrorMessage = error.localizedDescription
             isLoadingInitial = false
-        }
+        })
+    }
+
+    private func commitChapter(_ images: [LegadoProvider.ResolvedMangaImage], index: Int, title: String, epoch: UUID) {
+        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
+        loadedSections = [LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)]
+        currentChapterIndex = index
+        visibleChapterTotalPages = images.count
+        scrollResetToken = UUID()
+        isLoadingInitial = false
+        persistProgress(chapterIndex: index)
+        prewarmImages(Array(images.prefix(4)), epoch: epoch)
     }
 
     /// Seamlessly appends the chapter immediately following `loadedSections.last` for uninterrupted vertical scrolling.
     private func appendNextChapterIfNeeded() async {
         guard loadingNextChapterIndex == nil,
               let lastLoaded = loadedSections.last else { return }
+        let epoch = loads.epoch
+        guard lastLoaded.epoch == epoch, !Task.isCancelled else { return }
         let nextIdx = lastLoaded.chapterIndex + 1
         guard chapters.indices.contains(nextIdx),
               !loadedSections.contains(where: { $0.chapterIndex == nextIdx }),
@@ -530,28 +552,32 @@ struct MangaReaderView: View {
 
         let ch = chapters[nextIdx]
         let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
-        do {
-            let resolved = try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+        await loads.load(epoch: epoch, resolve: {
+            try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+        }, success: { resolved in
+            guard loadedSections.last?.id == lastLoaded.id, loadedSections.last?.chapterIndex == nextIdx - 1 else { return }
             if !loadedSections.contains(where: { $0.chapterIndex == nextIdx }) {
-                loadedSections.append(LoadedChapterSection(chapterIndex: nextIdx, chapterTitle: ch.title, images: resolved))
+                loadedSections.append(LoadedChapterSection(epoch: epoch, chapterIndex: nextIdx, chapterTitle: ch.title, images: resolved))
                 // Cap memory footprint on ultra-long binges by keeping the latest 8 chapters in view hierarchy
                 if loadedSections.count > 8 {
                     loadedSections.removeFirst(loadedSections.count - 8)
                 }
             }
             loadingNextChapterIndex = nil
-            prewarmImages(Array(resolved.prefix(4)))
-        } catch {
+            prewarmImages(Array(resolved.prefix(4)), epoch: epoch)
+        }, failure: { error in
+            guard loadedSections.last?.id == lastLoaded.id, loadingNextChapterIndex == nextIdx else { return }
             loadingNextChapterIndex = nil
             nextChapterError = (nextIdx, error.localizedDescription)
-        }
+        })
     }
 
-    private func prewarmImages(_ items: [LegadoProvider.ResolvedMangaImage]) {
-        guard !items.isEmpty else { return }
-        prefetchTask = Task.detached(priority: .utility) {
+    private func prewarmImages(_ items: [LegadoProvider.ResolvedMangaImage], epoch: UUID) {
+        prefetchTask?.cancel()
+        guard !items.isEmpty, loads.isCurrent(epoch) else { return }
+        prefetchTask = Task(priority: .utility) {
             for item in items {
-                if Task.isCancelled { break }
+                guard !Task.isCancelled, loads.isCurrent(epoch) else { return }
                 _ = try? await MangaImageCache.shared.fetchImage(item)
             }
         }
@@ -564,16 +590,20 @@ private struct MangaPageTileView: View {
 
     @State private var loadedImage: UIImage?
     @State private var loadError: String?
-    @State private var isLoading = false
+    @State private var loadedKey: String?
+    @State private var loads = MediaLoadSession()
+    @State private var retryTask: Task<Void, Never>?
+
+    private var requestKey: String { MangaImageCache.shared.cacheKey(for: item) }
 
     var body: some View {
         Group {
-            if let img = loadedImage {
+            if loadedKey == requestKey, let img = loadedImage {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity)
-            } else if let loadError {
+            } else if loadedKey == requestKey, let loadError {
                 VStack(spacing: 8) {
                     Image(systemName: "photo")
                         .font(.title3)
@@ -583,7 +613,8 @@ private struct MangaPageTileView: View {
                         .foregroundStyle(palette.inkMuted)
                         .multilineTextAlignment(.center)
                     Button("重试") {
-                        Task { await load() }
+                        retryTask?.cancel()
+                        retryTask = Task { await load() }
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(palette.accent)
@@ -604,25 +635,33 @@ private struct MangaPageTileView: View {
                 .background(palette.cardSurface.opacity(0.6))
             }
         }
-        .task(id: MangaImageCache.shared.cacheKey(for: item)) {
+        .task(id: requestKey) {
             await load()
+        }
+        .onDisappear {
+            _ = loads.begin()
+            retryTask?.cancel()
+            retryTask = nil
         }
     }
 
     private func load() async {
+        guard !Task.isCancelled else { return }
+        let epoch = loads.begin()
+        let key = requestKey
+        loadedKey = key
+        loadedImage = nil
+        loadError = nil
         if let hit = MangaImageCache.shared.memoryImage(for: item) {
             loadedImage = hit
-            loadError = nil
             return
         }
-        guard !isLoading else { return }
-        isLoading = true
-        loadError = nil
-        do {
-            loadedImage = try await MangaImageCache.shared.fetchImage(item)
-        } catch {
+        await loads.load(epoch: epoch, resolve: {
+            try await MangaImageCache.shared.fetchImage(item)
+        }, success: { image in
+            loadedImage = image
+        }, failure: { error in
             loadError = error.localizedDescription
-        }
-        isLoading = false
+        })
     }
 }

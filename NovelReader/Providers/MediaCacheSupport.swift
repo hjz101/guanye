@@ -283,3 +283,49 @@ final class MediaDiskStore: @unchecked Sendable {
     private func accessed(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
     private func touch(_ url: URL) { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path) }
 }
+
+/// View-local owner for chapter resolution. No provider, model, or presentation state is retained here.
+@MainActor
+final class MediaLoadSession {
+    private(set) var epoch = UUID()
+    private var task: Task<Void, Never>?
+    private var jobID: UUID?
+
+    func begin() -> UUID {
+        epoch = UUID()
+        task?.cancel()
+        task = nil
+        jobID = nil
+        return epoch
+    }
+    func isCurrent(_ token: UUID) -> Bool { token == epoch }
+
+    func load<Value: Sendable>(
+        epoch: UUID,
+        resolve: @escaping @MainActor () async throws -> Value,
+        success: @escaping @MainActor (Value) -> Void,
+        failure: @escaping @MainActor (Error) -> Void
+    ) async {
+        guard isCurrent(epoch), !Task.isCancelled else { return }
+        task?.cancel()
+        let id = UUID()
+        jobID = id
+        let work = Task { @MainActor [weak self] in
+            do {
+                try Task.checkCancellation()
+                let value = try await resolve()
+                guard let self, self.isCurrent(epoch), self.jobID == id, !Task.isCancelled else { return }
+                success(value)
+            } catch {
+                guard let self, self.isCurrent(epoch), self.jobID == id, !Task.isCancelled,
+                      !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+                failure(error)
+            }
+        }
+        task = work
+        await withTaskCancellationHandler {
+            await work.value
+        } onCancel: { work.cancel() }
+        if jobID == id { task = nil; jobID = nil }
+    }
+}

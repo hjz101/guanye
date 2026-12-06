@@ -25,7 +25,8 @@ struct VideoPlayerView: View {
     let book: Book
     var initialStream: LegadoProvider.ResolvedVideoStream? = nil
 
-    @StateObject private var playerCoordinator = KSVideoPlayer.Coordinator()
+    @State private var playerCoordinator = KSVideoPlayer.Coordinator()
+    @State private var isAspectFill = false
     @State private var chapters: [Chapter] = []
     @State private var currentIndex: Int = 0
     @State private var activeStream: LegadoProvider.ResolvedVideoStream?
@@ -47,6 +48,10 @@ struct VideoPlayerView: View {
     @State private var prefetchedStreams: [Int: LegadoProvider.ResolvedVideoStream] = [:]
     @State private var prefetchTask: Task<Void, Never>?
     @State private var reloadToken = UUID()
+    @State private var loads = MediaLoadSession()
+    @State private var prefetchSourceJSON: String?
+    @State private var prefetchSourceURL: String?
+    @State private var isVisible = false
 
     private let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
@@ -65,19 +70,24 @@ struct VideoPlayerView: View {
 
             // 1. KSPlayer Full-Bleed Hardware/FFmpeg Video Canvas
             if let stream = activeStream {
-                KSVideoPlayer(coordinator: playerCoordinator, url: stream.url, options: activeOptions)
+                let itemEpoch = loads.epoch
+                let itemToken = reloadToken
+                let itemCoordinator = playerCoordinator
+                KSVideoPlayer(coordinator: itemCoordinator, url: stream.url, options: activeOptions)
                     .onPlay { cur, total in
-                        guard !isScrubbing else { return }
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken), !isScrubbing else { return }
                         if cur.isFinite { currentTime = max(0, cur) }
                         if total.isFinite && total > 0 { totalTime = total }
                     }
                     .onStateChanged { layer, state in
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
                         switch state {
                         case .preparing, .buffering:
                             isBuffering = true
                         case .readyToPlay, .bufferFinished:
                             isBuffering = false
                             isPlaying = true
+                            layer.player.contentMode = isAspectFill ? .scaleAspectFill : .scaleAspectFit
                             layer.player.playbackRate = isBoostSpeedActive ? 2.0 : playbackRate
                         case .paused:
                             isBuffering = false
@@ -92,6 +102,7 @@ struct VideoPlayerView: View {
                         }
                     }
                     .onFinish { _, error in
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
                         if let error {
                             // If AVPlayer failed under auto mode, automatically retry once with FFmpeg kernel
                             if kernelPreference == .auto {
@@ -103,25 +114,33 @@ struct VideoPlayerView: View {
                                 isBuffering = false
                             }
                         } else if currentIndex + 1 < chapters.count {
+                            let nextIndex = currentIndex + 1
                             showToast("自动连播下一集")
-                            Task { await playEpisode(at: currentIndex + 1) }
+                            Task {
+                                guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
+                                await playEpisode(at: nextIndex)
+                            }
                         }
                     }
                     .onSwipe { direction in
-                        handleSwipe(direction)
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
+                        handleSwipe(direction, epoch: itemEpoch, token: itemToken)
                     }
-                    .id("\(stream.url.absoluteString)|\(reloadToken.uuidString)")
+                    .id(itemToken)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
                         togglePlayPause()
                     }
                     .onTapGesture {
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
                         withAnimation(.easeInOut(duration: 0.2)) {
                             showHUD.toggle()
                         }
                     }
                     .onLongPressGesture(minimumDuration: 0.35, pressing: { pressing in
+                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
                         if pressing {
                             if !isBoostSpeedActive {
                                 isBoostSpeedActive = true
@@ -226,10 +245,18 @@ struct VideoPlayerView: View {
                 .presentationDragIndicator(.visible)
         }
         .task {
+            guard !Task.isCancelled else { return }
+            isVisible = true
             await bootstrap()
         }
         .onDisappear {
+            isVisible = false
+            _ = loads.begin()
+            reloadToken = UUID()
+            activeStream = nil
             prefetchTask?.cancel()
+            prefetchTask = nil
+            prefetchedStreams.removeAll()
             toastTask?.cancel()
             playerCoordinator.resetPlayer()
         }
@@ -265,10 +292,11 @@ struct VideoPlayerView: View {
 
             // Aspect Fill / Fit toggle (essential for 9:16 short dramas vs 16:9 shows)
             Button {
-                playerCoordinator.isScaleAspectFill.toggle()
-                showToast(playerCoordinator.isScaleAspectFill ? "画面已铺满全屏" : "画面已自适应比例")
+                isAspectFill.toggle()
+                playerCoordinator.isScaleAspectFill = isAspectFill
+                showToast(isAspectFill ? "画面已铺满全屏" : "画面已自适应比例")
             } label: {
-                Image(systemName: playerCoordinator.isScaleAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                Image(systemName: isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
@@ -527,19 +555,27 @@ struct VideoPlayerView: View {
         }
     }
 
-    private func handleSwipe(_ direction: UISwipeGestureRecognizer.Direction) {
+    private func handleSwipe(_ direction: UISwipeGestureRecognizer.Direction, epoch: UUID, token: UUID) {
         switch direction {
         case .up:
             if currentIndex + 1 < chapters.count {
+                let index = currentIndex + 1
                 showToast("切换下一集")
-                Task { await playEpisode(at: currentIndex + 1) }
+                Task {
+                    guard isCurrentItem(epoch: epoch, token: token) else { return }
+                    await playEpisode(at: index)
+                }
             } else {
                 showToast("已是最后一集")
             }
         case .down:
             if currentIndex > 0 {
+                let index = currentIndex - 1
                 showToast("切换上一集")
-                Task { await playEpisode(at: currentIndex - 1) }
+                Task {
+                    guard isCurrentItem(epoch: epoch, token: token) else { return }
+                    await playEpisode(at: index)
+                }
             } else {
                 showToast("已是第一集")
             }
@@ -557,8 +593,17 @@ struct VideoPlayerView: View {
     private func reloadCurrentStreamWithNewOptions() {
         guard let stream = activeStream else { return }
         isBuffering = true
+        isBoostSpeedActive = false
         activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
         reloadToken = UUID()
+        replacePlayerCoordinator()
+    }
+
+    private func replacePlayerCoordinator() {
+        playerCoordinator.resetPlayer()
+        let coordinator = KSVideoPlayer.Coordinator()
+        coordinator.isScaleAspectFill = isAspectFill
+        playerCoordinator = coordinator
     }
 
     private func resolveProvider() -> LegadoProvider? {
@@ -570,6 +615,7 @@ struct VideoPlayerView: View {
     }
 
     private func bootstrap() async {
+        let epoch = loads.begin()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
 
@@ -577,8 +623,10 @@ struct VideoPlayerView: View {
         currentIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
 
         if chapters.isEmpty, let provider = resolveProvider() {
-            do {
-                let metas = try await provider.fetchChapters(for: BookDescriptor(book: book))
+            var failed = false
+            await loads.load(epoch: epoch, resolve: {
+                try await provider.fetchChapters(for: BookDescriptor(book: book))
+            }, success: { metas in
                 for m in metas {
                     let ch = Chapter(index: m.index, title: m.title, url: m.url, book: book)
                     modelContext.insert(ch)
@@ -587,16 +635,17 @@ struct VideoPlayerView: View {
                 try? modelContext.save()
                 chapters = book.sortedChapters
                 currentIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
-            } catch {
+            }, failure: { error in
+                failed = true
                 errorMessage = "选集列表加载失败：\(error.localizedDescription)"
                 isBuffering = false
-                return
-            }
+            })
+            guard !failed, loads.isCurrent(epoch), !Task.isCancelled else { return }
         }
 
+        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
         if let initialStream {
-            startStream(initialStream)
-            scheduleNextEpisodePrefetch()
+            startStream(initialStream, index: currentIndex, epoch: epoch)
             return
         }
 
@@ -604,6 +653,20 @@ struct VideoPlayerView: View {
     }
 
     private func playEpisode(at index: Int, forceRefetch: Bool = false) async {
+        guard isVisible, !Task.isCancelled else { return }
+        let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON
+        let cached = !forceRefetch && prefetchSourceURL == book.sourceIdentifier && prefetchSourceJSON == sourceJSON ? prefetchedStreams[index] : nil
+        let epoch = loads.begin()
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchedStreams.removeAll()
+        prefetchSourceJSON = nil
+        prefetchSourceURL = nil
+        reloadToken = UUID()
+        activeStream = nil
+        playerCoordinator.resetPlayer()
+        isPlaying = false
+        isBoostSpeedActive = false
         guard chapters.indices.contains(index) else {
             isBuffering = false
             errorMessage = "当前作品暂无可播放剧集"
@@ -621,50 +684,62 @@ struct VideoPlayerView: View {
         errorMessage = nil
         isBuffering = true
 
-        book.currentChapterIndex = index
-        book.lastReadAt = .now
-        if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
-        try? modelContext.save()
-
-        if !forceRefetch, let cached = prefetchedStreams[index] {
-            startStream(cached)
-            scheduleNextEpisodePrefetch()
+        if let cached {
+            startStream(cached, index: index, epoch: epoch)
             return
         }
 
         let ch = chapters[index]
         let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
-        do {
-            let stream = try await provider.fetchVideoStream(for: BookDescriptor(book: book), chapter: meta)
-            prefetchedStreams[index] = stream
-            startStream(stream)
-            scheduleNextEpisodePrefetch()
-        } catch {
+        await loads.load(epoch: epoch, resolve: {
+            try await provider.fetchVideoStream(for: BookDescriptor(book: book), chapter: meta)
+        }, success: { stream in
+            startStream(stream, index: index, epoch: epoch)
+        }, failure: { error in
             isBuffering = false
             errorMessage = error.localizedDescription
-        }
+        })
     }
 
-    private func startStream(_ stream: LegadoProvider.ResolvedVideoStream) {
+    private func isCurrentItem(epoch: UUID, token: UUID) -> Bool {
+        isVisible && loads.isCurrent(epoch) && reloadToken == token && activeStream != nil
+    }
+
+    private func startStream(_ stream: LegadoProvider.ResolvedVideoStream, index: Int, epoch: UUID) {
+        guard loads.isCurrent(epoch), !Task.isCancelled else { return }
+        replacePlayerCoordinator()
         activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
         activeStream = stream
         reloadToken = UUID()
+        currentIndex = index
+        book.currentChapterIndex = index
+        book.lastReadAt = .now
+        if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
+        try? modelContext.save()
+        scheduleNextEpisodePrefetch(epoch: epoch)
     }
 
     /// Pre-resolves the next episode's video stream URL in the background so swiping up plays instantaneously.
-    private func scheduleNextEpisodePrefetch() {
+    private func scheduleNextEpisodePrefetch(epoch: UUID) {
+        prefetchTask?.cancel()
         let nextIdx = currentIndex + 1
         guard chapters.indices.contains(nextIdx),
               prefetchedStreams[nextIdx] == nil,
+              let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON,
               let provider = resolveProvider() else { return }
 
-        prefetchTask?.cancel()
         let nextCh = chapters[nextIdx]
+        let sourceURL = book.sourceIdentifier
         let descriptor = BookDescriptor(book: book)
         let meta = ChapterMeta(index: nextCh.index, title: nextCh.title, url: nextCh.url)
 
         prefetchTask = Task {
             if let stream = try? await provider.fetchVideoStream(for: descriptor, chapter: meta) {
+                guard !Task.isCancelled, loads.isCurrent(epoch),
+                      book.sourceIdentifier == sourceURL,
+                      sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON == sourceJSON else { return }
+                prefetchSourceJSON = sourceJSON
+                prefetchSourceURL = sourceURL
                 prefetchedStreams[nextIdx] = stream
             }
         }

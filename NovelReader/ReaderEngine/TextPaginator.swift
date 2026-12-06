@@ -140,16 +140,6 @@ struct PageSlice: Equatable, Sendable {
     /// UTF-16 range inside the chapter's rendered NSAttributedString.
     let range: NSRange
     let plainTextPreview: String
-    /// True when this slice is the last one produced by the 5000-page safety guard,
-    /// leaving remaining text unreachable. UI can surface this instead of silently truncating.
-    let isTruncated: Bool
-
-    init(pageIndex: Int, range: NSRange, plainTextPreview: String, isTruncated: Bool = false) {
-        self.pageIndex = pageIndex
-        self.range = range
-        self.plainTextPreview = plainTextPreview
-        self.isTruncated = isTruncated
-    }
 }
 
 extension NSAttributedString.Key {
@@ -169,9 +159,7 @@ extension NSAttributedString.Key {
 /// CoreText-based paginator that slices a single chapter into exact page ranges
 /// and supports character-offset anchoring across font/layout changes.
 enum TextPaginator {
-    /// Safety cap so a pathological chapter cannot allocate unbounded page slices.
-    /// Test-only hook (lower value via UserDefaults) keeps the guard test fast.
-    static let maxPagesGuard = 5000
+    /// Legacy test hook retained only to verify that stored page caps no longer truncate text.
     static let paginationTestCountKey = "NovelReaderPaginationMaxPagesForTesting"
 
     /// Removes a duplicated leading chapter title line that many online book sources repeat at the top of prose.
@@ -249,6 +237,7 @@ enum TextPaginator {
         comments: ChapterCommentsBundle? = nil,
         showComments: Bool = true
     ) -> NSAttributedString {
+        guard hasValidTypography(config) else { return NSAttributedString() }
         let result = NSMutableAttributedString()
 
         let defaultAccentColor = config.resolvedIsDark
@@ -514,53 +503,52 @@ enum TextPaginator {
         config: ReaderTypographyConfig
     ) -> [PageSlice] {
         let totalLength = attributedText.length
-        guard totalLength > 0, pageSize.width > 40, pageSize.height > 80 else {
-            return [PageSlice(pageIndex: 0, range: NSRange(location: 0, length: totalLength), plainTextPreview: "")]
-        }
+        let layoutValues = [pageSize.width, pageSize.height, config.fontSize, config.lineSpacing,
+                            config.paragraphSpacing, config.horizontalMargin, config.verticalInsetTop, config.verticalInsetBottom]
+        guard totalLength > 0, hasValidTypography(config), layoutValues.allSatisfy(\.isFinite),
+              pageSize.width > 40, pageSize.height > 80, config.fontSize > 0,
+              config.lineSpacing >= 0, config.paragraphSpacing >= 0, config.horizontalMargin >= 0,
+              config.verticalInsetTop >= 0, config.verticalInsetBottom >= 0 else { return [] }
+        let usableWidth = pageSize.width - config.horizontalMargin * 2
+        let usableHeight = pageSize.height - config.verticalInsetTop - config.verticalInsetBottom
+        guard usableWidth.isFinite, usableHeight.isFinite, usableWidth >= 40, usableHeight >= 60 else { return [] }
 
         let rect = textRenderRect(in: pageSize, config: config)
         let path = CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil)
         let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
         let nsString = attributedText.string as NSString
-
         var slices: [PageSlice] = []
         var currentOffset = 0
-        var pageIndex = 0
 
-        let maxPagesGuard = UserDefaults.standard.object(forKey: Self.paginationTestCountKey) as? Int ?? Self.maxPagesGuard
-        while currentOffset < totalLength && pageIndex < maxPagesGuard {
-            let cfRange = CFRange(location: currentOffset, length: 0)
-            let frame = CTFramesetterCreateFrame(framesetter, cfRange, path, nil)
+        while currentOffset < totalLength {
+            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: currentOffset, length: 0), path, nil)
             let visibleRange = CTFrameGetVisibleStringRange(frame)
-
-            guard visibleRange.length > 0 else {
-                break
-            }
-
-            let nsRange = NSRange(location: currentOffset, length: visibleRange.length)
-            let previewLen = min(60, nsRange.length)
-            let preview = nsString
-                .substring(with: NSRange(location: nsRange.location, length: previewLen))
+            // Bound the subtraction first so adding a corrupt or non-progressing range cannot overflow.
+            guard visibleRange.location == currentOffset, visibleRange.length > 0,
+                  visibleRange.length <= totalLength - currentOffset else { return [] }
+            let nextOffset = currentOffset + visibleRange.length
+            guard nextOffset > currentOffset else { return [] }
+            let range = NSRange(location: currentOffset, length: visibleRange.length)
+            let previewRange = nsString.rangeOfComposedCharacterSequences(for: NSRange(location: currentOffset, length: min(60, range.length)))
+            let preview = nsString.substring(with: previewRange)
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            slices.append(PageSlice(pageIndex: pageIndex, range: nsRange, plainTextPreview: preview))
-            currentOffset += visibleRange.length
-            pageIndex += 1
+            slices.append(PageSlice(pageIndex: slices.count, range: range, plainTextPreview: preview))
+            currentOffset = nextOffset
         }
-
-        let reachedLimit = !slices.isEmpty && pageIndex >= maxPagesGuard && currentOffset < totalLength
-        if reachedLimit {
-            // Surface truncation instead of silently dropping the tail of long chapters.
-            var last = slices.removeLast()
-            last = PageSlice(pageIndex: last.pageIndex, range: last.range, plainTextPreview: last.plainTextPreview, isTruncated: true)
-            slices.append(last)
-        }
-        if slices.isEmpty {
-            slices.append(PageSlice(pageIndex: 0, range: NSRange(location: 0, length: totalLength), plainTextPreview: ""))
-        }
-
         return slices
+    }
+
+    private static func hasValidTypography(_ config: ReaderTypographyConfig) -> Bool {
+        let title = config.chapterTitleStyle
+        let values = [config.fontSize, config.lineSpacing, config.paragraphSpacing,
+                      config.fontSize * 2, config.fontSize * 1.52,
+                      config.fontSize + CGFloat(title.sizeDelta), CGFloat(title.topSpacing), CGFloat(title.bottomSpacing),
+                      CGFloat(config.commentStyle.bubbleOpacity), CGFloat(config.commentStyle.bubbleFontScale)]
+        return values.allSatisfy(\.isFinite) && config.fontSize > 0
+            && config.fontSize + CGFloat(title.sizeDelta) > 0
+            && config.lineSpacing >= 0 && config.paragraphSpacing >= 0
+            && title.topSpacing >= 0 && title.bottomSpacing >= 0
     }
 
     /// Maps a saved character offset back to the page containing it after re-pagination.

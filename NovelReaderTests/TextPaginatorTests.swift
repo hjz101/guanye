@@ -53,34 +53,68 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertTrue(anchorOffset >= mappedRange.location && anchorOffset < NSMaxRange(mappedRange))
     }
 
-    func testPaginationGuardMarksTruncationWithoutDroppingEarlierPages() {
-        // Production cap is 5000; the test hook keeps this test under a second.
-        let testCap = 40
-        UserDefaults.standard.set(testCap, forKey: TextPaginator.paginationTestCountKey)
+    func testPaginationIgnoresLegacyPageCapAndReachesTheActualTail() {
+        UserDefaults.standard.set(3, forKey: TextPaginator.paginationTestCountKey)
         defer { UserDefaults.standard.removeObject(forKey: TextPaginator.paginationTestCountKey) }
         let config = ReaderTypographyConfig(
-            fontFamily: .system,
-            fontSize: 16,
-            lineSpacing: 8,
-            paragraphSpacing: 12,
-            horizontalMargin: 20,
-            verticalInsetTop: 50,
-            verticalInsetBottom: 40,
-            theme: .paper
+            fontFamily: .system, fontSize: 18, lineSpacing: 8, paragraphSpacing: 12,
+            horizontalMargin: 20, verticalInsetTop: 40, verticalInsetBottom: 40, theme: .paper
         )
-        let attr = TextPaginator.buildAttributedChapter(
-            title: "超长章",
-            content: String(repeating: "这是一个非常非常非常长的正文段落，用于测试分页保护上限是否可以正确标记截断。\n", count: 60_000),
-            config: config
+        let body = String(repeating: "灯火映着书页，窗外的风声渐渐远去。正文应当在正常几何下完整可读。\n", count: 35) + "尾文 SENTINEL"
+        let attr = TextPaginator.buildAttributedChapter(title: "完整章节", content: body, config: config)
+        let pages = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 320, height: 480), config: config)
+        XCTAssertGreaterThan(pages.count, 3)
+        var end = 0
+        for (index, page) in pages.enumerated() {
+            XCTAssertEqual(page.pageIndex, index)
+            XCTAssertEqual(page.range.location, end)
+            XCTAssertGreaterThan(page.range.length, 0)
+            end = NSMaxRange(page.range)
+            XCTAssertLessThanOrEqual(end, attr.length)
+        }
+        XCTAssertEqual(end, attr.length)
+        let tail = (attr.string as NSString).range(of: "SENTINEL").location
+        XCTAssertEqual(TextPaginator.pageIndex(forCharOffset: tail, in: pages), pages.count - 1)
+        XCTAssertTrue(pages.last.map { attr.attributedSubstring(from: $0.range).string.contains("SENTINEL") } == true)
+    }
+
+    func testInvalidViewportCannotMasqueradeAsACompleteSinglePage() {
+        let config = ReaderTypographyConfig(
+            fontFamily: .system, fontSize: 18, lineSpacing: 8, paragraphSpacing: 12,
+            horizontalMargin: 20, verticalInsetTop: 40, verticalInsetBottom: 40, theme: .paper
         )
-        let pages = TextPaginator.paginate(
-            attributedText: attr,
-            pageSize: CGSize(width: 390, height: 700),
-            config: config
+        let attr = TextPaginator.buildAttributedChapter(title: "章节", content: "应当可读的正文", config: config)
+        for viewport in [CGSize.zero, CGSize(width: CGFloat.nan, height: 700), CGSize(width: 390, height: CGFloat.nan)] {
+            XCTAssertTrue(TextPaginator.paginate(attributedText: attr, pageSize: viewport, config: config).isEmpty)
+        }
+    }
+
+    func testInvalidTypographyFailsBeforeNativeFontAndParagraphConstruction() {
+        for size in [CGFloat.nan, .infinity, -.infinity, 0, -1, .greatestFiniteMagnitude] {
+            let config = ReaderTypographyConfig(
+                fontFamily: .system, fontSize: size, lineSpacing: 8, paragraphSpacing: 12,
+                horizontalMargin: 20, verticalInsetTop: 40, verticalInsetBottom: 40, theme: .paper
+            )
+            let attr = TextPaginator.buildAttributedChapter(title: "章节", content: "正文", config: config)
+            XCTAssertEqual(attr.length, 0)
+            XCTAssertTrue(TextPaginator.paginate(attributedText: NSAttributedString(string: "正文"), pageSize: CGSize(width: 320, height: 480), config: config).isEmpty)
+        }
+        for spacing in [CGFloat.nan, .infinity, -1] {
+            let config = ReaderTypographyConfig(
+                fontFamily: .system, fontSize: 18, lineSpacing: spacing, paragraphSpacing: 12,
+                horizontalMargin: 20, verticalInsetTop: 40, verticalInsetBottom: 40, theme: .paper
+            )
+            XCTAssertEqual(TextPaginator.buildAttributedChapter(title: "章节", content: "正文", config: config).length, 0)
+        }
+    }
+
+    func testCoreTextNoProgressFailsInsteadOfReturningAnUnreadableTail() {
+        let config = ReaderTypographyConfig(
+            fontFamily: .system, fontSize: 18, lineSpacing: 8, paragraphSpacing: 12,
+            horizontalMargin: 20, verticalInsetTop: 40, verticalInsetBottom: 40, theme: .paper
         )
-        XCTAssertEqual(pages.count, testCap)
-        XCTAssertTrue(pages.last?.isTruncated == true)
-        XCTAssertTrue(pages.dropLast().allSatisfy { !$0.isTruncated })
+        let oversized = NSAttributedString(string: "大字无法落在本页", attributes: [.font: UIFont.systemFont(ofSize: 800)])
+        XCTAssertTrue(TextPaginator.paginate(attributedText: oversized, pageSize: CGSize(width: 320, height: 480), config: config).isEmpty)
     }
 
     func testDuplicateTitleStripRemapsParagraphCommentAnchors() {

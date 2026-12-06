@@ -75,6 +75,42 @@ struct ReaderViewModelTests {
         #expect(fixture.vm.errorMessage == nil)
     }
 
+    @Test func failedCandidatePaginationPreservesTheCommittedChapter() async throws {
+        let fixture = try ReaderFixture { chapter in ReaderFixture.content(chapter.index == 0 ? "A" : "B") }
+        defer { fixture.cleanDefaults() }
+        await fixture.vm.loadChapter(at: 0)
+        let committed = CommittedReaderState(fixture.vm)
+        fixture.vm.viewportSize = CGSize(width: 320, height: 0)
+        await fixture.vm.loadChapter(at: 1)
+        committed.expectUnchanged(fixture.vm)
+        #expect(fixture.vm.errorMessage != nil)
+        #expect(!fixture.vm.isLoading)
+    }
+
+    @Test func paginationRecoveryClearsOnlyItsOwnErrorAndRestoresSaving() async throws {
+        let fixture = try ReaderFixture { chapter in
+            if chapter.index == 2 { throw ReaderFixtureError.unavailable }
+            return ReaderFixture.content("A")
+        }
+        defer { fixture.cleanDefaults() }
+        await fixture.vm.loadChapter(at: 0)
+        let committed = CommittedReaderState(fixture.vm)
+        fixture.vm.viewportSize = CGSize(width: 320, height: 0)
+        fixture.vm.repaginate(preservingOffset: true)
+        committed.expectUnchanged(fixture.vm)
+        #expect(fixture.vm.errorMessage != nil)
+        fixture.vm.viewportSize = CGSize(width: 320, height: 480)
+        fixture.vm.repaginate(preservingOffset: true)
+        #expect(fixture.vm.errorMessage == nil)
+        fixture.vm.handlePageChanged(to: 1)
+        #expect(fixture.vm.book.currentCharOffset == fixture.vm.pageSlices[1].range.location)
+        await fixture.vm.loadChapter(at: 2)
+        let chapterError = fixture.vm.errorMessage
+        #expect(chapterError != nil)
+        fixture.vm.repaginate(preservingOffset: true)
+        #expect(fixture.vm.errorMessage == chapterError)
+    }
+
     @Test func failedNewerRequestAndLateOlderRequestPreserveLastCommittedChapter() async throws {
         let gate = ReaderChapterGate()
         let fixture = try ReaderFixture { chapter in

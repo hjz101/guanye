@@ -1,5 +1,5 @@
 {
-  "originHash" : "a4c34a8cfb45bb666255f40e1d7d2f62b379c26c4dccae0f2d5adbe40d814566",
+  "originHash" : "5d5f453f338720dc4195b2c2eaa03ce1f2a9bf77b05d83643559c67c54e67340",
   "pins" : [
     {
       "identity" : "ffmpegkit",
@@ -17,6 +17,24 @@
       "state" : {
         "revision" : "bdfa2da39bb18865b317c4ffd08cdef5f8efc043",
         "version" : "2.3.4"
+      }
+    },
+    {
+      "identity" : "punycodeswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gumob/PunycodeSwift.git",
+      "state" : {
+        "revision" : "30a462bdb4398ea835a3585472229e0d74b36ba5",
+        "version" : "3.0.0"
+      }
+    },
+    {
+      "identity" : "swift-psl",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ameshkov/swift-psl.git",
+      "state" : {
+        "revision" : "4d0e6fa52e76a75b385f26abdd4a5dad1229337a",
+        "version" : "1.1.215"
       }
     },
     {

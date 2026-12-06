@@ -305,18 +305,18 @@ final class WebDAVBackupTests: XCTestCase {
         let existing = Book(id: id, title: "进度", sourceType: .legadoAudio, currentCharOffset: 999,
                             lastReadAt: .distantPast)
         context.insert(existing)
-        func restore(_ dto: BookBackupDTO) {
+        func restore(_ dto: BookBackupDTO) throws {
             let payload = NovelReaderBackupPayload(schemaVersion: 1, exportedAt: .now, books: [dto], bookSources: [], replaceRules: [])
-            _ = WebDAVSyncService.mergeRestore(payload, into: context)
+            _ = try WebDAVSyncService.mergeRestore(payload, into: context)
         }
         // The current model may have been auto-detected as audio since this text backup.
-        restore(progressDTO(id: id, source: .legadoSource, seconds: nil, version: nil))
+        try restore(progressDTO(id: id, source: .legadoSource, seconds: nil, version: nil))
         XCTAssertEqual(existing.audioResumeSeconds, 0)
         XCTAssertEqual(existing.currentCharOffset, 83)
         XCTAssertEqual(existing.audioProgressVersion, 1)
-        restore(progressDTO(id: id, source: .legadoAudio, seconds: nil, version: nil))
+        try restore(progressDTO(id: id, source: .legadoAudio, seconds: nil, version: nil))
         XCTAssertEqual(existing.audioResumeSeconds, 83)
-        restore(progressDTO(id: id, source: .legadoAudio, seconds: 0, version: 1))
+        try restore(progressDTO(id: id, source: .legadoAudio, seconds: 0, version: 1))
         existing.migrateLegacyAudioProgressIfNeeded()
         XCTAssertEqual(existing.audioResumeSeconds, 0)
         XCTAssertEqual(existing.audioProgressVersion, 1)

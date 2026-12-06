@@ -27,7 +27,7 @@ final class ReaderRenderingTests: XCTestCase {
         for scenario in Scenario.allCases {
             let fixture = try Fixture()
             defer { fixture.cleanup() }
-            fixture.configure(scenario)
+            try fixture.configure(scenario)
             for presentation in [ReaderView.InitialPresentation.hud, .toc, .settings, .search] {
                 let state = Presentation()
                 let (window, host) = try hostReader(state, fixture: fixture, scenario: scenario, initial: presentation)
@@ -48,7 +48,7 @@ final class ReaderRenderingTests: XCTestCase {
     func testItemPresentationReplacesBookModelAndTTSCallbackThenReopensCleanly() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
-        fixture.configure(.lightAppDarkPaper)
+        try fixture.configure(.lightAppDarkPaper)
         let state = Presentation()
         let (window, host) = try hostReader(state, fixture: fixture, scenario: .lightAppDarkPaper, initial: .hud)
         defer { window.isHidden = true }
@@ -82,7 +82,7 @@ final class ReaderRenderingTests: XCTestCase {
     func testHundredTTSPositionChangesKeepProductionChapterStylesUnchanged() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
-        fixture.configure(.darkAppLightPaper)
+        try fixture.configure(.darkAppLightPaper)
         let state = Presentation()
         let vm = ReaderViewModel(book: fixture.first, modelContext: fixture.context, settings: fixture.settings)
         let (window, host) = try hostReader(state, fixture: fixture, scenario: .darkAppLightPaper, initial: .body, viewModels: [fixture.first.id: vm])
@@ -106,7 +106,7 @@ final class ReaderRenderingTests: XCTestCase {
     func testLatePreviousPresentationCannotRebindTTSAfterTheNewBookLoads() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
-        fixture.configure(.lightAppDarkPaper)
+        try fixture.configure(.lightAppDarkPaper)
         let gate = ChapterGate()
         let oldVM = ReaderViewModel(book: fixture.first, modelContext: fixture.context, settings: fixture.settings, chapterResolver: { _ in try await gate.resolve() })
         var newChapterRequests: [Int: Int] = [:]
@@ -137,7 +137,7 @@ final class ReaderRenderingTests: XCTestCase {
     func testPrivacyEnvironmentInvalidatesBootstrapWithoutResumingAfterUnlock() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
-        fixture.configure(.lightAppDarkPaper)
+        try fixture.configure(.lightAppDarkPaper)
         let gate = ChapterGate()
         let vm = ReaderViewModel(book: fixture.first, modelContext: fixture.context, settings: fixture.settings, chapterResolver: { _ in try await gate.resolve() })
         let state = Presentation()
@@ -287,11 +287,11 @@ final class ReaderRenderingTests: XCTestCase {
             }
             try context.save()
         }
-        func configure(_ scenario: Scenario) {
+        func configure(_ scenario: Scenario) throws {
             settings.followThemePaperColors = scenario == .lightBaseLinkedDarkPaper
             settings.theme = scenario == .lightAppDarkPaper ? .dark : .paper
             if scenario == .lightBaseLinkedDarkPaper {
-                var pack = manager.duplicatePack(ThemePack.builtInPacks[0], name: "深纸浅基底")
+                var pack = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "深纸浅基底")
                 pack.readerPaper.linkPaperColors = true
                 pack.readerPaper.lightBackgroundHex = "#171614"
                 pack.readerPaper.lightTextHex = "#E9E0CF"

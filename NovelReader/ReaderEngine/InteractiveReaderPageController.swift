@@ -74,6 +74,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     private(set) var lastDisplayedPage: Int = 0
     private var lastRenderToken: UUID = UUID()
     private var lastObservedSwiftUIPage: Int?
+    /// Newest page SwiftUI asked for while a turn was still animating. Replayed when the
+    /// animation settles; dropping it would leave the picture one page behind the model.
+    private var pendingPageIndex: Int?
     private var emittedPagesQueue: [Int] = []
     private var lastReportedAvailableSize: CGSize = .zero
     private var activeTransition: ActiveTransition?
@@ -173,6 +176,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         let isSameMode = (previousState?.pageTurnMode == newState.pageTurnMode)
 
         if currentVC == nil || !isSameChapter || !isSameMode {
+            // 目录/章节/模式整体替换，旧导航目标已失效，先丢弃以免在 finalize 里被执行。
+            pendingPageIndex = nil
             // A chapter always arrives with a brand-new renderToken. If the boundary curl into the
             // loading placeholder is still on screen, snap it finished first so the hand-off can
             // continue the same gesture instead of being discarded.
@@ -227,9 +232,14 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             return
         }
 
+        // 动画进行中不能丢掉外部导航请求（音量键/TTS 等会连续翻页）：先挂起，动画结束后再执行。
+        guard activeTransition == nil else {
+            // 保留 emittedPagesQueue，迟到的自身回传仍要能被消化。
+            pendingPageIndex = safePage
+            return
+        }
         emittedPagesQueue.removeAll()
         lastObservedSwiftUIPage = safePage
-        guard activeTransition == nil else { return }
         let direction: TurnDirection = safePage > lastDisplayedPage ? .forward : .reverse
         if animatedIfSameChapter && abs(safePage - lastDisplayedPage) == 1 {
             triggerProgrammaticTurn(direction: direction, targetPageIndex: safePage, notifyPageChanged: false)
@@ -424,6 +434,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         guard let state, let tapView = gesture.view else { return }
         // Fast-reader ergonomics: always snap-finish any in-flight turn cleanly so rapid taps never vanish or stall.
         if let active = activeTransition {
+            // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
+            pendingPageIndex = nil
             finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
         }
 
@@ -488,6 +500,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         switch gesture.state {
         case .began:
             if let active = activeTransition {
+                // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
+                pendingPageIndex = nil
                 finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
             }
             if abs(axisDelta) > 2 || abs(axisVelocity) > 20 {
@@ -544,6 +558,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
     func triggerProgrammaticTurn(direction: TurnDirection, targetPageIndex: Int? = nil, notifyPageChanged: Bool = true) {
         guard let state else { return }
+        // 显式翻页请求比排队中的导航新，丢弃旧的挂起目标，避免动画结束后又被拉回另一页。
+        pendingPageIndex = nil
         if let active = activeTransition {
             finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
         }
@@ -570,7 +586,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         mode: PageTurnMode,
         explicitPageIndex: Int? = nil
     ) -> Bool {
-        guard let currentVC,
+        // 上一次 finalize 可能已补执行挂起的导航并开了新过渡，覆盖它会留下无主的子控制器。
+        guard activeTransition == nil,
+              let currentVC,
               let incomingVC = targetVC(for: direction, explicitPageIndex: explicitPageIndex) else {
             return false
         }
@@ -974,9 +992,38 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             targetVC.removeFromParent()
             oldVC?.view.frame = view.bounds
         }
+
+        drainPendingNavigation()
+    }
+
+    /// Executes the navigation that arrived mid-animation. Boundary hand-offs and already
+    /// reached targets are dropped so we never bounce back and forth.
+    private func drainPendingNavigation() {
+        guard let target = pendingPageIndex else { return }
+        pendingPageIndex = nil
+        guard let state,
+              let liveVC = currentVC,
+              liveVC.boundaryRole == .current else { return }
+        let safeTarget = min(max(0, target), max(0, state.slices.count - 1))
+        // 无论是否真的要翻页都要刷新观察值，否则后续回到该页的合法请求会被当成陈旧重渲染丢弃。
+        lastObservedSwiftUIPage = safeTarget
+        guard safeTarget != lastDisplayedPage else { return }
+
+        if abs(safeTarget - lastDisplayedPage) == 1 {
+            triggerProgrammaticTurn(
+                direction: safeTarget > lastDisplayedPage ? .forward : .reverse,
+                targetPageIndex: safeTarget,
+                notifyPageChanged: false
+            )
+        } else {
+            lastDisplayedPage = safeTarget
+            mountSinglePage(makePageVC(at: safeTarget, state: state))
+        }
     }
 
     private func cancelActiveTransitionImmediately() {
+        // 切章/换模式会整体替换页面，待处理导航属于旧章节，不能在新章节里执行。
+        pendingPageIndex = nil
         guard activeTransition != nil else { return }
         finalizeTransition(completed: false, notifyCallback: false)
     }

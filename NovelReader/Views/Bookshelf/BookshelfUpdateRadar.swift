@@ -91,7 +91,9 @@ final class BookshelfUpdateCoordinator {
         pending = jobs
         isRunning = !jobs.isEmpty
         let batch = generation
-        // Queued books also have a deadline: stuck providers must not strand a batch.
+        // Every book owns a deadline from the moment the batch starts, so a stuck transport can
+        // never strand the queue. `pump()` restarts it when the request really leaves the queue,
+        // so a book that waited 25s still gets its full budget instead of 5.
         for job in jobs {
             let id = job.book.id
             timers[id] = scheduleTimeout { [weak self] in self?.timeout(bookID: id, batch: batch) }
@@ -155,6 +157,10 @@ final class BookshelfUpdateCoordinator {
             let provider = job.provider
             let request = UUID()
             requestByBook[descriptor.id] = request
+            let id = descriptor.id
+            // Restart this book's deadline now that it is actually in flight.
+            timers.removeValue(forKey: id)?.cancel()
+            timers[id] = scheduleTimeout { [weak self] in self?.timeout(bookID: id, batch: batch) }
             active[request] = Task { [weak self] in
                 let lifetime = ProviderRequestLifetime { [weak self] in
                     Task { @MainActor in self?.release(request: request) }
@@ -202,9 +208,10 @@ final class BookshelfUpdateCoordinator {
         }
         do {
             let fetched = try result.get()
-            guard !fetched.isEmpty, Set(fetched.map(\.index)).count == fetched.count,
-                  fetched.allSatisfy({ $0.index >= 0 }) else {
-                throw BookProviderError.parseError("目录为空或章节序号重复")
+            // Duplicate source indices are tolerated here: `mergeOnlineDirectory` collapses them.
+            // Rejecting them made the radar and `refreshTOC` persist different states for one source.
+            guard !fetched.isEmpty, fetched.allSatisfy({ $0.index >= 0 }) else {
+                throw BookProviderError.parseError("目录为空或章节序号非法")
             }
             let id = bookID
             let query = FetchDescriptor<Book>(predicate: #Predicate { $0.id == id })

@@ -1116,7 +1116,7 @@ final class ReaderViewModel {
 
     private func saveProgress(finishedChapter: Bool? = nil) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
-        book.updateUnreadProgress(chapterIndex: currentChapterIndex,
+        book.updateUnreadProgress(position: currentChapterIndex,
             finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1))
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset

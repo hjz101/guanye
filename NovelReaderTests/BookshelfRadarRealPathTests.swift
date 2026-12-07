@@ -191,7 +191,9 @@ final class BookshelfRadarRealPathTests: XCTestCase {
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         let attachment = XCTAttachment(image: image)
         attachment.name = "\(device)-\(name)"
-        attachment.lifetime = .keepAlways
+        // Durable evidence is the PNG written below; pinning the bitmap would retain ~14 MB per
+        // capture for the whole session and can get the test host killed.
+        attachment.lifetime = .deleteOnSuccess
         add(attachment)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RadarRevisionEvidence", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

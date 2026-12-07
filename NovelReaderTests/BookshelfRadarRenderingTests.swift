@@ -146,9 +146,12 @@ final class BookshelfRadarRenderingTests: XCTestCase {
         }
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         let name = "radar-\(device)-\(scheme)-\(state)"
+        // The PNG below is the durable evidence. Keeping the uncompressed bitmap as a
+        // `.keepAlways` attachment too pinned ~14 MB per capture (440x956 @3x) for the whole
+        // session and eventually got the test host SIGKILLed when the suites ran together.
         let attachment = XCTAttachment(image: image)
         attachment.name = name
-        attachment.lifetime = .keepAlways
+        attachment.lifetime = .deleteOnSuccess
         add(attachment)
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("BookshelfRadarEvidence", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

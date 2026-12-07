@@ -215,13 +215,74 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertEqual(book.unreadUpdateCount, 1, "跳读到最新章但未读完，最新章仍未读")
         vm.jumpToPage(vm.pageSlices.count - 1)
         XCTAssertEqual(book.unreadUpdateCount, 0)
-        XCTAssertEqual(book.readThroughChapterIndex, 2)
+        XCTAssertEqual(book.lastFinishedChapterIndex, 2, "水位线存源章序号而非位置")
         let reloadedContext = ModelContext(f.container)
         let reloaded = try XCTUnwrap(reloadedContext.fetch(FetchDescriptor<Book>()).first)
         XCTAssertEqual(reloaded.unreadUpdateCount, 0)
-        XCTAssertEqual(reloaded.readThroughChapterIndex, 2)
+        XCTAssertEqual(reloaded.lastFinishedChapterIndex, 2)
         await vm.loadChapter(at: 0)
         XCTAssertEqual(book.unreadUpdateCount, 0, "重读不倒退连续水位")
+    }
+
+    func testRenumberedDirectoryPrunesOrphansAndKeepsWatermarkOnItsChapter() async throws {
+        let f = try Fixture(count: 1)
+        let book = f.books[0]
+        // Read through position 1 (source index 1) of the original 3-chapter directory.
+        book.updateUnreadProgress(position: 1, finishedChapter: true)
+        XCTAssertEqual(book.unreadUpdateCount, 1)
+        defer { f.radar.cancel() }
+
+        // The source inserts a 公告 chapter at index 0, pushing everything down by one.
+        let renumbered = [
+            ChapterMeta(index: 0, title: "公告", byteOffset: 0, byteLength: 10),
+            ChapterMeta(index: 1, title: "第1章", byteOffset: 10, byteLength: 10),
+            ChapterMeta(index: 2, title: "第2章", byteOffset: 20, byteLength: 10),
+            ChapterMeta(index: 3, title: "第3章", byteOffset: 30, byteLength: 10),
+            ChapterMeta(index: 4, title: "第4章", byteOffset: 40, byteLength: 10)
+        ]
+        f.start()
+        await f.gate.waitForRequests(1)
+        await f.gate.finish(0, chapters: renumbered)
+        await f.radar.waitForCompletion()
+
+        XCTAssertEqual(book.chapters.count, 5, "目录以源站为准，不得遗留孤儿行")
+        XCTAssertEqual(book.totalChapters, 5)
+        // The mark is the source index that was finished (index 1). A chapter inserted above it is
+        // therefore counted as unread — the source added content the user has not seen, which is
+        // the honest direction to be wrong in.
+        XCTAssertEqual(book.lastFinishedChapterIndex, 1, "水位线存源章序号而非位置")
+        XCTAssertEqual(book.unreadUpdateCount, 3, "公告(0)、第3章(3)、第4章(4) 之外再计入第2章(2)")
+
+        // A shrink to a shorter directory must also leave no stale rows.
+        let shrunk = Array(renumbered.prefix(2))
+        f.start()
+        await f.gate.waitForRequests(2)
+        await f.gate.finish(1, chapters: shrunk)
+        await f.radar.waitForCompletion()
+        XCTAssertEqual(book.chapters.count, 2)
+        XCTAssertEqual(book.totalChapters, 2)
+        XCTAssertEqual(book.unreadUpdateCount, 0)
+    }
+
+    func testDuplicateSourceIndicesMergeOnceInsteadOfInflatingTheUnreadCount() async throws {
+        let f = try Fixture(count: 1)
+        let book = f.books[0]
+        let duplicated = [
+            ChapterMeta(index: 0, title: "第1章", byteOffset: 0, byteLength: 10),
+            ChapterMeta(index: 0, title: "第1章", byteOffset: 0, byteLength: 10),
+            ChapterMeta(index: 1, title: "第2章", byteOffset: 10, byteLength: 10)
+        ]
+        f.start()
+        await f.gate.waitForRequests(1)
+        await f.gate.finish(0, chapters: duplicated)
+        await f.radar.waitForCompletion()
+
+        // A duplicate index is a source bug, not a per-book failure: both entry points must
+        // persist the same result, and the count must not double.
+        XCTAssertEqual(book.chapters.count, 2)
+        XCTAssertEqual(book.totalChapters, 2)
+        XCTAssertEqual(book.unreadUpdateCount, 2)
+        XCTAssertEqual(f.radar.entries[0].state, .success(0))
     }
 
     func testDiscoverySortingUsesPerBookCompletionTimeAndPreservesNoGrowthFailureAndReload() async throws {

@@ -50,6 +50,8 @@ struct BookshelfView: View {
 
     @State private var exportedFileItem: ExportedFileItem?
     @State private var isExportingBook = false
+    /// Persisted so the legacy-delta migration runs once per install, not once per launch.
+    @AppStorage("bookshelf.didRecomputeUnreadChapters") private var didRecomputeUnreadChapters = false
 
     init(initialExportURL: URL? = nil, updateRadar: BookshelfUpdateRadar = .shared) {
         _exportedFileItem = State(initialValue: initialExportURL.map { ExportedFileItem(url: $0) })
@@ -235,16 +237,21 @@ struct BookshelfView: View {
                     BookExportService.cleanupExportedFile(at: previous.url)
                 }
             }
-            .onChange(of: books.map(\.id), initial: true) { _, _ in
-                for book in books { book.recalculateUnreadChapters() }
-                try? modelContext.save()
-            }
             .modifier(ReadingWidgetSnapshotModifier(books: books, publisher: widgetPublisher))
             .onChange(of: appPrivacyLocked, initial: true) { _, locked in
                 updateRadar.setPrivacyLocked(locked)
             }
             .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
                 if ttsPlayer.isPrivacyLocked { updateRadar.cancel() }
+            }
+            .task {
+                // One-time migration: older builds stored a delta, not a high-water mark. Doing
+                // this in `.task` keeps the write out of the first `body` evaluation.
+                guard !didRecomputeUnreadChapters else { return }
+                didRecomputeUnreadChapters = true
+                guard !appPrivacyLocked else { return }
+                for book in books { book.recalculateUnreadChapters() }
+                try? modelContext.save()
             }
             .overlay {
                 if isProcessingImport {
@@ -1314,15 +1321,16 @@ struct BookshelfView: View {
 
     private func checkOnlineBooksForUpdates() async {
         guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
-        updateRadar.setPrivacyLocked(false)
         let jobs = BookshelfUpdateRadar.jobs(books: books, sources: bookSources, api: apiConfig.snapshot)
         guard !jobs.isEmpty else {
             updateBanner = "书架暂无可用在线小说，请先启用对应书源"
             return
         }
+        // The app lock must gate the batch through the coordinator's own check: `setPrivacyLocked(false)`
+        // here would clear the only app-lock guard while the shelf may be off-screen.
         updateRadar.start(jobs: jobs, context: modelContext,
             precacheLatestChapter: settings.shelfPrecacheLatestChapter,
-            privacyState: { (ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) })
+            privacyState: { (appPrivacyLocked || ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) })
         await updateRadar.waitForCompletion()
     }
 }

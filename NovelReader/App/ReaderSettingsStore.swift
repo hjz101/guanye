@@ -73,6 +73,7 @@ final class ReaderSettingsStore {
         static let appLockEnabled = "security.appLockEnabled"
         static let showInlineComments = "reader.showInlineComments"
         static let tapPagingLayout = "reader.tapPagingLayout"
+        static let tapZones = "reader.tapZones.v1"
         static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
         static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
         static let followThemePaperColors = "reader.followThemePaperColors"
@@ -155,6 +156,18 @@ final class ReaderSettingsStore {
     var tapPagingLayout: TapPagingLayout {
         didSet { defaults.set(tapPagingLayout.rawValue, forKey: Keys.tapPagingLayout) }
     }
+
+    /// Custom 3×3 tap grid. Persisted even while the legacy `tapPagingLayout` remains the selector,
+    /// so switching back and forth never discards a user's custom grid.
+    var tapZones: TapZoneConfiguration {
+        didSet {
+            let safe = tapZones.withMenuGuaranteed
+            if safe != tapZones { tapZones = safe; return }
+            if let data = try? JSONEncoder().encode(safe.actions) {
+                defaults.set(data, forKey: Keys.tapZones)
+            }
+        }
+    }
     var showFooterTimeAndBattery: Bool {
         didSet { defaults.set(showFooterTimeAndBattery, forKey: Keys.showFooterTimeAndBattery) }
     }
@@ -200,10 +213,46 @@ final class ReaderSettingsStore {
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.showInlineComments = defaults.object(forKey: Keys.showInlineComments) as? Bool ?? true
         self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
+        let loadedZones: TapZoneConfiguration
+        if let data = defaults.data(forKey: Keys.tapZones),
+           let decoded = try? JSONDecoder().decode(TapZoneConfiguration.self, from: data) {
+            loadedZones = decoded
+        } else {
+            // Upgrading user has only the legacy layout: derive the grid from it so their
+            // left-handed / full-screen preference keeps working instead of snapping to classic.
+            let legacyRaw = defaults.string(forKey: Keys.tapPagingLayout) ?? ""
+            let legacyLayout = TapPagingLayout(rawValue: legacyRaw) ?? .standard
+            let preset: TapZonePreset
+            switch legacyLayout {
+            case .leftHanded: preset = .leftHanded
+            case .oneHandForward: preset = .fullScreenNext
+            case .standard: preset = .classic
+            }
+            loadedZones = preset.configuration
+        }
+        let migratedZones = loadedZones.withMenuGuaranteed
+        self.tapZones = migratedZones
+        // Property observers do not fire during init, so persist the derived grid explicitly.
+        // Otherwise every launch would recompute it from the legacy layout.
+        if let data = try? JSONEncoder().encode(migratedZones.actions) {
+            defaults.set(data, forKey: Keys.tapZones)
+        }
         self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
         self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
         self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
+    }
+
+    func applyTapZonePreset(_ preset: TapZonePreset) {
+        tapZones = preset.configuration
+        tapPagingLayout = .standard
+        // The legacy layout no longer drives taps once a custom grid exists; keep the preset name
+        // readable in old UI that still shows `tapPagingLayout`.
+        switch preset {
+        case .leftHanded: tapPagingLayout = .leftHanded
+        case .fullScreenNext: tapPagingLayout = .oneHandForward
+        case .classic, .vertical: tapPagingLayout = .standard
+        }
     }
 
     func refreshImportedFonts() {

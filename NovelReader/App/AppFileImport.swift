@@ -8,10 +8,14 @@ enum AppFileImport {
         if LocalAudioProvider.supportedExtensions.contains(ext) {
             return try await LocalAudioProvider().importAudioFiles(from: [url])
         }
-        guard ext == "epub" || ext == "txt" else { return nil }
+        guard ext == "epub" || ext == "txt" || ext == "pdf" || ext == "cbz" else { return nil }
         return try await Task.detached(priority: .userInitiated) {
-            if ext == "epub" { return try LocalEPUBProvider().importFile(from: url) }
-            return try LocalTXTProvider().importFile(from: url)
+            switch ext {
+            case "epub": return try LocalEPUBProvider().importFile(from: url)
+            case "pdf": return try LocalPDFProvider().importFile(from: url)
+            case "cbz": return try LocalCBZProvider().importFile(from: url)
+            default: return try LocalTXTProvider().importFile(from: url)
+            }
         }.value
     }
 

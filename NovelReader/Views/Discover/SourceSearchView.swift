@@ -121,9 +121,11 @@ struct SourceSearchView: View {
         case all
         case customAPI
         case legadoSource(String) // bookSourceUrl
+        case localLibrary
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) private var modelContext
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
@@ -132,6 +134,8 @@ struct SourceSearchView: View {
 
     @Binding var searchText: String
     let submitToken: UUID
+    /// Opens a local book at a chapter/paragraph when the user taps a local hit.
+    var onOpenLocalBook: ((Book, Int, Int) -> Void)? = nil
 
     @State private var scope: SearchScope = .all
     @State private var rawResults: [SearchBookResult] = []
@@ -142,6 +146,8 @@ struct SourceSearchView: View {
     @State private var statusMessage: String?
     @State private var recentQueries: [String] = []
     @State private var activeSearchTask: Task<Void, Never>?
+    @State private var localService = LocalLibrarySearchService()
+    @State private var localHits: [LocalLibraryHit] = []
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -189,7 +195,9 @@ struct SourceSearchView: View {
                             .studyCard(palette, cornerRadius: 14)
                         }
 
-                        if !aggregatedResults.isEmpty {
+                        if scope == .localLibrary {
+                            localResultsSection
+                        } else if !aggregatedResults.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack {
                                     Text("聚合结果（\(aggregatedResults.count) 本 · \(rawResults.count) 条源记录）")
@@ -259,6 +267,95 @@ struct SourceSearchView: View {
         }
     }
 
+    // MARK: - Local Library Results
+
+    private var localResultsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(localHits.isEmpty ? "本地藏书" : "本地命中（\(localHits.count)）")
+                    .font(.bookSerif(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .monospacedDigit()
+                Spacer()
+                if !localHits.isEmpty {
+                    Button("清空") {
+                        localService.cancel()
+                        localHits = []
+                    }
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+                }
+            }
+            .padding(.horizontal, 2)
+
+            if localHits.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "books.vertical")
+                        .font(.title2)
+                        .foregroundStyle(palette.inkMuted)
+                    Text("在上方输入关键词，检索已缓存正文、书签与笔记")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
+                .studyCard(palette)
+            } else {
+                LazyVStack(spacing: 10) {
+                    ForEach(localHits) { hit in
+                        localHitRow(hit)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func localHitRow(_ hit: LocalLibraryHit) -> some View {
+        Button {
+            let targetID = hit.bookID
+            guard let book = try? modelContext.fetch(
+                FetchDescriptor<Book>(predicate: #Predicate { $0.id == targetID })
+            ).first else { return }
+            onOpenLocalBook?(book, hit.chapterIndex, hit.paragraphIndex)
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text(hit.bookTitle)
+                        .font(.bookSerif(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    StudyBadge(text: hit.kind == .content ? "正文" : hit.kind == .note ? "笔记" : "书签", palette: palette)
+                    Spacer()
+                    Text(hit.chapterTitle)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+                highlightedSnippet(hit)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(3)
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .studyCard(palette, cornerRadius: 13)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func highlightedSnippet(_ hit: LocalLibraryHit) -> some View {
+        var attributed = AttributedString(hit.snippet)
+        if let range = LocalLibraryMatcher.stringRange(for: hit.highlightRange, in: hit.snippet),
+           let start = AttributedString.Index(range.lowerBound, within: attributed),
+           let end = AttributedString.Index(range.upperBound, within: attributed) {
+            attributed[start..<end].foregroundColor = palette.accent
+            attributed[start..<end].font = .caption.weight(.semibold)
+        }
+        return Text(attributed)
+    }
+
     // MARK: - Source Scope Filter
 
     private var currentScopeLabel: String {
@@ -269,12 +366,24 @@ struct SourceSearchView: View {
             return apiConfig.useMockMode ? "内置示例书库" : "自有 API"
         case .legadoSource(let url):
             return parsedSources.first(where: { $0.bookSourceUrl == url })?.bookSourceName ?? "指定书源"
+        case .localLibrary:
+            return "本地藏书"
         }
     }
 
     private var sourceScopeStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                scopeChip(
+                    title: "本地藏书",
+                    selected: scope == .localLibrary
+                ) {
+                    scope = .localLibrary
+                    if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        triggerSearch(keyword: searchText)
+                    }
+                }
+
                 scopeChip(
                     title: "全部书源（\(totalActiveSourcesCount)）",
                     selected: scope == .all
@@ -408,6 +517,20 @@ struct SourceSearchView: View {
 
     private func triggerSearch(keyword: String) {
         activeSearchTask?.cancel()
+        localService.cancel()
+        localHits = []
+        if scope == .localLibrary {
+            recordQuery(keyword.trimmingCharacters(in: .whitespacesAndNewlines))
+            _ = localService.search(
+                keyword: keyword,
+                in: modelContext,
+                onBatch: { batch in
+                    localHits.append(contentsOf: batch)
+                },
+                onFinish: {}
+            )
+            return
+        }
         activeSearchTask = Task {
             await performSearch(keyword: keyword)
         }
@@ -423,7 +546,7 @@ struct SourceSearchView: View {
             guard apiConfig.isEnabled else { return false }
             switch scope {
             case .all, .customAPI: return true
-            case .legadoSource: return false
+            case .legadoSource, .localLibrary: return false
             }
         }()
 
@@ -432,6 +555,7 @@ struct SourceSearchView: View {
             case .all: return parsedSources
             case .customAPI: return []
             case .legadoSource(let url): return parsedSources.filter { $0.bookSourceUrl == url }
+            case .localLibrary: return []
             }
         }()
 

@@ -1379,6 +1379,8 @@ final class TTSPlayer: NSObject {
                 content = try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
             case .localAudio:
                 throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
+            case .localPDF, .localCBZ:
+                throw BookProviderError.parseError("该类型不支持文字朗读")
             case .customAPI:
                 content = try await CustomAPIProvider(config: apiConfigSnapshot).fetchContent(for: descriptor, chapter: meta)
             case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:

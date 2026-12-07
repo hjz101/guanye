@@ -12,6 +12,14 @@ struct ReaderView: View {
         var id: Int { index }
     }
 
+    /// A word/phrase selected by double-tap in the CoreText page, with its page-relative range.
+    private struct SelectedText: Equatable, Identifiable {
+        let text: String
+        let pageText: String
+        let range: ReaderTextSelection
+        var id: String { "\(range.start)-\(range.end)-\(text)" }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -26,6 +34,8 @@ struct ReaderView: View {
     private let initialPresentation: InitialPresentation
     private let suppliedViewModel: ReaderViewModel?
     private let onReaderReady: (@MainActor () -> Void)?
+    /// Chapter index to open instead of the saved reading position (used by local library search).
+    private let jumpToChapterIndex: Int?
 
     @State private var viewModel: ReaderViewModel?
     @State private var volumeMonitor = VolumeKeyMonitor()
@@ -40,10 +50,14 @@ struct ReaderView: View {
     @State private var showMangaReader = false
     @State private var showVideoPlayer = false
     @State private var showAICompanion = false
+    @State private var showIllustrationGallery = false
+    @State private var illustrationURLs: [URL] = []
     @State private var showHighlightRules = false
     @State private var aiCompanionInitialQuery: String = ""
     @State private var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State private var selectedParagraph: SelectedParagraph? = nil
+    @State private var selectedText: SelectedText? = nil
+    @State private var dictionaryTerm: String? = nil
     @State private var quoteCardParagraph: SelectedParagraph? = nil
     @State private var quickToast: String? = nil
     @State private var toastTask: Task<Void, Never>? = nil
@@ -60,17 +74,31 @@ struct ReaderView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    init(book: Book, initialPresentation: InitialPresentation = .body, viewModel: ReaderViewModel? = nil, onReaderReady: (@MainActor () -> Void)? = nil) {
+    init(
+        book: Book,
+        initialPresentation: InitialPresentation = .body,
+        viewModel: ReaderViewModel? = nil,
+        onReaderReady: (@MainActor () -> Void)? = nil,
+        jumpToChapterIndex: Int? = nil
+    ) {
         precondition(viewModel == nil || viewModel?.book.id == book.id)
         self.book = book
         self.initialPresentation = initialPresentation
         self.suppliedViewModel = viewModel
         self.onReaderReady = onReaderReady
+        self.jumpToChapterIndex = jumpToChapterIndex
         _showHUD = State(initialValue: initialPresentation == .hud)
     }
 
     var body: some View {
-        readerRootStage
+        Group {
+            if book.sourceType == .localPDF {
+                // PDF has its own PDFKit-based reader; the CoreText pipeline has no text to paginate.
+                PDFReaderView(book: book, initialPageIndex: jumpToChapterIndex)
+            } else {
+                readerRootStage
+            }
+        }
             .onAppear {
                 isReaderVisible = true
                 updateReadingSession()
@@ -173,7 +201,7 @@ struct ReaderView: View {
     private func readerOverlayStack(vm: ReaderViewModel) -> some View {
         Group {
 
-                if (showSettings && !showHUD) || selectedParagraph != nil {
+                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil {
                     Color.clear
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
@@ -182,7 +210,10 @@ struct ReaderView: View {
                         }
                 }
 
-                if let para = selectedParagraph {
+                if let selected = selectedText {
+                    textSelectionDock(selection: selected)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let para = selectedParagraph {
                     paragraphActionDock(para: para, vm: vm)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if showHUD {
@@ -350,6 +381,10 @@ struct ReaderView: View {
                 guard !vm.isPrivacyLocked else { return }
                 await vm.loadInitialChapter()
                 guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
+                if let targetChapter = jumpToChapterIndex, vm.chapters.indices.contains(targetChapter) {
+                    await vm.loadChapter(at: targetChapter, targetCharOffset: 0, jumpToLastPage: false)
+                    guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled else { return }
+                }
                 if let audioStream = vm.detectedAudioStream {
                     launchDetectedAudioStream(audioStream, vm: vm)
                 } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {
@@ -517,6 +552,11 @@ struct ReaderView: View {
                 chapterTitle: viewModel?.currentChapterTitle ?? ""
             )
         }
+        .sheet(isPresented: $showIllustrationGallery) {
+            EPUBIllustrationGallery(urls: illustrationURLs, chapterTitle: viewModel?.currentChapterTitle ?? "")
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showAICompanion) {
             if let vm = viewModel {
                 AIReadingCompanionSheet(
@@ -602,6 +642,7 @@ struct ReaderView: View {
                                 previousChapterLastPage: vm.previousChapterLastPage,
                                 nextChapterFirstPage: vm.nextChapterFirstPage,
                                 tapPagingLayout: settings.tapPagingLayout,
+                                tapZones: settings.tapZones,
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
@@ -637,7 +678,29 @@ struct ReaderView: View {
                                 },
                                 onAvailableViewportSizeChanged: { availableSize in
                                     vm.updateViewportSize(availableSize)
-                                }
+                                },
+                                onToggleBookmark: {
+                                    vm.toggleBookmark()
+                                },
+                                onToggleTheme: {
+                                    toggleThemeFromTapZone()
+                                },
+                                onShowAICompanion: {
+                                    aiCompanionInitialQuery = ""
+                                    showHUD = false
+                                    showAICompanion = true
+                                },
+                                onChangeBrightness: { delta in
+                                    setBrightness(Double(UIScreen.main.brightness) + delta)
+                                },
+                                onSelectText: { text, pageText, range in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        selectedParagraph = nil
+                                        showHUD = false
+                                        selectedText = SelectedText(text: text, pageText: pageText, range: range)
+                                    }
+                                },
+                                hasActiveTextSelection: selectedText != nil,
                             )
                         } else {
                             ReaderPageViewControllerRepresentable(
@@ -655,6 +718,7 @@ struct ReaderView: View {
                                 previousChapterLastPage: vm.previousChapterLastPage,
                                 nextChapterFirstPage: vm.nextChapterFirstPage,
                                 tapPagingLayout: settings.tapPagingLayout,
+                                tapZones: settings.tapZones,
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
@@ -690,7 +754,29 @@ struct ReaderView: View {
                                 },
                                 onAvailableViewportSizeChanged: { availableSize in
                                     vm.updateViewportSize(availableSize)
-                                }
+                                },
+                                onToggleBookmark: {
+                                    vm.toggleBookmark()
+                                },
+                                onToggleTheme: {
+                                    toggleThemeFromTapZone()
+                                },
+                                onShowAICompanion: {
+                                    aiCompanionInitialQuery = ""
+                                    showHUD = false
+                                    showAICompanion = true
+                                },
+                                onChangeBrightness: { delta in
+                                    setBrightness(Double(UIScreen.main.brightness) + delta)
+                                },
+                                onSelectText: { text, pageText, range in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        selectedParagraph = nil
+                                        showHUD = false
+                                        selectedText = SelectedText(text: text, pageText: pageText, range: range)
+                                    }
+                                },
+                                hasActiveTextSelection: selectedText != nil,
                             )
                         }
                     }
@@ -1282,6 +1368,27 @@ struct ReaderView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("正文高亮规则")
 
+                if book.sourceType == .localEPUB {
+                    Button {
+                        let chapter = book.sortedChapters.first(where: { $0.index == vm.currentChapterIndex })
+                        illustrationURLs = chapter.map {
+                            LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
+                        } ?? []
+                        if !illustrationURLs.isEmpty {
+                            showHUD = false
+                            showIllustrationGallery = true
+                        }
+                    } label: {
+                        Image(systemName: "photo.on.rectangle")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 34, height: 34)
+                            .background(palette.accent.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("本章插图")
+                }
+
                 Button {
                     aiCompanionInitialQuery = ""
                     showHUD = false
@@ -1592,6 +1699,84 @@ struct ReaderView: View {
         }
     }
 
+    /// Action bar for a double-tapped word/phrase. Reuses the frosted study-card dock style so it
+    /// never introduces a new visual language into the reading area.
+    private func textSelectionDock(selection: SelectedText) -> some View {
+        VStack(spacing: 0) {
+            Spacer()
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(selection.text)
+                        .font(.bookSerif(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { selectedText = nil }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 26, height: 26)
+                            .background(palette.cardElevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider().opacity(0.32)
+
+                HStack(spacing: 8) {
+                    paragraphActionPill(title: "词典", icon: "book", accent: true) {
+                        dictionaryTerm = selection.text
+                    }
+                    paragraphActionPill(title: "AI 解释", icon: "sparkles") {
+                        aiCompanionInitialQuery = ReaderTextSelectionResolver.context(
+                            in: selection.pageText, around: selection.range
+                        )
+                        selectedText = nil
+                        showAICompanion = true
+                    }
+                    paragraphActionPill(title: "写摘录", icon: "square.and.pencil") {
+                        quoteCardParagraph = SelectedParagraph(index: 0, text: selection.text)
+                        selectedText = nil
+                    }
+                    paragraphActionPill(title: "复制", icon: "doc.on.doc") {
+                        UIPasteboard.general.string = selection.text
+                        selectedText = nil
+                        showQuickToast("已复制选中文字")
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(palette.cardSurface.opacity(0.84)))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+        .sheet(item: Binding(
+            get: { dictionaryTerm.map { DictionaryTerm(value: $0) } },
+            set: { if $0 == nil { dictionaryTerm = nil } }
+        )) { term in
+            SystemDictionarySheet(term: term.value)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private struct DictionaryTerm: Identifiable {
+        let value: String
+        var id: String { value }
+    }
+
     private func paragraphActionPill(
         title: String,
         icon: String,
@@ -1639,15 +1824,17 @@ struct ReaderView: View {
             showSettings = false
             showHUD = false
             selectedParagraph = nil
+            selectedText = nil
         }
     }
 
     private func toggleOrDismissHUD() {
         withAnimation(.easeInOut(duration: 0.22)) {
-            if showSettings || showHUD || selectedParagraph != nil {
+            if showSettings || showHUD || selectedParagraph != nil || selectedText != nil {
                 showSettings = false
                 showHUD = false
                 selectedParagraph = nil
+                selectedText = nil
             } else {
                 showHUD = true
             }
@@ -1800,10 +1987,23 @@ struct ReaderView: View {
         }
         let base = dragStartBrightness ?? screen.brightness
         let delta = -verticalTranslation / 320.0
-        let target = min(max(base + delta, 0.02), 1.0)
-        screen.brightness = target
-        brightnessHUDValue = target
+        setBrightness(base + delta)
+    }
+
+    /// Shared by the left-edge drag strip and custom tap zones, so both show the same HUD.
+    private func setBrightness(_ target: Double) {
+        guard let screen = activeScreen else { return }
+        let clamped = min(max(target, 0.02), 1.0)
+        screen.brightness = clamped
+        brightnessHUDValue = clamped
         brightnessHideTask?.cancel()
+        scheduleHideBrightnessHUD()
+    }
+
+    private func toggleThemeFromTapZone() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            settings.theme = settings.theme.isDark ? .paper : .dark
+        }
     }
 
     private func scheduleHideBrightnessHUD() {
@@ -1842,4 +2042,16 @@ struct ReaderView: View {
         }
         try? modelContext.save()
     }
+}
+
+/// Thin SwiftUI bridge to Apple's built-in offline dictionary / translation view.
+/// `UIReferenceLibraryViewController` is zero-dependency and works without network.
+private struct SystemDictionarySheet: UIViewControllerRepresentable {
+    let term: String
+
+    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
+        UIReferenceLibraryViewController(term: term)
+    }
+
+    func updateUIViewController(_ uiViewController: UIReferenceLibraryViewController, context: Context) {}
 }

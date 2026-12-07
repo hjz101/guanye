@@ -250,7 +250,7 @@ final class ReaderViewModel {
                         throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
                     }
                     fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-                case .localTXT, .localEPUB, .localAudio:
+                case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
                     fetched = []
                 }
             }
@@ -340,6 +340,18 @@ final class ReaderViewModel {
                     try Task.checkCancellation()
                     commitMediaHandoff(chapter: chapter, index: index, sourceType: .legadoAudio)
                     detectedAudioStream = audioStream
+                    return generation
+                }
+            }
+
+            // A local CBZ carries its page list in the chapter url; hand off to the existing manga reader.
+            if book.sourceType == .localCBZ {
+                let urls = LocalCBZProvider().imageURLs(for: book.id, pageList: chapter.url)
+                if !urls.isEmpty {
+                    try Task.checkCancellation()
+                    detectedMangaImages = urls.enumerated().map {
+                        LegadoProvider.ResolvedMangaImage(index: $0.offset, url: $0.element, headers: [:])
+                    }
                     return generation
                 }
             }
@@ -651,7 +663,7 @@ final class ReaderViewModel {
                 throw BookProviderError.notConfigured("未找到书源配置")
             }
             return try await LegadoProvider(source: legadoSource).fetchStructuredContent(for: descriptor, chapter: meta)
-        case .localTXT, .localEPUB, .localAudio:
+        case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
             return ParsedStructuredChapter(plainText: "", comments: .empty)
         }
     }
@@ -695,7 +707,7 @@ final class ReaderViewModel {
                         throw BookProviderError.notConfigured("未找到对应书源配置")
                     }
                     fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-                case .localTXT, .localEPUB, .localAudio:
+                case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
                     fetched = []
                 }
             }
@@ -1287,6 +1299,11 @@ final class ReaderViewModel {
             return ParsedStructuredChapter(plainText: text, comments: .empty)
         case .localAudio:
             throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
+        case .localPDF:
+            throw BookProviderError.parseError("PDF 请通过 PDF 阅读器打开")
+        case .localCBZ:
+            // Handled before this switch by the manga hand-off; plain text is never requested.
+            return ParsedStructuredChapter(plainText: "", comments: .empty)
         case .customAPI:
             let provider = CustomAPIProvider(config: apiConfigSnapshot)
             let content = try await provider.fetchContent(for: descriptor, chapter: meta)

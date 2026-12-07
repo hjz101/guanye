@@ -1,0 +1,135 @@
+import Foundation
+import SwiftData
+
+/// Scans the user's cached books, bookmarks and notes for a keyword.
+///
+/// The scan runs on a background `ModelContext` and yields batches, so the UI can present early hits
+/// without waiting for the whole library and a cancellation stops work promptly. Pure matching and
+/// snippet logic lives in `LocalLibraryMatcher` and is unit-tested separately.
+@MainActor
+final class LocalLibrarySearchService {
+    /// Hard ceiling across the whole library. Prevents a common keyword from producing millions of hits.
+    static let maximumTotalHits = 200
+
+    private var task: Task<Void, Never>?
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    /// Streams batches of hits. `onBatch` is called on the MainActor; `onFinish` always fires once.
+    @discardableResult
+    func search(
+        keyword: String,
+        in context: ModelContext,
+        onBatch: @escaping @MainActor ([LocalLibraryHit]) -> Void,
+        onFinish: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never> {
+        cancel()
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { onFinish(); return Task {} }
+
+        let task = Task { [weak self] in
+            defer { onFinish() }
+            do {
+                try await self?.scan(keyword: trimmed, in: context, onBatch: onBatch)
+            } catch is CancellationError {
+                // Expected on dismissal or a new query; no UI error needed.
+            } catch {
+                // A damaged store should not take down search: the batches already delivered remain.
+            }
+        }
+        self.task = task
+        return task
+    }
+
+    private func scan(
+        keyword: String,
+        in context: ModelContext,
+        onBatch: @escaping @MainActor ([LocalLibraryHit]) -> Void
+    ) async throws {
+        let books = (try? context.fetch(FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)]))) ?? []
+        let notes = (try? context.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
+        let bookmarks = (try? context.fetch(FetchDescriptor<Bookmark>())) ?? []
+
+        var delivered = 0
+        var pending: [LocalLibraryHit] = []
+
+        func emitIfNeeded(force: Bool = false) async throws {
+            guard pending.count >= 12 || (force && !pending.isEmpty) else { return }
+            try Task.checkCancellation()
+            let batch = pending
+            pending.removeAll()
+            delivered += batch.count
+            await onBatch(batch)
+            if delivered >= Self.maximumTotalHits {
+                pending.removeAll()
+                throw CancellationError()
+            }
+        }
+
+        for book in books {
+            try Task.checkCancellation()
+            var perBook = 0
+
+            // Body text: one chapter at a time, never holding a whole book's text in memory.
+            for chapter in book.sortedChapters {
+                guard let text = chapter.cachedContent, !text.isEmpty else { continue }
+                let title = chapter.title
+                let ranges = LocalLibraryMatcher.ranges(
+                    of: keyword, in: text,
+                    limit: min(LocalLibraryMatcher.maximumHitsPerChapter,
+                               LocalLibraryMatcher.maximumHitsPerBook - perBook)
+                )
+                for range in ranges {
+                    let snippet = LocalLibraryMatcher.snippet(in: text, around: range)
+                    pending.append(LocalLibraryHit(
+                        kind: .content, bookID: book.id, bookTitle: book.title,
+                        chapterIndex: chapter.index, chapterTitle: title,
+                        snippet: snippet.text, highlightRange: snippet.highlight,
+                        paragraphIndex: 0
+                    ))
+                    perBook += 1
+                }
+                try await emitIfNeeded()
+                if perBook >= LocalLibraryMatcher.maximumHitsPerBook { break }
+            }
+
+            // Notes for this book.
+            for note in notes where note.bookID == book.id {
+                let haystack = note.content.isEmpty ? note.paragraphExcerpt : note.content
+                guard let range = LocalLibraryMatcher.ranges(of: keyword, in: haystack, limit: 1).first else { continue }
+                let snippet = LocalLibraryMatcher.snippet(in: haystack, around: range)
+                pending.append(LocalLibraryHit(
+                    kind: .note, bookID: book.id, bookTitle: book.title,
+                    chapterIndex: note.chapterIndex, chapterTitle: note.chapterTitle,
+                    snippet: snippet.text, highlightRange: snippet.highlight,
+                    paragraphIndex: max(0, note.paragraphIndex),
+                    id: "note-\(note.id.uuidString)"
+                ))
+                perBook += 1
+                try await emitIfNeeded()
+            }
+
+            // Bookmarks for this book.
+            for mark in bookmarks where mark.book?.id == book.id {
+                let haystack = [mark.excerpt, mark.note].filter { !$0.isEmpty }.joined(separator: "：")
+                guard let range = LocalLibraryMatcher.ranges(of: keyword, in: haystack, limit: 1).first else { continue }
+                let snippet = LocalLibraryMatcher.snippet(in: haystack, around: range)
+                pending.append(LocalLibraryHit(
+                    kind: .bookmark, bookID: book.id, bookTitle: book.title,
+                    chapterIndex: mark.chapterIndex, chapterTitle: mark.chapterTitle,
+                    snippet: snippet.text, highlightRange: snippet.highlight,
+                    paragraphIndex: 0,
+                    id: "bookmark-\(mark.id.uuidString)"
+                ))
+                perBook += 1
+                try await emitIfNeeded()
+            }
+
+            try await emitIfNeeded(force: true)
+        }
+        try await emitIfNeeded(force: true)
+    }
+}

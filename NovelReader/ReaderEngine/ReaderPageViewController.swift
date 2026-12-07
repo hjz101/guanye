@@ -672,6 +672,21 @@ final class ReaderPageContentViewController: UIViewController {
         )
     }
 
+    /// Hit-tests the UTF-16 character index under a point, for word selection.
+    func characterIndex(at pointInView: CGPoint) -> Int? {
+        guard let entry = renderedEntry else { return nil }
+        return CoreTextPageRenderer.characterIndex(
+            at: pointInView,
+            frame: entry.ctFrame,
+            attributedText: pageAttributedText,
+            drawRect: entry.drawRect,
+            safeTop: entry.safeTop
+        )
+    }
+
+    /// Plain-text copy of the rendered page, matching the UTF-16 indices `characterIndex` returns.
+    var selectionText: String { pageAttributedText.string }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         pageImageView?.frame = view.bounds
@@ -1266,6 +1281,49 @@ private enum CoreTextPageRenderer {
         return nil
     }
 
+    /// Maps a point to a UTF-16 character index in the page's attributed string.
+    ///
+    /// Uses the same coordinate convention as `paragraphIndex` (CoreText's Y is flipped via
+    /// `safeTop + drawRect.minY + height`) and `CTLineGetStringIndexForPosition` for sub-line
+    /// precision. Returns nil outside the drawn text so a tap in the margin never selects text.
+    static func characterIndex(
+        at point: CGPoint,
+        frame: CTFrame,
+        attributedText: NSAttributedString,
+        drawRect: CGRect,
+        safeTop: CGFloat
+    ) -> Int? {
+        guard attributedText.length > 0 else { return nil }
+        let localX = point.x - drawRect.minX
+        let localY = (safeTop + drawRect.minY + drawRect.height) - point.y
+        guard localX >= -12, localX <= drawRect.width + 12,
+              localY >= -12, localY <= drawRect.height + 12 else { return nil }
+
+        let lines = CTFrameGetLines(frame) as NSArray
+        let lineCount = lines.count
+        guard lineCount > 0 else { return nil }
+        var origins = [CGPoint](repeating: .zero, count: lineCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+
+        for i in 0..<lineCount {
+            let line = lines[i] as! CTLine
+            let origin = origins[i]
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            let minY = origin.y - descent - 10
+            let maxY = origin.y + ascent + 10
+            guard localY >= minY, localY <= maxY else { continue }
+
+            // CTLineGetStringIndexForPosition expects a point in line-local coordinates (relative
+            // to the line origin), not global page coordinates.
+            let linePoint = CGPoint(x: localX - origin.x, y: localY - origin.y)
+            let index = CTLineGetStringIndexForPosition(line, linePoint)
+            guard index != kCFNotFound else { return nil }
+            return min(max(0, index), attributedText.length)
+        }
+        return nil
+    }
+
     static func paragraphIndex(
         at point: CGPoint,
         frame: CTFrame,
@@ -1332,6 +1390,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var previousChapterLastPage: AdjacentPagePreview? = nil
     var nextChapterFirstPage: AdjacentPagePreview? = nil
     var tapPagingLayout: TapPagingLayout = .standard
+    var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil
@@ -1343,6 +1402,14 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
     var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
+    var onToggleBookmark: (() -> Void)? = nil
+    var onToggleTheme: (() -> Void)? = nil
+    var onShowAICompanion: (() -> Void)? = nil
+    var onChangeBrightness: ((Double) -> Void)? = nil
+    /// Double-tap word selection: receives the selected text, the page plain text and the UTF-16 range.
+    var onSelectText: ((String, String, ReaderTextSelection) -> Void)? = nil
+    /// True while a selection is active, so page-turn taps are suppressed until it is dismissed.
+    var hasActiveTextSelection: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -1398,6 +1465,12 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
         tap.require(toFail: longPress)
         pvc.view.addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        // Let the double-tap win before a single tap turns the page.
+        tap.require(toFail: doubleTap)
+        pvc.view.addGestureRecognizer(doubleTap)
 
         context.coordinator.pageViewController = pvc
         let initialVC = context.coordinator.makePageVC(at: currentPageIndex)
@@ -1784,15 +1857,31 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             applyPendingNavigationIfNeeded()
         }
 
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view, !parent.hasActiveTextSelection,
+                  let onSelectText = parent.onSelectText,
+                  let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController else { return }
+            let location = gesture.location(in: view)
+            let pointInPage = currentVC.view.convert(location, from: view)
+            guard let index = currentVC.characterIndex(at: pointInPage) else { return }
+            let pageText = currentVC.selectionText
+            let range = ReaderTextSelectionResolver.wordRange(at: index, in: pageText)
+            let selected = ReaderTextSelectionResolver.selectedText(in: pageText, range: range)
+            guard !selected.isEmpty else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onSelectText(selected, pageText, range)
+        }
+
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view else { return }
+            if parent.hasActiveTextSelection { return }
             let location = gesture.location(in: view)
             let width = view.bounds.width
             guard width > 0 else { return }
 
             if isTransitioning {
-                // Queue at most one tap during an in-flight curl so rapid tapping flows smoothly
-                // instead of dropping input or triggering UIPageViewController re-entrancy glitches.
+                // Queue at most one tap during an in-flight curl. Custom-grid actions are
+                // resolved from the same point so the queued direction matches the configured cell.
                 if location.x < width * 0.30 {
                     queuedTapDirection = (parent.tapPagingLayout == .standard) ? .reverse : .forward
                 } else if location.x > width * 0.70 {
@@ -1808,6 +1897,21 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     onSelectCommentAnchor(anchorID)
                     return
                 }
+            }
+
+            // Custom 3×3 grid takes precedence over the legacy 30/70 split.
+            if let cell = TapZoneConfiguration.cell(at: location, in: view.bounds.size) {
+                let action = parent.tapZones[cell.row, cell.column]
+                let actions = TapZoneActions(
+                    nextPage: { [weak self] in self?.goToNextPage() },
+                    previousPage: { [weak self] in self?.goToPreviousPage() },
+                    toggleHUD: parent.onToggleHUD,
+                    toggleBookmark: { [weak self] in self?.parent.onToggleBookmark?() },
+                    toggleTheme: { [weak self] in self?.parent.onToggleTheme?() },
+                    showAICompanion: { [weak self] in self?.parent.onShowAICompanion?() },
+                    changeBrightness: { [weak self] delta in self?.parent.onChangeBrightness?(delta) }
+                )
+                if actions.perform(action) { return }
             }
 
             if location.x < width * 0.30 {

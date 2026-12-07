@@ -28,6 +28,19 @@ enum LocalFileStorage {
             .appendingPathComponent("epub", isDirectory: true)
     }
 
+    static func cbzExtractDirectory(for bookID: UUID, root: URL? = nil) -> URL {
+        (root ?? booksRootDirectory)
+            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            .appendingPathComponent("cbz", isDirectory: true)
+    }
+
+    /// Sandboxed copy of an imported PDF, so the book keeps working after the source URL is revoked.
+    static func pdfCopyURL(for bookID: UUID, root: URL? = nil) -> URL {
+        (root ?? booksRootDirectory)
+            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            .appendingPathComponent("book.pdf")
+    }
+
     static func deleteBookFiles(for bookID: UUID, root: URL? = nil) {
         let dir = (root ?? booksRootDirectory).appendingPathComponent(bookID.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)

@@ -30,6 +30,8 @@ struct ReaderSettingsSheet: View {
     @State private var themeSaveError: String?
     @State private var showHighlightRules = false
     @State private var highlightRuleStore = HighlightRuleStore.shared
+    /// Cell being edited in the 3×3 tap grid; nil means the editor is closed.
+    @State private var editingTapCell: (row: Int, column: Int)? = nil
 
     private enum SettingsSubpage: Equatable {
         case main
@@ -1163,6 +1165,103 @@ struct ReaderSettingsSheet: View {
 
     // MARK: - Subpage 4: Reading Ergonomics & Comments Toggle
 
+    /// 3×3 grid editor: tap a cell to cycle its action; a long-press reveals the full action menu.
+    private var tapZoneEditor: some View {
+        @Bindable var settings = settings
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("自定义九宫格点击热区")
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+
+            // Presets
+            HStack(spacing: 6) {
+                ForEach(TapZonePreset.allCases) { preset in
+                    Button {
+                        settings.applyTapZonePreset(preset)
+                    } label: {
+                        Text(preset.label)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // Grid: 3 columns × 3 rows. Body-sized cells are comfortable to hit.
+            VStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { row in
+                    HStack(spacing: 5) {
+                        ForEach(0..<3, id: \.self) { column in
+                            let action = settings.tapZones[row, column]
+                            Button {
+                                // Cycle forward through the actions; the menu guard prevents ending
+                                // in a state where no cell opens the HUD.
+                                let all = TapZoneAction.allCases
+                                let next = all[(all.firstIndex(of: action)! + 1) % all.count]
+                                var grid = settings.tapZones
+                                grid[row, column] = next
+                                settings.tapZones = grid
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Image(systemName: action.systemImage)
+                                        .font(.system(size: 15, weight: .semibold))
+                                    Text(action.label)
+                                        .font(.system(size: 9))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .foregroundStyle(action == .none ? palette.inkMuted : palette.inkPrimary)
+                                .background(
+                                    action == .toggleHUD
+                                        ? palette.accent.opacity(0.16)
+                                        : palette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(action == .toggleHUD ? palette.accent : palette.cardBorder, lineWidth: 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .onLongPressGesture {
+                                editingTapCell = (row, column)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text("点格子循环切换动作，长按格子打开完整菜单。菜单格（高亮）至少保留一个，防止唤不出设置。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 16)
+        .confirmationDialog("选择此格动作", isPresented: Binding(
+            get: { editingTapCell != nil },
+            set: { if !$0 { editingTapCell = nil } }
+        )) {
+            ForEach(TapZoneAction.allCases, id: \.self) { action in
+                Button(action.label) {
+                    if let cell = editingTapCell {
+                        var grid = settings.tapZones
+                        grid[cell.row, cell.column] = action
+                        settings.tapZones = grid
+                    }
+                    editingTapCell = nil
+                }
+            }
+            Button("取消", role: .cancel) { editingTapCell = nil }
+        }
+    }
+
     private var ergonomicsSubpage: some View {
         @Bindable var settings = settings
 
@@ -1189,40 +1288,7 @@ struct ReaderSettingsSheet: View {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("单手点击翻页习惯")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkPrimary)
-                    HStack(spacing: 6) {
-                        ForEach(TapPagingLayout.allCases) { layout in
-                            let selected = (settings.tapPagingLayout == layout)
-                            Button {
-                                settings.tapPagingLayout = layout
-                            } label: {
-                                Text(layout.shortName)
-                                    .font(.caption.weight(selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        selected ? palette.accent.opacity(0.12) : palette.cardElevated,
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    Text(settings.tapPagingLayout.displayName + "（滑屏翻页始终可用，长按任意段落可复制/听书/净化）")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
-                }
-                .padding(14)
-                .studyCard(palette, cornerRadius: 16)
-
+                    tapZoneEditor
                 VStack(spacing: 6) {
                     sliderRow(title: "自动翻页间隔", valueText: "\(Int(settings.autoPageIntervalSeconds)) 秒/页") {
                         Slider(value: $settings.autoPageIntervalSeconds, in: 3...20, step: 1)

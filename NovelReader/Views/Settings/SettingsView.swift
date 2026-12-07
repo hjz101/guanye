@@ -304,6 +304,21 @@ struct SettingsView: View {
                             Divider().opacity(0.35).padding(.leading, 44)
 
                             NavigationLink {
+                                OPDSCatalogListView()
+                            } label: {
+                                settingsRow(
+                                    slot: .settingsSources,
+                                    title: "私有书库 OPDS",
+                                    subtitle: "Calibre-Web / Komga / Kavita 直连",
+                                    badge: "HTTPS",
+                                    accentBadge: false
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
                                 ReplaceRulesView()
                             } label: {
                                 settingsRow(

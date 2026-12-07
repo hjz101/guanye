@@ -5,6 +5,8 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
     case localTXT
     case localEPUB
     case localAudio
+    case localPDF
+    case localCBZ
     case customAPI
     case legadoSource
     case legadoAudio
@@ -16,7 +18,7 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
     }
 
     var isManga: Bool {
-        self == .legadoManga
+        self == .legadoManga || self == .localCBZ
     }
 
     var isVideo: Bool {
@@ -32,6 +34,8 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
         case .localTXT: return "本地 TXT"
         case .localEPUB: return "本地 EPUB"
         case .localAudio: return "本地有声"
+        case .localPDF: return "本地 PDF"
+        case .localCBZ: return "本地漫画包"
         case .customAPI: return "自有 API"
         case .legadoSource: return "书源 3.0"
         case .legadoAudio: return "有声书源"

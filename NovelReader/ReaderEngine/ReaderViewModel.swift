@@ -77,6 +77,9 @@ final class ReaderViewModel {
 
     /// Only the latest chapter request can commit a completed candidate.
     private var chapterLoadGeneration: UInt64 = 0
+    /// Bumped on every source switch. The switch recreates every `Chapter` entity, so results that
+    /// were fetched for the old source must be dropped instead of landing on same-index chapters.
+    private var sourceGeneration: UInt64 = 0
     private var renderedChapterIndex: Int?
     private var visibleAIParagraphs: [Int: String] = [:]
     /// When `true` (used by live `ReaderView`), intra-chapter page turns debounce SwiftData writes
@@ -503,7 +506,7 @@ final class ReaderViewModel {
 
         let startIndex = max(0, currentChapterIndex)
         let endIndex = limit.map { min(chapters.count, startIndex + $0) } ?? chapters.count
-        let pendingItems: [(index: Int, meta: ChapterMeta)] = (startIndex..<endIndex).compactMap { idx in
+        let pendingItems: [(index: Int, chapterID: UUID, meta: ChapterMeta)] = (startIndex..<endIndex).compactMap { idx in
             let ch = chapters[idx]
             guard ch.cachedContent?.isEmpty != false else { return nil }
             let meta = ChapterMeta(
@@ -513,7 +516,7 @@ final class ReaderViewModel {
                 byteOffset: ch.byteOffset,
                 byteLength: ch.byteLength
             )
-            return (idx, meta)
+            return (idx, ch.id, meta)
         }
         guard !pendingItems.isEmpty else { return }
 
@@ -528,6 +531,7 @@ final class ReaderViewModel {
         }()
         if sourceType == .legadoSource && resolvedLegadoSource == nil { return }
 
+        let capturedSourceGeneration = sourceGeneration
         isBatchCaching = true
         batchCacheCompleted = 0
         batchCacheTotal = pendingItems.count
@@ -540,7 +544,7 @@ final class ReaderViewModel {
             var nextCursor = 0
             var unsavedWrites = 0
 
-            await withTaskGroup(of: (Int, ParsedStructuredChapter?).self) { group in
+            await withTaskGroup(of: (Int, UUID, ParsedStructuredChapter?).self) { group in
                 func enqueueNext() {
                     guard nextCursor < pendingItems.count else { return }
                     let work = pendingItems[nextCursor]
@@ -553,7 +557,7 @@ final class ReaderViewModel {
                             apiSnapshot: apiSnapshot,
                             legadoSource: resolvedLegadoSource
                         )
-                        return (work.index, parsed)
+                        return (work.index, work.chapterID, parsed)
                     }
                 }
 
@@ -561,12 +565,16 @@ final class ReaderViewModel {
                     enqueueNext()
                 }
 
-                for await (idx, parsed) in group {
+                for await (idx, chapterID, parsed) in group {
                     guard self.canContinue(privacyGeneration: generation) else {
                         group.cancelAll()
                         break
                     }
-                    if let parsed, !parsed.plainText.isEmpty, self.chapters.indices.contains(idx) {
+                    // 换源/目录重建后同一索引可能已指向另一章，必须按源代次与章节身份双重校验。
+                    if let parsed, !parsed.plainText.isEmpty,
+                       self.sourceGeneration == capturedSourceGeneration,
+                       self.chapters.indices.contains(idx),
+                       self.chapters[idx].id == chapterID {
                         let ch = self.chapters[idx]
                         ch.cachedContent = parsed.plainText
                         ch.cachedCommentsJSON = self.encodeCommentsJSON(parsed.comments)
@@ -705,6 +713,9 @@ final class ReaderViewModel {
 
     func reloadAfterSourceSwitch() async {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
+        // 新源会把每个 Chapter 实体全部替换掉：作废进行中的批量缓存及其迟到结果。
+        sourceGeneration &+= 1
+        cancelBatchCache()
         chapters = book.sortedChapters
         let targetIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         await loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false)

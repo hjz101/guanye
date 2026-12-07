@@ -132,7 +132,7 @@ final class TTSPlayer: NSObject {
 
     var currentBookAudioNotes: [Bookmark] {
         _ = audioNotesRevision
-        return activeBook?.sortedBookmarks ?? []
+        return activeBook?.sortedBookmarks.filter { $0.positionKind != .textUTF16 } ?? []
     }
 
     var formattedAudioCurrentTime: String {
@@ -850,7 +850,7 @@ final class TTSPlayer: NSObject {
         }
     }
 
-    func jumpToChapter(at targetIndex: Int) {
+    func jumpToChapter(at targetIndex: Int, paragraphIndex: Int = 0) {
         guard !isPrivacyLocked, let book = activeBook,
               chapters.indices.contains(targetIndex) else { return }
 
@@ -910,12 +910,13 @@ final class TTSPlayer: NSObject {
                     self.failPlayback("该章节暂无可朗读的正文内容")
                     return
                 }
-                self.currentParagraphIndex = 0
+                let startParagraph = min(max(0, paragraphIndex), self.paragraphs.count - 1)
+                self.currentParagraphIndex = startParagraph
                 self.onChapterSynced?(book.id, targetIndex)
                 if self.isActive && self.wantsPlayback && self.previewToken == nil {
-                    self.speakParagraph(at: 0)
+                    self.speakParagraph(at: startParagraph)
                 } else {
-                    self.currentExcerpt = self.paragraphs[0]
+                    self.currentExcerpt = self.paragraphs[startParagraph]
                 }
             } catch {
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
@@ -1699,7 +1700,8 @@ final class TTSPlayer: NSObject {
             chapterTitle: currentChapterTitle,
             charOffset: offsetValue,
             excerpt: excerpt,
-            book: book
+            book: book,
+            positionKind: isAudioStreamMode ? .audioSeconds : .ttsParagraph
         )
         modelContext.insert(bookmark)
         try? modelContext.save()
@@ -1716,6 +1718,12 @@ final class TTSPlayer: NSObject {
 
     func jumpToAudioNote(_ note: Bookmark) {
         guard let book = activeBook, chapters.indices.contains(note.chapterIndex) else { return }
+        if note.positionKind == .textUTF16 || (book.sourceType == .localTXT && note.positionKind == nil) {
+            statusNotice = "该标记的位置含义尚未确认为朗读段落，请先在修复目录中确认。"
+            return
+        }
+        if !book.isAudioBook && note.positionKind == .audioSeconds { return }
+        if book.isAudioBook && note.positionKind == .ttsParagraph { return }
         if isAudioStreamMode || book.isAudioBook {
             if note.chapterIndex == currentChapterIndex && streamPlayer != nil {
                 seekAudio(to: Double(max(0, note.charOffset)))
@@ -1726,7 +1734,7 @@ final class TTSPlayer: NSObject {
             if note.chapterIndex == currentChapterIndex {
                 jumpToParagraph(note.charOffset)
             } else {
-                jumpToChapter(at: note.chapterIndex)
+                jumpToChapter(at: note.chapterIndex, paragraphIndex: note.charOffset)
             }
         }
     }
@@ -1745,7 +1753,7 @@ final class TTSPlayer: NSObject {
         for record in records {
             modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
                 dayKey: record.dayKey, durationSeconds: record.durationSeconds,
-                recordedAt: now, startedAt: record.startedAt))
+                recordedAt: now, startedAt: record.startedAt, activityKind: .listening))
         }
         try? modelContext.save()
     }

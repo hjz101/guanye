@@ -126,7 +126,7 @@ final class WebDAVAutoSyncCoordinator {
 // MARK: - Portable Backup Schema
 
 struct NovelReaderBackupPayload: Codable, Sendable {
-    static let currentSchemaVersion = 3
+    static let currentSchemaVersion = 4
     let schemaVersion: Int
     let exportedAt: Date
     let books: [BookBackupDTO]
@@ -135,6 +135,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
     let themes: ThemeBackupDTO?
     let notes: [ReaderNoteBackupDTO]
     let readingSessions: [ReadingSessionBackupDTO]
+    let pendingTXTRecoveries: [PendingTXTRecoveryPayload]
 
     init(
         schemaVersion: Int,
@@ -144,7 +145,8 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         replaceRules: [ReplaceRuleBackupDTO],
         themes: ThemeBackupDTO? = nil,
         notes: [ReaderNoteBackupDTO] = [],
-        readingSessions: [ReadingSessionBackupDTO] = []
+        readingSessions: [ReadingSessionBackupDTO] = [],
+        pendingTXTRecoveries: [PendingTXTRecoveryPayload] = []
     ) {
         self.schemaVersion = schemaVersion
         self.exportedAt = exportedAt
@@ -154,6 +156,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         self.themes = themes
         self.notes = notes
         self.readingSessions = readingSessions
+        self.pendingTXTRecoveries = pendingTXTRecoveries
     }
 
     init(from decoder: Decoder) throws {
@@ -166,6 +169,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         themes = try c.decodeIfPresent(ThemeBackupDTO.self, forKey: .themes)
         notes = try c.decodeIfPresent([ReaderNoteBackupDTO].self, forKey: .notes) ?? []
         readingSessions = try c.decodeIfPresent([ReadingSessionBackupDTO].self, forKey: .readingSessions) ?? []
+        pendingTXTRecoveries = try c.decodeIfPresent([PendingTXTRecoveryPayload].self, forKey: .pendingTXTRecoveries) ?? []
         try validateVersion()
     }
 
@@ -196,6 +200,8 @@ struct ReadingSessionBackupDTO: Codable, Sendable {
     let dayKey: String
     let durationSeconds: Int
     let recordedAt: Date
+    var activityKindRaw: String? = nil
+    var startedAt: Date? = nil
 }
 
 struct ThemeBackupDTO: Codable, Sendable {
@@ -225,6 +231,8 @@ struct BookBackupDTO: Codable, Sendable {
     var shelfGroup: String
     let lastReadAt: Date
     var bookmarks: [BookmarkBackupDTO]
+    var txtChapterConfiguration: TXTChapterConfiguration? = nil
+    var txtDirectoryIdentity: TXTDirectoryIdentity? = nil
 
     var restoredAudioResumeSeconds: Int {
         if let audioResumeSeconds { return audioResumeSeconds }
@@ -242,6 +250,7 @@ struct BookmarkBackupDTO: Codable, Sendable, Equatable {
     let excerpt: String
     let note: String
     let createdAt: Date
+    var positionKindRaw: String? = nil
 }
 
 struct BookSourceBackupDTO: Codable, Sendable {
@@ -272,6 +281,7 @@ struct WebDAVRestoreSummary: Sendable {
     let notesAdded: Int
     let sessionsAdded: Int
     let localBooksRequiringImport: [String]
+    let pendingTXTRecoveries: Int
 }
 
 /// The remote version this device has actually uploaded or restored, not merely observed.
@@ -464,18 +474,31 @@ struct WebDAVSyncService: Sendable {
         try local.validateVersion()
         try remote.validateVersion()
         var books = local.books
+        var pending = local.pendingTXTRecoveries
+        for item in remote.pendingTXTRecoveries where !pending.contains(where: { $0.key == item.key }) { pending.append(item) }
+        var blockedRemoteBooks = Set<UUID>()
         for other in remote.books {
             if let index = books.firstIndex(where: { $0.id == other.id }) {
                 let current = books[index]
+                if other.sourceTypeRaw == BookSourceType.localTXT.rawValue,
+                   other.txtDirectoryIdentity == nil || current.txtDirectoryIdentity != other.txtDirectoryIdentity
+                    || other.txtDirectoryIdentity?.rule != (other.txtChapterConfiguration?.rule ?? .automatic) {
+                    let recovery = PendingTXTRecoveryPayload(book: other, notes: remote.notes.filter { $0.bookID == other.id }, reason: "同步双方的 TXT 目录不同或缺少身份信息，等待安全恢复")
+                    if !pending.contains(where: { $0.key == recovery.key }) { pending.append(recovery) }
+                    blockedRemoteBooks.insert(other.id)
+                    continue
+                }
                 var merged = other.lastReadAt > current.lastReadAt ? other : current
                 merged.isPinned = current.isPinned || other.isPinned
                 if merged.shelfGroup.isEmpty { merged.shelfGroup = current.shelfGroup.isEmpty ? other.shelfGroup : current.shelfGroup }
                 merged.bookmarks = current.bookmarks
-                for bookmark in other.bookmarks where !merged.bookmarks.contains(where: {
-                    if let id = bookmark.id { return $0.id == id }
-                    return $0.chapterIndex == bookmark.chapterIndex && $0.charOffset == bookmark.charOffset && $0.excerpt == bookmark.excerpt && $0.note == bookmark.note
-                }) {
-                    merged.bookmarks.append(bookmark)
+                for bookmark in other.bookmarks {
+                    if let index = merged.bookmarks.firstIndex(where: {
+                        if let id = bookmark.id { return $0.id == id }
+                        return $0.chapterIndex == bookmark.chapterIndex && $0.charOffset == bookmark.charOffset && $0.excerpt == bookmark.excerpt && $0.note == bookmark.note
+                    }) {
+                        if merged.bookmarks[index].positionKindRaw == nil { merged.bookmarks[index].positionKindRaw = bookmark.positionKindRaw }
+                    } else { merged.bookmarks.append(bookmark) }
                 }
                 books[index] = merged
             } else {
@@ -487,11 +510,15 @@ struct WebDAVSyncService: Sendable {
         var rules = local.replaceRules
         for rule in remote.replaceRules where !rules.contains(rule) { rules.append(rule) }
         var notes = local.notes
-        for note in remote.notes where !notes.contains(where: { $0.id == note.id }) { notes.append(note) }
+        for note in remote.notes where !blockedRemoteBooks.contains(note.bookID) && !notes.contains(where: { $0.id == note.id }) { notes.append(note) }
         var sessions = local.readingSessions
         for session in remote.readingSessions {
             if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-                if session.durationSeconds > sessions[index].durationSeconds { sessions[index] = session }
+                let current = sessions[index]
+                var merged = session.durationSeconds > current.durationSeconds ? session : current
+                merged.activityKindRaw = current.activityKindRaw ?? session.activityKindRaw
+                merged.startedAt = current.startedAt ?? session.startedAt
+                sessions[index] = merged
             } else { sessions.append(session) }
         }
         var themes = local.themes ?? remote.themes
@@ -504,7 +531,7 @@ struct WebDAVSyncService: Sendable {
                 assetsBase64: (other.assetsBase64 ?? [:]).merging(current.assetsBase64 ?? [:]) { _, local in local }
             )
         }
-        return NovelReaderBackupPayload(schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now, books: books, bookSources: sources, replaceRules: rules, themes: themes, notes: notes, readingSessions: sessions)
+        return NovelReaderBackupPayload(schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now, books: books, bookSources: sources, replaceRules: rules, themes: themes, notes: notes, readingSessions: sessions, pendingTXTRecoveries: pending)
     }
 
     func downloadBackup() async throws -> NovelReaderBackupPayload {
@@ -596,9 +623,12 @@ struct WebDAVSyncService: Sendable {
                         charOffset: $0.charOffset,
                         excerpt: $0.excerpt,
                         note: $0.note,
-                        createdAt: $0.createdAt
+                        createdAt: $0.createdAt,
+                        positionKindRaw: $0.positionKindRaw
                     )
-                }
+                },
+                txtChapterConfiguration: b.txtChapterConfiguration,
+                txtDirectoryIdentity: TXTDirectoryIdentity.current(for: b)
             )
         }
 
@@ -662,9 +692,30 @@ struct WebDAVSyncService: Sendable {
                 ReaderNoteBackupDTO(id: $0.id, bookID: $0.bookID, chapterIndex: $0.chapterIndex, paragraphIndex: $0.paragraphIndex, paragraphExcerpt: $0.paragraphExcerpt, content: $0.content, highlightColorHex: $0.highlightColorHex, bookTitle: $0.bookTitle, chapterTitle: $0.chapterTitle, createdAt: $0.createdAt)
             },
             readingSessions: sessions.map {
-                ReadingSessionBackupDTO(id: $0.id, bookID: $0.bookID, bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds, recordedAt: $0.recordedAt)
-            }
+                ReadingSessionBackupDTO(id: $0.id, bookID: $0.bookID, bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds, recordedAt: $0.recordedAt, activityKindRaw: $0.activityKindRaw, startedAt: $0.startedAt)
+            },
+            pendingTXTRecoveries: modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
+                ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()).map { try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: $0.payloadData) } : []
         )
+    }
+
+    @MainActor
+    static func matchingRestoreBook(_ dto: BookBackupDTO, in books: [Book]) -> Book? {
+        if let exact = books.first(where: { $0.id == dto.id }) { return exact }
+        if !dto.bookURL.isEmpty {
+            let candidates = books.filter { $0.title == dto.title && $0.author == dto.author
+                && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL }
+            if candidates.count == 1 { return candidates.first }
+        }
+        if dto.sourceTypeRaw == BookSourceType.localTXT.rawValue {
+            guard let identity = dto.txtDirectoryIdentity else { return nil }
+            let candidates = books.filter {
+                $0.sourceType == .localTXT && $0.title == dto.title && $0.author == dto.author
+                    && TXTDirectoryIdentity.current(for: $0) == identity
+            }
+            return candidates.count == 1 ? candidates.first : nil
+        }
+        return nil
     }
 
     @MainActor
@@ -687,21 +738,45 @@ struct WebDAVSyncService: Sendable {
         var bookmarksAdded = 0
         var bookIDMapping: [UUID: UUID] = [:]
         var localBooksRequiringImport: [String] = []
+        var blockedTXTBooks = Set<UUID>()
+        var pending = modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
+            ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()) : []
+        var pendingKeys = Set(pending.map { $0.key })
+        func retain(_ recovery: PendingTXTRecoveryPayload) throws {
+            guard !pendingKeys.contains(recovery.key) else { return }
+            guard modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" }) else {
+                throw BookProviderError.parseError("本地数据库缺少待恢复定位存储，尚未写入，请更新后重试")
+            }
+            let record = try PendingTXTRecovery(recovery)
+            modelContext.insert(record)
+            pending.append(record)
+            pendingKeys.insert(record.key)
+        }
+        for recovery in payload.pendingTXTRecoveries { try retain(recovery) }
 
         for dto in payload.books {
-            let matched = existingBooks.first(where: {
-                $0.id == dto.id ||
-                (!dto.bookURL.isEmpty && $0.title == dto.title && $0.author == dto.author && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL)
-            })
+            let matched = matchingRestoreBook(dto, in: existingBooks)
 
             let targetBook: Book
+            let safeTXTDirectory = dto.sourceTypeRaw != BookSourceType.localTXT.rawValue
+                || (dto.txtDirectoryIdentity != nil
+                    && dto.txtDirectoryIdentity?.rule == (dto.txtChapterConfiguration?.rule ?? .automatic)
+                    && matched.flatMap { TXTDirectoryIdentity.current(for: $0) } == dto.txtDirectoryIdentity)
+            if !safeTXTDirectory {
+                blockedTXTBooks.insert(dto.id)
+                try retain(PendingTXTRecoveryPayload(book: dto, notes: payload.notes.filter { $0.bookID == dto.id },
+                    reason: matched == nil ? "请重新导入 TXT 原文件，再核对目录身份后恢复定位" : "原文件、目录或分章规则不同，等待安全恢复定位"))
+            }
             if let existing = matched {
-                if dto.lastReadAt >= existing.lastReadAt {
+                if safeTXTDirectory && dto.lastReadAt >= existing.lastReadAt {
                     existing.currentChapterIndex = dto.currentChapterIndex
                     existing.currentCharOffset = dto.currentCharOffset
                     existing.audioResumeSeconds = dto.restoredAudioResumeSeconds
                     existing.audioProgressVersion = 1
                     existing.lastReadAt = dto.lastReadAt
+                    if existing.sourceType == .localTXT, let configuration = dto.txtChapterConfiguration {
+                        existing.txtChapterConfigurationData = try JSONEncoder().encode(configuration)
+                    }
                 }
                 existing.isPinned = existing.isPinned || dto.isPinned
                 if existing.shelfGroup.isEmpty && !dto.shelfGroup.isEmpty {
@@ -744,13 +819,16 @@ struct WebDAVSyncService: Sendable {
             }
             bookIDMapping[dto.id] = targetBook.id
 
+            guard safeTXTDirectory else { continue }
             for bm in dto.bookmarks {
-                let duplicate = targetBook.bookmarks.contains {
+                let duplicate = targetBook.bookmarks.first {
                     if let id = bm.id { return $0.id == id }
                     return $0.chapterIndex == bm.chapterIndex && $0.charOffset == bm.charOffset
                         && $0.excerpt == bm.excerpt && $0.note == bm.note
                 }
-                if !duplicate {
+                if let duplicate {
+                    if duplicate.positionKindRaw == nil { duplicate.positionKindRaw = bm.positionKindRaw }
+                } else {
                     let record = Bookmark(
                         id: bm.id ?? UUID(),
                         chapterIndex: bm.chapterIndex,
@@ -759,7 +837,8 @@ struct WebDAVSyncService: Sendable {
                         excerpt: bm.excerpt,
                         note: bm.note,
                         createdAt: bm.createdAt,
-                        book: targetBook
+                        book: targetBook,
+                        positionKind: bm.positionKindRaw.flatMap(BookmarkPositionKind.init(rawValue:))
                     )
                     modelContext.insert(record)
                     bookmarksAdded += 1
@@ -813,6 +892,7 @@ struct WebDAVSyncService: Sendable {
         var notesByID = Dictionary(existingNotes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var notesAdded = 0
         for note in payload.notes {
+            if blockedTXTBooks.contains(note.bookID) { continue }
             if let existing = notesByID[note.id] {
                 if let bookID = bookIDMapping[note.bookID] { existing.bookID = bookID }
             } else {
@@ -828,8 +908,11 @@ struct WebDAVSyncService: Sendable {
             if let existing = sessionsByID[session.id] {
                 if let bookID = bookIDMapping[session.bookID] { existing.bookID = bookID }
                 existing.durationSeconds = max(existing.durationSeconds, session.durationSeconds)
+                if existing.activityKindRaw == nil { existing.activityKindRaw = session.activityKindRaw }
+                if existing.startedAt == nil { existing.startedAt = session.startedAt }
             } else {
-                let record = ReadingSession(id: session.id, bookID: bookIDMapping[session.bookID] ?? session.bookID, bookTitle: session.bookTitle, dayKey: session.dayKey, durationSeconds: max(0, session.durationSeconds), recordedAt: session.recordedAt)
+                let record = ReadingSession(id: session.id, bookID: bookIDMapping[session.bookID] ?? session.bookID, bookTitle: session.bookTitle, dayKey: session.dayKey, durationSeconds: max(0, session.durationSeconds), recordedAt: session.recordedAt,
+                    startedAt: session.startedAt, activityKind: session.activityKindRaw.flatMap(ReadingActivityKind.init(rawValue:)))
                 modelContext.insert(record)
                 sessionsByID[session.id] = record
                 sessionsAdded += 1
@@ -905,7 +988,8 @@ struct WebDAVSyncService: Sendable {
             themesMerged: themesMerged,
             notesAdded: notesAdded,
             sessionsAdded: sessionsAdded,
-            localBooksRequiringImport: localBooksRequiringImport
+            localBooksRequiringImport: localBooksRequiringImport,
+            pendingTXTRecoveries: pending.count
         )
     }
 }

@@ -10,6 +10,12 @@ final class Bookmark {
     var excerpt: String
     var note: String
     var createdAt: Date
+    var positionKindRaw: String?
+
+    var positionKind: BookmarkPositionKind? {
+        get { positionKindRaw.flatMap(BookmarkPositionKind.init(rawValue:)) }
+        set { positionKindRaw = newValue?.rawValue }
+    }
 
     var book: Book?
 
@@ -21,7 +27,8 @@ final class Bookmark {
         excerpt: String,
         note: String = "",
         createdAt: Date = .now,
-        book: Book? = nil
+        book: Book? = nil,
+        positionKind: BookmarkPositionKind? = nil
     ) {
         self.id = id
         self.chapterIndex = chapterIndex
@@ -31,5 +38,6 @@ final class Bookmark {
         self.note = note
         self.createdAt = createdAt
         self.book = book
+        self.positionKindRaw = positionKind?.rawValue
     }
 }

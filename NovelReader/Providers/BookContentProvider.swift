@@ -1,7 +1,7 @@
 import Foundation
 
 /// Value-type chapter metadata returned by any BookContentProvider.
-struct ChapterMeta: Sendable, Hashable {
+struct ChapterMeta: Codable, Sendable, Hashable {
     let index: Int
     let title: String
     let url: String
@@ -40,6 +40,7 @@ struct BookDescriptor: Sendable {
     let sourceIdentifier: String
     let bookURL: String
     let tocURL: String
+    var txtChapterRule: TXTChapterRule? = nil
 
     @MainActor
     init(book: Book) {
@@ -49,6 +50,7 @@ struct BookDescriptor: Sendable {
         self.sourceIdentifier = book.sourceIdentifier
         self.bookURL = book.bookURL
         self.tocURL = book.tocURL
+        self.txtChapterRule = book.txtChapterConfiguration?.rule
     }
 
     init(

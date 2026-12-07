@@ -11,6 +11,12 @@ struct NovelReaderApp: App {
 
     init() {
         CustomFontManager.registerAllStoredFonts()
+        #if DEBUG
+        if FeatureUITestFixture.enabled {
+            do { try FeatureUITestFixture.install(in: sharedModelContainer.mainContext) }
+            catch { fatalError("UI fixture failed: \(error)") }
+        }
+        #endif
     }
 
     var sharedModelContainer: ModelContainer = {
@@ -21,9 +27,14 @@ struct NovelReaderApp: App {
             BookSourceRecord.self,
             ReplaceRule.self,
             ReadingSession.self,
-            LocalReaderNote.self
+            LocalReaderNote.self,
+            PendingTXTRecovery.self
         ])
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        var inMemory = false
+        #if DEBUG
+        inMemory = FeatureUITestFixture.enabled
+        #endif
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory)
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
         } catch {

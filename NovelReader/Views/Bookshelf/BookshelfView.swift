@@ -30,6 +30,7 @@ struct BookshelfView: View {
     @State private var selectedMediaFilter: BookMediaCategory? = nil
     @State private var isMediaFilterExpanded = false
     @State private var groupingBook: Book?
+    @State private var repairingBook: Book?
     @State private var groupInputText = ""
     @State private var updateBanner: String?
     @State private var coverPickingBook: Book?
@@ -229,6 +230,9 @@ struct BookshelfView: View {
                 BookExportShareSheet(url: item.url) {
                     if exportedFileItem?.id == item.id { exportedFileItem = nil }
                 }
+            }
+            .sheet(item: $repairingBook) { book in
+                TXTTOCRepairView(book: book)
             }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {
@@ -507,6 +511,11 @@ struct BookshelfView: View {
 
     @ViewBuilder
     private func bookContextMenu(for book: Book) -> some View {
+        if book.sourceType == .localTXT {
+            Button { repairingBook = book } label: {
+                Label("修复目录", systemImage: "list.bullet.clipboard")
+            }
+        }
         Button {
             book.isPinned.toggle()
             try? modelContext.save()

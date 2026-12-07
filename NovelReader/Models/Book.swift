@@ -111,6 +111,13 @@ final class Book {
     /// nil identifies a persisted record from before explicit audio progress migration.
     var audioProgressVersion: Int? = nil
     var totalChapters: Int
+    /// Nil is the original import algorithm. Optional storage permits lightweight migration.
+    var txtChapterConfigurationData: Data?
+
+    var txtChapterConfiguration: TXTChapterConfiguration? {
+        guard let data = txtChapterConfigurationData else { return nil }
+        return try? JSONDecoder().decode(TXTChapterConfiguration.self, from: data)
+    }
     var unreadUpdateCount: Int = 0
     var isPinned: Bool = false
     var shelfGroup: String = ""

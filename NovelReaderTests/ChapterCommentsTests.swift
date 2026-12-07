@@ -171,7 +171,7 @@ struct ChapterCommentsTests {
         )
 
         // 1. Dynamic JS header evaluation + `.get('Token')` map shim
-        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store)
+        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store)
         #expect(resolvedHeader?.contains("Bearer tok_abc123") == true)
 
         // 2. Balanced `{{...}}` template expansion with JS IIFE + preserved `{{key}}`/`{{page}}`

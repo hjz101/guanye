@@ -49,6 +49,7 @@
 		FF0000010000000000000001 /* NovelReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NovelReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF0000010000000000000002 /* NovelReaderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NovelReaderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF0000010000000000000003 /* NovelReaderWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NovelReaderWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		FF0000010000000000000004 /* GuanyeFeatureUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GuanyeFeatureUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -97,6 +98,11 @@
 			path = SharedWidgetKit;
 			sourceTree = "<group>";
 		};
+		GG0000020000000000000005 /* GuanyeFeatureUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = GuanyeFeatureUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -125,6 +131,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FW0000010000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -133,6 +146,7 @@
 			children = (
 				GG0000020000000000000001 /* NovelReader */,
 				GG0000020000000000000002 /* NovelReaderTests */,
+				GG0000020000000000000005 /* GuanyeFeatureUITests */,
 				GG0000020000000000000003 /* NovelReaderWidgets */,
 				GG0000020000000000000004 /* SharedWidgetKit */,
 				GG0000010000000000000002 /* Products */,
@@ -144,6 +158,7 @@
 			children = (
 				FF0000010000000000000001 /* NovelReader.app */,
 				FF0000010000000000000002 /* NovelReaderTests.xctest */,
+				FF0000010000000000000004 /* GuanyeFeatureUITests.xctest */,
 				FF0000010000000000000003 /* NovelReaderWidgets.appex */,
 			);
 			name = Products;
@@ -227,6 +242,29 @@
 			productReference = FF0000010000000000000003 /* NovelReaderWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		TT0000010000000000000004 /* GuanyeFeatureUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CL0000020000000000000004 /* Build configuration list for PBXNativeTarget "GuanyeFeatureUITests" */;
+			buildPhases = (
+				SP0000010000000000000004 /* Sources */,
+				FW0000010000000000000004 /* Frameworks */,
+				RP0000010000000000000004 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DD0000010000000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				GG0000020000000000000005 /* GuanyeFeatureUITests */,
+			);
+			name = GuanyeFeatureUITests;
+			packageProductDependencies = (
+			);
+			productName = GuanyeFeatureUITests;
+			productReference = FF0000010000000000000004 /* GuanyeFeatureUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -272,6 +310,7 @@
 			targets = (
 				TT0000010000000000000001 /* NovelReader */,
 				TT0000010000000000000002 /* NovelReaderTests */,
+				TT0000010000000000000004 /* GuanyeFeatureUITests */,
 				TT0000010000000000000003 /* NovelReaderWidgets */,
 			);
 		};
@@ -299,6 +338,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		RP0000010000000000000004 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -317,6 +363,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		SP0000010000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		SP0000010000000000000004 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -532,6 +585,36 @@
 			};
 			name = Release;
 		};
+		BC0000050000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.novelreader.featureUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TEST_TARGET_NAME = NovelReader;
+			};
+			name = Debug;
+		};
+		BC0000050000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.novelreader.featureUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TEST_TARGET_NAME = NovelReader;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -567,6 +650,15 @@
 			buildConfigurations = (
 				BC0000040000000000000001 /* Debug */,
 				BC0000040000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CL0000020000000000000004 /* Build configuration list for PBXNativeTarget "GuanyeFeatureUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC0000050000000000000001 /* Debug */,
+				BC0000050000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

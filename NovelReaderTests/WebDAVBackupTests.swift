@@ -91,7 +91,7 @@ final class WebDAVBackupTests: XCTestCase {
 
     @MainActor
     func testSuccessfulRestoreAuthorizesItsVersionAndPreservesLocalSources() async throws {
-        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         let context = ModelContext(container)
         let local = BookSourceRecord(sourceURL: "https://local.test", name: "edited", groupName: "mine", enabled: false, rawJSON: "local-edit")
@@ -221,7 +221,7 @@ final class WebDAVBackupTests: XCTestCase {
 
     @MainActor
     private func container(url: URL? = nil, allowsSave: Bool = true) throws -> ModelContainer {
-        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
         let config: ModelConfiguration
         if let url {
             config = ModelConfiguration(schema: schema, url: url, allowsSave: allowsSave, cloudKitDatabase: .none)
@@ -276,7 +276,7 @@ final class WebDAVBackupTests: XCTestCase {
     }
 
     @MainActor
-    func testLocalBookRestoreReportsMissingFileAndKeepsItsNotes() throws {
+    func testLocalBookWithoutDirectoryProofKeepsNotesPendingAcrossReimport() throws {
         let source = try container()
         let suite = "test.backup.reimport.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -298,21 +298,21 @@ final class WebDAVBackupTests: XCTestCase {
         let summary = try WebDAVSyncService.mergeRestore(payload, into: destination.mainContext, themeManager: themes)
         XCTAssertEqual(summary.localBooksRequiringImport, ["本地藏书"])
         XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<Book>()), 0)
-        XCTAssertEqual(try destination.mainContext.fetch(FetchDescriptor<LocalReaderNote>()).first?.content, "保留批注")
+        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<LocalReaderNote>()), 0)
+        let retained = try XCTUnwrap(destination.mainContext.fetch(FetchDescriptor<PendingTXTRecovery>()).first)
+        let recovery = try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: retained.payloadData)
+        XCTAssertEqual(recovery.notes.first?.content, "保留批注")
         let reimported = Book(title: "本地藏书", sourceType: .localTXT, bookURL: "local.txt")
         destination.mainContext.insert(reimported)
-        let note = try XCTUnwrap(destination.mainContext.fetch(FetchDescriptor<LocalReaderNote>()).first)
-        note.content = "恢复后在本机编辑"
         let session = try XCTUnwrap(destination.mainContext.fetch(FetchDescriptor<ReadingSession>()).first)
         session.durationSeconds = 150
         try destination.mainContext.save()
         _ = try WebDAVSyncService.mergeRestore(payload, into: destination.mainContext, themeManager: themes)
-        XCTAssertEqual(note.bookID, reimported.id)
-        XCTAssertEqual(note.content, "恢复后在本机编辑")
         XCTAssertEqual(session.bookID, reimported.id)
         XCTAssertEqual(session.durationSeconds, 150)
         XCTAssertEqual(themes.boundThemePackID(for: reimported.id), pack.id)
-        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<LocalReaderNote>()), 1)
+        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<LocalReaderNote>()), 0)
+        XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<PendingTXTRecovery>()), 1)
         XCTAssertEqual(try destination.mainContext.fetchCount(FetchDescriptor<ReadingSession>()), 1)
     }
 
@@ -448,7 +448,7 @@ final class WebDAVBackupTests: XCTestCase {
 
     @MainActor
     func testRestoreUsesBackupSourceMeaningAndDoesNotMigrateTwice() throws {
-        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         let context = ModelContext(container)
         let id = UUID()

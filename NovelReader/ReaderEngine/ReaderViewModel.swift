@@ -22,6 +22,7 @@ final class ReaderViewModel {
     private let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
     private let chapterListResolver: (@MainActor () async throws -> [ChapterMeta])?
     private let privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))?
+    private let now: () -> Date
     private var environmentPrivacyLocked = false
     @ObservationIgnored private var observedLivePrivacyGeneration: UInt64?
     @ObservationIgnored private(set) var privacyGeneration: UInt64 = 0
@@ -100,7 +101,8 @@ final class ReaderViewModel {
         apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true),
         chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)? = nil,
         chapterListResolver: (@MainActor () async throws -> [ChapterMeta])? = nil,
-        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil
+        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.book = book
         self.modelContext = modelContext
@@ -112,8 +114,34 @@ final class ReaderViewModel {
         self.observedLivePrivacyGeneration = privacyStateProvider?().generation
         self.activeTypographyConfig = settings.typographyConfig(forBookTitle: book.title)
         self.chapters = book.sortedChapters
+        self.now = now
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
+        TXTReaderInvalidation.register(self)
+    }
+
+    func invalidateTXTDirectory() {
+        chapterLoadGeneration &+= 1
+        preloadTask?.cancel()
+        typographyTask?.cancel()
+        cancelBatchCache()
+        isChapterLoadInFlight = false
+        isLoading = false
+        renderedChapterIndex = nil
+        previousChapterLastPage = nil
+        nextChapterFirstPage = nil
+        fullAttributedText = NSAttributedString()
+        pageSlices = []
+        rawChapterText = ""
+        currentChapterText = ""
+        renderToken = UUID()
+    }
+
+    func reloadTXTDirectory() async {
+        chapters = book.sortedChapters
+        currentChapterIndex = book.currentChapterIndex
+        currentCharOffset = book.currentCharOffset
+        await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset)
     }
 
     /// Unlocking permits new explicit requests; work started before the lock remains invalid.
@@ -172,7 +200,7 @@ final class ReaderViewModel {
 
     var isCurrentPositionBookmarked: Bool {
         book.bookmarks.contains {
-            $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
         }
     }
 
@@ -264,6 +292,7 @@ final class ReaderViewModel {
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
+        let directoryConfiguration = book.txtChapterConfigurationData
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
         isLoading = !isInstantAvailable
@@ -278,7 +307,7 @@ final class ReaderViewModel {
             } else {
                 structured = try await resolveStructuredContent(for: chapter)
             }
-            guard generation == chapterLoadGeneration else { return nil }
+            guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData else { return nil }
             try checkPrivacyGeneration(privacyEpoch)
             try Task.checkCancellation()
 
@@ -677,26 +706,7 @@ final class ReaderViewModel {
                 return
             }
 
-            let existingByIndex = Dictionary(uniqueKeysWithValues: book.chapters.map { ($0.index, $0) })
-            var addedCount = 0
-            for meta in fetched {
-                if let existing = existingByIndex[meta.index] {
-                    if existing.title != meta.title { existing.title = meta.title }
-                    if existing.url != meta.url { existing.url = meta.url }
-                } else {
-                    let ch = Chapter(
-                        index: meta.index,
-                        title: meta.title,
-                        url: meta.url,
-                        byteOffset: meta.byteOffset,
-                        byteLength: meta.byteLength,
-                        book: book
-                    )
-                    modelContext.insert(ch)
-                    addedCount += 1
-                }
-            }
-            book.totalChapters = max(book.chapters.count, fetched.count)
+            let addedCount = book.mergeOnlineDirectory(fetched, in: modelContext, discoveredAt: now())
             try? modelContext.save()
             chapters = book.sortedChapters
 
@@ -836,6 +846,12 @@ final class ReaderViewModel {
         return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
     }
 
+    func markVerticalChapterEndVisible(renderToken: UUID) {
+        guard settings.pageTurnMode == .vertical, self.renderToken == renderToken,
+              renderedChapterIndex == currentChapterIndex else { return }
+        saveProgress(finishedChapter: true)
+    }
+
     func markAIParagraphVisible(_ index: Int, text: String) {
         let paragraphs = cleanedParagraphs
         guard renderedChapterIndex == currentChapterIndex, paragraphs.indices.contains(index),
@@ -871,7 +887,7 @@ final class ReaderViewModel {
 
     func toggleBookmark() {
         if let existing = book.bookmarks.first(where: {
-            $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
         }) {
             modelContext.delete(existing)
         } else {
@@ -886,7 +902,8 @@ final class ReaderViewModel {
                 chapterTitle: currentChapterTitle,
                 charOffset: currentCharOffset,
                 excerpt: excerpt,
-                book: book
+                book: book,
+                positionKind: .textUTF16
             )
             modelContext.insert(bookmark)
         }
@@ -899,6 +916,17 @@ final class ReaderViewModel {
     }
 
     func jumpToBookmark(_ bookmark: Bookmark) async {
+        if bookmark.positionKind == .audioSeconds || (book.sourceType == .localTXT && bookmark.positionKind == nil) {
+            errorMessage = "请先在修复目录中确认这条旧标记的正文位置或朗读段落。"
+            return
+        }
+        if bookmark.positionKind == .ttsParagraph {
+            await loadChapter(at: bookmark.chapterIndex, targetCharOffset: 0)
+            guard currentChapterIndex == bookmark.chapterIndex else { return }
+            let paragraph = bookmark.charOffset - (currentChapterTitle.isEmpty ? 0 : 1)
+            if let page = pageIndex(containingParagraph: paragraph) { jumpToPage(page) }
+            return
+        }
         await loadChapter(at: bookmark.chapterIndex, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
     }
 
@@ -1185,11 +1213,13 @@ final class ReaderViewModel {
         return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
     }
 
-    private func saveProgress(updateLastReadAt: Bool = true) {
+    private func saveProgress(updateLastReadAt: Bool = true, finishedChapter: Bool? = nil) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         progressSaveTask?.cancel()
         progressSaveTask = nil
         hasPendingProgressSave = false
+        book.updateUnreadProgress(position: currentChapterIndex,
+            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1))
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         if updateLastReadAt {

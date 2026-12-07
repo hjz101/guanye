@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct BookshelfView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
@@ -30,8 +31,10 @@ struct BookshelfView: View {
     @State private var selectedMediaFilter: BookMediaCategory? = nil
     @State private var isMediaFilterExpanded = false
     @State private var groupingBook: Book?
+    @State private var repairingBook: Book?
     @State private var groupInputText = ""
     @State private var updateBanner: String?
+    @State private var updateRadar = BookshelfUpdateRadar.shared
     @State private var coverPickingBook: Book?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showCoverPicker = false
@@ -48,9 +51,12 @@ struct BookshelfView: View {
 
     @State private var exportedFileItem: ExportedFileItem?
     @State private var isExportingBook = false
+    /// Persisted so the legacy-delta migration runs once per install, not once per launch.
+    @AppStorage("bookshelf.didRecomputeUnreadChapters") private var didRecomputeUnreadChapters = false
 
-    init(initialExportURL: URL? = nil) {
+    init(initialExportURL: URL? = nil, updateRadar: BookshelfUpdateRadar = .shared) {
         _exportedFileItem = State(initialValue: initialExportURL.map { ExportedFileItem(url: $0) })
+        _updateRadar = State(initialValue: updateRadar)
     }
 
     private var palette: AppSkinPalette {
@@ -74,10 +80,7 @@ struct BookshelfView: View {
             case .recentRead:
                 return lhs.lastReadAt > rhs.lastReadAt
             case .recentUpdate:
-                if lhs.unreadUpdateCount != rhs.unreadUpdateCount {
-                    return lhs.unreadUpdateCount > rhs.unreadUpdateCount
-                }
-                return lhs.lastReadAt > rhs.lastReadAt
+                return Book.recentlyUpdatedBefore(lhs, rhs)
             case .addedAt:
                 return lhs.addedAt > rhs.addedAt
             case .title:
@@ -133,6 +136,8 @@ struct BookshelfView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             studyHeader
+
+                            updateRadarCard
 
                             if let updateBanner {
                                 HStack(spacing: 8) {
@@ -208,10 +213,8 @@ struct BookshelfView: View {
                 .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
                     .onAppear {
-                        if book.unreadUpdateCount > 0 {
-                            book.unreadUpdateCount = 0
-                            try? modelContext.save()
-                        }
+                        book.recalculateUnreadChapters()
+                        try? modelContext.save()
                     }
             }
             .fullScreenCover(isPresented: $showAudioPlayer) {
@@ -230,12 +233,30 @@ struct BookshelfView: View {
                     if exportedFileItem?.id == item.id { exportedFileItem = nil }
                 }
             }
+            .sheet(item: $repairingBook) { book in
+                TXTTOCRepairView(book: book)
+            }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {
                     BookExportService.cleanupExportedFile(at: previous.url)
                 }
             }
             .modifier(ReadingWidgetSnapshotModifier(books: books, publisher: widgetPublisher))
+            .onChange(of: appPrivacyLocked, initial: true) { _, locked in
+                updateRadar.setPrivacyLocked(locked)
+            }
+            .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+                if ttsPlayer.isPrivacyLocked { updateRadar.cancel() }
+            }
+            .task {
+                // One-time migration: older builds stored a delta, not a high-water mark. Doing
+                // this in `.task` keeps the write out of the first `body` evaluation.
+                guard !didRecomputeUnreadChapters else { return }
+                didRecomputeUnreadChapters = true
+                guard !appPrivacyLocked else { return }
+                for book in books { book.recalculateUnreadChapters() }
+                try? modelContext.save()
+            }
             .overlay {
                 if isProcessingImport {
                     ProgressView("正在装帧入架...")
@@ -291,12 +312,83 @@ struct BookshelfView: View {
 
     // MARK: - Header & Search
 
+    private var updateRadarCard: some View {
+        @Bindable var settings = settings
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("追更雷达", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.bookSerif(size: 18, weight: .semibold))
+                Spacer(minLength: 8)
+                Button(updateRadar.isRunning ? "取消检查" : "一键检查") {
+                    if updateRadar.isRunning { updateRadar.cancel() }
+                    else { Task { await checkOnlineBooksForUpdates() } }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .disabled(appPrivacyLocked || ttsPlayer.isPrivacyLocked)
+                .accessibilityIdentifier("bookshelf.updateRadar.check")
+            }
+            if updateRadar.isRunning {
+                HStack(spacing: 8) {
+                    ProgressView().tint(palette.accent)
+                    Text("正在检查 \(updateRadar.completedCount)/\(updateRadar.entries.count) 本")
+                        .font(.system(.caption, design: .monospaced))
+                }
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(palette.cardElevated, in: Capsule())
+                .accessibilityIdentifier("bookshelf.updateRadar.progress")
+            }
+            Toggle("自动预缓存最新章", isOn: $settings.shelfPrecacheLatestChapter)
+                .font(.caption)
+                .tint(palette.accent)
+                .disabled(updateRadar.isRunning || appPrivacyLocked || ttsPlayer.isPrivacyLocked)
+                .accessibilityIdentifier("bookshelf.updateRadar.precache")
+            if !updateRadar.entries.isEmpty {
+                Text(updateRadar.summary).font(.caption.monospacedDigit())
+                DisclosureGroup("本批详情") {
+                    ForEach(updateRadar.entries) { entry in
+                        HStack(alignment: .top) {
+                            Text(entry.title).font(.bookSerif(size: 14)).lineLimit(2)
+                            Spacer(minLength: 8)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(radarStateLabel(entry.state)).font(.system(.caption, design: .monospaced))
+                                if let message = entry.cacheMessage { Text(message).font(.caption2) }
+                            }
+                            .multilineTextAlignment(.trailing)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+                .font(.caption)
+                .tint(palette.accent)
+            }
+            Text("默认 3 路 · 单书含排队及预缓存限时 30 秒")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+        }
+        .foregroundStyle(palette.inkPrimary)
+        .padding(14)
+        .studyCard(palette, cornerRadius: 14)
+    }
+
+    private func radarStateLabel(_ state: BookshelfUpdateRadar.State) -> String {
+        switch state {
+        case .checking: return "检查中"
+        case .caching(let count): return "新增 \(count) 章 · 预缓存中"
+        case .success(let count): return count > 0 ? "成功 · 新增 \(count) 章" : "成功 · 无新增"
+        case .failed(let message): return "失败 · \(message)"
+        case .cancelled: return "已取消"
+        }
+    }
     private var studyHeader: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("私人书房 · \(books.count) 册藏书")
                     .font(.caption)
                     .foregroundStyle(palette.inkMuted)
+
                 Text("书架")
                     .font(.bookSerif(size: 32, weight: .bold))
                     .foregroundStyle(palette.inkPrimary)
@@ -507,6 +599,11 @@ struct BookshelfView: View {
 
     @ViewBuilder
     private func bookContextMenu(for book: Book) -> some View {
+        if book.sourceType == .localTXT {
+            Button { repairingBook = book } label: {
+                Label("修复目录", systemImage: "list.bullet.clipboard")
+            }
+        }
         Button {
             book.isPinned.toggle()
             try? modelContext.save()
@@ -1227,104 +1324,24 @@ struct BookshelfView: View {
         if book.sourceType == .legadoAudio {
             AudioEpisodeCache.shared.clearCache(for: book.id)
         }
+        try? BookCharacterStore.deleteAll(bookID: book.id, in: modelContext)
         modelContext.delete(book)
         try? modelContext.save()
     }
 
     private func checkOnlineBooksForUpdates() async {
-        let onlineBooks = books.filter { $0.sourceType == .customAPI || $0.sourceType.isLegadoBacked }
-        guard !onlineBooks.isEmpty else {
-            updateBanner = "书架暂无在线追更书籍"
+        guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
+        let jobs = BookshelfUpdateRadar.jobs(books: books, sources: bookSources, api: apiConfig.snapshot)
+        guard !jobs.isEmpty else {
+            updateBanner = "书架暂无可用在线小说，请先启用对应书源"
             return
         }
-
-        let apiSnapshot = apiConfig.snapshot
-        let sourceMap: [String: LegadoBookSource] = Dictionary(
-            uniqueKeysWithValues: bookSources.compactMap { rec in
-                rec.parsedSource.map { (rec.sourceURL, $0) }
-            }
-        )
-
-        let bookByID: [UUID: Book] = Dictionary(uniqueKeysWithValues: onlineBooks.map { ($0.id, $0) })
-        let jobs: [(bookID: UUID, descriptor: BookDescriptor, sourceType: BookSourceType, legadoSource: LegadoBookSource?)] = onlineBooks.map { book in
-            (
-                book.id,
-                BookDescriptor(book: book),
-                book.sourceType,
-                book.sourceType.isLegadoBacked ? sourceMap[book.sourceIdentifier] : nil
-            )
-        }
-
-        var fetchedByBook: [UUID: [ChapterMeta]] = [:]
-        let maxConcurrency = 5
-        var nextIndex = 0
-
-        await withTaskGroup(of: (UUID, [ChapterMeta]?).self) { group in
-            func enqueueNext() {
-                guard nextIndex < jobs.count else { return }
-                let job = jobs[nextIndex]
-                nextIndex += 1
-                group.addTask {
-                    let chapters: [ChapterMeta]?
-                    switch job.sourceType {
-                    case .customAPI:
-                        chapters = try? await CustomAPIProvider(config: apiSnapshot).fetchChapters(for: job.descriptor)
-                    case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
-                        if let src = job.legadoSource {
-                            chapters = try? await LegadoProvider(source: src).fetchChapters(for: job.descriptor)
-                        } else {
-                            chapters = nil
-                        }
-                    case .localTXT, .localEPUB, .localAudio:
-                        chapters = nil
-                    }
-                    return (job.bookID, chapters)
-                }
-            }
-
-            for _ in 0..<min(maxConcurrency, jobs.count) {
-                enqueueNext()
-            }
-
-            for await (bookID, chapters) in group {
-                if let chapters {
-                    fetchedByBook[bookID] = chapters
-                }
-                enqueueNext()
-            }
-        }
-
-        var totalNewChapters = 0
-        var updatedBookCount = 0
-
-        for (bookID, fetched) in fetchedByBook {
-            guard let book = bookByID[bookID], fetched.count > book.chapters.count else { continue }
-            let oldCount = book.chapters.count
-            let added = fetched.dropFirst(oldCount)
-            for meta in added {
-                let ch = Chapter(
-                    index: meta.index,
-                    title: meta.title,
-                    url: meta.url,
-                    byteOffset: meta.byteOffset,
-                    byteLength: meta.byteLength,
-                    book: book
-                )
-                modelContext.insert(ch)
-            }
-            let diff = fetched.count - oldCount
-            book.totalChapters = fetched.count
-            book.unreadUpdateCount += diff
-            totalNewChapters += diff
-            updatedBookCount += 1
-        }
-
-        try? modelContext.save()
-        if totalNewChapters > 0 {
-            updateBanner = "已检查 \(onlineBooks.count) 本，\(updatedBookCount) 本共更新 \(totalNewChapters) 章"
-        } else {
-            updateBanner = "已检查 \(onlineBooks.count) 本在线书籍，均已是最新章节"
-        }
+        // The app lock must gate the batch through the coordinator's own check: `setPrivacyLocked(false)`
+        // here would clear the only app-lock guard while the shelf may be off-screen.
+        updateRadar.start(jobs: jobs, context: modelContext,
+            precacheLatestChapter: settings.shelfPrecacheLatestChapter,
+            privacyState: { (appPrivacyLocked || ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) })
+        await updateRadar.waitForCompletion()
     }
 }
 

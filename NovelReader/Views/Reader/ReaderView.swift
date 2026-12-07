@@ -778,6 +778,7 @@ struct ReaderView: View {
         let splitHeading = titleStyle.splitChapterNumber
             ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
             : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
+        let renderToken = vm.renderToken
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -853,6 +854,14 @@ struct ReaderView: View {
                     .id("para-\(paragraph.id)")
                 }
 
+                // Completion is visibility of the actual body end, not paragraph creation
+                // or chapter loading. The captured render identity rejects stale callbacks.
+                Color.clear.frame(height: 1)
+                    .id(renderToken)
+                    .onScrollVisibilityChange(threshold: 1) { visible in
+                        if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
+                    }
+
                 // Chapter-level 本章说 card
                 Button {
                     activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
@@ -910,8 +919,9 @@ struct ReaderView: View {
             }
             .padding(.horizontal, settings.horizontalMargin)
         }
+        .id(vm.currentChapterIndex)
         .onChange(of: vm.renderToken) { _, _ in
-            // 换章、搜索与书签锚点都要重新驱动滚动视口；换章时锚点为 0，等价于回顶。
+            // 换章、搜索与书签锚点都要重新驱动滚动视口；换章时偏移为 0，等价于回顶。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 scrollVerticalToAnchor(proxy, vm: vm)
             }
@@ -932,7 +942,7 @@ struct ReaderView: View {
         .onTapGesture {
             toggleOrDismissHUD()
         }
-        }
+    }
     }
 
     /// 让滚动视口跟随模型里的字符锚点（恢复、书签与搜索定位都只改偏移）。
@@ -1828,7 +1838,7 @@ struct ReaderView: View {
         for record in records {
             modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
                 dayKey: record.dayKey, durationSeconds: record.durationSeconds,
-                recordedAt: now, startedAt: record.startedAt))
+                recordedAt: now, startedAt: record.startedAt, activityKind: .reading))
         }
         try? modelContext.save()
     }

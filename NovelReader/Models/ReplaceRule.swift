@@ -160,7 +160,7 @@ enum ReplaceRuleEngine {
         )
     }
 
-    private static func matchesScope(_ scope: String, bookTitle: String) -> Bool {
+    static func matchesScope(_ scope: String, bookTitle: String) -> Bool {
         let trimmed = scope.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
         let tokens = trimmed.components(separatedBy: CharacterSet(charactersIn: ",，\n"))

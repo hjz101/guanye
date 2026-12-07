@@ -8,13 +8,14 @@ struct ReadingStatsView: View {
     @Query(sort: \ReadingSession.recordedAt, order: .reverse)
     private var sessions: [ReadingSession]
     @Query private var books: [Book]
+    private let goals = ReadingGoalStore.shared
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var snapshots: [ReadingSessionSnapshot] {
-        sessions.map { ReadingSessionSnapshot(bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds) }
+        sessions.map { $0.snapshot }
     }
 
     var body: some View {
@@ -26,10 +27,11 @@ struct ReadingStatsView: View {
         let rankings = ReadingStatsCalculator.topBooks(sessions: snapshots)
 
         ZStack {
-            palette.canvasGradient.ignoresSafeArea()
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    ReadingGoalsJournal(sessions: snapshots, store: goals, palette: palette)
                     // KPI Summary Strip
                     HStack(spacing: 12) {
                         kpiCard(label: "今日阅读", value: "\(todayMins)", unit: "分钟")

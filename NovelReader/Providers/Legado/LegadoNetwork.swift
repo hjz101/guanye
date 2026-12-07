@@ -36,6 +36,7 @@ enum LegadoNetwork {
         sourceKey: String,
         enabledCookieJar: Bool
     ) async throws -> LegadoHTTPResponse {
+        try Task.checkCancellation()
         let (rawURL, option) = parseURLSpec(urlSpec)
 
         // Handle virtual `data:;base64,...` URLs used by advanced Legado JS sources (no HTTP request).
@@ -57,7 +58,7 @@ enum LegadoNetwork {
         )
         let request = prepared.request
         let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
-        let (data, response) = try await session.data(for: request, delegate: delegate)
+        let (data, response) = try await ProviderRequestLifetime.data(for: request, session: session, delegate: delegate)
         return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar)
     }
 
@@ -105,7 +106,9 @@ enum LegadoNetwork {
         let box = SyncResultBox()
         let semaphore = DispatchSemaphore(value: 0)
         let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
+        let lease = execution.requestLifetime?.retain()
         let task = session.dataTask(with: request) { data, response, error in
+            defer { withExtendedLifetime(lease) {} }
             box.data = data
             box.response = response
             box.error = error

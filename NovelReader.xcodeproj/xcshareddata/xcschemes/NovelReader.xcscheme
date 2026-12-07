@@ -40,6 +40,7 @@
                ReferencedContainer = "container:NovelReader.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TT0000010000000000000004" BuildableName="GuanyeFeatureUITests.xctest" BlueprintName="GuanyeFeatureUITests" ReferencedContainer="container:NovelReader.xcodeproj"/></TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

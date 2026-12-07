@@ -4,10 +4,14 @@ import Foundation
 /// cannot interrupt arbitrary CPU-only JavaScript; a timed-out script may retain one worker.
 final class LegadoExecution: @unchecked Sendable {
     let deadline: TimeInterval
+    let requestLifetime: ProviderRequestLifetime?
     private let lock = NSLock()
     private var cancelled = false
 
-    init(timeout: TimeInterval) { deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout) }
+    init(timeout: TimeInterval, requestLifetime: ProviderRequestLifetime? = ProviderRequestLifetime.current) {
+        deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
+        self.requestLifetime = requestLifetime
+    }
     func cancel() { lock.withLock { cancelled = true } }
     func check() throws {
         if lock.withLock({ cancelled }) { throw CancellationError() }
@@ -73,7 +77,8 @@ enum LegadoExecutor {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var next = 0
     private static let executionKey = "LegadoExecution.current"
-    private static let workers: [DispatchQueue] = (0..<4).map { index in
+    static let workerLimit = 4
+    private static let workers: [DispatchQueue] = (0..<workerLimit).map { index in
         let queue = DispatchQueue(label: "com.novelreader.legado.worker.\(index)", qos: .userInitiated)
         queue.setSpecific(key: key, value: index)
         return queue
@@ -105,7 +110,9 @@ enum LegadoExecutor {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 completion.attach(continuation)
+                let lease = execution.requestLifetime?.retain()
                 workers[index].async {
+                    defer { withExtendedLifetime(lease) {} }
                     completion.finish(Result { try sync(worker: index, execution: execution, body) })
                 }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + execution.remaining) {

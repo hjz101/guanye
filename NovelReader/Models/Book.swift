@@ -111,7 +111,28 @@ final class Book {
     /// nil identifies a persisted record from before explicit audio progress migration.
     var audioProgressVersion: Int? = nil
     var totalChapters: Int
-    var unreadUpdateCount: Int = 0
+    /// Nil is the original import algorithm. Optional storage permits lightweight migration.
+    var txtChapterConfigurationData: Data?
+
+    var txtChapterConfiguration: TXTChapterConfiguration? {
+        guard let data = txtChapterConfigurationData else { return nil }
+        return try? JSONDecoder().decode(TXTChapterConfiguration.self, from: data)
+    }
+    @Attribute(originalName: "unreadUpdateCount") var unreadNewChapterCount: Int = 0
+    /// Last successful directory check; failed, cancelled and stale requests never advance it.
+    var lastUpdateCheckAt: Date? = nil
+
+    // Preserve the existing reader and shelf API while migrating its persisted column in place.
+    var unreadUpdateCount: Int {
+        get { unreadNewChapterCount }
+        set { unreadNewChapterCount = newValue }
+    }
+    /// Source `Chapter.index` of the last fully read chapter — never a position in `sortedChapters`.
+    /// A directory that inserts chapters before the read point would otherwise shift the mark onto
+    /// a chapter the user never opened. nil means "nothing finished yet".
+    var lastFinishedChapterIndex: Int? = nil
+    /// Local discovery time, not the source's timestamp or the last successful check.
+    var lastChapterDiscoveredAt: Date? = nil
     var isPinned: Bool = false
     var shelfGroup: String = ""
     var addedAt: Date
@@ -225,5 +246,94 @@ final class Book {
             audioResumeSeconds = currentCharOffset
         }
         audioProgressVersion = 1
+    }
+
+    var isOnlineNovel: Bool {
+        (sourceType == .customAPI || sourceType.isLegadoBacked) && resolvedMediaCategory == .novel
+    }
+
+    /// Records reader progress. `position` is a position in `sortedChapters` (what the reader
+    /// tracks); the mark itself is stored as a source `Chapter.index` so it survives renumbering.
+    func updateUnreadProgress(position: Int, finishedChapter: Bool) {
+        guard isOnlineNovel else { return }
+        let ordered = sortedChapters
+        // Jumping into a chapter consumes everything before it, but not the chapter itself.
+        let target = finishedChapter ? position : position - 1
+        guard ordered.indices.contains(target) else {
+            recalculateUnreadChapters()
+            return
+        }
+        lastFinishedChapterIndex = max(lastFinishedChapterIndex ?? Int.min, ordered[target].index)
+        recalculateUnreadChapters()
+    }
+
+    func recalculateUnreadChapters() {
+        guard isOnlineNovel else { return }
+        let ordered = sortedChapters
+        let mark: Int
+        if let stored = lastFinishedChapterIndex {
+            mark = stored
+        } else {
+            // Never opened: everything from the resume chapter onwards is unread.
+            let previous = currentChapterIndex - 1
+            mark = ordered.indices.contains(previous) ? ordered[previous].index : Int.min
+        }
+        unreadUpdateCount = ordered.reduce(0) { $0 + ($1.index > mark ? 1 : 0) }
+    }
+
+    @discardableResult
+    func mergeOnlineDirectory(_ fetched: [ChapterMeta], in context: ModelContext, discoveredAt: Date) -> Int {
+        // Group by index so a previously duplicated index (inserted twice by an older merge) collapses
+        // to one row instead of double-counting `chapters` forever.
+        var existing: [Int: Chapter] = [:]
+        var duplicates: [Chapter] = []
+        for chapter in chapters {
+            if existing[chapter.index] == nil { existing[chapter.index] = chapter }
+            else { duplicates.append(chapter) }
+        }
+
+        var added = 0
+        var seen = Set<Int>()
+        for meta in fetched {
+            guard seen.insert(meta.index).inserted else { continue }
+            if let chapter = existing[meta.index] {
+                chapter.title = meta.title
+                chapter.url = meta.url
+            } else {
+                context.insert(Chapter(index: meta.index, title: meta.title, url: meta.url,
+                    byteOffset: meta.byteOffset, byteLength: meta.byteLength, book: self))
+                added += 1
+            }
+        }
+
+        // The source directory is authoritative: a renumbered source (inserted 公告 chapter, split or
+        // merged chapters, corrected TOC) must not leave orphan rows behind. Orphans inflate
+        // `totalChapters` and make the unread badge impossible to clear.
+        var removed: [Chapter] = []
+        for (index, chapter) in existing where !seen.contains(index) { removed.append(chapter) }
+        removed.append(contentsOf: duplicates)
+        if !removed.isEmpty {
+            let removedIDs = Set(removed.map(\.persistentModelID))
+            for chapter in removed { context.delete(chapter) }
+            // Deleted models linger in the relationship until the next save; drop them now so
+            // `sortedChapters` (and the unread count computed from it) is immediately correct.
+            chapters.removeAll { removedIDs.contains($0.persistentModelID) }
+        }
+
+        totalChapters = seen.count
+        // `currentChapterIndex` is a position in `sortedChapters`, not a source index.
+        currentChapterIndex = min(currentChapterIndex, max(0, seen.count - 1))
+        if added > 0 { lastChapterDiscoveredAt = discoveredAt }
+        lastUpdateCheckAt = discoveredAt
+        recalculateUnreadChapters()
+        return added
+    }
+
+    static func recentlyUpdatedBefore(_ lhs: Book, _ rhs: Book) -> Bool {
+        let left = lhs.lastChapterDiscoveredAt ?? .distantPast
+        let right = rhs.lastChapterDiscoveredAt ?? .distantPast
+        if left != right { return left > right }
+        if lhs.addedAt != rhs.addedAt { return lhs.addedAt > rhs.addedAt }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 }

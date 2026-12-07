@@ -50,7 +50,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         }
 
         let varBag = LegadoVarBag()
-        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
 
         // Evaluate JS-based or `{{...}}` template searchUrl (e.g. `{{source.bookSourceUrl}}/api/search?keyword={{key}}&...`)
         let resolvedSearchSpec: String
@@ -229,7 +229,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         guard !trimmed.isEmpty else { return [] }
 
         let varBag = LegadoVarBag()
-        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
         let urlConfig = LegadoJSContextConfig(
             source: source,
             baseUrl: source.bookSourceUrl,
@@ -295,7 +295,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
         }
 
         let varBag = LegadoVarBag()
-        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
         let bookSnapshot = LegadoJSBookSnapshot(
             id: book.id.uuidString,
             name: book.title,
@@ -501,7 +501,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             throw BookProviderError.networkError("章节链接为空")
         }
 
-        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
 
         let resp = try await LegadoNetwork.fetch(
             urlSpec: chapter.url,
@@ -628,7 +628,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             throw BookProviderError.networkError("音频章节链接为空")
         }
 
-        let resolvedHeader = await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
         let baseHeaders = Self.decodeHeaderJSON(resolvedHeader)
 
         let contentRule = source.ruleContent?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

@@ -13,6 +13,15 @@ final class ReadingSession {
     /// Start of this day's portion of an interval. Cross-midnight windows are split
     /// by ReadingIntervalRecorder before insertion.
     var startedAt: Date?
+    /// Nil retains legacy unclassified history; never infer this from book media.
+    var activityKindRaw: String?
+    var activityKind: ReadingActivityKind? {
+        get { activityKindRaw.flatMap(ReadingActivityKind.init(rawValue:)) }
+        set { activityKindRaw = newValue?.rawValue }
+    }
+    var snapshot: ReadingSessionSnapshot {
+        ReadingSessionSnapshot(bookTitle: bookTitle, dayKey: dayKey, durationSeconds: durationSeconds, activityKind: activityKind)
+    }
 
     init(
         id: UUID = UUID(),
@@ -21,7 +30,8 @@ final class ReadingSession {
         dayKey: String? = nil,
         durationSeconds: Int,
         recordedAt: Date = .now,
-        startedAt: Date? = nil
+        startedAt: Date? = nil,
+        activityKind: ReadingActivityKind? = nil
     ) {
         self.id = id
         self.bookID = bookID
@@ -31,6 +41,7 @@ final class ReadingSession {
         self.durationSeconds = durationSeconds
         self.recordedAt = recordedAt
         self.startedAt = anchor
+        self.activityKindRaw = activityKind?.rawValue
     }
 }
 
@@ -106,6 +117,7 @@ struct ReadingSessionSnapshot: Sendable {
     let bookTitle: String
     let dayKey: String
     let durationSeconds: Int
+    var activityKind: ReadingActivityKind? = nil
 }
 
 struct DailyReadingPoint: Identifiable, Sendable {

@@ -528,6 +528,50 @@ final class AIReadingCompanionStore {
         return (system, user)
     }
 
+    /// Prompt for a follow-up session: the excerpt lives in the system prompt so it survives
+    /// history trimming and stays provider-cacheable, and only questions ride in the messages.
+    static func buildSessionPrompt(
+        mode: AICompanionMode,
+        bookTitle: String,
+        author: String,
+        currentChapterTitle: String,
+        contextExcerpt: String,
+        userQuery: String = "",
+        customInstruction: String = ""
+    ) -> (system: String, firstUser: String) {
+        let prompt = buildPrompt(
+            mode: mode,
+            bookTitle: bookTitle,
+            author: author,
+            currentChapterTitle: currentChapterTitle,
+            contextExcerpt: "",
+            userQuery: userQuery,
+            customInstruction: customInstruction
+        )
+        let trimmedQuery = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        var system = prompt.system
+        system += "\n\n你正在与读者进行多轮对话，后续问题沿用同一条防剧透边界。"
+        switch mode {
+        case .recap:
+            system += "\n任务：请根据已读正文，用 3-5 条精炼要点总结「前情提要」，帮助读者迅速接上剧情脉络。"
+        case .characterLookup:
+            system += trimmedQuery.isEmpty
+                ? "\n任务：请根据已读正文，整理近期登场的核心人物（身份、立场关系、最新动向）。"
+                : "\n任务：请根据已读正文，重点速查「\(trimmedQuery)」的身份背景、与主角关系及近期相关事件。如片段中未提及请如实说明。"
+        case .chapterSummary:
+            system += "\n任务：请仅根据本章《\(currentChapterTitle)》已显示的正文片段提炼事件和人物变化，不推断本章后续情节。"
+        }
+        system += "\n\n--- 已读正文参考（已截断防剧透） ---\n\(String(contextExcerpt.prefix(10000)))"
+
+        let firstUser: String
+        switch mode {
+        case .recap: firstUser = "请总结前情提要。"
+        case .characterLookup: firstUser = trimmedQuery.isEmpty ? "请整理近期核心人物。" : "请速查「\(trimmedQuery)」。"
+        case .chapterSummary: firstUser = "请提炼本章精要。"
+        }
+        return (system, firstUser)
+    }
+
     static func extractResponseText(from data: Data, protocol proto: AICompanionProtocol) -> String? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
 
@@ -618,6 +662,38 @@ final class AIReadingCompanionStore {
         return try await sendRequest(systemPrompt: prompt.system, userPrompt: prompt.user, maxTokens: nil, configuration: configuration)
     }
 
+    /// Buffered call with a caller-supplied prompt (used for structured extraction tasks).
+    func askWithPrompt(
+        systemPrompt: String,
+        userPrompt: String,
+        configuration: AICompanionRequestConfiguration? = nil
+    ) async throws -> String {
+        try await sendMessages(
+            systemPrompt: systemPrompt,
+            messages: [(role: "user", content: userPrompt)],
+            maxTokens: 1_200,
+            configuration: configuration
+        )
+    }
+
+    /// Streams one follow-up question on top of the existing conversation.
+    func continueSession(
+        systemPrompt: String,
+        conversation: AICompanionConversation,
+        question: String,
+        configuration: AICompanionRequestConfiguration? = nil,
+        onDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        var messages = conversation.requestMessages
+        messages.append((role: "user", content: question))
+        return try await streamMessages(
+            systemPrompt: systemPrompt,
+            messages: messages,
+            configuration: configuration,
+            onDelta: onDelta
+        )
+    }
+
     func testConnection() async throws -> String {
         try await sendRequest(
             systemPrompt: "你是连接测试助手。",
@@ -688,6 +764,21 @@ final class AIReadingCompanionStore {
     }
 
     private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?, configuration: AICompanionRequestConfiguration? = nil) async throws -> String {
+        try await sendMessages(
+            systemPrompt: systemPrompt,
+            messages: [(role: "user", content: userPrompt)],
+            maxTokens: maxTokens,
+            configuration: configuration
+        )
+    }
+
+    /// Multi-turn non-streaming request. `messages` is the full conversation in wire order.
+    private func sendMessages(
+        systemPrompt: String,
+        messages: [(role: String, content: String)],
+        maxTokens: Int?,
+        configuration: AICompanionRequestConfiguration? = nil
+    ) async throws -> String {
         try Task.checkCancellation()
         let configuration = try configuration ?? captureRequestConfiguration()
         let profile = configuration.profile
@@ -698,7 +789,7 @@ final class AIReadingCompanionStore {
                 proto: profile.apiProtocol,
                 apiKey: key,
                 systemPrompt: systemPrompt,
-                userPrompt: userPrompt,
+                messages: messages,
                 maxTokens: maxTokens
             )
             try Task.checkCancellation()
@@ -713,42 +804,61 @@ final class AIReadingCompanionStore {
                     proto: .openAIResponses,
                     apiKey: key,
                     systemPrompt: systemPrompt,
-                    userPrompt: userPrompt,
+                    messages: messages,
                     maxTokens: maxTokens
                 )
                 // Automatically switch this profile's protocol to `.openAIResponses` so subsequent calls succeed directly!
                 try Task.checkCancellation()
-                if let index = profiles.firstIndex(where: { $0 == profile }),
-                   credentialState(for: profile.id).readFailure == nil,
-                   apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines) == key {
-                    profiles[index].apiProtocol = .openAIResponses
-                    persistProfiles()
-                }
+                promoteToResponsesProtocol(profile: profile, apiKey: key)
                 return reply
             }
             throw err
         }
     }
 
-    private func performSingleProtocolRequest(
+    /// Records that a relay only serves the Responses API, but never for a request whose profile moved on.
+    private func promoteToResponsesProtocol(profile: AICompanionProfile, apiKey key: String) {
+        guard let index = profiles.firstIndex(where: { $0 == profile }),
+              credentialState(for: profile.id).readFailure == nil,
+              apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines) == key else { return }
+        profiles[index].apiProtocol = .openAIResponses
+        persistProfiles()
+    }
+
+    /// Builds the protocol-specific request for one protocol. Shared by the buffered and streaming paths.
+    private static func makeRequest(
         profile: AICompanionProfile,
         proto: AICompanionProtocol,
         apiKey: String,
         systemPrompt: String,
-        userPrompt: String,
-        maxTokens: Int?
-    ) async throws -> String {
+        messages: [(role: String, content: String)],
+        maxTokens: Int?,
+        streaming: Bool,
+        timeout: TimeInterval
+    ) throws -> URLRequest {
         let resolvedModel = profile.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = resolvedModel.isEmpty ? "gpt-4o-mini" : resolvedModel
 
-        guard let url = Self.resolveEndpointURL(from: profile.baseURL, protocol: proto, modelName: model) else {
+        guard let base = resolveEndpointURL(from: profile.baseURL, protocol: proto, modelName: model) else {
             throw NSError(domain: "AICompanion", code: 1, userInfo: [NSLocalizedDescriptionKey: "请先配置有效的 AI 接口地址"])
         }
+        // Gemini streams from a sibling method; the other three flip a `stream` flag on the same URL.
+        let url: URL = {
+            guard streaming, proto == .geminiNative,
+                  let streamingURL = URL(string: base.absoluteString.replacingOccurrences(
+                      of: ":generateContent", with: ":streamGenerateContent"
+                  ) + "?alt=sse") else { return base }
+            return streamingURL
+        }()
 
-        var request = URLRequest(url: url, timeoutInterval: 45)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if streaming {
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        }
 
+        let wire: [[String: Any]] = messages.map { ["role": $0.role, "content": $0.content] }
         let body: [String: Any]
         switch proto {
         case .openAIChatCompletions:
@@ -756,12 +866,10 @@ final class AIReadingCompanionStore {
             var payload: [String: Any] = [
                 "model": model,
                 "temperature": 0.4,
-                "messages": [
-                    ["role": "system", "content": systemPrompt],
-                    ["role": "user", "content": userPrompt]
-                ]
+                "messages": [["role": "system", "content": systemPrompt]] + wire
             ]
             if let maxTokens { payload["max_tokens"] = maxTokens }
+            if streaming { payload["stream"] = true }
             body = payload
 
         case .openAIResponses:
@@ -769,22 +877,23 @@ final class AIReadingCompanionStore {
             var payload: [String: Any] = [
                 "model": model,
                 "instructions": systemPrompt,
-                "input": userPrompt
+                "input": wire
             ]
             if let maxTokens { payload["max_output_tokens"] = maxTokens }
+            if streaming { payload["stream"] = true }
             body = payload
 
         case .anthropicMessages:
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            body = [
+            var payload: [String: Any] = [
                 "model": model,
                 "max_tokens": maxTokens ?? 1024,
                 "system": systemPrompt,
-                "messages": [
-                    ["role": "user", "content": userPrompt]
-                ]
+                "messages": wire
             ]
+            if streaming { payload["stream"] = true }
+            body = payload
 
         case .geminiNative:
             request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
@@ -792,14 +901,30 @@ final class AIReadingCompanionStore {
             if let maxTokens { genConfig["maxOutputTokens"] = maxTokens }
             body = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
-                "contents": [
-                    ["role": "user", "parts": [["text": userPrompt]]]
-                ],
+                "contents": messages.map { message in
+                    ["role": message.role == "assistant" ? "model" : "user", "parts": [["text": message.content]]]
+                },
                 "generationConfig": genConfig
             ]
         }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private func performSingleProtocolRequest(
+        profile: AICompanionProfile,
+        proto: AICompanionProtocol,
+        apiKey: String,
+        systemPrompt: String,
+        messages: [(role: String, content: String)],
+        maxTokens: Int?
+    ) async throws -> String {
+        let request = try Self.makeRequest(
+            profile: profile, proto: proto, apiKey: apiKey,
+            systemPrompt: systemPrompt, messages: messages, maxTokens: maxTokens,
+            streaming: false, timeout: 45
+        )
 
         try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
@@ -812,5 +937,110 @@ final class AIReadingCompanionStore {
             throw NSError(domain: "AICompanion", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法解析 AI 返回内容（请确认接口协议与模型名匹配）"])
         }
         return text
+    }
+
+    // MARK: - Streaming
+
+    /// Streams a multi-turn reply, invoking `onDelta` with each newly received fragment.
+    ///
+    /// Falls back to a buffered request when the relay ignores `stream: true` and answers with a plain
+    /// JSON body, so a non-streaming relay still works behind the same call.
+    func streamMessages(
+        systemPrompt: String,
+        messages: [(role: String, content: String)],
+        maxTokens: Int? = nil,
+        configuration: AICompanionRequestConfiguration? = nil,
+        onDelta: @MainActor (String) -> Void
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let configuration = try configuration ?? captureRequestConfiguration()
+        let profile = configuration.profile
+        let key = configuration.apiKey
+
+        do {
+            do {
+                let text = try await performStreamingRequest(
+                    profile: profile,
+                    proto: profile.apiProtocol,
+                    apiKey: key,
+                    systemPrompt: systemPrompt,
+                    messages: messages,
+                    maxTokens: maxTokens,
+                    onDelta: onDelta
+                )
+                return text
+            } catch AICompanionStreamError.emptyStream {
+                // A relay that rejected `stream: true` answers with an ordinary JSON body; read it buffered.
+            }
+        } catch let err as AICompanionHTTPError {
+            try Task.checkCancellation()
+            guard profile.apiProtocol == .openAIChatCompletions, err.kind == .requiresResponses else { throw err }
+            let text = try await performStreamingRequest(
+                profile: profile,
+                proto: .openAIResponses,
+                apiKey: key,
+                systemPrompt: systemPrompt,
+                messages: messages,
+                maxTokens: maxTokens,
+                onDelta: onDelta
+            )
+            try Task.checkCancellation()
+            promoteToResponsesProtocol(profile: profile, apiKey: key)
+            return text
+        }
+
+        try Task.checkCancellation()
+        return try await performSingleProtocolRequest(
+            profile: profile,
+            proto: profile.apiProtocol,
+            apiKey: key,
+            systemPrompt: systemPrompt,
+            messages: messages,
+            maxTokens: maxTokens
+        )
+    }
+
+    private func performStreamingRequest(
+        profile: AICompanionProfile,
+        proto: AICompanionProtocol,
+        apiKey: String,
+        systemPrompt: String,
+        messages: [(role: String, content: String)],
+        maxTokens: Int?,
+        onDelta: @MainActor (String) -> Void
+    ) async throws -> String {
+        // Response headers are not known until the stream opens, so allow a slow first byte.
+        let request = try Self.makeRequest(
+            profile: profile, proto: proto, apiKey: apiKey,
+            systemPrompt: systemPrompt, messages: messages, maxTokens: maxTokens,
+            streaming: true, timeout: 90
+        )
+
+        try Task.checkCancellation()
+        let (bytes, response) = try await session.bytes(for: request)
+        try Task.checkCancellation()
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            var body = Data()
+            // Read a bounded prefix so the error body can be sanitized and shown.
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 8_192 { break }
+            }
+            throw AICompanionHTTPError(statusCode: http.statusCode, data: body, apiKey: apiKey, operation: "接口返回错误")
+        }
+
+        var parser = AICompanionSSEParser()
+        var reply = ""
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard let delta = parser.consume(line: line), !delta.isEmpty else { continue }
+            reply += delta
+            onDelta(delta)
+            if parser.isDone { break }
+        }
+
+        guard !reply.isEmpty else { throw AICompanionStreamError.emptyStream }
+        return reply
     }
 }

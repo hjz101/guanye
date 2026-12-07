@@ -14,7 +14,7 @@ enum ShelfSortOrder: String, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .recentRead: return "最近阅读"
-        case .recentUpdate: return "追更优先"
+        case .recentUpdate: return "最近更新"
         case .addedAt: return "入架时间"
         case .title: return "书名排序"
         }
@@ -65,6 +65,7 @@ final class ReaderSettingsStore {
         static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
         static let shelfSortOrder = "shelf.sortOrder"
+        static let shelfPrecacheLatestChapter = "shelf.precacheLatestChapter"
         static let volumeKeyPaging = "reader.volumeKeyPaging"
         static let keepScreenAwake = "reader.keepScreenAwake"
         static let brightnessGesture = "reader.brightnessGesture"
@@ -130,6 +131,9 @@ final class ReaderSettingsStore {
     var shelfSortOrder: ShelfSortOrder {
         didSet { defaults.set(shelfSortOrder.rawValue, forKey: Keys.shelfSortOrder) }
     }
+    var shelfPrecacheLatestChapter: Bool {
+        didSet { defaults.set(shelfPrecacheLatestChapter, forKey: Keys.shelfPrecacheLatestChapter) }
+    }
     var volumeKeyPagingEnabled: Bool {
         didSet { defaults.set(volumeKeyPagingEnabled, forKey: Keys.volumeKeyPaging) }
     }
@@ -187,6 +191,7 @@ final class ReaderSettingsStore {
         self.chineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
         self.shelfIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool ?? true
         self.shelfSortOrder = ShelfSortOrder(rawValue: defaults.string(forKey: Keys.shelfSortOrder) ?? "") ?? .recentRead
+        self.shelfPrecacheLatestChapter = defaults.bool(forKey: Keys.shelfPrecacheLatestChapter)
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? true
         self.brightnessGestureEnabled = defaults.object(forKey: Keys.brightnessGesture) as? Bool ?? true

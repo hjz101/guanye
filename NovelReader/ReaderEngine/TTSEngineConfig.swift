@@ -372,15 +372,51 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
 
 struct TTSEngineConfigSnapshot: Sendable {
     let activeEngine: TTSEngineKind
-    let edgeVoiceID: String
+    var edgeVoiceID: String
     let openAIBaseURL: String
     let openAIAPIKey: String
     let openAIModel: String
-    let openAIVoice: String
+    var openAIVoice: String
     let openAIResponseFormat: String
     let customHTTP: CustomHTTPTTSConfig
     let autoFallbackToSystem: Bool
     var credentialFailure: CredentialFailure? = nil
+    /// Splits each paragraph into narration and quoted dialogue, spoken with different voices.
+    var dualVoiceEnabled: Bool = false
+    /// Dialogue voice per engine. Empty falls back to the narration voice, so enabling the switch
+    /// before choosing a second voice still speaks instead of going silent.
+    var systemDialogueVoiceID: String = ""
+    var edgeDialogueVoiceID: String = ""
+    var openAIDialogueVoice: String = ""
+    /// Applied on top of the user's speed, for dialogue only. 1.0 = same pace as narration.
+    var dialogueRateScale: Double = 1.0
+    /// `customHTTP` is a single template with one `voiceName`, so it has no second voice to switch to.
+    var canSplitVoices: Bool { dualVoiceEnabled && activeEngine != .customHTTP }
+}
+
+extension TTSEngineConfigSnapshot {
+    /// The same snapshot with the voice a `role` should use. Narration returns `self` unchanged so
+    /// the existing path — cache key, request body, preview — stays byte-identical.
+    func voice(for role: TTSDialogueRole) -> TTSEngineConfigSnapshot {
+        guard role == .dialogue, canSplitVoices else { return self }
+        var copy = self
+        switch activeEngine {
+        case .system, .customHTTP:
+            // `systemDialogueVoiceID` is read by the player, which owns `AVSpeechSynthesisVoice`.
+            break
+        case .edgeTTS:
+            if !edgeDialogueVoiceID.isEmpty { copy.edgeVoiceID = edgeDialogueVoiceID }
+        case .openAICompat:
+            if !openAIDialogueVoice.isEmpty { copy.openAIVoice = openAIDialogueVoice }
+        }
+        return copy
+    }
+
+    /// Speed multiplier for a segment; the dialogue scale never applies to narration.
+    func rate(for role: TTSDialogueRole, base: Double) -> Double {
+        guard role == .dialogue, canSplitVoices else { return base }
+        return min(max(base * dialogueRateScale, 0.5), 2.0)
+    }
 }
 
 @Observable
@@ -398,6 +434,11 @@ final class TTSEngineConfigStore {
         static let customHTTPSelectedID = "tts.engine.customHTTP.selectedID"
         static let autoFallback = "tts.engine.autoFallback"
         static let apiKeyAccount = "ai.tts.openai.apiKey"
+        static let dualVoiceEnabled = "tts.engine.dualVoice.enabled"
+        static let systemDialogueVoiceID = "tts.engine.dualVoice.systemVoiceID"
+        static let edgeDialogueVoiceID = "tts.engine.dualVoice.edgeVoiceID"
+        static let openAIDialogueVoice = "tts.engine.dualVoice.openAIVoice"
+        static let dialogueRateScale = "tts.engine.dualVoice.rateScale"
     }
 
     private let defaults: UserDefaults
@@ -466,6 +507,52 @@ final class TTSEngineConfigStore {
         didSet { defaults.set(autoFallbackToSystem, forKey: Keys.autoFallback) }
     }
 
+    // MARK: - Dual Voice (narration vs quoted dialogue)
+
+    var dualVoiceEnabled: Bool {
+        didSet {
+            defaults.set(dualVoiceEnabled, forKey: Keys.dualVoiceEnabled)
+            onDualVoiceChange?()
+        }
+    }
+
+    var systemDialogueVoiceID: String {
+        didSet {
+            defaults.set(systemDialogueVoiceID, forKey: Keys.systemDialogueVoiceID)
+            onDualVoiceChange?()
+        }
+    }
+
+    var edgeDialogueVoiceID: String {
+        didSet {
+            defaults.set(edgeDialogueVoiceID, forKey: Keys.edgeDialogueVoiceID)
+            onDualVoiceChange?()
+        }
+    }
+
+    var openAIDialogueVoice: String {
+        didSet {
+            defaults.set(openAIDialogueVoice, forKey: Keys.openAIDialogueVoice)
+            onDualVoiceChange?()
+        }
+    }
+
+    var dialogueRateScale: Double {
+        didSet {
+            let clamped = min(max(dialogueRateScale, 0.5), 2.0)
+            if clamped != dialogueRateScale {
+                dialogueRateScale = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.dialogueRateScale)
+            onDualVoiceChange?()
+        }
+    }
+
+    /// The player restarts the current paragraph after a voice change, the same way an engine
+    /// switch does. Assigned by `TTSPlayer` at construction.
+    @ObservationIgnored var onDualVoiceChange: (() -> Void)?
+
     /// Runtime list of online Edge voices (starts with curated built-ins, can be refreshed online).
     var edgeVoices: [EdgeVoicePreset] = EdgeVoicePreset.builtInChinese
 
@@ -514,6 +601,12 @@ final class TTSEngineConfigStore {
         } else {
             self.autoFallbackToSystem = defaults.bool(forKey: Keys.autoFallback)
         }
+        self.dualVoiceEnabled = defaults.bool(forKey: Keys.dualVoiceEnabled)
+        self.systemDialogueVoiceID = defaults.string(forKey: Keys.systemDialogueVoiceID) ?? ""
+        self.edgeDialogueVoiceID = defaults.string(forKey: Keys.edgeDialogueVoiceID) ?? ""
+        self.openAIDialogueVoice = defaults.string(forKey: Keys.openAIDialogueVoice) ?? ""
+        let storedScale = defaults.object(forKey: Keys.dialogueRateScale) as? Double ?? 1.0
+        self.dialogueRateScale = min(max(storedScale, 0.5), 2.0)
     }
 
     var snapshot: TTSEngineConfigSnapshot {
@@ -527,7 +620,12 @@ final class TTSEngineConfigStore {
             openAIResponseFormat: openAIResponseFormat,
             customHTTP: customHTTP,
             autoFallbackToSystem: autoFallbackToSystem,
-            credentialFailure: credentialState.readFailure
+            credentialFailure: credentialState.readFailure,
+            dualVoiceEnabled: dualVoiceEnabled,
+            systemDialogueVoiceID: systemDialogueVoiceID,
+            edgeDialogueVoiceID: edgeDialogueVoiceID,
+            openAIDialogueVoice: openAIDialogueVoice,
+            dialogueRateScale: dialogueRateScale
         )
     }
 

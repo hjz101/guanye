@@ -134,7 +134,7 @@ final class TTSPlayer: NSObject {
 
     var currentBookAudioNotes: [Bookmark] {
         _ = audioNotesRevision
-        return activeBook?.sortedBookmarks ?? []
+        return activeBook?.sortedBookmarks.filter { $0.positionKind != .textUTF16 } ?? []
     }
 
     var formattedAudioCurrentTime: String {
@@ -221,6 +221,11 @@ final class TTSPlayer: NSObject {
     private var prefetchTask: Task<Void, Never>?
     private var playbackEpoch: Int = 0
     private var chapterLoadEpoch: Int = 0
+
+    /// Ordered pieces of the current paragraph. Single-voice playback is one `.narration` piece, so
+    /// the pipeline has exactly one shape and progress stays anchored to `currentParagraphIndex`.
+    private var currentSegments: [TTSDialogueSegment] = []
+    private var currentSegmentIndex: Int = 0
 
     // Lightweight in-memory LRU cache for recently synthesized remote audio chunks
     private var audioCache: [String: Data] = [:]
@@ -341,6 +346,7 @@ final class TTSPlayer: NSObject {
         self.selectedVoiceIdentifier = UserDefaults.standard.string(forKey: Keys.voiceID) ?? ""
         self.voiceBoostEnabled = UserDefaults.standard.bool(forKey: Keys.voiceBoost)
         super.init()
+        engineConfig.onDualVoiceChange = { [weak self] in self?.applyDualVoiceChange() }
         installAudioSessionObservers()
         episodeCacheObserver = NotificationCenter.default.addObserver(forName: AudioEpisodeCache.didChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshCachedEpisodeIndices() }
@@ -361,6 +367,19 @@ final class TTSPlayer: NSObject {
 
     /// Call after changing engine/voice settings so active playback seamlessly picks up the new voice.
     func applyEngineSettingsChange() {
+        audioCache.removeAll()
+        audioCacheOrder.removeAll()
+        statusNotice = nil
+        errorMessage = nil
+        if isPlaying {
+            restartCurrentParagraph()
+        }
+    }
+
+    /// A voice/rate change only alters the split segments, so the current paragraph is re-spoken from
+    /// its beginning — same contract as switching engine. Cache keys include the voice, so the
+    /// narration clips of the other voice are still reused.
+    private func applyDualVoiceChange() {
         audioCache.removeAll()
         audioCacheOrder.removeAll()
         statusNotice = nil
@@ -790,7 +809,9 @@ final class TTSPlayer: NSObject {
                 if clip.play() { self.markOutputStarted(epoch: epoch) }
                 else { self.failPlayback("音频无法开始播放") }
             } else if !self.synthesizer.resume() {
-                self.speakParagraph(at: self.currentParagraphIndex)
+                // Resume the exact segment that was paused, not the paragraph's first one.
+                if self.currentSegments.isEmpty { self.speakParagraph(at: self.currentParagraphIndex) }
+                else { self.speakCurrentSegment() }
             }
             self.updateNowPlayingInfo()
         }
@@ -859,7 +880,7 @@ final class TTSPlayer: NSObject {
         }
     }
 
-    func jumpToChapter(at targetIndex: Int) {
+    func jumpToChapter(at targetIndex: Int, paragraphIndex: Int = 0) {
         guard !isPrivacyLocked, let book = activeBook,
               chapters.indices.contains(targetIndex) else { return }
 
@@ -923,12 +944,13 @@ final class TTSPlayer: NSObject {
                     self.failPlayback("该章节暂无可朗读的正文内容")
                     return
                 }
-                self.currentParagraphIndex = 0
+                let startParagraph = min(max(0, paragraphIndex), self.paragraphs.count - 1)
+                self.currentParagraphIndex = startParagraph
                 self.onChapterSynced?(book.id, targetIndex)
                 if self.isActive && self.wantsPlayback && self.previewToken == nil {
-                    self.speakParagraph(at: 0)
+                    self.speakParagraph(at: startParagraph)
                 } else {
-                    self.currentExcerpt = self.paragraphs[0]
+                    self.currentExcerpt = self.paragraphs[startParagraph]
                 }
             } catch {
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
@@ -1070,35 +1092,53 @@ final class TTSPlayer: NSObject {
 
     private func speakParagraph(at index: Int) {
         guard paragraphs.indices.contains(index) else { return }
+        currentParagraphIndex = index
+        let text = paragraphs[index]
+        currentExcerpt = text
+        // Re-splitting on every paragraph is what keeps a voice change mid-chapter consistent.
+        let snapshot = engineConfig.snapshot
+        if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) {
+            currentSegments = segments
+        } else {
+            currentSegments = [TTSDialogueSegment(role: .narration, text: text)]
+        }
+        currentSegmentIndex = 0
+        speakCurrentSegment()
+    }
+
+    /// Speaks `currentSegments[currentSegmentIndex]`. Paragraph progress moved in `speakParagraph`,
+    /// so nothing here touches `currentParagraphIndex`/progress.
+    private func speakCurrentSegment() {
+        guard currentSegments.indices.contains(currentSegmentIndex) else { return }
         cancelActiveSpeechOutputs()
         let epoch = playbackEpoch
-        let text = paragraphs[index]
-        currentParagraphIndex = index
-        currentExcerpt = text
+        let segment = currentSegments[currentSegmentIndex]
+        let text = segment.text
         errorMessage = nil
         isPaused = !wantsPlayback || previewToken != nil
         guard wantsPlayback, previewToken == nil else { updateNowPlayingInfo(); return }
 
-        let snapshot = engineConfig.snapshot
-        let key = cacheKey(for: text, rate: rateMultiplier, config: snapshot)
-        let rate = rateMultiplier
+        let base = engineConfig.snapshot
+        let snapshot = base.voice(for: segment.role)
+        let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
+        let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
         isSynthesizingAudio = snapshot.activeEngine != .system
         updateNowPlayingInfo()
         synthesisTask = Task { [weak self] in
             guard let self, await self.activateMainAudioSession(epoch: epoch) else { return }
             if snapshot.activeEngine == .system {
-                self.speakWithSystemVoice(text: text)
+                self.speakWithSystemVoice(text: text, role: segment.role, rate: segmentRate)
                 return
             }
             do {
                 let data: Data
                 if let cached = self.audioCache[key] { data = cached }
-                else { data = try await self.environment.synthesize(text, rate, snapshot) }
+                else { data = try await self.environment.synthesize(text, segmentRate, snapshot) }
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 self.storeInAudioCache(key: key, data: data)
                 self.isSynthesizingAudio = false
                 self.statusNotice = nil
-                self.playSynthesizedAudio(data, at: index, snapshot: snapshot)
+                self.playSynthesizedAudio(data, at: self.currentSegmentIndex, snapshot: snapshot)
             } catch {
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 self.isSynthesizingAudio = false
@@ -1108,7 +1148,7 @@ final class TTSPlayer: NSObject {
                     self.flushListeningSession()
                 } else if snapshot.autoFallbackToSystem {
                     self.statusNotice = "\(snapshot.activeEngine.shortName) 合成失败（\(error.localizedDescription)），已临时回退系统离线语音"
-                    self.speakWithSystemVoice(text: text)
+                    self.speakWithSystemVoice(text: text, role: segment.role, rate: segmentRate)
                 } else {
                     self.failPlayback(error.localizedDescription)
                 }
@@ -1121,32 +1161,40 @@ final class TTSPlayer: NSObject {
         return error is CancellationError || (native.domain == NSURLErrorDomain && native.code == NSURLErrorCancelled)
     }
 
-    private func makeSystemUtterance(text: String) -> AVSpeechUtterance {
+    private func makeSystemUtterance(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) -> AVSpeechUtterance {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.rate = Float(Self.utteranceRate(forMultiplier: rateMultiplier))
+        utterance.rate = Float(Self.utteranceRate(forMultiplier: rate ?? rateMultiplier))
         utterance.pitchMultiplier = 1
         utterance.postUtteranceDelay = 0.12
-        utterance.voice = selectedVoiceIdentifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: selectedVoiceIdentifier)
+        let identifier = role == .dialogue ? systemDialogueVoiceIdentifier : selectedVoiceIdentifier
+        utterance.voice = identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier)
         if utterance.voice == nil { utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN") }
         return utterance
     }
 
-    private func speakWithSystemVoice(text: String) {
+    /// The system voice a dialogue segment speaks with; empty falls back to the narration voice.
+    private var systemDialogueVoiceIdentifier: String {
+        let snapshot = engineConfig.snapshot
+        guard snapshot.canSplitVoices else { return selectedVoiceIdentifier }
+        return snapshot.systemDialogueVoiceID.isEmpty ? selectedVoiceIdentifier : snapshot.systemDialogueVoiceID
+    }
+
+    private func speakWithSystemVoice(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) {
         let epoch = playbackEpoch
         guard canOutput(epoch: epoch) else { return }
         isSynthesizingAudio = false
-        synthesizer.speak(makeSystemUtterance(text: text), onStart: { [weak self] in
+        synthesizer.speak(makeSystemUtterance(text: text, role: role, rate: rate), onStart: { [weak self] in
             self?.markOutputStarted(epoch: epoch)
         }, onFinish: { [weak self] success in
             guard let self, self.canOutput(epoch: epoch) else { return }
             self.listeningRecorder.suspend(at: self.environment.now())
             self.isPlaying = false
-            if success { self.handleCurrentParagraphFinished() }
+            if success { self.handleCurrentSegmentFinished() }
             else { self.failPlayback("系统语音播放中断") }
         })
     }
 
-    private func playSynthesizedAudio(_ data: Data, at index: Int, snapshot: TTSEngineConfigSnapshot) {
+    private func playSynthesizedAudio(_ data: Data, at segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
         do {
             let player = try environment.makeClip(data)
             if snapshot.activeEngine == .customHTTP {
@@ -1163,43 +1211,68 @@ final class TTSPlayer: NSObject {
                       ObjectIdentifier(current) == clipID else { return }
                 self.listeningRecorder.suspend(at: self.environment.now())
                 self.isPlaying = false
-                if success { self.handleCurrentParagraphFinished() }
+                if success { self.handleCurrentSegmentFinished() }
                 else { self.failPlayback("音频播放失败") }
             }
             audioPlayer = player
             guard player.play() else { throw TTSSynthesisError.protocolError("音频无法开始播放") }
             markOutputStarted(epoch: epoch)
-            scheduleNextParagraphPrefetch(after: index, snapshot: snapshot)
+            scheduleNextParagraphPrefetch(after: segmentIndex, snapshot: snapshot)
         } catch {
             audioPlayer?.stop()
             audioPlayer = nil
             if snapshot.autoFallbackToSystem {
                 statusNotice = "音频解码失败，已临时回退系统离线语音"
-                speakWithSystemVoice(text: paragraphs[index])
+                let fallbackText = currentSegments.indices.contains(segmentIndex)
+                    ? currentSegments[segmentIndex].text
+                    : (paragraphs.indices.contains(currentParagraphIndex) ? paragraphs[currentParagraphIndex] : "")
+                let fallbackRole = currentSegments.indices.contains(segmentIndex) ? currentSegments[segmentIndex].role : .narration
+                speakWithSystemVoice(text: fallbackText, role: fallbackRole)
             } else {
                 failPlayback("音频解码失败：\(error.localizedDescription)")
             }
         }
     }
 
-    private func scheduleNextParagraphPrefetch(after index: Int, snapshot: TTSEngineConfigSnapshot) {
-        let nextIdx = index + 1
-        guard snapshot.activeEngine != .system,
-              paragraphs.indices.contains(nextIdx) else { return }
+    /// Prefetches the next segment of this paragraph, or the first one of the next paragraph, so the
+    /// voice switch never waits on a round trip it could have avoided.
+    private func scheduleNextParagraphPrefetch(after segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
+        let base = engineConfig.snapshot
+        let next: (text: String, role: TTSDialogueRole, rate: Double, config: TTSEngineConfigSnapshot)?
+        let nextSegment = segmentIndex + 1
+        if currentSegments.indices.contains(nextSegment) {
+            let segment = currentSegments[nextSegment]
+            let voice = base.voice(for: segment.role)
+            next = (segment.text, segment.role, base.rate(for: segment.role, base: rateMultiplier), voice)
+        } else {
+            let nextParagraph = currentParagraphIndex + 1
+            guard paragraphs.indices.contains(nextParagraph),
+                  let segments = segments(ofParagraphAt: nextParagraph, snapshot: base),
+                  let first = segments.first else { return }
+            let voice = base.voice(for: first.role)
+            next = (first.text, first.role, base.rate(for: first.role, base: rateMultiplier), voice)
+        }
+        guard let next, next.config.activeEngine != .system else { return }
 
-        let nextText = paragraphs[nextIdx]
-        let rate = rateMultiplier
-        let key = cacheKey(for: nextText, rate: rate, config: snapshot)
+        let rate = next.rate
+        let key = cacheKey(for: next.text, rate: rate, config: next.config)
         guard audioCache[key] == nil else { return }
 
         let epoch = playbackEpoch
         prefetchTask?.cancel()
         prefetchTask = Task { [weak self] in
             guard let self else { return }
-            if let data = try? await self.environment.synthesize(nextText, rate, snapshot), !Task.isCancelled, self.playbackEpoch == epoch {
+            if let data = try? await self.environment.synthesize(next.text, rate, next.config), !Task.isCancelled, self.playbackEpoch == epoch {
                 self.storeInAudioCache(key: key, data: data)
             }
         }
+    }
+
+    private func segments(ofParagraphAt index: Int, snapshot: TTSEngineConfigSnapshot) -> [TTSDialogueSegment]? {
+        guard paragraphs.indices.contains(index) else { return nil }
+        let text = paragraphs[index]
+        if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) { return segments }
+        return [TTSDialogueSegment(role: .narration, text: text)]
     }
 
     private func cacheKey(for text: String, rate: Double, config: TTSEngineConfigSnapshot) -> String {
@@ -1227,6 +1300,15 @@ final class TTSPlayer: NSObject {
     private func restartCurrentParagraph() {
         guard isActive, paragraphs.indices.contains(currentParagraphIndex) else { return }
         speakParagraph(at: currentParagraphIndex)
+    }
+    private func handleCurrentSegmentFinished() {
+        let nextSegment = currentSegmentIndex + 1
+        if currentSegments.indices.contains(nextSegment) {
+            currentSegmentIndex = nextSegment
+            speakCurrentSegment()
+        } else {
+            handleCurrentParagraphFinished()
+        }
     }
 
     private func handleCurrentParagraphFinished() {
@@ -1720,7 +1802,8 @@ final class TTSPlayer: NSObject {
             chapterTitle: currentChapterTitle,
             charOffset: offsetValue,
             excerpt: excerpt,
-            book: book
+            book: book,
+            positionKind: isAudioStreamMode ? .audioSeconds : .ttsParagraph
         )
         modelContext.insert(bookmark)
         try? modelContext.save()
@@ -1737,6 +1820,12 @@ final class TTSPlayer: NSObject {
 
     func jumpToAudioNote(_ note: Bookmark) {
         guard let book = activeBook, chapters.indices.contains(note.chapterIndex) else { return }
+        if note.positionKind == .textUTF16 || (book.sourceType == .localTXT && note.positionKind == nil) {
+            statusNotice = "该标记的位置含义尚未确认为朗读段落，请先在修复目录中确认。"
+            return
+        }
+        if !book.isAudioBook && note.positionKind == .audioSeconds { return }
+        if book.isAudioBook && note.positionKind == .ttsParagraph { return }
         if isAudioStreamMode || book.isAudioBook {
             if note.chapterIndex == currentChapterIndex && streamPlayer != nil {
                 seekAudio(to: Double(max(0, note.charOffset)))
@@ -1747,7 +1836,7 @@ final class TTSPlayer: NSObject {
             if note.chapterIndex == currentChapterIndex {
                 jumpToParagraph(note.charOffset)
             } else {
-                jumpToChapter(at: note.chapterIndex)
+                jumpToChapter(at: note.chapterIndex, paragraphIndex: note.charOffset)
             }
         }
     }
@@ -1766,7 +1855,7 @@ final class TTSPlayer: NSObject {
         for record in records {
             modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
                 dayKey: record.dayKey, durationSeconds: record.durationSeconds,
-                recordedAt: now, startedAt: record.startedAt))
+                recordedAt: now, startedAt: record.startedAt, activityKind: .listening))
         }
         try? modelContext.save()
     }

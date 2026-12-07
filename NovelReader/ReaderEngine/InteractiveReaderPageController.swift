@@ -78,6 +78,11 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     private var lastReportedAvailableSize: CGSize = .zero
     private var activeTransition: ActiveTransition?
     private var flashOverlayView: UIView?
+    /// True when the in-flight boundary turn curled into the "loading next chapter" placeholder.
+    /// When a real preview page was used instead, the screen already shows the final picture and
+    /// the hand-off must stay instant.
+    private var lastBoundaryShowedPlaceholder = false
+    private var lastBoundaryDirection: TurnDirection?
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var panRecognizer: UIPanGestureRecognizer?
 
@@ -168,11 +173,40 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         let isSameMode = (previousState?.pageTurnMode == newState.pageTurnMode)
 
         if currentVC == nil || !isSameChapter || !isSameMode {
+            // A chapter always arrives with a brand-new renderToken. If the boundary curl into the
+            // loading placeholder is still on screen, snap it finished first so the hand-off can
+            // continue the same gesture instead of being discarded.
+            if activeTransition != nil, lastBoundaryShowedPlaceholder, isSameMode {
+                finalizeTransition(completed: true, notifyCallback: false)
+            }
+            let handoffDirection = lastBoundaryDirection
+            let shouldAnimateHandoff = animatedIfSameChapter
+                && currentVC != nil
+                && isSameMode
+                && activeTransition == nil
+                && lastBoundaryShowedPlaceholder
+                && newState.pageTurnMode != .none
+                && newState.pageTurnMode != .vertical
             cancelActiveTransitionImmediately()
             emittedPagesQueue.removeAll()
+            lastBoundaryShowedPlaceholder = false
+            lastBoundaryDirection = nil
             lastRenderToken = newState.renderToken
-            lastDisplayedPage = safePage
             lastObservedSwiftUIPage = safePage
+            // Continue the curl from the loading placeholder into the real page so the crossing
+            // stays animated instead of snapping.
+            if shouldAnimateHandoff,
+               let handoffDirection,
+               beginInteractiveTransition(direction: handoffDirection, mode: newState.pageTurnMode, explicitPageIndex: safePage) {
+                animateActiveTransition(
+                    to: 1.0,
+                    duration: defaultDuration(for: newState.pageTurnMode),
+                    completeOnEnd: true,
+                    notifyCallback: false
+                )
+                return
+            }
+            lastDisplayedPage = safePage
             mountSinglePage(makePageVC(at: safePage, state: newState))
             return
         }
@@ -319,11 +353,15 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             if nextIndex < state.slices.count {
                 return makePageVC(at: nextIndex, state: state)
             }
+            lastBoundaryShowedPlaceholder = (state.nextChapterFirstPage == nil)
+            lastBoundaryDirection = .forward
             return makeAdjacentBoundaryVC(role: .nextChapter, state: state)
         case .reverse:
             if lastDisplayedPage > 0 {
                 return makePageVC(at: lastDisplayedPage - 1, state: state)
             }
+            lastBoundaryShowedPlaceholder = (state.previousChapterLastPage == nil)
+            lastBoundaryDirection = .reverse
             return makeAdjacentBoundaryVC(role: .previousChapter, state: state)
         }
     }
@@ -831,8 +869,11 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         }
         let elapsed = max(0, link.timestamp - transition.animStartTime)
         let t = min(max(elapsed / transition.animDuration, 0), 1)
-        // Smooth cubic ease-out for silky deceleration into rest.
-        let eased = 1 - pow(1 - t, 3)
+        // Ease-in-out so the page visibly accelerates away and settles into rest; a pure ease-out
+        // front-loads almost all motion into the first frames and reads as an instant switch.
+        let eased = t < 0.5
+            ? 4 * t * t * t
+            : 1 - pow(-2 * t + 2, 3) / 2
         let currentP = transition.animStartProgress + (transition.animTargetProgress - transition.animStartProgress) * CGFloat(eased)
         transition.progress = currentP
         activeTransition = transition
@@ -944,14 +985,14 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
     private func defaultDuration(for mode: PageTurnMode) -> CFTimeInterval {
         switch mode {
-        case .fade: return 0.20
-        case .wipe: return 0.26
-        case .customCurl: return 0.30
-        case .flip3D: return 0.32
-        case .cover, .depth, .verticalCover, .verticalSlide: return 0.25
+        case .fade: return 0.30
+        case .wipe: return 0.36
+        case .customCurl: return 0.42
+        case .flip3D: return 0.44
+        case .cover, .depth, .verticalCover, .verticalSlide: return 0.34
         case .eInkFlash: return 0.12
         case .none: return 0.0
-        case .curl, .slide, .vertical: return 0.25
+        case .curl, .slide, .vertical: return 0.34
         }
     }
 

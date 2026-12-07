@@ -73,8 +73,11 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     private(set) var currentVC: ReaderPageContentViewController?
     private(set) var lastDisplayedPage: Int = 0
     private var lastRenderToken: UUID = UUID()
+    private var lastObservedSwiftUIPage: Int?
+    private var emittedPagesQueue: [Int] = []
     private var lastReportedAvailableSize: CGSize = .zero
     private var activeTransition: ActiveTransition?
+    private var prewarmedPage: (index: Int, token: UUID, size: CGSize, vc: ReaderPageContentViewController)?
     private var flashOverlayView: UIView?
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var panRecognizer: UIPanGestureRecognizer?
@@ -167,21 +170,40 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         if currentVC == nil || !isSameChapter || !isSameMode {
             cancelActiveTransitionImmediately()
+            prewarmedPage = nil
+            emittedPagesQueue.removeAll()
             lastRenderToken = newState.renderToken
             lastDisplayedPage = safePage
+            lastObservedSwiftUIPage = safePage
             mountSinglePage(makePageVC(at: safePage, state: newState))
             return
         }
 
-        if safePage != lastDisplayedPage {
-            guard activeTransition == nil else { return }
-            let direction: TurnDirection = safePage > lastDisplayedPage ? .forward : .reverse
-            if animatedIfSameChapter && abs(safePage - lastDisplayedPage) == 1 {
-                triggerProgrammaticTurn(direction: direction, targetPageIndex: safePage, notifyPageChanged: false)
-            } else {
-                lastDisplayedPage = safePage
-                mountSinglePage(makePageVC(at: safePage, state: newState))
-            }
+        if let idx = emittedPagesQueue.firstIndex(of: safePage) {
+            emittedPagesQueue.removeSubrange(0...idx)
+            lastObservedSwiftUIPage = safePage
+            return
+        }
+
+        if safePage == lastDisplayedPage {
+            lastObservedSwiftUIPage = safePage
+            return
+        }
+
+        // Ignore stale SwiftUI re-renders whose page index hasn't changed externally.
+        if safePage == lastObservedSwiftUIPage {
+            return
+        }
+
+        emittedPagesQueue.removeAll()
+        lastObservedSwiftUIPage = safePage
+        guard activeTransition == nil else { return }
+        let direction: TurnDirection = safePage > lastDisplayedPage ? .forward : .reverse
+        if animatedIfSameChapter && abs(safePage - lastDisplayedPage) == 1 {
+            triggerProgrammaticTurn(direction: direction, targetPageIndex: safePage, notifyPageChanged: false)
+        } else {
+            lastDisplayedPage = safePage
+            mountSinglePage(makePageVC(at: safePage, state: newState))
         }
     }
 
@@ -294,8 +316,20 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         }
         switch direction {
         case .forward:
-            if lastDisplayedPage + 1 < state.slices.count {
-                return makePageVC(at: lastDisplayedPage + 1, state: state)
+            let nextIndex = lastDisplayedPage + 1
+            if nextIndex < state.slices.count {
+                if let cached = prewarmedPage,
+                   cached.index == nextIndex,
+                   cached.token == state.renderToken,
+                   abs(cached.size.width - view.bounds.width) < 0.5,
+                   abs(cached.size.height - view.bounds.height) < 0.5 {
+                    prewarmedPage = nil
+                    cached.vc.setHighlightedParagraphIndex(state.highlightedParagraphIndex)
+                    cached.vc.setParagraphHighlights(state.paragraphHighlights)
+                    cached.vc.setTTSSpokenParagraphIndex(state.ttsSpokenParagraphIndex)
+                    return cached.vc
+                }
+                return makePageVC(at: nextIndex, state: state)
             }
             return makeAdjacentBoundaryVC(role: .nextChapter, state: state)
         case .reverse:
@@ -303,6 +337,40 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 return makePageVC(at: lastDisplayedPage - 1, state: state)
             }
             return makeAdjacentBoundaryVC(role: .previousChapter, state: state)
+        }
+    }
+
+    private func schedulePrewarmNextPage() {
+        guard let state,
+              activeTransition == nil,
+              view.bounds.width > 10,
+              view.bounds.height > 10 else { return }
+        let nextIndex = lastDisplayedPage + 1
+        guard nextIndex < state.slices.count else {
+            prewarmedPage = nil
+            return
+        }
+        if let cached = prewarmedPage,
+           cached.index == nextIndex,
+           cached.token == state.renderToken,
+           abs(cached.size.width - view.bounds.width) < 0.5,
+           abs(cached.size.height - view.bounds.height) < 0.5 {
+            return
+        }
+        let token = state.renderToken
+        let targetSize = view.bounds.size
+        Task { @MainActor [weak self] in
+            guard let self,
+                  self.activeTransition == nil,
+                  let currentState = self.state,
+                  currentState.renderToken == token,
+                  self.lastDisplayedPage + 1 == nextIndex,
+                  abs(self.view.bounds.width - targetSize.width) < 0.5,
+                  abs(self.view.bounds.height - targetSize.height) < 0.5 else { return }
+            let vc = self.makePageVC(at: nextIndex, state: currentState)
+            vc.view.frame = CGRect(origin: .zero, size: targetSize)
+            vc.view.layoutIfNeeded()
+            self.prewarmedPage = (nextIndex, token, targetSize, vc)
         }
     }
 
@@ -320,6 +388,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         newVC.didMove(toParent: self)
         newVC.view.layoutIfNeeded()
         currentVC = newVC
+        schedulePrewarmNextPage()
     }
 
     // MARK: - Gesture Recognizers
@@ -338,13 +407,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard let state, let tapView = gesture.view else { return }
-        // Fast-reader ergonomics: if an automated turn is already past 35%, snap-finish it and accept the new tap.
+        // Fast-reader ergonomics: always snap-finish any in-flight turn cleanly so rapid taps never vanish or stall.
         if let active = activeTransition {
-            if active.isAnimatingToEnd && active.progress >= 0.35 {
-                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
-            } else {
-                return
-            }
+            finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
         }
 
         let location = gesture.location(in: tapView)
@@ -407,7 +472,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         switch gesture.state {
         case .began:
-            if activeTransition != nil { return }
+            if let active = activeTransition {
+                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
+            }
             if abs(axisDelta) > 2 || abs(axisVelocity) > 20 {
                 let dir: TurnDirection = (axisDelta != 0 ? axisDelta < 0 : axisVelocity < 0) ? .forward : .reverse
                 beginInteractiveTransition(direction: dir, mode: mode)
@@ -461,7 +528,10 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     // MARK: - Programmatic & Interactive Transition Engine
 
     func triggerProgrammaticTurn(direction: TurnDirection, targetPageIndex: Int? = nil, notifyPageChanged: Bool = true) {
-        guard let state, activeTransition == nil else { return }
+        guard let state else { return }
+        if let active = activeTransition {
+            finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
+        }
         let mode = state.pageTurnMode
         guard beginInteractiveTransition(direction: direction, mode: mode, explicitPageIndex: targetPageIndex) else {
             return
@@ -758,7 +828,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         transition.isAnimatingToEnd = true
         transition.animStartProgress = transition.progress
         transition.animTargetProgress = targetProgress
-        transition.animStartTime = CACurrentMediaTime()
+        // Defer start timestamp to the first CADisplayLink tick so setup work before frame 1
+        // can never consume the entire duration and skip the animation.
+        transition.animStartTime = 0
         transition.animDuration = max(0.05, duration)
         transition.shouldCompleteOnEnd = completeOnEnd
         activeTransition = transition
@@ -776,7 +848,11 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             stopDisplayLink()
             return
         }
-        let elapsed = CACurrentMediaTime() - transition.animStartTime
+        if transition.animStartTime == 0 {
+            transition.animStartTime = link.timestamp
+            activeTransition = transition
+        }
+        let elapsed = max(0, link.timestamp - transition.animStartTime)
         let t = min(max(elapsed / transition.animDuration, 0), 1)
         // Smooth cubic ease-out for silky deceleration into rest.
         let eased = 1 - pow(1 - t, 3)
@@ -852,6 +928,10 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 switch targetVC.boundaryRole {
                 case .current:
                     lastDisplayedPage = targetVC.pageIndex
+                    emittedPagesQueue.append(targetVC.pageIndex)
+                    if emittedPagesQueue.count > 16 {
+                        emittedPagesQueue.removeFirst(emittedPagesQueue.count - 16)
+                    }
                     state.onPageChanged(targetVC.pageIndex)
                 case .nextChapter:
                     state.onRequestNextChapter()
@@ -861,6 +941,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             } else if targetVC.boundaryRole == .current {
                 lastDisplayedPage = targetVC.pageIndex
             }
+            schedulePrewarmNextPage()
         } else {
             targetVC.willMove(toParent: nil)
             targetVC.view.removeFromSuperview()

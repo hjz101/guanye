@@ -301,10 +301,14 @@ final class ReaderPageContentViewController: UIViewController {
         }
     }
 
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
     private func refreshFooterClockAndBattery() {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        let nowStr = formatter.string(from: Date())
+        let nowStr = Self.clockFormatter.string(from: Date())
         for label in timeLabels {
             label.text = nowStr
         }
@@ -377,26 +381,21 @@ final class ReaderPageContentViewController: UIViewController {
         )
     }
 
-    /// Captures a mirrored, softly tinted view or lightweight 1× image for silky 120Hz double-sided curl backface.
-    func makeMirroredBackView() -> UIView? {
+    /// Renders a lightweight 1× real `UIImage` of the mirrored page backside.
+    /// Uses real bitmap pixels (not `_UIReplicantView` / `snapshotView`) because Apple's
+    /// `UIPageViewController(.pageCurl)` texture capture renders `_UIReplicantView` blank white.
+    func makeMirroredBackImage() -> UIImage? {
         view.layoutIfNeeded()
         refreshBackdropIfNeeded()
         let size = view.bounds.size
         guard size.width > 10, size.height > 10 else { return nil }
 
-        // Fast pure-GPU path for onscreen pages (<0.5ms, zero 15MB CPU bitmap allocation).
-        if view.window != nil, let gpuSnapshot = view.snapshotView(afterScreenUpdates: false) {
-            gpuSnapshot.frame = CGRect(origin: .zero, size: size)
-            gpuSnapshot.transform = CGAffineTransform(scaleX: -1.0, y: 1.0)
-            return gpuSnapshot
-        }
-
-        // Lightweight 1× offscreen fallback (1/9th the pixels of 3×, avoids main-thread stutter on reverse curl).
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
+        // 1× scale = 1/9th the pixels of 3× (~2ms on main thread) while crisp enough behind a translucent curl veil.
         format.scale = 1.0
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let image = renderer.image { ctx in
+        return renderer.image { ctx in
             let cg = ctx.cgContext
             let fullRect = CGRect(origin: .zero, size: size)
             config.resolvedBackgroundUIColor.setFill()
@@ -408,6 +407,10 @@ final class ReaderPageContentViewController: UIViewController {
             view.layer.render(in: cg)
             cg.restoreGState()
         }
+    }
+
+    func makeMirroredBackView() -> UIView? {
+        guard let image = makeMirroredBackImage() else { return nil }
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleToFill
         imageView.isOpaque = true
@@ -421,18 +424,19 @@ final class ReaderPageBackViewController: UIViewController {
     let frontPageIndex: Int
     let boundaryRole: ReaderPageBoundaryRole
     private let config: ReaderTypographyConfig
-    private let mirroredContentView: UIView?
+    private let mirroredImage: UIImage?
+    private var imageView: UIImageView?
     private var veilView: UIView?
 
     init(
         frontPageIndex: Int,
         config: ReaderTypographyConfig,
-        mirroredContentView: UIView?,
+        mirroredImage: UIImage?,
         boundaryRole: ReaderPageBoundaryRole = .current
     ) {
         self.frontPageIndex = frontPageIndex
         self.config = config
-        self.mirroredContentView = mirroredContentView
+        self.mirroredImage = mirroredImage
         self.boundaryRole = boundaryRole
         super.init(nibName: nil, bundle: nil)
     }
@@ -449,17 +453,22 @@ final class ReaderPageBackViewController: UIViewController {
         view.isOpaque = true
         view.clipsToBounds = true
 
-        if let content = mirroredContentView {
-            content.frame = view.bounds
-            view.addSubview(content)
+        if let mirroredImage {
+            let iv = UIImageView(image: mirroredImage)
+            iv.contentMode = .scaleToFill
+            iv.isOpaque = true
+            iv.backgroundColor = bgColor
+            iv.frame = view.bounds
+            view.addSubview(iv)
+            self.imageView = iv
         }
 
         // Keep a softer veil when a wallpaper is active so the curled backface blends with the
-        // tinted wallpaper instead of flashing a harsh bright-white strip near the spine.
+        // tinted wallpaper instead of flashing a bright-white strip near the spine.
         let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
         let veilAlpha: CGFloat = hasWallpaper
-            ? (config.resolvedIsDark ? 0.45 : 0.30)
-            : (config.resolvedIsDark ? 0.84 : 0.72)
+            ? (config.resolvedIsDark ? 0.36 : 0.22)
+            : (config.resolvedIsDark ? 0.80 : 0.68)
         let veil = UIView(frame: view.bounds)
         veil.backgroundColor = bgColor.withAlphaComponent(veilAlpha)
         veil.isUserInteractionEnabled = false
@@ -469,11 +478,7 @@ final class ReaderPageBackViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let content = mirroredContentView {
-            // Preserve horizontal mirror transform while matching exact bounds pixel-for-pixel.
-            content.bounds = CGRect(origin: .zero, size: view.bounds.size)
-            content.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        }
+        imageView?.frame = view.bounds
         veilView?.frame = view.bounds
     }
 }
@@ -1152,6 +1157,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.setViewControllers([initialVC], direction: .forward, animated: false)
         context.coordinator.lastRenderToken = renderToken
         context.coordinator.lastDisplayedPage = currentPageIndex
+        context.coordinator.lastObservedSwiftUIPage = currentPageIndex
         return pvc
     }
 
@@ -1173,8 +1179,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
-        coord.recordDesiredNavigation(page: safePage, token: renderToken)
-        coord.applyPendingNavigationIfNeeded()
+        coord.syncFromSwiftUI(page: safePage, token: renderToken)
     }
 
     @MainActor
@@ -1183,22 +1188,89 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         weak var pageViewController: UIPageViewController?
         var lastRenderToken = UUID()
         var lastDisplayedPage = 0
+        var lastObservedSwiftUIPage: Int?
         var isTransitioning = false
+        private var transitionGeneration: UInt64 = 0
         private var pendingNavigation: (page: Int, token: UUID)?
+        private var emittedPagesQueue: [Int] = []
+        private var queuedTapDirection: UIPageViewController.NavigationDirection?
 
         func recordDesiredNavigation(page: Int, token: UUID) {
             pendingNavigation = (page, token)
         }
 
+        /// Distinguishes genuine external SwiftUI jumps (TOC, scrubber, chapter load) from
+        /// delayed echoes of our own rapid `onPageChanged` callbacks or unrelated HUD re-renders.
+        func syncFromSwiftUI(page: Int, token: UUID) {
+            if token != lastRenderToken {
+                emittedPagesQueue.removeAll()
+                queuedTapDirection = nil
+                lastObservedSwiftUIPage = page
+                recordDesiredNavigation(page: page, token: token)
+                applyPendingNavigationIfNeeded()
+                return
+            }
+
+            if let idx = emittedPagesQueue.firstIndex(of: page) {
+                emittedPagesQueue.removeSubrange(0...idx)
+                lastObservedSwiftUIPage = page
+                return
+            }
+
+            if page == lastDisplayedPage {
+                lastObservedSwiftUIPage = page
+                return
+            }
+
+            // Same SwiftUI page as before (e.g. HUD/clock re-render while a turn is in flight): ignore.
+            if page == lastObservedSwiftUIPage {
+                return
+            }
+
+            emittedPagesQueue.removeAll()
+            queuedTapDirection = nil
+            lastObservedSwiftUIPage = page
+            recordDesiredNavigation(page: page, token: token)
+            applyPendingNavigationIfNeeded()
+        }
+
+        private func emitPageChanged(_ page: Int) {
+            emittedPagesQueue.append(page)
+            if emittedPagesQueue.count > 16 {
+                emittedPagesQueue.removeFirst(emittedPagesQueue.count - 16)
+            }
+            parent.onPageChanged(page)
+        }
+
         func applyPendingNavigationIfNeeded() {
-            guard !isTransitioning, let pending = pendingNavigation else { return }
-            pendingNavigation = nil
-            let isSameChapter = (lastRenderToken == pending.token)
-            if lastDisplayedPage == pending.page && isSameChapter { return }
-            lastRenderToken = pending.token
-            let direction: UIPageViewController.NavigationDirection = pending.page >= lastDisplayedPage ? .forward : .reverse
-            let animated = isSameChapter && abs(pending.page - lastDisplayedPage) == 1
-            navigate(to: pending.page, direction: direction, animated: animated)
+            guard !isTransitioning else { return }
+            if let pending = pendingNavigation {
+                pendingNavigation = nil
+                let isSameChapter = (lastRenderToken == pending.token)
+                if lastDisplayedPage == pending.page && isSameChapter {
+                    drainQueuedTapIfNeeded()
+                    return
+                }
+                lastRenderToken = pending.token
+                let direction: UIPageViewController.NavigationDirection = pending.page >= lastDisplayedPage ? .forward : .reverse
+                let animated = isSameChapter && abs(pending.page - lastDisplayedPage) == 1
+                navigate(to: pending.page, direction: direction, animated: animated)
+                return
+            }
+            drainQueuedTapIfNeeded()
+        }
+
+        private func drainQueuedTapIfNeeded() {
+            guard !isTransitioning, let dir = queuedTapDirection else { return }
+            queuedTapDirection = nil
+            switch dir {
+            case .forward:
+                goToNextPage()
+            case .reverse:
+                goToPreviousPage()
+            @unknown default:
+                break
+            }
         }
 
         init(parent: ReaderPageViewControllerRepresentable) {
@@ -1257,7 +1329,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         chapterProgressText: preview.chapterProgressText,
                         pageAttributedText: preview.pageAttributedText,
                         config: parent.config,
-                        boundaryRole: .nextChapter
+                        boundaryRole: .nextChapter,
+                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
                     )
                 } else {
                     let loadingAttr = NSAttributedString(
@@ -1289,7 +1362,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         chapterProgressText: preview.chapterProgressText,
                         pageAttributedText: preview.pageAttributedText,
                         config: parent.config,
-                        boundaryRole: .previousChapter
+                        boundaryRole: .previousChapter,
+                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
                     )
                 } else {
                     let loadingAttr = NSAttributedString(
@@ -1318,11 +1392,11 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             for frontVC: ReaderPageContentViewController,
             boundaryRole: ReaderPageBoundaryRole = .current
         ) -> ReaderPageBackViewController {
-            let mirrored = frontVC.makeMirroredBackView()
+            let mirrored = frontVC.makeMirroredBackImage()
             let back = ReaderPageBackViewController(
                 frontPageIndex: frontVC.pageIndex,
                 config: parent.config,
-                mirroredContentView: mirrored,
+                mirroredImage: mirrored,
                 boundaryRole: boundaryRole
             )
             preLayoutIfPossible(back)
@@ -1401,6 +1475,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             willTransitionTo pendingViewControllers: [UIViewController]
         ) {
             isTransitioning = true
+            transitionGeneration &+= 1
         }
 
         func pageViewController(
@@ -1418,12 +1493,14 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     if pendingNavigation?.token == lastRenderToken {
                         pendingNavigation = nil
                     }
-                    parent.onPageChanged(currentVC.pageIndex)
+                    emitPageChanged(currentVC.pageIndex)
                 case .nextChapter:
                     pendingNavigation = nil
+                    queuedTapDirection = nil
                     parent.onRequestNextChapter()
                 case .previousChapter:
                     pendingNavigation = nil
+                    queuedTapDirection = nil
                     parent.onRequestPreviousChapter()
                 }
             }
@@ -1431,10 +1508,21 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
-            guard !isTransitioning, let view = gesture.view else { return }
+            guard let view = gesture.view else { return }
             let location = gesture.location(in: view)
             let width = view.bounds.width
             guard width > 0 else { return }
+
+            if isTransitioning {
+                // Queue at most one tap during an in-flight curl so rapid tapping flows smoothly
+                // instead of dropping input or triggering UIPageViewController re-entrancy glitches.
+                if location.x < width * 0.30 {
+                    queuedTapDirection = (parent.tapPagingLayout == .standard) ? .reverse : .forward
+                } else if location.x > width * 0.70 {
+                    queuedTapDirection = (parent.tapPagingLayout == .leftHanded) ? .reverse : .forward
+                }
+                return
+            }
 
             if let onSelectCommentAnchor = parent.onSelectCommentAnchor,
                let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController {
@@ -1512,11 +1600,21 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
 
             if animated {
                 isTransitioning = true
+                transitionGeneration &+= 1
+                let gen = transitionGeneration
                 pvc.setViewControllers(controllers, direction: direction, animated: true) { [weak self] _ in
-                    guard let self else { return }
+                    guard let self, self.transitionGeneration == gen else { return }
                     self.isTransitioning = false
-                    self.applyPendingNavigationIfNeeded()
                     completion?()
+                    self.applyPendingNavigationIfNeeded()
+                }
+                // Safety watchdog: UIPageViewController(.pageCurl) can drop completion callbacks under rapid input.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(550))
+                    guard let self, self.isTransitioning, self.transitionGeneration == gen else { return }
+                    self.isTransitioning = false
+                    completion?()
+                    self.applyPendingNavigationIfNeeded()
                 }
             } else {
                 pvc.setViewControllers(controllers, direction: direction, animated: false)
@@ -1528,7 +1626,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if lastDisplayedPage > 0 {
                 let target = lastDisplayedPage - 1
                 navigate(to: target, direction: .reverse, animated: true) { [weak self] in
-                    self?.parent.onPageChanged(target)
+                    self?.emitPageChanged(target)
                 }
             } else {
                 parent.onRequestPreviousChapter()
@@ -1539,7 +1637,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if lastDisplayedPage + 1 < parent.slices.count {
                 let target = lastDisplayedPage + 1
                 navigate(to: target, direction: .forward, animated: true) { [weak self] in
-                    self?.parent.onPageChanged(target)
+                    self?.emitPageChanged(target)
                 }
             } else {
                 parent.onRequestNextChapter()

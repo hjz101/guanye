@@ -758,7 +758,10 @@ final class ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(pageIndex) else { return }
         currentPageIndex = pageIndex
         currentCharOffset = pageSlices[pageIndex].range.location
-        saveProgress()
+        // Avoid mutating `book.lastReadAt` on every single intra-chapter page turn so BookshelfView's
+        // `@Query(sort: \Book.lastReadAt)` does not re-sort and stall the main thread mid-flip.
+        let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+        saveProgress(updateLastReadAt: shouldTouchTimestamp)
     }
 
     var aiReadContextText: String {
@@ -1124,11 +1127,13 @@ final class ReaderViewModel {
         return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
     }
 
-    private func saveProgress() {
+    private func saveProgress(updateLastReadAt: Bool = true) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
-        book.lastReadAt = .now
+        if updateLastReadAt {
+            book.lastReadAt = .now
+        }
         try? modelContext.save()
     }
 

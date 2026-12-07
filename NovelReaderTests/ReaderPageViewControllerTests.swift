@@ -218,4 +218,159 @@ final class ReaderPageViewControllerTests: XCTestCase {
             XCTAssertEqual(container.children.count, 1, "Old page VC must be detached after \(mode.rawValue)")
         }
     }
+
+    func testCurlBackImageIsRealBitmapAndStaleSwiftUIEchoesDoNotRevertRapidTurns() throws {
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .paper
+        )
+        let body = Array(repeating: "验证仿真翻页背面位图与快速连翻不回弹测试正文内容。", count: 60).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 3)
+
+        let token = UUID()
+        var reported: [Int] = []
+        let representable = ReaderPageViewControllerRepresentable(
+            transitionStyle: .pageCurl,
+            chapterTitle: "第一章",
+            chapterProgressText: "10.0%",
+            fullAttributedText: attr,
+            slices: slices,
+            currentPageIndex: 0,
+            config: config,
+            renderToken: token,
+            onPageChanged: { reported.append($0) },
+            onRequestNextChapter: {},
+            onRequestPreviousChapter: {},
+            onToggleHUD: {}
+        )
+
+        let coord = representable.makeCoordinator()
+        coord.lastRenderToken = token
+        coord.lastObservedSwiftUIPage = 0
+        let pvc = UIPageViewController(
+            transitionStyle: .pageCurl,
+            navigationOrientation: .horizontal,
+            options: [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
+        )
+        pvc.dataSource = coord
+        pvc.delegate = coord
+        pvc.isDoubleSided = true
+        pvc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        coord.pageViewController = pvc
+
+        let page0 = coord.makePageVC(at: 0)
+        pvc.setViewControllers([page0], direction: .forward, animated: false)
+
+        // Backface must be a real 1x UIImage embedded in a UIImageView (never blank _UIReplicantView).
+        let backImage = try XCTUnwrap(page0.makeMirroredBackImage())
+        XCTAssertEqual(backImage.scale, 1.0, accuracy: 0.01)
+        XCTAssertEqual(backImage.size.width, 390, accuracy: 1.0)
+        XCTAssertEqual(backImage.size.height, 844, accuracy: 1.0)
+        let backVC = try XCTUnwrap(coord.pageViewController(pvc, viewControllerAfter: page0) as? ReaderPageBackViewController)
+        backVC.loadViewIfNeeded()
+        XCTAssertTrue(backVC.view.subviews.contains { $0 is UIImageView })
+
+        // Simulate rapid turns 0 -> 1 -> 2 followed by delayed stale SwiftUI echoes (0, then 1).
+        let page1 = coord.makePageVC(at: 1)
+        pvc.setViewControllers([page1], direction: .forward, animated: false)
+        coord.pageViewController(pvc, didFinishAnimating: true, previousViewControllers: [page0], transitionCompleted: true)
+        let page2 = coord.makePageVC(at: 2)
+        pvc.setViewControllers([page2], direction: .forward, animated: false)
+        coord.pageViewController(pvc, didFinishAnimating: true, previousViewControllers: [page1], transitionCompleted: true)
+
+        XCTAssertEqual(coord.lastDisplayedPage, 2)
+        XCTAssertEqual(reported, [1, 2])
+
+        // Stale SwiftUI re-render still carrying 0 (unchanged from lastObserved) and delayed echo 1 must NOT revert page 2.
+        coord.syncFromSwiftUI(page: 0, token: token)
+        XCTAssertEqual(coord.lastDisplayedPage, 2)
+        coord.syncFromSwiftUI(page: 1, token: token)
+        XCTAssertEqual(coord.lastDisplayedPage, 2)
+
+        // A genuine external jump (e.g. scrubber to page 3) must still work.
+        coord.syncFromSwiftUI(page: 3, token: token)
+        XCTAssertEqual(coord.lastDisplayedPage, 3)
+    }
+
+    func testInteractiveContainerRapidTurnsSnapCleanlyAndIgnoreStaleSwiftUIEchoes() async throws {
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .paper
+        )
+        let body = Array(repeating: "快速连续翻页测试正文，验证中断上一页动画并立刻开启下一页动画不丢失。", count: 60).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 3)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for mode in [PageTurnMode.customCurl, .cover] {
+            var reported: [Int] = []
+            let token = UUID()
+            func makeState(page: Int) -> InteractiveReaderPageRepresentable {
+                InteractiveReaderPageRepresentable(
+                    pageTurnMode: mode,
+                    bookTitle: "测试书",
+                    chapterTitle: "第一章",
+                    chapterProgressText: "10%",
+                    fullAttributedText: attr,
+                    slices: slices,
+                    currentPageIndex: page,
+                    config: config,
+                    renderToken: token,
+                    hasPreviousChapter: true,
+                    hasNextChapter: true,
+                    onPageChanged: { reported.append($0) },
+                    onRequestNextChapter: {},
+                    onRequestPreviousChapter: {},
+                    onToggleHUD: {}
+                )
+            }
+
+            let container = InteractiveReaderPageContainerController()
+            window.rootViewController = container
+            window.makeKeyAndVisible()
+            container.view.frame = window.bounds
+            container.apply(state: makeState(page: 0), animatedIfSameChapter: false)
+
+            // Rapidly trigger two forward turns back-to-back before the first finishes.
+            container.triggerProgrammaticTurn(direction: .forward)
+            XCTAssertTrue(container.isTransitioning)
+            container.triggerProgrammaticTurn(direction: .forward)
+            XCTAssertTrue(container.isTransitioning)
+
+            for _ in 0..<40 where container.isTransitioning {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertFalse(container.isTransitioning)
+            XCTAssertEqual(container.lastDisplayedPage, 2)
+            XCTAssertEqual(reported, [1, 2])
+            XCTAssertEqual(container.children.count, 1)
+
+            // Delayed SwiftUI echo for page 1 must NOT yank back from page 2.
+            container.apply(state: makeState(page: 1), animatedIfSameChapter: true)
+            XCTAssertFalse(container.isTransitioning)
+            XCTAssertEqual(container.lastDisplayedPage, 2)
+        }
+    }
 }

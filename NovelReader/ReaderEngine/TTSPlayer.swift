@@ -755,13 +755,20 @@ final class TTSPlayer: NSObject {
             }
             return
         }
-        if !isAudioStreamMode, audioPlayer == nil, !synthesizer.isPaused {
-            if !isLoadingChapter, paragraphs.indices.contains(currentParagraphIndex) {
-                speakParagraph(at: currentParagraphIndex)
-            } else if !isLoadingChapter, paragraphs.isEmpty, chapters.indices.contains(currentChapterIndex) {
+        if !isAudioStreamMode, audioPlayer == nil {
+            // Nothing to speak for this chapter (its load failed, or it was cleared): reload the
+            // target chapter instead of leaving play with no effect. This must run even while the
+            // synthesizer is paused, because a failed load pauses it.
+            if !isLoadingChapter, paragraphs.isEmpty, chapters.indices.contains(currentChapterIndex) {
                 jumpToChapter(at: currentChapterIndex)
+                return
             }
-            return
+            if !synthesizer.isPaused {
+                if !isLoadingChapter, paragraphs.indices.contains(currentParagraphIndex) {
+                    speakParagraph(at: currentParagraphIndex)
+                }
+                return
+            }
         }
         let epoch = playbackEpoch
         resumeTask?.cancel()

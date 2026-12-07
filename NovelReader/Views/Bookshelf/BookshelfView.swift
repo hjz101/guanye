@@ -1324,6 +1324,7 @@ struct BookshelfView: View {
         if book.sourceType == .legadoAudio {
             AudioEpisodeCache.shared.clearCache(for: book.id)
         }
+        try? BookCharacterStore.deleteAll(bookID: book.id, in: modelContext)
         modelContext.delete(book)
         try? modelContext.save()
     }

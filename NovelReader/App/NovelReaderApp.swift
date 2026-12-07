@@ -28,7 +28,8 @@ struct NovelReaderApp: App {
             ReplaceRule.self,
             ReadingSession.self,
             LocalReaderNote.self,
-            PendingTXTRecovery.self
+            PendingTXTRecovery.self,
+            BookCharacterEntry.self
         ])
         var inMemory = false
         #if DEBUG

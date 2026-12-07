@@ -8,6 +8,8 @@ final class AICompanionRequestState {
     private(set) var resultText = ""
     private(set) var isLoading = false
     private(set) var errorMessage: String?
+    /// Multi-turn history, including the in-flight reply as it streams in.
+    private(set) var conversation = AICompanionConversation()
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var requestID = UUID()
 
@@ -38,11 +40,77 @@ final class AICompanionRequestState {
         return newTask
     }
 
+    /// Streams into `conversation`. `operation` receives an emit closure and returns the full reply.
+    /// Buffered fallbacks inside the store emit their whole answer through the same closure, so the
+    /// sheet never needs to know which transport answered.
+    @discardableResult
+    func startStreaming(
+        beginTurnWith displayText: String,
+        wireText: String? = nil,
+        _ operation: @escaping @MainActor (@escaping @MainActor (String) -> Void) async throws -> String
+    ) -> Task<Void, Never> {
+        cancel()
+        let id = UUID()
+        requestID = id
+        isLoading = true
+        errorMessage = nil
+        conversation.beginTurn(displayText: displayText, wireText: wireText ?? displayText)
+        let newTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let emit: @MainActor (String) -> Void = { [weak self] delta in
+                guard let self, self.requestID == id, !Task.isCancelled else { return }
+                self.conversation.appendToCurrentReply(delta)
+            }
+            var settled = false
+            do {
+                let answer = try await operation(emit)
+                guard let self, self.requestID == id, !Task.isCancelled else { return }
+                self.conversation.finishCurrentReply()
+                self.resultText = answer
+                settled = true
+            } catch {
+                guard let self, self.requestID == id, !Task.isCancelled else { return }
+                self.conversation.failCurrentReply()
+                settled = true
+                if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+            guard let self, self.requestID == id, !Task.isCancelled, settled else { return }
+            self.isLoading = false
+            self.task = nil
+        }
+        task = newTask
+        return newTask
+    }
+
     func cancel() {
         requestID = UUID()
         task?.cancel()
         task = nil
         isLoading = false
+    }
+
+    /// Stops the stream but keeps the text already received, so a long answer is never lost.
+    func stopStreaming() {
+        requestID = UUID()
+        task?.cancel()
+        task = nil
+        isLoading = false
+        // Nothing arrived yet: drop the empty bubble instead of leaving a blank reply card behind.
+        if conversation.turns.last?.displayText.isEmpty == true {
+            conversation.failCurrentReply()
+        } else {
+            conversation.finishCurrentReply()
+        }
+        resultText = conversation.turns.last?.displayText ?? resultText
+    }
+
+    func resetConversation() {
+        cancel()
+        conversation.reset()
+        resultText = ""
+        errorMessage = nil
     }
 }
 

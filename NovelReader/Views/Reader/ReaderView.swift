@@ -89,7 +89,14 @@ struct ReaderView: View {
     }
 
     var body: some View {
-        readerRootStage
+        Group {
+            if book.sourceType == .localPDF {
+                // PDF has its own PDFKit-based reader; the CoreText pipeline has no text to paginate.
+                PDFReaderView(book: book, initialPageIndex: jumpToChapterIndex)
+            } else {
+                readerRootStage
+            }
+        }
             .onAppear {
                 isReaderVisible = true
                 updateReadingSession()

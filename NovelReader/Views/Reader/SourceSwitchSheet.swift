@@ -300,7 +300,7 @@ struct SourceSwitchSheet: View {
                     throw BookProviderError.notConfigured("书源不存在")
                 }
                 newChapters = try await LegadoProvider(source: src).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB, .localAudio:
+            case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
                 return
             }
 

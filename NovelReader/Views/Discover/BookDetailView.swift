@@ -537,7 +537,7 @@ struct BookDetailView: View {
                     throw BookProviderError.notConfigured("未找到对应的书源 3.0 配置")
                 }
                 fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
-            case .localTXT, .localEPUB, .localAudio:
+            case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
                 fetched = []
             }
             guard !Task.isCancelled else { return }

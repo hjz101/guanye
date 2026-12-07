@@ -390,7 +390,99 @@ struct LegadoProvider: BookContentProvider, Sendable {
             throw BookProviderError.parseError("目录解析返回 0 章（请检查书源 Token / 登录状态或源站响应）")
         }
 
-        return chapters
+        guard let nextRule = ruleToc.nextTocUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !nextRule.isEmpty else {
+            return chapters
+        }
+
+        // 分页目录：对每页响应重新求值 `nextTocUrl`（相对于该页重定向后的实际 URL）并合并章节，
+        // 任一页失败或超过页数上限都视为未完整取回并抛错，避免把残缺目录当成全本写进书架。
+        let maxTocPages = 20
+        var merged = chapters
+        var knownChapterURLs = Set(chapters.map(\.url).filter { !$0.isEmpty })
+        var visitedPages: Set<String> = [finalURL]
+        var currentEngine = tocEngine
+        var pageCount = 1
+        var pendingPages = Self.resolvePageURLs(
+            try await currentEngine.evaluateStringAsync(rule: nextRule, in: htmlBody),
+            baseURL: currentEngine.baseUrl
+        )
+
+        while !pendingPages.isEmpty {
+            let nextURL = pendingPages.removeFirst()
+            // 已请求过的页说明书源 next 规则自环，跳过防死循环
+            guard visitedPages.insert(nextURL).inserted else { continue }
+            guard pageCount < maxTocPages else {
+                throw BookProviderError.parseError("目录分页超过 \(maxTocPages) 页上限（已取 \(merged.count) 章），未完整取回")
+            }
+            try Task.checkCancellation()
+            pageCount += 1
+
+            let pageResp: LegadoHTTPResponse
+            do {
+                pageResp = try await LegadoNetwork.fetch(
+                    urlSpec: nextURL,
+                    baseUrl: source.bookSourceUrl,
+                    sourceHeaderJSON: resolvedHeader,
+                    store: store,
+                    session: session,
+                    sourceKey: source.bookSourceUrl,
+                    enabledCookieJar: source.enabledCookieJar
+                )
+            } catch {
+                if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                throw BookProviderError.parseError("目录第 \(pageCount) 页获取失败，未完整取回：\(error.localizedDescription)")
+            }
+
+            currentEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+                source: source,
+                baseUrl: pageResp.finalURL,
+                book: bookSnapshot,
+                resolvedHeaderJSON: resolvedHeader,
+                varBag: varBag,
+                store: store,
+                session: session
+            ))
+            let pageChapters = try await currentEngine.extractChapterMetasAsync(
+                listRule: ruleToc.chapterList,
+                nameRule: ruleToc.chapterName,
+                urlRule: ruleToc.chapterUrl,
+                in: pageResp.body,
+                fallbackURL: pageResp.finalURL
+            )
+            for chapter in pageChapters where chapter.url.isEmpty || knownChapterURLs.insert(chapter.url).inserted {
+                merged.append(ChapterMeta(index: merged.count, title: chapter.title, url: chapter.url))
+            }
+
+            pendingPages += Self.resolvePageURLs(
+                try await currentEngine.evaluateStringAsync(rule: nextRule, in: pageResp.body),
+                baseURL: currentEngine.baseUrl
+            )
+        }
+
+        return merged
+    }
+
+    /// `nextTocUrl` / `nextContentUrl` 可能一次返回多页（换行分隔），且多为相对路径。
+    /// 逐行相对「当前页的实际请求 URL」解析（含重定向后的地址）；规则未命中时常拿到链接文字，
+    /// 因此非 ASCII 或带空白的行一律当作没有下一页，避免拿标题去请求。
+    private static func resolvePageURLs(_ raw: String, baseURL: String) -> [String] {
+        raw.components(separatedBy: .newlines).compactMap { line in
+            let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let lower = text.lowercased()
+            if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:") {
+                return text
+            }
+            guard !text.contains(" "), text.unicodeScalars.allSatisfy(\.isASCII),
+                  let base = URL(string: baseURL),
+                  let resolved = URL(string: text, relativeTo: base)?.absoluteURL,
+                  let scheme = resolved.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  resolved.host?.isEmpty == false else {
+                return nil
+            }
+            return resolved.absoluteString
+        }
     }
 
     // MARK: - Chapter Content
@@ -440,14 +532,78 @@ struct LegadoProvider: BookContentProvider, Sendable {
             session: session
         ))
 
-        var text = try await engine.evaluateStringAsync(rule: ruleContent.content, in: resp.body)
-
-        if let replaceRegex = ruleContent.replaceRegex, !replaceRegex.isEmpty {
+        func cleanFragment(_ raw: String, engine: LegadoRuleEngine) -> String {
+            guard let replaceRegex = ruleContent.replaceRegex, !replaceRegex.isEmpty else { return raw }
             let parts = replaceRegex.components(separatedBy: "##")
-            if parts.count >= 2 {
-                text = engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: text)
+            guard parts.count >= 2 else { return raw }
+            return engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: raw)
+        }
+
+        var fragments = [cleanFragment(try await engine.evaluateStringAsync(rule: ruleContent.content, in: resp.body), engine: engine)]
+
+        if let nextRule = ruleContent.nextContentUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !nextRule.isEmpty {
+            // 分页正文：对每页响应重新求值 `nextContentUrl`（相对于该页重定向后的实际 URL）
+            // 并将各页正文按段落拼合；未完整取回则抛错，避免半章被当作完整章写入缓存。
+            let maxContentPages = 20
+            var visitedPages: Set<String> = [resp.finalURL]
+            var pageEngine = engine
+            var pageCount = 1
+            var pendingPages = Self.resolvePageURLs(
+                try await pageEngine.evaluateStringAsync(rule: nextRule, in: resp.body),
+                baseURL: pageEngine.baseUrl
+            )
+
+            while !pendingPages.isEmpty {
+                let nextURL = pendingPages.removeFirst()
+                // 已请求过的页说明书源 next 规则自环，跳过防死循环
+                guard visitedPages.insert(nextURL).inserted else { continue }
+                guard pageCount < maxContentPages else {
+                    throw BookProviderError.parseError("正文分页超过 \(maxContentPages) 页上限，未完整取回")
+                }
+                try Task.checkCancellation()
+                pageCount += 1
+
+                let pageResp: LegadoHTTPResponse
+                do {
+                    pageResp = try await LegadoNetwork.fetch(
+                        urlSpec: nextURL,
+                        baseUrl: source.bookSourceUrl,
+                        sourceHeaderJSON: resolvedHeader,
+                        store: store,
+                        session: session,
+                        sourceKey: source.bookSourceUrl,
+                        enabledCookieJar: source.enabledCookieJar
+                    )
+                } catch {
+                    if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                    throw BookProviderError.parseError("正文第 \(pageCount) 页获取失败，未完整取回：\(error.localizedDescription)")
+                }
+
+                pageEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+                    source: source,
+                    baseUrl: pageResp.finalURL,
+                    book: bookSnapshot,
+                    chapterIndex: chapter.index,
+                    resolvedHeaderJSON: resolvedHeader,
+                    store: store,
+                    session: session
+                ))
+                let fragment = try await pageEngine.evaluateStringAsync(rule: ruleContent.content, in: pageResp.body)
+                fragments.append(cleanFragment(fragment, engine: pageEngine))
+
+                pendingPages += Self.resolvePageURLs(
+                    try await pageEngine.evaluateStringAsync(rule: nextRule, in: pageResp.body),
+                    baseURL: pageEngine.baseUrl
+                )
             }
         }
+
+        // 段落以 `\n` 分隔（与 sanitize/评论解析的换行约定一致），合并后统一做结构化解析。
+        let text = fragments
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
 
         let parsed = ChapterCommentParser.parse(text, sourceBaseURL: source.bookSourceUrl)
         let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)

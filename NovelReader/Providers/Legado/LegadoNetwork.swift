@@ -379,20 +379,31 @@ enum LegadoNetwork {
         return URL(string: encoded)
     }
 
+    /// Encodes a query keyword as a *parameter value*: only ASCII unreserved bytes stay literal,
+    /// every other byte is `%XX`. Reserving `&`, `=`, `+`, `#` would split the query into extra params,
+    /// and classifying GBK bytes by Unicode (rather than escaping them raw) re-encoded them as UTF-8.
     private static func encodeKeyword(_ keyword: String, charset: String) -> String {
+        let bytes: Data
         if charset.contains("gb") {
             let gbEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
-            if let data = keyword.data(using: String.Encoding(rawValue: gbEnc)) {
-                return data.map { byte in
-                    let scalar = UnicodeScalar(byte)
-                    if CharacterSet.alphanumerics.contains(scalar) {
-                        return String(Character(scalar))
-                    }
-                    return String(format: "%%%02X", byte)
-                }.joined()
+            bytes = keyword.data(using: String.Encoding(rawValue: gbEnc)) ?? Data(keyword.utf8)
+        } else {
+            bytes = Data(keyword.utf8)
+        }
+        var out = ""
+        out.reserveCapacity(bytes.count * 3)
+        for byte in bytes {
+            // A-Z a-z 0-9 - . _ ~
+            let isUnreserved = (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+                || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
+            if isUnreserved {
+                out.append(Character(UnicodeScalar(byte)))
+            } else {
+                // 空格与其他所有字节（含 GBK 高位字节）逐字节转 %XX，绝不经 String/Unicode 再分类。
+                out += String(format: "%%%02X", byte)
             }
         }
-        return keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        return out
     }
 
     private static func decodeResponseData(_ data: Data, explicitCharset: String?, response: HTTPURLResponse) -> String {

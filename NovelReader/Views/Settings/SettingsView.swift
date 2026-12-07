@@ -464,6 +464,21 @@ struct SettingsView: View {
                             Divider().opacity(0.35).padding(.leading, 44)
 
                             NavigationLink {
+                                OfflineDownloadCenterView()
+                            } label: {
+                                settingsRow(
+                                    slot: .settingsWiFi,
+                                    title: "缓存与下载中心",
+                                    subtitle: "章节 / 漫画 / 有声书统一排队",
+                                    badge: "离线",
+                                    accentBadge: false
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
+                            NavigationLink {
                                 WiFiTransferView()
                             } label: {
                                 settingsRow(

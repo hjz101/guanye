@@ -138,7 +138,13 @@ enum ReadingStatsCalculator {
     }
 
     static func streakDays(sessions: [ReadingSessionSnapshot], now: Date = .now, calendar: Calendar = .current) -> Int {
-        let activeDays = Set(sessions.filter { $0.durationSeconds >= 30 }.map(\.dayKey))
+        // 打卡按「当天累计」判定：一天里分几次读，合计满 30 秒就算这一天读过，
+        // 与「今日阅读」的统计口径一致。按单条记录筛选会让 20+20+20 秒既显示读了 1 分钟又不算打卡。
+        var secondsByDay: [String: Int] = [:]
+        for session in sessions {
+            secondsByDay[session.dayKey, default: 0] += session.durationSeconds
+        }
+        let activeDays = Set(secondsByDay.filter { $0.value >= 30 }.keys)
         guard !activeDays.isEmpty else { return 0 }
 
         var cursorDate = calendar.startOfDay(for: now)

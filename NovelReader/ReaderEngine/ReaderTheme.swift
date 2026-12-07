@@ -62,18 +62,90 @@ enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case cover
+    case customCurl
     case curl
+    case depth
+    case wipe
+    case fade
+    case flip3D
     case slide
+    case verticalCover
+    case verticalSlide
     case vertical
+    case eInkFlash
+    case none
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .cover: return "覆盖"
+        case .customCurl: return "柔滑仿真"
         case .curl: return "仿真"
+        case .depth: return "景深叠页"
+        case .wipe: return "宣纸揭页"
+        case .fade: return "纸墨淡入"
+        case .flip3D: return "3D翻折"
         case .slide: return "平移"
+        case .verticalCover: return "上下覆盖"
+        case .verticalSlide: return "上下整页"
         case .vertical: return "滚动"
+        case .eInkFlash: return "墨水刷新"
+        case .none: return "无动画"
         }
+    }
+
+    var shortDescription: String {
+        switch self {
+        case .cover: return "当前页带纸缘阴影抽走，跟手零白边"
+        case .customCurl: return "自研软卷页与动态折痕，壁纸无缝过渡"
+        case .curl: return "系统原生双面仿真卷页"
+        case .depth: return "前页滑出，底层新页微微放大浮现"
+        case .wipe: return "双页静止不位移，竖向纸缘揭开新页"
+        case .fade: return "纸张与壁纸静止，文字柔化渐隐切换"
+        case .flip3D: return "绕左侧书脊轻透视翻折书页"
+        case .slide: return "经典左右平滑推送"
+        case .verticalCover: return "单手向上推抽当前页，露出底层新页"
+        case .verticalSlide: return "上下滑动整页对齐切换"
+        case .vertical: return "无缝上下连续滚动"
+        case .eInkFlash: return "模拟墨水屏极短柔和刷新切页"
+        case .none: return "零延迟瞬切，极速省电"
+        }
+    }
+
+    var systemIcon: String {
+        switch self {
+        case .cover: return "square.2.layers.3d.top.filled"
+        case .customCurl: return "book.pages"
+        case .curl: return "book.pages.fill"
+        case .depth: return "square.stack.3d.down.right"
+        case .wipe: return "rectangle.split.2x1"
+        case .fade: return "aqi.medium"
+        case .flip3D: return "book.closed"
+        case .slide: return "arrow.left.arrow.right"
+        case .verticalCover: return "square.stack"
+        case .verticalSlide: return "arrow.up.arrow.down"
+        case .vertical: return "scroll"
+        case .eInkFlash: return "sparkles.rectangle.stack"
+        case .none: return "bolt.fill"
+        }
+    }
+
+    /// True for all custom 120Hz interactive paged modes handled by `InteractiveReaderPageContainerController`.
+    var usesCustomInteractiveContainer: Bool {
+        switch self {
+        case .curl, .slide, .vertical:
+            return false
+        case .cover, .customCurl, .depth, .wipe, .fade, .flip3D,
+             .verticalCover, .verticalSlide, .eInkFlash, .none:
+            return true
+        }
+    }
+
+    /// True for paged modes driven by vertical drag gestures rather than horizontal swipes.
+    var isVerticalPaged: Bool {
+        self == .verticalSlide || self == .verticalCover
     }
 }
 

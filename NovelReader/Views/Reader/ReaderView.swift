@@ -576,67 +576,124 @@ struct ReaderView: View {
                 }
 
                 GeometryReader { geo in
-                    ReaderPageViewControllerRepresentable(
-                        transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
-                        bookTitle: book.title,
-                        chapterTitle: vm.currentChapterTitle,
-                        chapterProgressText: vm.chapterProgressText,
-                        fullAttributedText: vm.fullAttributedText,
-                        slices: vm.pageSlices,
-                        currentPageIndex: vm.currentPageIndex,
-                        config: settings.typographyConfig(forBookTitle: book.title),
-                        renderToken: vm.renderToken,
-                        hasPreviousChapter: vm.hasPreviousChapter,
-                        hasNextChapter: vm.hasNextChapter,
-                        previousChapterLastPage: vm.previousChapterLastPage,
-                        nextChapterFirstPage: vm.nextChapterFirstPage,
-                        tapPagingLayout: settings.tapPagingLayout,
-                        highlightedParagraphIndex: selectedParagraph?.index,
-                        paragraphHighlights: vm.paragraphHighlights,
-                        ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
-                        onPageChanged: { index in
-                            selectedParagraph = nil
-                            vm.handlePageChanged(to: index)
-                        },
-                        onRequestNextChapter: {
-                            selectedParagraph = nil
-                            Task { await vm.goToNextChapter() }
-                        },
-                        onRequestPreviousChapter: {
-                            selectedParagraph = nil
-                            Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
-                        },
-                        onToggleHUD: {
-                            toggleOrDismissHUD()
-                        },
-                        onSelectCommentAnchor: { anchorID in
-                            selectedParagraph = nil
-                            if let anchor = vm.chapterComments.anchor(withID: anchorID) {
-                                activeCommentSelection = vm.commentSelection(for: anchor)
-                            }
-                        },
-                        onLongPressParagraph: { paraIdx in
-                            let paras = vm.cleanedParagraphs
-                            guard paras.indices.contains(paraIdx) else { return }
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                showHUD = false
-                                showSettings = false
-                                selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
-                            }
-                        },
-                        onAvailableViewportSizeChanged: { availableSize in
-                            vm.updateViewportSize(availableSize)
+                    let hasWallpaper = themeManager
+                        .effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                        .readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark) != nil
+                    let bgFill: Color = hasWallpaper ? .clear : settings.effectiveBackgroundColor
+
+                    Group {
+                        if settings.pageTurnMode.usesCustomInteractiveContainer {
+                            InteractiveReaderPageRepresentable(
+                                pageTurnMode: settings.pageTurnMode,
+                                bookTitle: book.title,
+                                chapterTitle: vm.currentChapterTitle,
+                                chapterProgressText: vm.chapterProgressText,
+                                fullAttributedText: vm.fullAttributedText,
+                                slices: vm.pageSlices,
+                                currentPageIndex: vm.currentPageIndex,
+                                config: settings.typographyConfig(forBookTitle: book.title),
+                                renderToken: vm.renderToken,
+                                hasPreviousChapter: vm.hasPreviousChapter,
+                                hasNextChapter: vm.hasNextChapter,
+                                previousChapterLastPage: vm.previousChapterLastPage,
+                                nextChapterFirstPage: vm.nextChapterFirstPage,
+                                tapPagingLayout: settings.tapPagingLayout,
+                                highlightedParagraphIndex: selectedParagraph?.index,
+                                paragraphHighlights: vm.paragraphHighlights,
+                                ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
+                                onPageChanged: { index in
+                                    selectedParagraph = nil
+                                    vm.handlePageChanged(to: index)
+                                },
+                                onRequestNextChapter: {
+                                    selectedParagraph = nil
+                                    Task { await vm.goToNextChapter() }
+                                },
+                                onRequestPreviousChapter: {
+                                    selectedParagraph = nil
+                                    Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                                },
+                                onToggleHUD: {
+                                    toggleOrDismissHUD()
+                                },
+                                onSelectCommentAnchor: { anchorID in
+                                    selectedParagraph = nil
+                                    if let anchor = vm.chapterComments.anchor(withID: anchorID) {
+                                        activeCommentSelection = vm.commentSelection(for: anchor)
+                                    }
+                                },
+                                onLongPressParagraph: { paraIdx in
+                                    let paras = vm.cleanedParagraphs
+                                    guard paras.indices.contains(paraIdx) else { return }
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                        showHUD = false
+                                        showSettings = false
+                                        selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
+                                    }
+                                },
+                                onAvailableViewportSizeChanged: { availableSize in
+                                    vm.updateViewportSize(availableSize)
+                                }
+                            )
+                        } else {
+                            ReaderPageViewControllerRepresentable(
+                                transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
+                                bookTitle: book.title,
+                                chapterTitle: vm.currentChapterTitle,
+                                chapterProgressText: vm.chapterProgressText,
+                                fullAttributedText: vm.fullAttributedText,
+                                slices: vm.pageSlices,
+                                currentPageIndex: vm.currentPageIndex,
+                                config: settings.typographyConfig(forBookTitle: book.title),
+                                renderToken: vm.renderToken,
+                                hasPreviousChapter: vm.hasPreviousChapter,
+                                hasNextChapter: vm.hasNextChapter,
+                                previousChapterLastPage: vm.previousChapterLastPage,
+                                nextChapterFirstPage: vm.nextChapterFirstPage,
+                                tapPagingLayout: settings.tapPagingLayout,
+                                highlightedParagraphIndex: selectedParagraph?.index,
+                                paragraphHighlights: vm.paragraphHighlights,
+                                ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
+                                onPageChanged: { index in
+                                    selectedParagraph = nil
+                                    vm.handlePageChanged(to: index)
+                                },
+                                onRequestNextChapter: {
+                                    selectedParagraph = nil
+                                    Task { await vm.goToNextChapter() }
+                                },
+                                onRequestPreviousChapter: {
+                                    selectedParagraph = nil
+                                    Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                                },
+                                onToggleHUD: {
+                                    toggleOrDismissHUD()
+                                },
+                                onSelectCommentAnchor: { anchorID in
+                                    selectedParagraph = nil
+                                    if let anchor = vm.chapterComments.anchor(withID: anchorID) {
+                                        activeCommentSelection = vm.commentSelection(for: anchor)
+                                    }
+                                },
+                                onLongPressParagraph: { paraIdx in
+                                    let paras = vm.cleanedParagraphs
+                                    guard paras.indices.contains(paraIdx) else { return }
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                        showHUD = false
+                                        showSettings = false
+                                        selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
+                                    }
+                                },
+                                onAvailableViewportSizeChanged: { availableSize in
+                                    vm.updateViewportSize(availableSize)
+                                }
+                            )
                         }
-                    )
+                    }
                     .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
-                    .background(
-                        themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
-                            .readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark) != nil
-                            ? Color.clear
-                            : settings.effectiveBackgroundColor
-                    )
+                    .background(bgFill)
                     .clipped()
-                    .id(settings.pageTurnMode)
+                    .id(settings.pageTurnMode.usesCustomInteractiveContainer ? "customInteractive" : settings.pageTurnMode.rawValue)
                 }
                 .ignoresSafeArea()
             }

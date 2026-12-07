@@ -625,33 +625,71 @@ struct ReaderSettingsSheet: View {
                 .buttonStyle(.plain)
             }
 
-            // Row 4: Page Turn Segmented Track + More Ergonomics Bar
+            // Row 4: Page Turn Mode Carousel (13 modes) + More Ergonomics Bar
             VStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    ForEach(PageTurnMode.allCases) { mode in
-                        let selected = (settings.pageTurnMode == mode)
-                        Button {
-                            settings.pageTurnMode = mode
-                        } label: {
-                            Text("\(mode.displayName)翻页")
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.inkPrimary : palette.inkMuted)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(
-                                    selected ? palette.cardSurface : .clear,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? palette.cardBorder : .clear, lineWidth: 0.7)
-                                )
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("翻页方式")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(settings.pageTurnMode.shortDescription)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 2)
+
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(PageTurnMode.allCases) { mode in
+                                    let selected = (settings.pageTurnMode == mode)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            settings.pageTurnMode = mode
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: mode.systemIcon)
+                                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                            Text(mode.displayName)
+                                                .font(.caption.weight(selected ? .semibold : .regular))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7.5)
+                                        .background(
+                                            selected ? palette.primaryButtonBg : palette.cardSurface,
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(
+                                                selected ? .clear : palette.cardBorder,
+                                                lineWidth: 0.7
+                                            )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(mode)
+                                }
+                            }
+                            .padding(.vertical, 2)
                         }
-                        .buttonStyle(.plain)
+                        .onAppear {
+                            proxy.scrollTo(settings.pageTurnMode, anchor: .center)
+                        }
+                        .onChange(of: settings.pageTurnMode) { _, newMode in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                proxy.scrollTo(newMode, anchor: .center)
+                            }
+                        }
                     }
                 }
-                .padding(4)
-                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 if onOpenInBookSearch != nil || onToggleAutoPaging != nil || canBatchCache {
                     HStack(spacing: 8) {

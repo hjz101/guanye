@@ -141,4 +141,81 @@ final class ReaderPageViewControllerTests: XCTestCase {
         XCTAssertEqual((pvc.viewControllers?.first as? ReaderPageContentViewController)?.pageIndex, 1)
         XCTAssertEqual(reportedPages, [1])
     }
+
+    func testAllTenNewInteractivePageTurnModesTransitionCleanlyForwardAndBack() async throws {
+        let customModes = PageTurnMode.allCases.filter(\.usesCustomInteractiveContainer)
+        XCTAssertEqual(customModes.count, 10)
+        XCTAssertEqual(PageTurnMode.allCases.count, 13)
+        XCTAssertEqual(Set(PageTurnMode.allCases.filter(\.isVerticalPaged)), [.verticalSlide, .verticalCover])
+
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .paper
+        )
+        let body = Array(repeating: "十种翻页方式单元测试正文，验证前翻、回翻、视图清理与变换复位。", count: 40).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 2)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for mode in customModes {
+            var reported: [Int] = []
+            let token = UUID()
+            let state = InteractiveReaderPageRepresentable(
+                pageTurnMode: mode,
+                bookTitle: "测试书",
+                chapterTitle: "第一章",
+                chapterProgressText: "10%",
+                fullAttributedText: attr,
+                slices: slices,
+                currentPageIndex: 0,
+                config: config,
+                renderToken: token,
+                hasPreviousChapter: true,
+                hasNextChapter: true,
+                onPageChanged: { reported.append($0) },
+                onRequestNextChapter: {},
+                onRequestPreviousChapter: {},
+                onToggleHUD: {}
+            )
+            let container = InteractiveReaderPageContainerController()
+            window.rootViewController = container
+            window.makeKeyAndVisible()
+            container.view.frame = window.bounds
+            container.apply(state: state, animatedIfSameChapter: false)
+            XCTAssertEqual(container.lastDisplayedPage, 0, "Initial page for \(mode.rawValue)")
+
+            container.triggerProgrammaticTurn(direction: .forward)
+            for _ in 0..<40 where container.isTransitioning {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertFalse(container.isTransitioning, "Forward transition must finish for \(mode.rawValue)")
+            XCTAssertEqual(container.lastDisplayedPage, 1, "Forward turn should advance to page 1 for \(mode.rawValue)")
+            XCTAssertEqual(reported.last, 1, "onPageChanged must fire for \(mode.rawValue)")
+            XCTAssertNil(container.currentVC?.view.layer.mask, "Layer mask must be cleared after \(mode.rawValue)")
+            XCTAssertEqual(container.currentVC?.view.alpha, 1.0, "Alpha must reset after \(mode.rawValue)")
+
+            container.triggerProgrammaticTurn(direction: .reverse)
+            for _ in 0..<40 where container.isTransitioning {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertFalse(container.isTransitioning, "Reverse transition must finish for \(mode.rawValue)")
+            XCTAssertEqual(container.lastDisplayedPage, 0, "Reverse turn should return to page 0 for \(mode.rawValue)")
+            XCTAssertEqual(reported.last, 0)
+            XCTAssertEqual(container.children.count, 1, "Old page VC must be detached after \(mode.rawValue)")
+        }
+    }
 }

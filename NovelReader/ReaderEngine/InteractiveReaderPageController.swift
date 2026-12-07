@@ -1,0 +1,946 @@
+import SwiftUI
+import UIKit
+
+/// Unified 120Hz interactive UIKit page-turn container supporting all custom paged modes:
+/// `.cover`, `.customCurl`, `.depth`, `.wipe`, `.fade`, `.flip3D`, `.verticalCover`,
+/// `.verticalSlide`, `.eInkFlash`, and `.none`.
+struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
+    let pageTurnMode: PageTurnMode
+    var bookTitle: String = ""
+    let chapterTitle: String
+    let chapterProgressText: String
+    let fullAttributedText: NSAttributedString
+    let slices: [PageSlice]
+    let currentPageIndex: Int
+    let config: ReaderTypographyConfig
+    let renderToken: UUID
+
+    var hasPreviousChapter: Bool = false
+    var hasNextChapter: Bool = false
+    var previousChapterLastPage: AdjacentPagePreview? = nil
+    var nextChapterFirstPage: AdjacentPagePreview? = nil
+    var tapPagingLayout: TapPagingLayout = .standard
+    var highlightedParagraphIndex: Int? = nil
+    var paragraphHighlights: [Int: String] = [:]
+    var ttsSpokenParagraphIndex: Int? = nil
+
+    let onPageChanged: (Int) -> Void
+    let onRequestNextChapter: () -> Void
+    let onRequestPreviousChapter: () -> Void
+    let onToggleHUD: () -> Void
+    var onSelectCommentAnchor: ((String) -> Void)? = nil
+    var onLongPressParagraph: ((Int) -> Void)? = nil
+    var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
+
+    func makeUIViewController(context: Context) -> InteractiveReaderPageContainerController {
+        let controller = InteractiveReaderPageContainerController()
+        controller.apply(state: self, animatedIfSameChapter: false)
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: InteractiveReaderPageContainerController, context: Context) {
+        uiViewController.apply(state: self, animatedIfSameChapter: true)
+    }
+}
+
+@MainActor
+final class InteractiveReaderPageContainerController: UIViewController, UIGestureRecognizerDelegate {
+    enum TurnDirection {
+        case forward
+        case reverse
+    }
+
+    private struct ActiveTransition {
+        let mode: PageTurnMode
+        let direction: TurnDirection
+        let targetVC: ReaderPageContentViewController
+        var progress: CGFloat
+        var shadowLayer: CAGradientLayer?
+        var dimView: UIView?
+        var curlBackContainer: UIView?
+        var curlHighlightLayer: CAGradientLayer?
+        var currentMaskLayer: CAShapeLayer?
+        var targetMaskLayer: CAShapeLayer?
+        var isAnimatingToEnd: Bool = false
+        var animStartProgress: CGFloat = 0
+        var animTargetProgress: CGFloat = 1
+        var animStartTime: CFTimeInterval = 0
+        var animDuration: CFTimeInterval = 0.28
+        var shouldCompleteOnEnd: Bool = true
+    }
+
+    private var state: InteractiveReaderPageRepresentable?
+    private(set) var currentVC: ReaderPageContentViewController?
+    private(set) var lastDisplayedPage: Int = 0
+    private var lastRenderToken: UUID = UUID()
+    private var lastReportedAvailableSize: CGSize = .zero
+    private var activeTransition: ActiveTransition?
+    private var flashOverlayView: UIView?
+    nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private var panRecognizer: UIPanGestureRecognizer?
+
+    var isTransitioning: Bool { activeTransition != nil }
+
+    deinit {
+        displayLink?.invalidate()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.clipsToBounds = true
+        view.backgroundColor = .clear
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pan)
+        panRecognizer = pan
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.42
+        view.addGestureRecognizer(longPress)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.cancelsTouchesInView = true
+        tap.require(toFail: pan)
+        tap.require(toFail: longPress)
+        view.addGestureRecognizer(tap)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if activeTransition == nil {
+            currentVC?.view.frame = view.bounds
+        }
+        flashOverlayView?.frame = view.bounds
+        reportAvailableSizeIfNeeded()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        reportAvailableSizeIfNeeded()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopDisplayLink()
+    }
+
+    private func reportAvailableSizeIfNeeded() {
+        let insets = view.safeAreaInsets
+        let available = CGSize(
+            width: view.bounds.width,
+            height: max(80, view.bounds.height - insets.top - insets.bottom)
+        )
+        guard available.width > 40, available.height > 80 else { return }
+        if abs(available.width - lastReportedAvailableSize.width) > 0.5
+            || abs(available.height - lastReportedAvailableSize.height) > 0.5 {
+            lastReportedAvailableSize = available
+            let callback = state?.onAvailableViewportSizeChanged
+            Task { @MainActor in
+                callback?(available)
+            }
+        }
+    }
+
+    // MARK: - SwiftUI State Sync
+
+    func apply(state newState: InteractiveReaderPageRepresentable, animatedIfSameChapter: Bool) {
+        let previousState = self.state
+        self.state = newState
+
+        let hasWallpaper = (newState.config.paperBackgroundImageFilename?.isEmpty == false)
+        let containerBg = hasWallpaper ? UIColor.clear : newState.config.resolvedBackgroundUIColor
+        view.backgroundColor = containerBg
+        view.isOpaque = !hasWallpaper
+        view.superview?.backgroundColor = containerBg
+
+        if let currentVC {
+            currentVC.setHighlightedParagraphIndex(newState.highlightedParagraphIndex)
+            currentVC.setParagraphHighlights(newState.paragraphHighlights)
+            currentVC.setTTSSpokenParagraphIndex(newState.ttsSpokenParagraphIndex)
+        }
+
+        let safePage = min(max(0, newState.currentPageIndex), max(0, newState.slices.count - 1))
+        let isSameChapter = (previousState != nil && lastRenderToken == newState.renderToken)
+        let isSameMode = (previousState?.pageTurnMode == newState.pageTurnMode)
+
+        if currentVC == nil || !isSameChapter || !isSameMode {
+            cancelActiveTransitionImmediately()
+            lastRenderToken = newState.renderToken
+            lastDisplayedPage = safePage
+            mountSinglePage(makePageVC(at: safePage, state: newState))
+            return
+        }
+
+        if safePage != lastDisplayedPage {
+            guard activeTransition == nil else { return }
+            let direction: TurnDirection = safePage > lastDisplayedPage ? .forward : .reverse
+            if animatedIfSameChapter && abs(safePage - lastDisplayedPage) == 1 {
+                triggerProgrammaticTurn(direction: direction, targetPageIndex: safePage, notifyPageChanged: false)
+            } else {
+                lastDisplayedPage = safePage
+                mountSinglePage(makePageVC(at: safePage, state: newState))
+            }
+        }
+    }
+
+    // MARK: - Child VC Construction & Mounting
+
+    func makePageVC(at index: Int, state: InteractiveReaderPageRepresentable) -> ReaderPageContentViewController {
+        let safeIndex = min(max(0, index), max(0, state.slices.count - 1))
+        let sliceText: NSAttributedString
+        if state.slices.indices.contains(safeIndex),
+           NSMaxRange(state.slices[safeIndex].range) <= state.fullAttributedText.length {
+            sliceText = TextPaginator.pageAttributedSubstring(
+                from: state.fullAttributedText,
+                range: state.slices[safeIndex].range
+            )
+        } else {
+            sliceText = state.fullAttributedText
+        }
+        let vc = ReaderPageContentViewController(
+            pageIndex: safeIndex,
+            pageCount: max(1, state.slices.count),
+            bookTitle: state.bookTitle,
+            chapterTitle: state.chapterTitle,
+            chapterProgressText: state.chapterProgressText,
+            pageAttributedText: sliceText,
+            config: state.config,
+            boundaryRole: .current,
+            fallbackSafeAreaInsets: view.safeAreaInsets
+        )
+        vc.setHighlightedParagraphIndex(state.highlightedParagraphIndex)
+        vc.setParagraphHighlights(state.paragraphHighlights)
+        vc.setTTSSpokenParagraphIndex(state.ttsSpokenParagraphIndex)
+        return vc
+    }
+
+    private func makeAdjacentBoundaryVC(role: ReaderPageBoundaryRole, state: InteractiveReaderPageRepresentable) -> ReaderPageContentViewController? {
+        switch role {
+        case .current:
+            return nil
+        case .nextChapter:
+            guard state.hasNextChapter else { return nil }
+            if let preview = state.nextChapterFirstPage {
+                return ReaderPageContentViewController(
+                    pageIndex: preview.pageIndex,
+                    pageCount: preview.pageCount,
+                    bookTitle: state.bookTitle,
+                    chapterTitle: preview.chapterTitle,
+                    chapterProgressText: preview.chapterProgressText,
+                    pageAttributedText: preview.pageAttributedText,
+                    config: state.config,
+                    boundaryRole: .nextChapter,
+                    fallbackSafeAreaInsets: view.safeAreaInsets
+                )
+            }
+            let loadingAttr = NSAttributedString(
+                string: "\n\n正在加载下一章...",
+                attributes: [
+                    .font: state.config.resolvedUIFont(size: state.config.fontSize, weight: .regular),
+                    .foregroundColor: state.config.resolvedSecondaryUIColor
+                ]
+            )
+            return ReaderPageContentViewController(
+                pageIndex: 0,
+                pageCount: 1,
+                chapterTitle: "即将进入下一章",
+                chapterProgressText: state.chapterProgressText,
+                pageAttributedText: loadingAttr,
+                config: state.config,
+                boundaryRole: .nextChapter,
+                fallbackSafeAreaInsets: view.safeAreaInsets
+            )
+        case .previousChapter:
+            guard state.hasPreviousChapter else { return nil }
+            if let preview = state.previousChapterLastPage {
+                return ReaderPageContentViewController(
+                    pageIndex: preview.pageIndex,
+                    pageCount: preview.pageCount,
+                    bookTitle: state.bookTitle,
+                    chapterTitle: preview.chapterTitle,
+                    chapterProgressText: preview.chapterProgressText,
+                    pageAttributedText: preview.pageAttributedText,
+                    config: state.config,
+                    boundaryRole: .previousChapter,
+                    fallbackSafeAreaInsets: view.safeAreaInsets
+                )
+            }
+            let loadingAttr = NSAttributedString(
+                string: "\n\n正在返回上一章...",
+                attributes: [
+                    .font: state.config.resolvedUIFont(size: state.config.fontSize, weight: .regular),
+                    .foregroundColor: state.config.resolvedSecondaryUIColor
+                ]
+            )
+            return ReaderPageContentViewController(
+                pageIndex: 0,
+                pageCount: 1,
+                chapterTitle: "即将返回上一章",
+                chapterProgressText: state.chapterProgressText,
+                pageAttributedText: loadingAttr,
+                config: state.config,
+                boundaryRole: .previousChapter,
+                fallbackSafeAreaInsets: view.safeAreaInsets
+            )
+        }
+    }
+
+    private func targetVC(for direction: TurnDirection, explicitPageIndex: Int? = nil) -> ReaderPageContentViewController? {
+        guard let state else { return nil }
+        if let explicitPageIndex {
+            return makePageVC(at: explicitPageIndex, state: state)
+        }
+        switch direction {
+        case .forward:
+            if lastDisplayedPage + 1 < state.slices.count {
+                return makePageVC(at: lastDisplayedPage + 1, state: state)
+            }
+            return makeAdjacentBoundaryVC(role: .nextChapter, state: state)
+        case .reverse:
+            if lastDisplayedPage > 0 {
+                return makePageVC(at: lastDisplayedPage - 1, state: state)
+            }
+            return makeAdjacentBoundaryVC(role: .previousChapter, state: state)
+        }
+    }
+
+    private func mountSinglePage(_ newVC: ReaderPageContentViewController) {
+        if let old = currentVC {
+            resetVisualTransforms(on: old.view)
+            old.willMove(toParent: nil)
+            old.view.removeFromSuperview()
+            old.removeFromParent()
+        }
+        addChild(newVC)
+        newVC.view.frame = view.bounds
+        newVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(newVC.view)
+        newVC.didMove(toParent: self)
+        newVC.view.layoutIfNeeded()
+        currentVC = newVC
+    }
+
+    // MARK: - Gesture Recognizers
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === panRecognizer,
+              let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let state else { return true }
+        let velocity = pan.velocity(in: view)
+        if state.pageTurnMode.isVerticalPaged {
+            return abs(velocity.y) > abs(velocity.x)
+        } else {
+            return abs(velocity.x) >= abs(velocity.y)
+        }
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard let state, let tapView = gesture.view else { return }
+        // Fast-reader ergonomics: if an automated turn is already past 35%, snap-finish it and accept the new tap.
+        if let active = activeTransition {
+            if active.isAnimatingToEnd && active.progress >= 0.35 {
+                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
+            } else {
+                return
+            }
+        }
+
+        let location = gesture.location(in: tapView)
+        let width = tapView.bounds.width
+        guard width > 0 else { return }
+
+        if let onSelectCommentAnchor = state.onSelectCommentAnchor, let currentVC {
+            let pointInPage = currentVC.view.convert(location, from: tapView)
+            if let anchorID = currentVC.commentAnchorID(at: pointInPage) {
+                onSelectCommentAnchor(anchorID)
+                return
+            }
+        }
+
+        if location.x < width * 0.30 {
+            switch state.tapPagingLayout {
+            case .standard:
+                triggerProgrammaticTurn(direction: .reverse)
+            case .oneHandForward, .leftHanded:
+                triggerProgrammaticTurn(direction: .forward)
+            }
+        } else if location.x > width * 0.70 {
+            switch state.tapPagingLayout {
+            case .standard, .oneHandForward:
+                triggerProgrammaticTurn(direction: .forward)
+            case .leftHanded:
+                triggerProgrammaticTurn(direction: .reverse)
+            }
+        } else {
+            state.onToggleHUD()
+        }
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              activeTransition == nil,
+              let state,
+              let onLongPressParagraph = state.onLongPressParagraph,
+              let currentVC,
+              let hostView = gesture.view else {
+            return
+        }
+        let location = gesture.location(in: hostView)
+        let pointInPage = currentVC.view.convert(location, from: hostView)
+        if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onLongPressParagraph(paraIdx)
+        }
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let state else { return }
+        let mode = state.pageTurnMode
+        let translation = gesture.translation(in: view)
+        let velocity = gesture.velocity(in: view)
+        let isVertical = mode.isVerticalPaged
+        let axisDelta = isVertical ? translation.y : translation.x
+        let axisVelocity = isVertical ? velocity.y : velocity.x
+        let axisLength = max(1, isVertical ? view.bounds.height : view.bounds.width)
+
+        switch gesture.state {
+        case .began:
+            if activeTransition != nil { return }
+            if abs(axisDelta) > 2 || abs(axisVelocity) > 20 {
+                let dir: TurnDirection = (axisDelta != 0 ? axisDelta < 0 : axisVelocity < 0) ? .forward : .reverse
+                beginInteractiveTransition(direction: dir, mode: mode)
+            }
+
+        case .changed:
+            if activeTransition == nil {
+                guard abs(axisDelta) > 4 else { return }
+                let dir: TurnDirection = axisDelta < 0 ? .forward : .reverse
+                beginInteractiveTransition(direction: dir, mode: mode)
+            }
+            guard var transition = activeTransition, !transition.isAnimatingToEnd else { return }
+            let rawProgress: CGFloat = transition.direction == .forward
+                ? (-axisDelta / axisLength)
+                : (axisDelta / axisLength)
+            let clamped = min(max(rawProgress, 0), 1)
+            transition.progress = clamped
+            activeTransition = transition
+            applyVisualProgress(clamped, for: transition)
+
+        case .ended, .cancelled, .failed:
+            guard let transition = activeTransition, !transition.isAnimatingToEnd else { return }
+            let forwardVelocity = transition.direction == .forward ? -axisVelocity : axisVelocity
+            let shouldComplete: Bool
+            if gesture.state == .cancelled || gesture.state == .failed {
+                shouldComplete = false
+            } else {
+                shouldComplete = transition.progress > 0.24 || forwardVelocity > 360
+            }
+
+            if mode == .none {
+                finalizeTransition(completed: shouldComplete, notifyCallback: true)
+            } else if mode == .eInkFlash {
+                if shouldComplete {
+                    runEInkFlashCommit(transition: transition, notifyCallback: true)
+                } else {
+                    finalizeTransition(completed: false, notifyCallback: false)
+                }
+            } else {
+                let remaining = shouldComplete ? (1.0 - transition.progress) : transition.progress
+                let baseDuration = defaultDuration(for: mode)
+                let duration = max(0.08, min(baseDuration, baseDuration * Double(remaining) + 0.06))
+                animateActiveTransition(to: shouldComplete ? 1.0 : 0.0, duration: duration, completeOnEnd: shouldComplete)
+            }
+
+        default:
+            break
+        }
+    }
+
+    // MARK: - Programmatic & Interactive Transition Engine
+
+    func triggerProgrammaticTurn(direction: TurnDirection, targetPageIndex: Int? = nil, notifyPageChanged: Bool = true) {
+        guard let state, activeTransition == nil else { return }
+        let mode = state.pageTurnMode
+        guard beginInteractiveTransition(direction: direction, mode: mode, explicitPageIndex: targetPageIndex) else {
+            return
+        }
+        guard let transition = activeTransition else { return }
+
+        if mode == .none {
+            finalizeTransition(completed: true, notifyCallback: notifyPageChanged)
+            return
+        }
+        if mode == .eInkFlash {
+            runEInkFlashCommit(transition: transition, notifyCallback: notifyPageChanged)
+            return
+        }
+        animateActiveTransition(to: 1.0, duration: defaultDuration(for: mode), completeOnEnd: true, notifyCallback: notifyPageChanged)
+    }
+
+    @discardableResult
+    private func beginInteractiveTransition(
+        direction: TurnDirection,
+        mode: PageTurnMode,
+        explicitPageIndex: Int? = nil
+    ) -> Bool {
+        guard let currentVC,
+              let incomingVC = targetVC(for: direction, explicitPageIndex: explicitPageIndex) else {
+            return false
+        }
+
+        addChild(incomingVC)
+        incomingVC.view.frame = view.bounds
+        incomingVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        incomingVC.view.layoutIfNeeded()
+
+        var transition = ActiveTransition(
+            mode: mode,
+            direction: direction,
+            targetVC: incomingVC,
+            progress: 0
+        )
+
+        let bounds = view.bounds
+        switch mode {
+        case .cover, .depth, .verticalCover:
+            if direction == .forward {
+                view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
+            } else {
+                view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
+            }
+            let shadow = makeEdgeShadowLayer(vertical: mode == .verticalCover)
+            view.layer.addSublayer(shadow)
+            transition.shadowLayer = shadow
+            if mode == .depth {
+                let dim = UIView(frame: bounds)
+                dim.backgroundColor = UIColor.black.withAlphaComponent(0.18)
+                dim.isUserInteractionEnabled = false
+                if direction == .forward {
+                    view.insertSubview(dim, aboveSubview: incomingVC.view)
+                } else {
+                    view.insertSubview(dim, aboveSubview: currentVC.view)
+                }
+                transition.dimView = dim
+            }
+
+        case .verticalSlide:
+            view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
+
+        case .fade:
+            view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
+            incomingVC.view.alpha = 0
+
+        case .wipe:
+            if direction == .forward {
+                view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
+                let mask = CAShapeLayer()
+                currentVC.view.layer.mask = mask
+                transition.currentMaskLayer = mask
+            } else {
+                view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
+                let mask = CAShapeLayer()
+                incomingVC.view.layer.mask = mask
+                transition.targetMaskLayer = mask
+            }
+            let shadow = makeEdgeShadowLayer(vertical: false)
+            view.layer.addSublayer(shadow)
+            transition.shadowLayer = shadow
+
+        case .customCurl:
+            if direction == .forward {
+                view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
+                let mask = CAShapeLayer()
+                currentVC.view.layer.mask = mask
+                transition.currentMaskLayer = mask
+            } else {
+                view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
+                let mask = CAShapeLayer()
+                incomingVC.view.layer.mask = mask
+                transition.targetMaskLayer = mask
+            }
+
+            // Pure-GPU folded curl backside strip with cylindrical paper specular highlight + drop shadow.
+            let sourceVC = direction == .forward ? currentVC : incomingVC
+            let backContainer = UIView(frame: .zero)
+            backContainer.clipsToBounds = true
+            backContainer.isUserInteractionEnabled = false
+            if let mirrored = sourceVC.makeMirroredBackView() {
+                mirrored.bounds = CGRect(origin: .zero, size: bounds.size)
+                mirrored.center = CGPoint(x: bounds.midX, y: bounds.midY)
+                backContainer.addSubview(mirrored)
+            }
+            let highlight = CAGradientLayer()
+            highlight.startPoint = CGPoint(x: 0, y: 0.5)
+            highlight.endPoint = CGPoint(x: 1, y: 0.5)
+            let isDark = state?.config.resolvedIsDark ?? false
+            let baseTint = (state?.config.resolvedBackgroundUIColor ?? .white)
+            let hasWallpaper = (state?.config.paperBackgroundImageFilename?.isEmpty == false)
+            let veilAlpha: CGFloat = hasWallpaper ? (isDark ? 0.35 : 0.25) : (isDark ? 0.72 : 0.62)
+            let sheen = isDark ? UIColor.white.withAlphaComponent(0.10) : UIColor.white.withAlphaComponent(0.32)
+            let edgeDark = UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.20)
+            highlight.colors = [
+                edgeDark.cgColor,
+                baseTint.withAlphaComponent(veilAlpha).cgColor,
+                sheen.cgColor,
+                edgeDark.cgColor
+            ]
+            highlight.locations = [0.0, 0.24, 0.78, 1.0]
+            backContainer.layer.addSublayer(highlight)
+            view.addSubview(backContainer)
+            transition.curlBackContainer = backContainer
+            transition.curlHighlightLayer = highlight
+
+            let shadow = makeEdgeShadowLayer(vertical: false)
+            view.layer.addSublayer(shadow)
+            transition.shadowLayer = shadow
+
+        case .flip3D:
+            if direction == .forward {
+                view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
+                configureSpineAnchor(for: currentVC.view)
+            } else {
+                view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
+                configureSpineAnchor(for: incomingVC.view)
+            }
+            let dim = UIView(frame: bounds)
+            dim.backgroundColor = UIColor.black.withAlphaComponent(0.22)
+            dim.isUserInteractionEnabled = false
+            view.insertSubview(dim, aboveSubview: direction == .forward ? incomingVC.view : currentVC.view)
+            transition.dimView = dim
+
+        case .eInkFlash, .none, .curl, .slide, .vertical:
+            view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
+        }
+
+        incomingVC.didMove(toParent: self)
+        activeTransition = transition
+        applyVisualProgress(0, for: transition)
+        return true
+    }
+
+    private func applyVisualProgress(_ p: CGFloat, for transition: ActiveTransition) {
+        guard let currentVC else { return }
+        let bounds = view.bounds
+        let w = bounds.width
+        let h = bounds.height
+        let targetView = transition.targetVC.view!
+        let currentView = currentVC.view!
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        switch transition.mode {
+        case .cover:
+            let edgeX: CGFloat
+            if transition.direction == .forward {
+                currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
+                targetView.transform = .identity
+                edgeX = w * (1 - p)
+            } else {
+                currentView.transform = .identity
+                targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
+                edgeX = w * p
+            }
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi))
+
+        case .depth:
+            let edgeX: CGFloat
+            if transition.direction == .forward {
+                currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
+                let scale = 0.94 + 0.06 * p
+                targetView.transform = CGAffineTransform(scaleX: scale, y: scale)
+                transition.dimView?.alpha = 1 - p
+                edgeX = w * (1 - p)
+            } else {
+                targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
+                let scale = 1.0 - 0.06 * p
+                currentView.transform = CGAffineTransform(scaleX: scale, y: scale)
+                transition.dimView?.alpha = p
+                edgeX = w * p
+            }
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi))
+
+        case .wipe:
+            let cutX = transition.direction == .forward ? w * (1 - p) : w * p
+            let clipRect = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
+            let path = UIBezierPath(rect: clipRect).cgPath
+            if transition.direction == .forward {
+                transition.currentMaskLayer?.path = path
+            } else {
+                transition.targetMaskLayer?.path = path
+            }
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi) * 0.85)
+
+        case .fade:
+            currentView.alpha = 1 - p
+            targetView.alpha = p
+
+        case .customCurl:
+            let cutX = transition.direction == .forward ? w * (1 - p) : w * p
+            let clipRect = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
+            let path = UIBezierPath(rect: clipRect).cgPath
+            if transition.direction == .forward {
+                transition.currentMaskLayer?.path = path
+            } else {
+                transition.targetMaskLayer?.path = path
+            }
+
+            // Dynamic curled-leaf backside fold width tapers naturally to 0 at both edges (0 white flash!).
+            let pulled = w - cutX
+            let foldW = min(cutX, min(w * 0.34, pulled * 0.44))
+            if let backContainer = transition.curlBackContainer {
+                let foldX = max(0, cutX - foldW)
+                backContainer.frame = CGRect(x: foldX, y: 0, width: foldW, height: h)
+                backContainer.isHidden = foldW < 0.5
+                if let mirrored = backContainer.subviews.first {
+                    // Align mirrored content so text near the fold matches the crease continuously.
+                    mirrored.bounds = CGRect(origin: .zero, size: bounds.size)
+                    mirrored.center = CGPoint(x: foldW - (w - cutX) + w * 0.5 - foldW * 0.5, y: h * 0.5)
+                }
+                transition.curlHighlightLayer?.frame = CGRect(x: 0, y: 0, width: foldW, height: h)
+            }
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi))
+
+        case .flip3D:
+            let angle: CGFloat
+            var transform = CATransform3DIdentity
+            transform.m34 = -1.0 / 1200.0
+            if transition.direction == .forward {
+                angle = -(.pi * 0.52) * p
+                currentView.layer.transform = CATransform3DRotate(transform, angle, 0, 1, 0)
+                transition.dimView?.alpha = 1 - p
+            } else {
+                angle = -(.pi * 0.52) * (1 - p)
+                targetView.layer.transform = CATransform3DRotate(transform, angle, 0, 1, 0)
+                transition.dimView?.alpha = p
+            }
+
+        case .verticalSlide:
+            if transition.direction == .forward {
+                currentView.transform = CGAffineTransform(translationX: 0, y: -h * p)
+                targetView.transform = CGAffineTransform(translationX: 0, y: h * (1 - p))
+            } else {
+                currentView.transform = CGAffineTransform(translationX: 0, y: h * p)
+                targetView.transform = CGAffineTransform(translationX: 0, y: -h * (1 - p))
+            }
+
+        case .verticalCover:
+            let edgeY: CGFloat
+            if transition.direction == .forward {
+                currentView.transform = CGAffineTransform(translationX: 0, y: -h * p)
+                targetView.transform = .identity
+                edgeY = h * (1 - p)
+            } else {
+                currentView.transform = .identity
+                targetView.transform = CGAffineTransform(translationX: 0, y: -h * (1 - p))
+                edgeY = h * p
+            }
+            updateEdgeShadow(transition.shadowLayer, vertical: true, edgePos: edgeY, bounds: bounds, intensity: sin(p * .pi))
+
+        case .eInkFlash, .none, .curl, .slide, .vertical:
+            break
+        }
+
+        CATransaction.commit()
+    }
+
+    private var notifyOnCompletion: Bool = true
+
+    private func animateActiveTransition(
+        to targetProgress: CGFloat,
+        duration: CFTimeInterval,
+        completeOnEnd: Bool,
+        notifyCallback: Bool = true
+    ) {
+        guard var transition = activeTransition else { return }
+        transition.isAnimatingToEnd = true
+        transition.animStartProgress = transition.progress
+        transition.animTargetProgress = targetProgress
+        transition.animStartTime = CACurrentMediaTime()
+        transition.animDuration = max(0.05, duration)
+        transition.shouldCompleteOnEnd = completeOnEnd
+        activeTransition = transition
+        notifyOnCompletion = notifyCallback
+
+        stopDisplayLink()
+        let link = CADisplayLink(target: self, selector: #selector(handleDisplayLinkTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    @objc private func handleDisplayLinkTick(_ link: CADisplayLink) {
+        guard var transition = activeTransition, transition.isAnimatingToEnd else {
+            stopDisplayLink()
+            return
+        }
+        let elapsed = CACurrentMediaTime() - transition.animStartTime
+        let t = min(max(elapsed / transition.animDuration, 0), 1)
+        // Smooth cubic ease-out for silky deceleration into rest.
+        let eased = 1 - pow(1 - t, 3)
+        let currentP = transition.animStartProgress + (transition.animTargetProgress - transition.animStartProgress) * CGFloat(eased)
+        transition.progress = currentP
+        activeTransition = transition
+        applyVisualProgress(currentP, for: transition)
+
+        if t >= 1.0 {
+            stopDisplayLink()
+            finalizeTransition(completed: transition.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
+        }
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    private func runEInkFlashCommit(transition: ActiveTransition, notifyCallback: Bool) {
+        let overlay = flashOverlayView ?? {
+            let v = UIView(frame: view.bounds)
+            v.isUserInteractionEnabled = false
+            view.addSubview(v)
+            flashOverlayView = v
+            return v
+        }()
+        let ink = state?.config.resolvedTextUIColor ?? .darkGray
+        overlay.frame = view.bounds
+        overlay.backgroundColor = ink.withAlphaComponent(0.22)
+        overlay.alpha = 0
+        view.bringSubviewToFront(overlay)
+
+        UIView.animate(withDuration: 0.055, delay: 0, options: [.curveEaseIn]) {
+            overlay.alpha = 1.0
+        } completion: { [weak self] _ in
+            guard let self else { return }
+            self.finalizeTransition(completed: true, notifyCallback: notifyCallback)
+            self.view.bringSubviewToFront(overlay)
+            UIView.animate(withDuration: 0.065, delay: 0.01, options: [.curveEaseOut]) {
+                overlay.alpha = 0
+            }
+        }
+    }
+
+    private func finalizeTransition(completed: Bool, notifyCallback: Bool) {
+        stopDisplayLink()
+        guard let transition = activeTransition else { return }
+        activeTransition = nil
+
+        transition.shadowLayer?.removeFromSuperlayer()
+        transition.dimView?.removeFromSuperview()
+        transition.curlBackContainer?.removeFromSuperview()
+
+        let oldVC = currentVC
+        let targetVC = transition.targetVC
+
+        if let oldView = oldVC?.view {
+            resetVisualTransforms(on: oldView)
+        }
+        resetVisualTransforms(on: targetVC.view)
+
+        if completed {
+            if let oldVC {
+                oldVC.willMove(toParent: nil)
+                oldVC.view.removeFromSuperview()
+                oldVC.removeFromParent()
+            }
+            targetVC.view.frame = view.bounds
+            currentVC = targetVC
+
+            if notifyCallback, let state {
+                switch targetVC.boundaryRole {
+                case .current:
+                    lastDisplayedPage = targetVC.pageIndex
+                    state.onPageChanged(targetVC.pageIndex)
+                case .nextChapter:
+                    state.onRequestNextChapter()
+                case .previousChapter:
+                    state.onRequestPreviousChapter()
+                }
+            } else if targetVC.boundaryRole == .current {
+                lastDisplayedPage = targetVC.pageIndex
+            }
+        } else {
+            targetVC.willMove(toParent: nil)
+            targetVC.view.removeFromSuperview()
+            targetVC.removeFromParent()
+            oldVC?.view.frame = view.bounds
+        }
+    }
+
+    private func cancelActiveTransitionImmediately() {
+        guard activeTransition != nil else { return }
+        finalizeTransition(completed: false, notifyCallback: false)
+    }
+
+    // MARK: - Visual Helpers
+
+    private func defaultDuration(for mode: PageTurnMode) -> CFTimeInterval {
+        switch mode {
+        case .fade: return 0.20
+        case .wipe: return 0.26
+        case .customCurl: return 0.30
+        case .flip3D: return 0.32
+        case .cover, .depth, .verticalCover, .verticalSlide: return 0.25
+        case .eInkFlash: return 0.12
+        case .none: return 0.0
+        case .curl, .slide, .vertical: return 0.25
+        }
+    }
+
+    private func configureSpineAnchor(for targetView: UIView) {
+        let bounds = view.bounds
+        targetView.layer.anchorPoint = CGPoint(x: 0.0, y: 0.5)
+        targetView.layer.position = CGPoint(x: 0.0, y: bounds.midY)
+        targetView.layer.bounds = bounds
+    }
+
+    private func resetVisualTransforms(on targetView: UIView) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        targetView.layer.mask = nil
+        targetView.layer.transform = CATransform3DIdentity
+        targetView.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        targetView.transform = .identity
+        targetView.alpha = 1.0
+        targetView.frame = view.bounds
+        CATransaction.commit()
+    }
+
+    private func makeEdgeShadowLayer(vertical: Bool) -> CAGradientLayer {
+        let layer = CAGradientLayer()
+        layer.colors = [
+            UIColor.black.withAlphaComponent(0.24).cgColor,
+            UIColor.black.withAlphaComponent(0.08).cgColor,
+            UIColor.clear.cgColor
+        ]
+        layer.locations = [0.0, 0.45, 1.0]
+        if vertical {
+            layer.startPoint = CGPoint(x: 0.5, y: 0.0)
+            layer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        } else {
+            layer.startPoint = CGPoint(x: 0.0, y: 0.5)
+            layer.endPoint = CGPoint(x: 1.0, y: 0.5)
+        }
+        return layer
+    }
+
+    private func updateEdgeShadow(
+        _ shadow: CAGradientLayer?,
+        vertical: Bool,
+        edgePos: CGFloat,
+        bounds: CGRect,
+        intensity: CGFloat
+    ) {
+        guard let shadow else { return }
+        let clampedIntensity = min(max(intensity, 0), 1)
+        shadow.opacity = Float(clampedIntensity)
+        let shadowThickness: CGFloat = 24
+        if vertical {
+            shadow.frame = CGRect(x: 0, y: edgePos, width: bounds.width, height: shadowThickness)
+        } else {
+            shadow.frame = CGRect(x: edgePos, y: 0, width: shadowThickness, height: bounds.height)
+        }
+    }
+}

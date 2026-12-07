@@ -34,6 +34,8 @@ struct ReaderView: View {
     private let initialPresentation: InitialPresentation
     private let suppliedViewModel: ReaderViewModel?
     private let onReaderReady: (@MainActor () -> Void)?
+    /// Chapter index to open instead of the saved reading position (used by local library search).
+    private let jumpToChapterIndex: Int?
 
     @State private var viewModel: ReaderViewModel?
     @State private var volumeMonitor = VolumeKeyMonitor()
@@ -70,12 +72,19 @@ struct ReaderView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    init(book: Book, initialPresentation: InitialPresentation = .body, viewModel: ReaderViewModel? = nil, onReaderReady: (@MainActor () -> Void)? = nil) {
+    init(
+        book: Book,
+        initialPresentation: InitialPresentation = .body,
+        viewModel: ReaderViewModel? = nil,
+        onReaderReady: (@MainActor () -> Void)? = nil,
+        jumpToChapterIndex: Int? = nil
+    ) {
         precondition(viewModel == nil || viewModel?.book.id == book.id)
         self.book = book
         self.initialPresentation = initialPresentation
         self.suppliedViewModel = viewModel
         self.onReaderReady = onReaderReady
+        self.jumpToChapterIndex = jumpToChapterIndex
         _showHUD = State(initialValue: initialPresentation == .hud)
     }
 
@@ -363,6 +372,10 @@ struct ReaderView: View {
                 guard !vm.isPrivacyLocked else { return }
                 await vm.loadInitialChapter()
                 guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
+                if let targetChapter = jumpToChapterIndex, vm.chapters.indices.contains(targetChapter) {
+                    await vm.loadChapter(at: targetChapter, targetCharOffset: 0, jumpToLastPage: false)
+                    guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled else { return }
+                }
                 if let audioStream = vm.detectedAudioStream {
                     launchDetectedAudioStream(audioStream, vm: vm)
                 } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {

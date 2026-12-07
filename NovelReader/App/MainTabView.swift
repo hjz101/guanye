@@ -87,6 +87,15 @@ struct MainTabView: View {
     @State private var audioReaderBook: Book?
     @State private var deepLinkMangaBook: Book?
     @State private var deepLinkVideoBook: Book?
+    @State private var localSearchTarget: LocalSearchTarget?
+    @State private var pendingLocalSearchTarget: LocalSearchTarget?
+
+    /// A book opened from local-library search at a specific chapter.
+    private struct LocalSearchTarget: Identifiable {
+        let book: Book
+        let chapterIndex: Int
+        var id: String { "\(book.id.uuidString)-\(chapterIndex)" }
+    }
 
     @FocusState private var isSearchFieldFocused: Bool
     @Namespace private var dockNamespace
@@ -118,7 +127,13 @@ struct MainTabView: View {
                 if isSearchExpanded {
                     SourceSearchView(
                         searchText: $searchQuery,
-                        submitToken: searchSubmitToken
+                        submitToken: searchSubmitToken,
+                        onOpenLocalBook: { book, chapterIndex, _ in
+                            selectedTab = .bookshelf
+                            isSearchExpanded = false
+                            if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, chapterIndex: chapterIndex) }
+                            else { localSearchTarget = LocalSearchTarget(book: book, chapterIndex: chapterIndex) }
+                        }
                     )
                     .transition(.opacity)
                 }
@@ -224,6 +239,11 @@ struct MainTabView: View {
             VideoPlayerView(book: book)
                 .environment(\.appPrivacyLocked, privacyLocked)
         }
+        .fullScreenCover(item: $localSearchTarget) { target in
+            ReaderView(book: target.book, jumpToChapterIndex: target.chapterIndex)
+                .id(target.id)
+                .environment(\.appPrivacyLocked, privacyLocked)
+        }
         .onOpenURL { url in
             ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
             configurePrivacy(authenticate: true)
@@ -239,6 +259,10 @@ struct MainTabView: View {
             if let pending = pendingAudioReaderBook {
                 pendingAudioReaderBook = nil
                 audioReaderBook = pending
+            }
+            if let pending = pendingLocalSearchTarget {
+                pendingLocalSearchTarget = nil
+                localSearchTarget = pending
             }
             ingress.resume(
                 prepare: { try await AppFileImport.prepare($0) },

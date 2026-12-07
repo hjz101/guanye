@@ -59,8 +59,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         var dimView: UIView?
         var curlBackContainer: UIView?
         var curlHighlightLayer: CAGradientLayer?
-        var currentMaskLayer: CAShapeLayer?
-        var targetMaskLayer: CAShapeLayer?
+        var clipContainer: UIView?
+        var clippedView: UIView?
         var isAnimatingToEnd: Bool = false
         var animStartProgress: CGFloat = 0
         var animTargetProgress: CGFloat = 1
@@ -77,7 +77,6 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     private var emittedPagesQueue: [Int] = []
     private var lastReportedAvailableSize: CGSize = .zero
     private var activeTransition: ActiveTransition?
-    private var prewarmedPage: (index: Int, token: UUID, size: CGSize, vc: ReaderPageContentViewController)?
     private var flashOverlayView: UIView?
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var panRecognizer: UIPanGestureRecognizer?
@@ -170,7 +169,6 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         if currentVC == nil || !isSameChapter || !isSameMode {
             cancelActiveTransitionImmediately()
-            prewarmedPage = nil
             emittedPagesQueue.removeAll()
             lastRenderToken = newState.renderToken
             lastDisplayedPage = safePage
@@ -230,7 +228,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             pageAttributedText: sliceText,
             config: state.config,
             boundaryRole: .current,
-            fallbackSafeAreaInsets: view.safeAreaInsets
+            fallbackSafeAreaInsets: view.safeAreaInsets,
+            renderToken: state.renderToken
         )
         vc.setHighlightedParagraphIndex(state.highlightedParagraphIndex)
         vc.setParagraphHighlights(state.paragraphHighlights)
@@ -318,17 +317,6 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         case .forward:
             let nextIndex = lastDisplayedPage + 1
             if nextIndex < state.slices.count {
-                if let cached = prewarmedPage,
-                   cached.index == nextIndex,
-                   cached.token == state.renderToken,
-                   abs(cached.size.width - view.bounds.width) < 0.5,
-                   abs(cached.size.height - view.bounds.height) < 0.5 {
-                    prewarmedPage = nil
-                    cached.vc.setHighlightedParagraphIndex(state.highlightedParagraphIndex)
-                    cached.vc.setParagraphHighlights(state.paragraphHighlights)
-                    cached.vc.setTTSSpokenParagraphIndex(state.ttsSpokenParagraphIndex)
-                    return cached.vc
-                }
                 return makePageVC(at: nextIndex, state: state)
             }
             return makeAdjacentBoundaryVC(role: .nextChapter, state: state)
@@ -345,33 +333,22 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
               activeTransition == nil,
               view.bounds.width > 10,
               view.bounds.height > 10 else { return }
-        let nextIndex = lastDisplayedPage + 1
-        guard nextIndex < state.slices.count else {
-            prewarmedPage = nil
-            return
-        }
-        if let cached = prewarmedPage,
-           cached.index == nextIndex,
-           cached.token == state.renderToken,
-           abs(cached.size.width - view.bounds.width) < 0.5,
-           abs(cached.size.height - view.bounds.height) < 0.5 {
-            return
-        }
-        let token = state.renderToken
-        let targetSize = view.bounds.size
-        Task { @MainActor [weak self] in
-            guard let self,
-                  self.activeTransition == nil,
-                  let currentState = self.state,
-                  currentState.renderToken == token,
-                  self.lastDisplayedPage + 1 == nextIndex,
-                  abs(self.view.bounds.width - targetSize.width) < 0.5,
-                  abs(self.view.bounds.height - targetSize.height) < 0.5 else { return }
-            let vc = self.makePageVC(at: nextIndex, state: currentState)
-            vc.view.frame = CGRect(origin: .zero, size: targetSize)
-            vc.view.layoutIfNeeded()
-            self.prewarmedPage = (nextIndex, token, targetSize, vc)
-        }
+        let scale = view.window?.screen.scale
+            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
+            ?? 2.0
+        let sa = view.safeAreaInsets
+        ReaderPageRenderCache.shared.prewarmPages(
+            around: lastDisplayedPage,
+            renderToken: state.renderToken,
+            fullAttributedText: state.fullAttributedText,
+            slices: state.slices,
+            config: state.config,
+            size: view.bounds.size,
+            scale: scale,
+            safeTop: sa.top,
+            safeBottom: sa.bottom,
+            paragraphHighlights: state.paragraphHighlights
+        )
     }
 
     private func mountSinglePage(_ newVC: ReaderPageContentViewController) {
@@ -603,35 +580,47 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             incomingVC.view.alpha = 0
 
         case .wipe:
+            // Pure hardware scissor clip (`clipsToBounds` container) instead of `CAShapeLayer` mask
+            // so Core Animation never allocates a full-screen off-screen render pass at 120Hz.
+            let clipContainer = UIView(frame: bounds)
+            clipContainer.clipsToBounds = true
+            clipContainer.isUserInteractionEnabled = false
             if direction == .forward {
                 view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
-                let mask = CAShapeLayer()
-                currentVC.view.layer.mask = mask
-                transition.currentMaskLayer = mask
+                view.insertSubview(clipContainer, aboveSubview: incomingVC.view)
+                currentVC.view.frame = bounds
+                clipContainer.addSubview(currentVC.view)
+                transition.clippedView = currentVC.view
             } else {
-                view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
-                let mask = CAShapeLayer()
-                incomingVC.view.layer.mask = mask
-                transition.targetMaskLayer = mask
+                view.insertSubview(clipContainer, aboveSubview: currentVC.view)
+                incomingVC.view.frame = bounds
+                clipContainer.addSubview(incomingVC.view)
+                transition.clippedView = incomingVC.view
             }
+            transition.clipContainer = clipContainer
             let shadow = makeEdgeShadowLayer(vertical: false)
             view.layer.addSublayer(shadow)
             transition.shadowLayer = shadow
 
         case .customCurl:
+            let clipContainer = UIView(frame: bounds)
+            clipContainer.clipsToBounds = true
+            clipContainer.isUserInteractionEnabled = false
             if direction == .forward {
                 view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
-                let mask = CAShapeLayer()
-                currentVC.view.layer.mask = mask
-                transition.currentMaskLayer = mask
+                view.insertSubview(clipContainer, aboveSubview: incomingVC.view)
+                currentVC.view.frame = bounds
+                clipContainer.addSubview(currentVC.view)
+                transition.clippedView = currentVC.view
             } else {
-                view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
-                let mask = CAShapeLayer()
-                incomingVC.view.layer.mask = mask
-                transition.targetMaskLayer = mask
+                view.insertSubview(clipContainer, aboveSubview: currentVC.view)
+                incomingVC.view.frame = bounds
+                clipContainer.addSubview(incomingVC.view)
+                transition.clippedView = incomingVC.view
             }
+            transition.clipContainer = clipContainer
 
-            // Pure-GPU folded curl backside strip with cylindrical paper specular highlight + drop shadow.
+            // Zero-copy mirrored curl backside strip with cylindrical paper specular highlight + drop shadow.
             let sourceVC = direction == .forward ? currentVC : incomingVC
             let backContainer = UIView(frame: .zero)
             backContainer.clipsToBounds = true
@@ -734,13 +723,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         case .wipe:
             let cutX = transition.direction == .forward ? w * (1 - p) : w * p
-            let clipRect = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
-            let path = UIBezierPath(rect: clipRect).cgPath
-            if transition.direction == .forward {
-                transition.currentMaskLayer?.path = path
-            } else {
-                transition.targetMaskLayer?.path = path
-            }
+            transition.clipContainer?.frame = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
             updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi) * 0.85)
 
         case .fade:
@@ -749,13 +732,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         case .customCurl:
             let cutX = transition.direction == .forward ? w * (1 - p) : w * p
-            let clipRect = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
-            let path = UIBezierPath(rect: clipRect).cgPath
-            if transition.direction == .forward {
-                transition.currentMaskLayer?.path = path
-            } else {
-                transition.targetMaskLayer?.path = path
-            }
+            transition.clipContainer?.frame = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
 
             // Dynamic curled-leaf backside fold width tapers naturally to 0 at both edges (0 white flash!).
             let pulled = w - cutX
@@ -909,6 +886,14 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         let oldVC = currentVC
         let targetVC = transition.targetVC
+
+        if let clipContainer = transition.clipContainer {
+            if let clippedView = transition.clippedView, clippedView.superview === clipContainer {
+                view.insertSubview(clippedView, aboveSubview: clipContainer)
+                clippedView.frame = view.bounds
+            }
+            clipContainer.removeFromSuperview()
+        }
 
         if let oldView = oldVC?.view {
             resetVisualTransforms(on: oldView)

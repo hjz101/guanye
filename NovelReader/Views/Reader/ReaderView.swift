@@ -103,7 +103,7 @@ struct ReaderView: View {
 
     private var readerCoreCanvas: some View {
         ZStack {
-            readerPaperBackground.ignoresSafeArea()
+            ReaderPaperBackdropLayer().ignoresSafeArea()
             if let vm = viewModel {
                 readerMainContent(vm: vm)
                 readerOverlayStack(vm: vm)
@@ -318,6 +318,7 @@ struct ReaderView: View {
         }
         .onDisappear {
             isReaderVisible = false
+            viewModel?.flushProgressSave(updateLastReadAt: true)
             ttsPlayer.clearChapterSyncHandler(owner: chapterSyncOwner)
             restoreChapterSyncOnAppear = true
             if themeManager.activeBookOverrideID == book.id {
@@ -340,6 +341,9 @@ struct ReaderView: View {
                     apiConfigSnapshot: apiConfig.snapshot,
                     privacyStateProvider: { (ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) }
                 )
+                if suppliedViewModel == nil {
+                    vm.deferIntraChapterPersistence = true
+                }
                 viewModel = vm
                 vm.setPrivacyLocked(appPrivacyLocked)
                 let privacyGeneration = vm.currentPrivacyGeneration()
@@ -591,7 +595,7 @@ struct ReaderView: View {
                                 fullAttributedText: vm.fullAttributedText,
                                 slices: vm.pageSlices,
                                 currentPageIndex: vm.currentPageIndex,
-                                config: settings.typographyConfig(forBookTitle: book.title),
+                                config: vm.activeTypographyConfig,
                                 renderToken: vm.renderToken,
                                 hasPreviousChapter: vm.hasPreviousChapter,
                                 hasNextChapter: vm.hasNextChapter,
@@ -602,7 +606,7 @@ struct ReaderView: View {
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
                                 onPageChanged: { index in
-                                    selectedParagraph = nil
+                                    if selectedParagraph != nil { selectedParagraph = nil }
                                     vm.handlePageChanged(to: index)
                                 },
                                 onRequestNextChapter: {
@@ -644,7 +648,7 @@ struct ReaderView: View {
                                 fullAttributedText: vm.fullAttributedText,
                                 slices: vm.pageSlices,
                                 currentPageIndex: vm.currentPageIndex,
-                                config: settings.typographyConfig(forBookTitle: book.title),
+                                config: vm.activeTypographyConfig,
                                 renderToken: vm.renderToken,
                                 hasPreviousChapter: vm.hasPreviousChapter,
                                 hasNextChapter: vm.hasNextChapter,
@@ -655,7 +659,7 @@ struct ReaderView: View {
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
                                 onPageChanged: { index in
-                                    selectedParagraph = nil
+                                    if selectedParagraph != nil { selectedParagraph = nil }
                                     vm.handlePageChanged(to: index)
                                 },
                                 onRequestNextChapter: {
@@ -700,42 +704,52 @@ struct ReaderView: View {
         }
     }
 
-    private var readerPaperBackground: some View {
-        let pack = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
-        let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark)
-        return ZStack {
-            settings.effectiveBackgroundColor
-            if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
-                GeometryReader { geo in
-                    if pack.readerPaper.backgroundTileMode {
-                        Image(uiImage: img)
-                            .resizable(resizingMode: .tile)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    } else {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
+    /// Isolated static backdrop view that does not observe `ReaderViewModel`, preventing SwiftUI
+    /// from re-evaluating wallpaper/texture/artwork views on every page turn.
+    private struct ReaderPaperBackdropLayer: View {
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(ReaderSettingsStore.self) private var settings
+        @Environment(ThemeManager.self) private var themeManager
+
+        var body: some View {
+            let isDark = settings.effectiveIsDark
+            let pack = themeManager.effectivePack(for: isDark ? .dark : .light)
+            let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
+            let palette = themeManager.resolvedPalette(colorScheme: colorScheme)
+            ZStack {
+                settings.effectiveBackgroundColor
+                if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
+                    GeometryReader { geo in
+                        if pack.readerPaper.backgroundTileMode {
+                            Image(uiImage: img)
+                                .resizable(resizingMode: .tile)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        } else {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        }
                     }
+                    settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
                 }
-                settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
-            }
-            if pack.readerPaper.texture != .none {
-                ProceduralPaperTextureView(
-                    texture: pack.readerPaper.texture,
-                    intensity: pack.readerPaper.textureIntensity,
-                    isDark: settings.effectiveIsDark
-                )
-            }
-            if pack.readerPaper.backdropArtwork != .none {
-                ReaderBackdropArtworkView(
-                    artwork: pack.readerPaper.backdropArtwork,
-                    accentColor: palette.accent,
-                    inkColor: settings.effectiveTextColor,
-                    isDark: settings.effectiveIsDark
-                )
+                if pack.readerPaper.texture != .none {
+                    ProceduralPaperTextureView(
+                        texture: pack.readerPaper.texture,
+                        intensity: pack.readerPaper.textureIntensity,
+                        isDark: isDark
+                    )
+                }
+                if pack.readerPaper.backdropArtwork != .none {
+                    ReaderBackdropArtworkView(
+                        artwork: pack.readerPaper.backdropArtwork,
+                        accentColor: palette.accent,
+                        inkColor: settings.effectiveTextColor,
+                        isDark: isDark
+                    )
+                }
             }
         }
     }
@@ -1761,6 +1775,7 @@ struct ReaderView: View {
         if shouldTrackReading {
             readingRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
         } else {
+            viewModel?.flushProgressSave(updateLastReadAt: true)
             recordReadingSession()
         }
     }

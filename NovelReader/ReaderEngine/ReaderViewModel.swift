@@ -3,7 +3,7 @@ import Observation
 import SwiftData
 import UIKit
 
-struct AdjacentPagePreview {
+struct AdjacentPagePreview: @unchecked Sendable {
     let chapterIndex: Int
     let chapterTitle: String
     let chapterProgressText: String
@@ -45,6 +45,7 @@ final class ReaderViewModel {
     /// Permanent user highlight ink hex keyed by 0-based body paragraph index.
     var paragraphHighlights: [Int: String] = [:]
     var fullAttributedText: NSAttributedString = NSAttributedString()
+    private(set) var activeTypographyConfig: ReaderTypographyConfig
     let verticalStyling = ReaderParagraphStyler()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
@@ -78,6 +79,13 @@ final class ReaderViewModel {
     private var chapterLoadGeneration: UInt64 = 0
     private var renderedChapterIndex: Int?
     private var visibleAIParagraphs: [Int: String] = [:]
+    /// When `true` (used by live `ReaderView`), intra-chapter page turns debounce SwiftData writes
+    /// so rapid flipping performs zero disk I/O and never triggers background bookshelf `@Query` reloads.
+    /// Chapter changes, bookmarks, backgrounding, and `onDisappear` flush immediately via `flushProgressSave()`.
+    @ObservationIgnored var deferIntraChapterPersistence: Bool = false
+    @ObservationIgnored private var progressSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var hasPendingProgressSave: Bool = false
+
     private var preloadTask: Task<Void, Never>?
     private var typographyTask: Task<Void, Never>?
     private var batchCacheTask: Task<Void, Never>?
@@ -99,6 +107,7 @@ final class ReaderViewModel {
         self.chapterListResolver = chapterListResolver
         self.privacyStateProvider = privacyStateProvider
         self.observedLivePrivacyGeneration = privacyStateProvider?().generation
+        self.activeTypographyConfig = settings.typographyConfig(forBookTitle: book.title)
         self.chapters = book.sortedChapters
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
@@ -128,6 +137,8 @@ final class ReaderViewModel {
         chapterLoadGeneration &+= 1
         preloadTask?.cancel()
         typographyTask?.cancel()
+        progressSaveTask?.cancel()
+        hasPendingProgressSave = false
         cancelBatchCache()
         isChapterLoadInFlight = false
         isLoading = false
@@ -326,6 +337,7 @@ final class ReaderViewModel {
             let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
 
             // The entire candidate is ready. No suspension occurs while committing its visible state.
+            activeTypographyConfig = config
             verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
             currentChapterIndex = index
             rawChapterTitle = chapter.title
@@ -336,7 +348,8 @@ final class ReaderViewModel {
             currentChapterLocalNotes = localState.notes
             paragraphHighlights = localState.highlights
             chapterComments = localState.comments
-            fullAttributedText = attributed
+            activeTypographyConfig = config
+        fullAttributedText = attributed
             pageSlices = slices
             currentPageIndex = page
             currentCharOffset = slices[page].range.location
@@ -430,37 +443,49 @@ final class ReaderViewModel {
         guard let structured = try? await resolveStructuredContent(for: chapter) else { return }
         guard canContinue(privacyGeneration: generation) else { return }
 
-        let stripped = TextPaginator.stripDuplicateLeadingTitle(
-            chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
-        )
-        let cleaned = applyActiveReplaceRules(to: stripped.text)
-        let displayTitle = settings.chineseScriptMode.convert(chapter.title)
-        let displayText = settings.chineseScriptMode.convert(cleaned)
-        let config = settings.typographyConfig(forBookTitle: book.title)
-        let attr = TextPaginator.buildAttributedChapter(
-            title: displayTitle,
-            content: displayText,
-            config: config,
-            comments: stripped.comments,
-            showComments: settings.showInlineComments
-        )
+        let chapterTitle = chapter.title
+        let rawPlainText = structured.plainText
+        let rawComments = structured.comments
+        let rules = activeReplaceRules()
+        let bookTitle = book.title
+        let scriptMode = settings.chineseScriptMode
+        let config = activeTypographyConfig
+        let showComments = settings.showInlineComments
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
-        let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
-        guard !slices.isEmpty else { return }
+        let totalChapters = max(1, chapters.count)
 
-        let pageIdx = isNext ? 0 : (slices.count - 1)
-        let slice = slices[pageIdx]
-        guard NSMaxRange(slice.range) <= attr.length else { return }
-        let pageAttr = TextPaginator.pageAttributedSubstring(from: attr, range: slice.range)
-        let pct = Double(targetIndex + 1) / Double(max(1, chapters.count)) * 100
-        let preview = AdjacentPagePreview(
-            chapterIndex: targetIndex,
-            chapterTitle: displayTitle,
-            chapterProgressText: String(format: "%.1f%%", pct),
-            pageIndex: pageIdx,
-            pageCount: slices.count,
-            pageAttributedText: pageAttr
-        )
+        let preview: AdjacentPagePreview? = await Task.detached(priority: .utility) {
+            let stripped = TextPaginator.stripDuplicateLeadingTitle(
+                chapterTitle: chapterTitle, content: rawPlainText, comments: rawComments
+            )
+            let cleaned = ReplaceRuleEngine.apply(rules: rules, to: stripped.text, bookTitle: bookTitle)
+            let displayTitle = scriptMode.convert(chapterTitle)
+            let displayText = scriptMode.convert(cleaned)
+            let attr = TextPaginator.buildAttributedChapter(
+                title: displayTitle,
+                content: displayText,
+                config: config,
+                comments: stripped.comments,
+                showComments: showComments
+            )
+            let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+            guard !slices.isEmpty else { return nil }
+            let pageIdx = isNext ? 0 : (slices.count - 1)
+            let slice = slices[pageIdx]
+            guard NSMaxRange(slice.range) <= attr.length else { return nil }
+            let pageAttr = TextPaginator.pageAttributedSubstring(from: attr, range: slice.range)
+            let pct = Double(targetIndex + 1) / Double(totalChapters) * 100
+            return AdjacentPagePreview(
+                chapterIndex: targetIndex,
+                chapterTitle: displayTitle,
+                chapterProgressText: String(format: "%.1f%%", pct),
+                pageIndex: pageIdx,
+                pageCount: slices.count,
+                pageAttributedText: pageAttr
+            )
+        }.value
+
+        guard canContinue(privacyGeneration: generation), let preview else { return }
         if isNext {
             nextChapterFirstPage = preview
         } else {
@@ -738,6 +763,7 @@ final class ReaderViewModel {
             errorMessage = nil
             hasPaginationError = false
         }
+        activeTypographyConfig = config
         fullAttributedText = attr
         verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
         pageSlices = slices
@@ -758,10 +784,31 @@ final class ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(pageIndex) else { return }
         currentPageIndex = pageIndex
         currentCharOffset = pageSlices[pageIndex].range.location
-        // Avoid mutating `book.lastReadAt` on every single intra-chapter page turn so BookshelfView's
-        // `@Query(sort: \Book.lastReadAt)` does not re-sort and stall the main thread mid-flip.
-        let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
-        saveProgress(updateLastReadAt: shouldTouchTimestamp)
+        if deferIntraChapterPersistence {
+            scheduleDebouncedProgressSave()
+        } else {
+            let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+            saveProgress(updateLastReadAt: shouldTouchTimestamp)
+        }
+    }
+
+    private func scheduleDebouncedProgressSave() {
+        hasPendingProgressSave = true
+        progressSaveTask?.cancel()
+        let generation = currentPrivacyGeneration()
+        progressSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard let self, !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
+            self.flushProgressSave(updateLastReadAt: Date().timeIntervalSince(self.book.lastReadAt) >= 30)
+        }
+    }
+
+    func flushProgressSave(updateLastReadAt: Bool = true) {
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        guard hasPendingProgressSave else { return }
+        hasPendingProgressSave = false
+        saveProgress(updateLastReadAt: updateLastReadAt)
     }
 
     var aiReadContextText: String {
@@ -1129,6 +1176,9 @@ final class ReaderViewModel {
 
     private func saveProgress(updateLastReadAt: Bool = true) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        hasPendingProgressSave = false
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         if updateLastReadAt {

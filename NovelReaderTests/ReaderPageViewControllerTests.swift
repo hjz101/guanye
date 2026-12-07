@@ -269,9 +269,11 @@ final class ReaderPageViewControllerTests: XCTestCase {
         let page0 = coord.makePageVC(at: 0)
         pvc.setViewControllers([page0], direction: .forward, animated: false)
 
-        // Backface must be a real 1x UIImage embedded in a UIImageView (never blank _UIReplicantView).
+        // Backface must be a real zero-copy mirrored UIImage embedded in a UIImageView (never blank _UIReplicantView).
         let backImage = try XCTUnwrap(page0.makeMirroredBackImage())
-        XCTAssertEqual(backImage.scale, 1.0, accuracy: 0.01)
+        XCTAssertNotNil(backImage.cgImage)
+        XCTAssertEqual(backImage.imageOrientation, .upMirrored)
+        XCTAssertGreaterThanOrEqual(backImage.scale, 1.0)
         XCTAssertEqual(backImage.size.width, 390, accuracy: 1.0)
         XCTAssertEqual(backImage.size.height, 844, accuracy: 1.0)
         let backVC = try XCTUnwrap(coord.pageViewController(pvc, viewControllerAfter: page0) as? ReaderPageBackViewController)
@@ -372,5 +374,57 @@ final class ReaderPageViewControllerTests: XCTestCase {
             XCTAssertFalse(container.isTransitioning)
             XCTAssertEqual(container.lastDisplayedPage, 2)
         }
+    }
+
+    func testBackgroundPageRenderCachePrewarmsNeighborPages() async throws {
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .paper
+        )
+        let body = Array(repeating: "离屏预渲染缓存验证文本，确保相邻页在后台线程提前绘制完成。", count: 60).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 3)
+
+        let token = UUID()
+        let size = CGSize(width: 390, height: 844)
+        ReaderPageRenderCache.shared.prewarmPages(
+            around: 0,
+            renderToken: token,
+            fullAttributedText: attr,
+            slices: slices,
+            config: config,
+            size: size,
+            scale: 2.0,
+            safeTop: 59,
+            safeBottom: 34,
+            paragraphHighlights: [:]
+        )
+
+        let expectedKey = try XCTUnwrap(ReaderPageRenderCache.cacheKey(
+            renderToken: token,
+            pageIndex: 1,
+            boundaryRole: .current,
+            size: size,
+            scale: 2.0,
+            safeTop: 59,
+            safeBottom: 34,
+            highlightedParagraphIndex: nil,
+            paragraphHighlightsCount: 0,
+            ttsSpokenParagraphIndex: nil
+        ))
+        for _ in 0..<40 where ReaderPageRenderCache.shared.cachedEntry(forKey: expectedKey) == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let cached = try XCTUnwrap(ReaderPageRenderCache.shared.cachedEntry(forKey: expectedKey))
+        XCTAssertGreaterThan(cached.visibleLength, 0)
+        XCTAssertEqual(cached.image.size.width, 390, accuracy: 1.0)
+        XCTAssertEqual(cached.image.size.height, 844, accuracy: 1.0)
     }
 }

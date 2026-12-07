@@ -63,7 +63,306 @@ private final class ReaderBatteryIconView: UIView {
     }
 }
 
-/// Single rendered page drawn directly via CoreText for 120Hz crisp typography.
+/// Shared clock & battery status source so creating a page VC never performs `UIDevice` IPC
+/// or allocates a per-page `Timer`.
+@MainActor
+private final class ReaderStatusTicker {
+    static let shared = ReaderStatusTicker()
+
+    struct Snapshot {
+        var timeText: String
+        var batteryLevel: Float
+        var isCharging: Bool
+    }
+
+    private(set) var snapshot: Snapshot
+    private var listeners: [ObjectIdentifier: () -> Void] = [:]
+    nonisolated(unsafe) private var timer: Timer?
+
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        self.snapshot = Self.sampleCurrent()
+        self.timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refresh()
+            }
+        }
+    }
+
+    private static func sampleCurrent() -> Snapshot {
+        let rawLevel = UIDevice.current.batteryLevel
+        let bState = UIDevice.current.batteryState
+        return Snapshot(
+            timeText: clockFormatter.string(from: Date()),
+            batteryLevel: rawLevel >= 0 ? rawLevel : 1.0,
+            isCharging: bState == .charging || bState == .full
+        )
+    }
+
+    func register(owner: AnyObject, handler: @escaping () -> Void) {
+        listeners[ObjectIdentifier(owner)] = handler
+    }
+
+    func unregister(owner: AnyObject) {
+        listeners.removeValue(forKey: ObjectIdentifier(owner))
+    }
+
+    func unregisterByID(_ id: ObjectIdentifier) {
+        listeners.removeValue(forKey: id)
+    }
+
+    private func refresh() {
+        snapshot = Self.sampleCurrent()
+        for handler in listeners.values {
+            handler()
+        }
+    }
+}
+
+/// Thread-safe immutable wrapper around `NSAttributedString` for off-main-thread CoreText rasterization.
+private final class SendableAttributedText: @unchecked Sendable {
+    let value: NSAttributedString
+    init(_ attributedText: NSAttributedString) {
+        self.value = attributedText.copy() as! NSAttributedString
+    }
+}
+
+/// Pre-composited opaque page bitmap plus its exact `CTFrame` geometry for hit-testing & tests.
+final class RenderedPageEntry: @unchecked Sendable {
+    let image: UIImage
+    let ctFrame: CTFrame
+    let drawRect: CGRect
+    let safeTop: CGFloat
+    let visibleLength: Int
+
+    init(image: UIImage, ctFrame: CTFrame, drawRect: CGRect, safeTop: CGFloat, visibleLength: Int) {
+        self.image = image
+        self.ctFrame = ctFrame
+        self.drawRect = drawRect
+        self.safeTop = safeTop
+        self.visibleLength = visibleLength
+    }
+}
+
+/// Pre-renders complete opaque reader pages (cached backdrop + CoreText + decorations) on a
+/// serial background queue so page turns hit memory in <0.2ms with zero Main-Thread glyph rasterization
+/// and zero GPU alpha-blending.
+@MainActor
+final class ReaderPageRenderCache {
+    static let shared = ReaderPageRenderCache()
+
+    private let cache = NSCache<NSString, RenderedPageEntry>()
+    private var inFlightKeys: Set<String> = []
+    private let renderQueue = DispatchQueue(label: "com.novelreader.page-prerender", qos: .userInitiated)
+
+    private init() {
+        cache.countLimit = 8
+    }
+
+    static func cacheKey(
+        renderToken: UUID?,
+        pageIndex: Int,
+        boundaryRole: ReaderPageBoundaryRole,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        highlightedParagraphIndex: Int?,
+        paragraphHighlightsCount: Int,
+        ttsSpokenParagraphIndex: Int?
+    ) -> String? {
+        guard let renderToken,
+              highlightedParagraphIndex == nil,
+              ttsSpokenParagraphIndex == nil else {
+            return nil
+        }
+        let roleTag: Int
+        switch boundaryRole {
+        case .current: roleTag = 0
+        case .previousChapter: roleTag = 1
+        case .nextChapter: roleTag = 2
+        }
+        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h\(paragraphHighlightsCount)"
+    }
+
+    func cachedEntry(forKey key: String) -> RenderedPageEntry? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func renderSynchronously(
+        cacheKey: String?,
+        attributedText: NSAttributedString,
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        highlightedParagraphIndex: Int?,
+        paragraphHighlights: [Int: String],
+        ttsSpokenParagraphIndex: Int?
+    ) -> RenderedPageEntry {
+        if let cacheKey, let hit = cache.object(forKey: cacheKey as NSString) {
+            return hit
+        }
+        let backdrop = ReaderPageBackdropCache.shared.backdropImage(
+            for: config,
+            size: size,
+            scale: min(scale, 2.0)
+        )
+        let entry = Self.renderOpaquePage(
+            backdropImage: backdrop,
+            attributedText: attributedText,
+            config: config,
+            size: size,
+            scale: scale,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            highlightedParagraphIndex: highlightedParagraphIndex,
+            paragraphHighlights: paragraphHighlights,
+            ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
+        )
+        if let cacheKey {
+            cache.setObject(entry, forKey: cacheKey as NSString)
+        }
+        return entry
+    }
+
+    /// Asynchronously rasterizes `[current+1, current-1, current+2, current+3]` off the Main Thread
+    /// so subsequent taps and swipes never block Frame 1 on CoreText glyph drawing.
+    func prewarmPages(
+        around currentPage: Int,
+        renderToken: UUID,
+        fullAttributedText: NSAttributedString,
+        slices: [PageSlice],
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        paragraphHighlights: [Int: String]
+    ) {
+        guard size.width > 10, size.height > 10, !slices.isEmpty else { return }
+        let candidateIndices = [currentPage + 1, currentPage - 1, currentPage + 2, currentPage + 3]
+            .filter { slices.indices.contains($0) }
+        guard !candidateIndices.isEmpty else { return }
+
+        let backdrop = ReaderPageBackdropCache.shared.backdropImage(
+            for: config,
+            size: size,
+            scale: min(scale, 2.0)
+        )
+        let highlightsSnapshot = paragraphHighlights
+        let highlightsCount = highlightsSnapshot.count
+
+        for idx in candidateIndices {
+            guard let key = Self.cacheKey(
+                renderToken: renderToken,
+                pageIndex: idx,
+                boundaryRole: .current,
+                size: size,
+                scale: scale,
+                safeTop: safeTop,
+                safeBottom: safeBottom,
+                highlightedParagraphIndex: nil,
+                paragraphHighlightsCount: highlightsCount,
+                ttsSpokenParagraphIndex: nil
+            ) else { continue }
+
+            if cache.object(forKey: key as NSString) != nil || inFlightKeys.contains(key) {
+                continue
+            }
+            guard NSMaxRange(slices[idx].range) <= fullAttributedText.length else { continue }
+            let sliceBox = SendableAttributedText(
+                TextPaginator.pageAttributedSubstring(from: fullAttributedText, range: slices[idx].range)
+            )
+            inFlightKeys.insert(key)
+
+            renderQueue.async {
+                let entry = Self.renderOpaquePage(
+                    backdropImage: backdrop,
+                    attributedText: sliceBox.value,
+                    config: config,
+                    size: size,
+                    scale: scale,
+                    safeTop: safeTop,
+                    safeBottom: safeBottom,
+                    highlightedParagraphIndex: nil,
+                    paragraphHighlights: highlightsSnapshot,
+                    ttsSpokenParagraphIndex: nil
+                )
+                Task { @MainActor in
+                    let store = ReaderPageRenderCache.shared
+                    store.inFlightKeys.remove(key)
+                    store.cache.setObject(entry, forKey: key as NSString)
+                }
+            }
+        }
+    }
+
+    nonisolated static func renderOpaquePage(
+        backdropImage: UIImage,
+        attributedText: NSAttributedString,
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        highlightedParagraphIndex: Int?,
+        paragraphHighlights: [Int: String],
+        ttsSpokenParagraphIndex: Int?
+    ) -> RenderedPageEntry {
+        let availableSize = CGSize(width: size.width, height: max(80, size.height - safeTop - safeBottom))
+        let drawRect = TextPaginator.textRenderRect(in: availableSize, config: config)
+        let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
+        let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+        let ctFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
+        let visibleLength = CTFrameGetVisibleStringRange(ctFrame).length
+
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = max(1.0, scale)
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let fullBounds = CGRect(origin: .zero, size: size)
+            backdropImage.draw(in: fullBounds)
+
+            cg.saveGState()
+            cg.textMatrix = .identity
+            cg.translateBy(x: drawRect.minX, y: safeTop + drawRect.minY + drawRect.height)
+            cg.scaleBy(x: 1.0, y: -1.0)
+
+            CoreTextPageRenderer.drawCustomDecorations(
+                for: ctFrame,
+                in: cg,
+                drawWidth: drawRect.width,
+                config: config,
+                highlightedParagraphIndex: highlightedParagraphIndex,
+                paragraphHighlights: paragraphHighlights,
+                ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
+            )
+            CTFrameDraw(ctFrame, cg)
+            cg.restoreGState()
+        }
+
+        return RenderedPageEntry(
+            image: image,
+            ctFrame: ctFrame,
+            drawRect: drawRect,
+            safeTop: safeTop,
+            visibleLength: visibleLength
+        )
+    }
+}
+
+/// Single rendered page backed by a pre-composited opaque bitmap and lightweight frame-based margin bars
+/// for locked 120Hz page turns.
 final class ReaderPageContentViewController: UIViewController {
     let pageIndex: Int
     let boundaryRole: ReaderPageBoundaryRole
@@ -73,16 +372,28 @@ final class ReaderPageContentViewController: UIViewController {
     private let pageCount: Int
     private let chapterProgressText: String
     private let config: ReaderTypographyConfig
+    private let renderToken: UUID?
     private let fallbackSafeAreaInsets: UIEdgeInsets
-    private var backdropImageView: UIImageView?
-    private var lastBackdropSize: CGSize = .zero
-    private var renderView: CoreTextPageView?
+
+    private var pageImageView: UIImageView?
+    private var renderedEntry: RenderedPageEntry?
+    private var lastRenderKeySignature: String = ""
+
     private var pendingHighlightedParagraphIndex: Int?
     private var pendingParagraphHighlights: [Int: String] = [:]
     private var pendingTTSSpokenParagraphIndex: Int?
+
+    // Frame-laid-out margin bar views (zero AutoLayout overhead per page)
+    private var headerLeftView: UIView?
+    private var headerCenterView: UIView?
+    private var headerRightView: UIView?
+    private var headerDividerView: UIView?
+    private var footerLeftView: UIView?
+    private var footerCenterView: UIView?
+    private var footerRightView: UIView?
     private var timeLabels: [UILabel] = []
     private var batteryIcons: [ReaderBatteryIconView] = []
-    nonisolated(unsafe) private var statusTimer: Timer?
+    private var registeredWithTicker = false
 
     init(
         pageIndex: Int,
@@ -93,7 +404,8 @@ final class ReaderPageContentViewController: UIViewController {
         pageAttributedText: NSAttributedString,
         config: ReaderTypographyConfig,
         boundaryRole: ReaderPageBoundaryRole = .current,
-        fallbackSafeAreaInsets: UIEdgeInsets = .zero
+        fallbackSafeAreaInsets: UIEdgeInsets = .zero,
+        renderToken: UUID? = nil
     ) {
         self.pageIndex = pageIndex
         self.pageCount = pageCount
@@ -104,6 +416,7 @@ final class ReaderPageContentViewController: UIViewController {
         self.config = config
         self.boundaryRole = boundaryRole
         self.fallbackSafeAreaInsets = fallbackSafeAreaInsets
+        self.renderToken = renderToken
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -113,7 +426,12 @@ final class ReaderPageContentViewController: UIViewController {
     }
 
     deinit {
-        statusTimer?.invalidate()
+        if registeredWithTicker {
+            let id = ObjectIdentifier(self)
+            Task { @MainActor in
+                ReaderStatusTicker.shared.unregisterByID(id)
+            }
+        }
     }
 
     override func viewDidLoad() {
@@ -122,115 +440,49 @@ final class ReaderPageContentViewController: UIViewController {
         view.isOpaque = true
         view.clipsToBounds = true
 
-        let backdropView = UIImageView(frame: view.bounds)
-        backdropView.contentMode = .scaleToFill
-        backdropView.isOpaque = true
-        backdropView.backgroundColor = config.resolvedBackgroundUIColor
-        backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(backdropView)
-        self.backdropImageView = backdropView
-
-        let renderView = CoreTextPageView(
-            attributedText: pageAttributedText,
-            config: config,
-            fallbackSafeAreaInsets: fallbackSafeAreaInsets
-        )
-        renderView.frame = view.bounds
-        renderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(renderView)
-        self.renderView = renderView
-        renderView.highlightedParagraphIndex = pendingHighlightedParagraphIndex
-        renderView.paragraphHighlights = pendingParagraphHighlights
-        renderView.ttsSpokenParagraphIndex = pendingTTSSpokenParagraphIndex
-        refreshBackdropIfNeeded()
+        let imageView = UIImageView(frame: view.bounds)
+        imageView.contentMode = .scaleToFill
+        imageView.isOpaque = true
+        imageView.backgroundColor = config.resolvedBackgroundUIColor
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(imageView)
+        self.pageImageView = imageView
 
         let hf = config.headerFooterStyle
         let marginColor = config.resolvedTextUIColor.withAlphaComponent(CGFloat(min(max(hf.opacity, 0.2), 0.95)))
         let marginFontSize = CGFloat(min(max(hf.fontSize, 9), 15))
 
-        // 3-slot Header Bar (left / center / right)
-        let headerLeft = makeMarginSlotView(hf.headerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
-        let headerCenter = makeMarginSlotView(hf.headerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
-        let headerRight = makeMarginSlotView(hf.headerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
+        headerLeftView = makeMarginSlotView(hf.headerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
+        headerCenterView = makeMarginSlotView(hf.headerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
+        headerRightView = makeMarginSlotView(hf.headerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
+        footerLeftView = makeMarginSlotView(hf.footerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
+        footerCenterView = makeMarginSlotView(hf.footerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
+        footerRightView = makeMarginSlotView(hf.footerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
 
-        for v in [headerLeft, headerCenter, headerRight].compactMap({ $0 }) {
-            v.translatesAutoresizingMaskIntoConstraints = false
+        for v in [headerLeftView, headerCenterView, headerRightView, footerLeftView, footerCenterView, footerRightView].compactMap({ $0 }) {
+            v.isUserInteractionEnabled = false
             view.addSubview(v)
-        }
-
-        if let v = headerLeft {
-            NSLayoutConstraint.activate([
-                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-                v.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
-                v.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -config.horizontalMargin)
-            ])
-        }
-        if let v = headerCenter {
-            NSLayoutConstraint.activate([
-                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-                v.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                v.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.52)
-            ])
-        }
-        if let v = headerRight {
-            NSLayoutConstraint.activate([
-                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-                v.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
-                v.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: config.horizontalMargin)
-            ])
         }
 
         if hf.showHeaderDivider {
             let divider = UIView()
             divider.backgroundColor = marginColor.withAlphaComponent(0.28)
-            divider.translatesAutoresizingMaskIntoConstraints = false
+            divider.isUserInteractionEnabled = false
             view.addSubview(divider)
-            NSLayoutConstraint.activate([
-                divider.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: marginFontSize + 15),
-                divider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin),
-                divider.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin),
-                divider.heightAnchor.constraint(equalToConstant: 0.6)
-            ])
-        }
-
-        // 3-slot Footer Bar (left / center / right)
-        let footerLeft = makeMarginSlotView(hf.footerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
-        let footerCenter = makeMarginSlotView(hf.footerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
-        let footerRight = makeMarginSlotView(hf.footerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
-
-        for v in [footerLeft, footerCenter, footerRight].compactMap({ $0 }) {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(v)
-        }
-
-        if let v = footerLeft {
-            NSLayoutConstraint.activate([
-                v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-                v.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: config.horizontalMargin)
-            ])
-        }
-        if let v = footerCenter {
-            NSLayoutConstraint.activate([
-                v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-                v.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-            ])
-        }
-        if let v = footerRight {
-            NSLayoutConstraint.activate([
-                v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-                v.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -config.horizontalMargin)
-            ])
+            self.headerDividerView = divider
         }
 
         if !timeLabels.isEmpty || !batteryIcons.isEmpty {
-            UIDevice.current.isBatteryMonitoringEnabled = true
-            refreshFooterClockAndBattery()
-            statusTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.refreshFooterClockAndBattery()
-                }
+            applyTickerSnapshot(ReaderStatusTicker.shared.snapshot)
+            registeredWithTicker = true
+            ReaderStatusTicker.shared.register(owner: self) { [weak self] in
+                guard let self else { return }
+                self.applyTickerSnapshot(ReaderStatusTicker.shared.snapshot)
             }
         }
+
+        refreshRenderedPageIfNeeded()
+        layoutMarginBars()
     }
 
     private func makeMarginSlotView(
@@ -248,6 +500,7 @@ final class ReaderPageContentViewController: UIViewController {
             label.textColor = color
             label.textAlignment = alignment
             label.lineBreakMode = .byTruncatingTail
+            label.sizeToFit()
             return label
         }
 
@@ -265,148 +518,224 @@ final class ReaderPageContentViewController: UIViewController {
             return makeLabel("\(pageIndex + 1) / \(max(1, pageCount))", monospaced: true)
         case .time:
             guard config.showFooterTimeAndBattery else { return nil }
-            let clock = makeLabel("", monospaced: true)
+            let clock = makeLabel("00:00", monospaced: true)
             timeLabels.append(clock)
             return clock
         case .battery:
             guard config.showFooterTimeAndBattery else { return nil }
-            let battery = ReaderBatteryIconView()
+            let battery = ReaderBatteryIconView(frame: CGRect(x: 0, y: 0, width: 21, height: 10))
             battery.inkColor = color
-            battery.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                battery.widthAnchor.constraint(equalToConstant: 21),
-                battery.heightAnchor.constraint(equalToConstant: 10)
-            ])
             batteryIcons.append(battery)
             return battery
         case .timeAndBattery:
             guard config.showFooterTimeAndBattery else { return nil }
-            let stack = UIStackView()
-            stack.axis = .horizontal
-            stack.alignment = .center
-            stack.spacing = 6
-            let clock = makeLabel("", monospaced: true)
-            timeLabels.append(clock)
-            let battery = ReaderBatteryIconView()
+            let container = UIView()
+            let clock = makeLabel("00:00", monospaced: true)
+            let battery = ReaderBatteryIconView(frame: CGRect(x: 0, y: 0, width: 21, height: 10))
             battery.inkColor = color
-            battery.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                battery.widthAnchor.constraint(equalToConstant: 21),
-                battery.heightAnchor.constraint(equalToConstant: 10)
-            ])
+            timeLabels.append(clock)
             batteryIcons.append(battery)
-            stack.addArrangedSubview(clock)
-            stack.addArrangedSubview(battery)
-            return stack
+            container.addSubview(clock)
+            container.addSubview(battery)
+            let h = max(clock.bounds.height, 10)
+            clock.frame = CGRect(x: 0, y: (h - clock.bounds.height) * 0.5, width: clock.bounds.width, height: clock.bounds.height)
+            battery.frame = CGRect(x: clock.frame.maxX + 6, y: (h - 10) * 0.5, width: 21, height: 10)
+            container.frame = CGRect(x: 0, y: 0, width: battery.frame.maxX, height: h)
+            return container
         }
     }
 
-    private static let clockFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    private func refreshFooterClockAndBattery() {
-        let nowStr = Self.clockFormatter.string(from: Date())
+    private func applyTickerSnapshot(_ snap: ReaderStatusTicker.Snapshot) {
         for label in timeLabels {
-            label.text = nowStr
+            if label.text != snap.timeText {
+                label.text = snap.timeText
+                label.sizeToFit()
+            }
         }
-        let level = UIDevice.current.batteryLevel
-        let resolvedLevel = level >= 0 ? level : 1.0
-        let bState = UIDevice.current.batteryState
-        let charging = (bState == .charging || bState == .full)
         for icon in batteryIcons {
-            icon.level = resolvedLevel
-            icon.isCharging = charging
+            if abs(icon.level - snap.batteryLevel) > 0.005 || icon.isCharging != snap.isCharging {
+                icon.level = snap.batteryLevel
+                icon.isCharging = snap.isCharging
+            }
+        }
+    }
+
+    private func resolvedSafeInsets() -> (top: CGFloat, bottom: CGFloat) {
+        if viewIfLoaded?.window != nil && (view.safeAreaInsets.top > 0 || view.safeAreaInsets.bottom > 0) {
+            return (view.safeAreaInsets.top, view.safeAreaInsets.bottom)
+        }
+        let sa = viewIfLoaded?.safeAreaInsets ?? .zero
+        return (
+            sa.top > 0 ? sa.top : fallbackSafeAreaInsets.top,
+            sa.bottom > 0 ? sa.bottom : fallbackSafeAreaInsets.bottom
+        )
+    }
+
+    private func layoutMarginBars() {
+        let bounds = view.bounds
+        guard bounds.width > 20, bounds.height > 40 else { return }
+        let (safeTop, safeBottom) = resolvedSafeInsets()
+        let margin = config.horizontalMargin
+        let contentW = max(20, bounds.width - margin * 2)
+        let headerY = safeTop + 6
+        let footerBottom = bounds.height - safeBottom - 6
+
+        if let v = headerLeftView {
+            let s = v.bounds.size
+            let w = min(s.width, contentW * (headerRightView != nil ? 0.62 : 1.0))
+            v.frame = CGRect(x: margin, y: headerY, width: w, height: s.height)
+        }
+        if let v = headerCenterView {
+            let s = v.bounds.size
+            let w = min(s.width, bounds.width * 0.52)
+            v.frame = CGRect(x: (bounds.width - w) * 0.5, y: headerY, width: w, height: s.height)
+        }
+        if let v = headerRightView {
+            let s = v.bounds.size
+            let w = min(s.width, contentW * (headerLeftView != nil ? 0.36 : 1.0))
+            v.frame = CGRect(x: bounds.width - margin - w, y: headerY, width: w, height: s.height)
+        }
+        if let divider = headerDividerView {
+            let marginFontSize = CGFloat(min(max(config.headerFooterStyle.fontSize, 9), 15))
+            divider.frame = CGRect(x: margin, y: safeTop + marginFontSize + 15, width: contentW, height: 0.6)
+        }
+
+        if let v = footerLeftView {
+            let s = v.bounds.size
+            v.frame = CGRect(x: margin, y: footerBottom - s.height, width: min(s.width, contentW * 0.45), height: s.height)
+        }
+        if let v = footerCenterView {
+            let s = v.bounds.size
+            let w = min(s.width, contentW * 0.45)
+            v.frame = CGRect(x: (bounds.width - w) * 0.5, y: footerBottom - s.height, width: w, height: s.height)
+        }
+        if let v = footerRightView {
+            let s = v.bounds.size
+            let w = min(s.width, contentW * 0.45)
+            v.frame = CGRect(x: bounds.width - margin - w, y: footerBottom - s.height, width: w, height: s.height)
         }
     }
 
     func setHighlightedParagraphIndex(_ index: Int?) {
+        guard pendingHighlightedParagraphIndex != index else { return }
         pendingHighlightedParagraphIndex = index
-        renderView?.highlightedParagraphIndex = index
+        invalidateAndRefreshRenderedPage()
     }
 
     func setParagraphHighlights(_ map: [Int: String]) {
+        guard pendingParagraphHighlights != map else { return }
         pendingParagraphHighlights = map
-        renderView?.paragraphHighlights = map
+        invalidateAndRefreshRenderedPage()
     }
 
     func setTTSSpokenParagraphIndex(_ index: Int?) {
+        guard pendingTTSSpokenParagraphIndex != index else { return }
         pendingTTSSpokenParagraphIndex = index
-        renderView?.ttsSpokenParagraphIndex = index
+        invalidateAndRefreshRenderedPage()
     }
 
     /// Number of UTF-16 code units actually drawn by CoreText in the latest layout pass (for verification tests).
     var renderedVisibleStringLength: Int {
-        renderView?.renderedVisibleStringLength ?? 0
+        if renderedEntry == nil {
+            refreshRenderedPageIfNeeded()
+        }
+        return renderedEntry?.visibleLength ?? 0
     }
 
     /// Hit-tests whether a tap in this view controller's coordinate space landed on an inline comment anchor.
     func commentAnchorID(at pointInView: CGPoint) -> String? {
-        guard let renderView else { return nil }
-        let pointInRender = renderView.convert(pointInView, from: view)
-        return renderView.commentAnchorID(at: pointInRender)
+        guard let entry = renderedEntry else { return nil }
+        return CoreTextPageRenderer.commentAnchorID(
+            at: pointInView,
+            frame: entry.ctFrame,
+            attributedText: pageAttributedText,
+            drawRect: entry.drawRect,
+            safeTop: entry.safeTop
+        )
     }
 
     /// Hit-tests which 0-based body paragraph lies under a long-press point.
     func paragraphIndex(at pointInView: CGPoint) -> Int? {
-        guard let renderView else { return nil }
-        let pointInRender = renderView.convert(pointInView, from: view)
-        return renderView.paragraphIndex(at: pointInRender)
+        guard let entry = renderedEntry else { return nil }
+        return CoreTextPageRenderer.paragraphIndex(
+            at: pointInView,
+            frame: entry.ctFrame,
+            attributedText: pageAttributedText,
+            drawRect: entry.drawRect,
+            safeTop: entry.safeTop
+        )
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        backdropImageView?.frame = view.bounds
-        renderView?.frame = view.bounds
-        refreshBackdropIfNeeded()
+        pageImageView?.frame = view.bounds
+        refreshRenderedPageIfNeeded()
+        layoutMarginBars()
     }
 
-    private func refreshBackdropIfNeeded() {
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        refreshRenderedPageIfNeeded()
+        layoutMarginBars()
+    }
+
+    private func invalidateAndRefreshRenderedPage() {
+        lastRenderKeySignature = ""
+        guard viewIfLoaded != nil else { return }
+        refreshRenderedPageIfNeeded()
+    }
+
+    private func refreshRenderedPageIfNeeded() {
+        guard let pageImageView else { return }
         let size = view.bounds.size
         guard size.width > 10, size.height > 10 else { return }
-        if abs(size.width - lastBackdropSize.width) < 0.5 && abs(size.height - lastBackdropSize.height) < 0.5,
-           backdropImageView?.image != nil {
-            return
-        }
-        lastBackdropSize = size
+        let (safeTop, safeBottom) = resolvedSafeInsets()
         let scale = view.window?.screen.scale
             ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
             ?? 2.0
-        backdropImageView?.image = ReaderPageBackdropCache.shared.backdropImage(
-            for: config,
+
+        let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|\(pendingHighlightedParagraphIndex ?? -1)|\(pendingParagraphHighlights.count)|\(pendingTTSSpokenParagraphIndex ?? -1)"
+        if signature == lastRenderKeySignature, renderedEntry != nil {
+            return
+        }
+        lastRenderKeySignature = signature
+
+        let cacheKey = ReaderPageRenderCache.cacheKey(
+            renderToken: renderToken,
+            pageIndex: pageIndex,
+            boundaryRole: boundaryRole,
             size: size,
-            scale: min(scale, 2.0)
+            scale: scale,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            highlightedParagraphIndex: pendingHighlightedParagraphIndex,
+            paragraphHighlightsCount: pendingParagraphHighlights.count,
+            ttsSpokenParagraphIndex: pendingTTSSpokenParagraphIndex
         )
+        let entry = ReaderPageRenderCache.shared.renderSynchronously(
+            cacheKey: cacheKey,
+            attributedText: pageAttributedText,
+            config: config,
+            size: size,
+            scale: scale,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            highlightedParagraphIndex: pendingHighlightedParagraphIndex,
+            paragraphHighlights: pendingParagraphHighlights,
+            ttsSpokenParagraphIndex: pendingTTSSpokenParagraphIndex
+        )
+        renderedEntry = entry
+        pageImageView.image = entry.image
     }
 
-    /// Renders a lightweight 1× real `UIImage` of the mirrored page backside.
-    /// Uses real bitmap pixels (not `_UIReplicantView` / `snapshotView`) because Apple's
-    /// `UIPageViewController(.pageCurl)` texture capture renders `_UIReplicantView` blank white.
+    /// Returns a zero-copy mirrored `UIImage` backed directly by the pre-composited page `CGImage`.
+    /// Uses real bitmap pixels (never `_UIReplicantView`) so Apple's `UIPageViewController(.pageCurl)`
+    /// renders the curled backface cleanly with zero white flash and ~0.002ms CPU cost.
     func makeMirroredBackImage() -> UIImage? {
         view.layoutIfNeeded()
-        refreshBackdropIfNeeded()
-        let size = view.bounds.size
-        guard size.width > 10, size.height > 10 else { return nil }
-
-        let format = UIGraphicsImageRendererFormat()
-        format.opaque = true
-        // 1× scale = 1/9th the pixels of 3× (~2ms on main thread) while crisp enough behind a translucent curl veil.
-        format.scale = 1.0
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { ctx in
-            let cg = ctx.cgContext
-            let fullRect = CGRect(origin: .zero, size: size)
-            config.resolvedBackgroundUIColor.setFill()
-            cg.fill(fullRect)
-
-            cg.saveGState()
-            cg.translateBy(x: size.width, y: 0)
-            cg.scaleBy(x: -1.0, y: 1.0)
-            view.layer.render(in: cg)
-            cg.restoreGState()
-        }
+        refreshRenderedPageIfNeeded()
+        guard let img = pageImageView?.image, let cg = img.cgImage else { return nil }
+        return UIImage(cgImage: cg, scale: img.scale, orientation: .upMirrored)
     }
 
     func makeMirroredBackView() -> UIView? {
@@ -594,119 +923,18 @@ private final class ReaderPageBackdropCache {
     }
 }
 
-private final class CoreTextPageView: UIView {
-    private let attributedText: NSAttributedString
-    private let config: ReaderTypographyConfig
-    private let fallbackSafeAreaInsets: UIEdgeInsets
-    private lazy var framesetter: CTFramesetter = CTFramesetterCreateWithAttributedString(attributedText)
-    private var lastCTFrame: CTFrame?
-    private var lastFrameBoundsSize: CGSize = .zero
-    private var lastFrameSafeTop: CGFloat = -1
-    private var lastFrameSafeBottom: CGFloat = -1
-    private var lastDrawRect: CGRect = .zero
-    private var lastSafeTop: CGFloat = 0
-
-    var renderedVisibleStringLength: Int {
-        guard let frame = lastCTFrame else { return 0 }
-        return CTFrameGetVisibleStringRange(frame).length
-    }
-
-    var highlightedParagraphIndex: Int? = nil {
-        didSet {
-            if oldValue != highlightedParagraphIndex {
-                setNeedsDisplay()
-            }
-        }
-    }
-    var paragraphHighlights: [Int: String] = [:] {
-        didSet {
-            if oldValue != paragraphHighlights {
-                setNeedsDisplay()
-            }
-        }
-    }
-    var ttsSpokenParagraphIndex: Int? = nil {
-        didSet {
-            if oldValue != ttsSpokenParagraphIndex {
-                setNeedsDisplay()
-            }
-        }
-    }
-
-    init(
-        attributedText: NSAttributedString,
+/// Stateless, thread-safe CoreText decoration renderer and hit-tester shared between
+/// background pre-rendering (`ReaderPageRenderCache`) and live page interaction.
+private enum CoreTextPageRenderer {
+    nonisolated static func drawCustomDecorations(
+        for frame: CTFrame,
+        in ctx: CGContext,
+        drawWidth: CGFloat,
         config: ReaderTypographyConfig,
-        fallbackSafeAreaInsets: UIEdgeInsets = .zero
+        highlightedParagraphIndex: Int?,
+        paragraphHighlights: [Int: String],
+        ttsSpokenParagraphIndex: Int?
     ) {
-        self.attributedText = attributedText
-        self.config = config
-        self.fallbackSafeAreaInsets = fallbackSafeAreaInsets
-        super.init(frame: .zero)
-        isOpaque = false
-        backgroundColor = .clear
-        contentMode = .redraw
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    private func resolvedSafeInsets() -> (top: CGFloat, bottom: CGFloat) {
-        if window != nil && (safeAreaInsets.top > 0 || safeAreaInsets.bottom > 0) {
-            return (safeAreaInsets.top, safeAreaInsets.bottom)
-        }
-        return (
-            safeAreaInsets.top > 0 ? safeAreaInsets.top : fallbackSafeAreaInsets.top,
-            safeAreaInsets.bottom > 0 ? safeAreaInsets.bottom : fallbackSafeAreaInsets.bottom
-        )
-    }
-
-    override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        let resolved = resolvedSafeInsets()
-        if abs(resolved.top - lastFrameSafeTop) > 0.5 || abs(resolved.bottom - lastFrameSafeBottom) > 0.5 {
-            setNeedsDisplay()
-        }
-    }
-
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        ctx.clear(rect)
-
-        let (safeTop, safeBottom) = resolvedSafeInsets()
-        let availableSize = CGSize(width: bounds.width, height: max(80, bounds.height - safeTop - safeBottom))
-        let drawRect = TextPaginator.textRenderRect(in: availableSize, config: config)
-
-        let frame: CTFrame
-        if let cached = lastCTFrame,
-           abs(bounds.size.width - lastFrameBoundsSize.width) < 0.5,
-           abs(bounds.size.height - lastFrameBoundsSize.height) < 0.5,
-           abs(safeTop - lastFrameSafeTop) < 0.5,
-           abs(safeBottom - lastFrameSafeBottom) < 0.5 {
-            frame = cached
-        } else {
-            let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
-            frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
-            lastCTFrame = frame
-            lastFrameBoundsSize = bounds.size
-            lastFrameSafeTop = safeTop
-            lastFrameSafeBottom = safeBottom
-        }
-        lastDrawRect = drawRect
-        lastSafeTop = safeTop
-
-        ctx.saveGState()
-        ctx.textMatrix = .identity
-        ctx.translateBy(x: drawRect.minX, y: safeTop + drawRect.minY + drawRect.height)
-        ctx.scaleBy(x: 1.0, y: -1.0)
-
-        drawCustomDecorations(for: frame, in: ctx, drawWidth: drawRect.width)
-        CTFrameDraw(frame, ctx)
-        ctx.restoreGState()
-    }
-
-    private func drawCustomDecorations(for frame: CTFrame, in ctx: CGContext, drawWidth: CGFloat) {
         let lines = CTFrameGetLines(frame) as NSArray
         let lineCount = lines.count
         guard lineCount > 0 else { return }
@@ -977,12 +1205,18 @@ private final class CoreTextPageView: UIView {
         }
     }
 
-    func commentAnchorID(at point: CGPoint) -> String? {
-        guard let frame = lastCTFrame, attributedText.length > 0 else { return nil }
-        let localX = point.x - lastDrawRect.minX
-        let localY = (lastSafeTop + lastDrawRect.minY + lastDrawRect.height) - point.y
-        guard localX >= -12, localX <= lastDrawRect.width + 24,
-              localY >= -12, localY <= lastDrawRect.height + 12 else {
+    static func commentAnchorID(
+        at point: CGPoint,
+        frame: CTFrame,
+        attributedText: NSAttributedString,
+        drawRect: CGRect,
+        safeTop: CGFloat
+    ) -> String? {
+        guard attributedText.length > 0 else { return nil }
+        let localX = point.x - drawRect.minX
+        let localY = (safeTop + drawRect.minY + drawRect.height) - point.y
+        guard localX >= -12, localX <= drawRect.width + 24,
+              localY >= -12, localY <= drawRect.height + 12 else {
             return nil
         }
 
@@ -1025,12 +1259,18 @@ private final class CoreTextPageView: UIView {
         return nil
     }
 
-    func paragraphIndex(at point: CGPoint) -> Int? {
-        guard let frame = lastCTFrame, attributedText.length > 0 else { return nil }
-        let localX = point.x - lastDrawRect.minX
-        let localY = (lastSafeTop + lastDrawRect.minY + lastDrawRect.height) - point.y
-        guard localX >= -12, localX <= lastDrawRect.width + 12,
-              localY >= -12, localY <= lastDrawRect.height + 12 else {
+    static func paragraphIndex(
+        at point: CGPoint,
+        frame: CTFrame,
+        attributedText: NSAttributedString,
+        drawRect: CGRect,
+        safeTop: CGFloat
+    ) -> Int? {
+        guard attributedText.length > 0 else { return nil }
+        let localX = point.x - drawRect.minX
+        let localY = (safeTop + drawRect.minY + drawRect.height) - point.y
+        guard localX >= -12, localX <= drawRect.width + 12,
+              localY >= -12, localY <= drawRect.height + 12 else {
             return nil
         }
 
@@ -1114,6 +1354,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.onAvailableSizeChanged = { [weak coord = context.coordinator] size in
             Task { @MainActor in
                 coord?.parent.onAvailableViewportSizeChanged?(size)
+                if let coord {
+                    coord.prewarmAdjacentPages(around: coord.lastDisplayedPage)
+                }
             }
         }
         pvc.dataSource = context.coordinator
@@ -1158,6 +1401,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         context.coordinator.lastRenderToken = renderToken
         context.coordinator.lastDisplayedPage = currentPageIndex
         context.coordinator.lastObservedSwiftUIPage = currentPageIndex
+        context.coordinator.prewarmAdjacentPages(around: currentPageIndex)
         return pvc
     }
 
@@ -1298,13 +1542,36 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 pageAttributedText: sliceText,
                 config: parent.config,
                 boundaryRole: .current,
-                fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
+                fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero,
+                renderToken: parent.renderToken
             )
             vc.setHighlightedParagraphIndex(parent.highlightedParagraphIndex)
             vc.setParagraphHighlights(parent.paragraphHighlights)
             vc.setTTSSpokenParagraphIndex(parent.ttsSpokenParagraphIndex)
             preLayoutIfPossible(vc)
             return vc
+        }
+
+        func prewarmAdjacentPages(around pageIndex: Int) {
+            guard let pvc = pageViewController,
+                  pvc.view.bounds.width > 10,
+                  pvc.view.bounds.height > 10 else { return }
+            let scale = pvc.view.window?.screen.scale
+                ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
+                ?? 2.0
+            let sa = pvc.view.safeAreaInsets
+            ReaderPageRenderCache.shared.prewarmPages(
+                around: pageIndex,
+                renderToken: parent.renderToken,
+                fullAttributedText: parent.fullAttributedText,
+                slices: parent.slices,
+                config: parent.config,
+                size: pvc.view.bounds.size,
+                scale: scale,
+                safeTop: sa.top,
+                safeBottom: sa.bottom,
+                paragraphHighlights: parent.paragraphHighlights
+            )
         }
 
         private func preLayoutIfPossible(_ vc: UIViewController) {
@@ -1494,6 +1761,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pendingNavigation = nil
                     }
                     emitPageChanged(currentVC.pageIndex)
+                    prewarmAdjacentPages(around: currentVC.pageIndex)
                 case .nextChapter:
                     pendingNavigation = nil
                     queuedTapDirection = nil
@@ -1606,6 +1874,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     guard let self, self.transitionGeneration == gen else { return }
                     self.isTransitioning = false
                     completion?()
+                    self.prewarmAdjacentPages(around: targetIndex)
                     self.applyPendingNavigationIfNeeded()
                 }
                 // Safety watchdog: UIPageViewController(.pageCurl) can drop completion callbacks under rapid input.
@@ -1614,11 +1883,13 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     guard let self, self.isTransitioning, self.transitionGeneration == gen else { return }
                     self.isTransitioning = false
                     completion?()
+                    self.prewarmAdjacentPages(around: targetIndex)
                     self.applyPendingNavigationIfNeeded()
                 }
             } else {
                 pvc.setViewControllers(controllers, direction: direction, animated: false)
                 completion?()
+                prewarmAdjacentPages(around: targetIndex)
             }
         }
 

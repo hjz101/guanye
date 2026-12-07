@@ -63,10 +63,13 @@ struct TTSEngineConfigView: View {
                 switch config.activeEngine {
                 case .system:
                     systemVoiceSection
+                    dualVoiceSection
                 case .edgeTTS:
                     edgeTTSSection
+                    dualVoiceSection
                 case .openAICompat:
                     openAICompatSection
+                    dualVoiceSection
                 case .customHTTP:
                     customHTTPSection
                 }
@@ -899,6 +902,141 @@ struct TTSEngineConfigView: View {
     }
 
     // MARK: - Helpers
+
+    // MARK: - Dual Voice (旁白 / 对话)
+
+    private var dualVoiceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("双声线广播剧")
+
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: Binding(
+                    get: { config.dualVoiceEnabled },
+                    set: { config.dualVoiceEnabled = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("旁白与引号对话自动分音色")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("只认中文引号「」“”『』内的内容，其余按旁白朗读")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+                .tint(palette.accent)
+
+                if config.dualVoiceEnabled {
+                    Divider().opacity(0.3)
+
+                    Text("对话音色")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+
+                    ForEach(dialogueVoiceChoices, id: \.id) { choice in
+                        Button {
+                            setDialogueVoice(choice.id)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: dialogueVoiceIdentifier == choice.id ? "largecircle.fill.circle" : "circle")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(dialogueVoiceIdentifier == choice.id ? palette.accent : palette.inkMuted)
+                                Text(choice.title)
+                                    .font(.footnote)
+                                    .foregroundStyle(palette.inkPrimary)
+                                if let badge = choice.badge {
+                                    Text(badge)
+                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Divider().opacity(0.3)
+
+                    HStack {
+                        Text("对话语速")
+                            .font(.footnote)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Text(String(format: "%.1fx", config.dialogueRateScale))
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(palette.accent)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { config.dialogueRateScale },
+                            set: { config.dialogueRateScale = $0 }
+                        ),
+                        in: 0.5...2.0,
+                        step: 0.1
+                    )
+                    .tint(palette.accent)
+                    Text("相对旁白语速的倍数。旁白仍按上方总语速朗读。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 18)
+        }
+    }
+
+    private struct DialogueVoiceChoice: Identifiable {
+        let id: String
+        let title: String
+        let badge: String?
+    }
+
+    /// One flat list per engine: an empty id means "same as narration", which is always offered.
+    private var dialogueVoiceChoices: [DialogueVoiceChoice] {
+        switch config.activeEngine {
+        case .system:
+            var choices = [DialogueVoiceChoice(id: "", title: "跟随旁白音色", badge: nil)]
+            choices.append(contentsOf: player.availableVoices.map {
+                DialogueVoiceChoice(id: $0.id, title: $0.name, badge: $0.qualityLabel)
+            })
+            return choices
+        case .edgeTTS:
+            var choices = [DialogueVoiceChoice(id: "", title: "跟随旁白音色", badge: nil)]
+            choices.append(contentsOf: config.edgeVoices.map {
+                DialogueVoiceChoice(id: $0.id, title: $0.displayName, badge: $0.styleNote)
+            })
+            return choices
+        case .openAICompat:
+            var options: [String] = []
+            for preset in OpenAITTSPreset.presets {
+                for voice in preset.suggestedVoices where !options.contains(voice) { options.append(voice) }
+            }
+            if !config.openAIVoice.isEmpty, !options.contains(config.openAIVoice) {
+                options.insert(config.openAIVoice, at: 0)
+            }
+            return [DialogueVoiceChoice(id: "", title: "跟随旁白音色", badge: nil)]
+                + options.map { DialogueVoiceChoice(id: $0, title: $0, badge: $0 == config.openAIVoice ? "旁白" : nil) }
+        case .customHTTP:
+            return []
+        }
+    }
+
+    private var dialogueVoiceIdentifier: String {
+        switch config.activeEngine {
+        case .system: return config.systemDialogueVoiceID
+        case .edgeTTS: return config.edgeDialogueVoiceID
+        case .openAICompat: return config.openAIDialogueVoice
+        case .customHTTP: return ""
+        }
+    }
+
+    private func setDialogueVoice(_ id: String) {
+        switch config.activeEngine {
+        case .system: config.systemDialogueVoiceID = id
+        case .edgeTTS: config.edgeDialogueVoiceID = id
+        case .openAICompat: config.openAIDialogueVoice = id
+        case .customHTTP: break
+        }
+    }
 
     private func sectionTitle(_ text: String) -> some View {
         Text(text)

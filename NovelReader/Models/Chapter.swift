@@ -45,4 +45,8 @@ final class Chapter {
         self.cachedContent = cachedContent
         self.book = book
     }
+
+    var meta: ChapterMeta {
+        ChapterMeta(index: index, title: title, url: url, byteOffset: byteOffset, byteLength: byteLength)
+    }
 }

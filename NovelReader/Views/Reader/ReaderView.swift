@@ -50,6 +50,8 @@ struct ReaderView: View {
     @State private var showMangaReader = false
     @State private var showVideoPlayer = false
     @State private var showAICompanion = false
+    @State private var showIllustrationGallery = false
+    @State private var illustrationURLs: [URL] = []
     @State private var showHighlightRules = false
     @State private var aiCompanionInitialQuery: String = ""
     @State private var activeCommentSelection: ReaderViewModel.CommentSelection?
@@ -549,6 +551,11 @@ struct ReaderView: View {
                 author: book.author,
                 chapterTitle: viewModel?.currentChapterTitle ?? ""
             )
+        }
+        .sheet(isPresented: $showIllustrationGallery) {
+            EPUBIllustrationGallery(urls: illustrationURLs, chapterTitle: viewModel?.currentChapterTitle ?? "")
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAICompanion) {
             if let vm = viewModel {
@@ -1319,6 +1326,27 @@ struct ReaderView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("正文高亮规则")
+
+                if book.sourceType == .localEPUB {
+                    Button {
+                        let chapter = book.sortedChapters.first(where: { $0.index == vm.currentChapterIndex })
+                        illustrationURLs = chapter.map {
+                            LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
+                        } ?? []
+                        if !illustrationURLs.isEmpty {
+                            showHUD = false
+                            showIllustrationGallery = true
+                        }
+                    } label: {
+                        Image(systemName: "photo.on.rectangle")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 34, height: 34)
+                            .background(palette.accent.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("本章插图")
+                }
 
                 Button {
                     aiCompanionInitialQuery = ""

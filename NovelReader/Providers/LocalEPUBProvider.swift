@@ -59,7 +59,30 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         }
         let rawData = try Data(contentsOf: fileURL)
         let html = try LocalTXTProvider.decodeText(from: rawData)
-        return try Self.extractPlainText(fromXHTML: html)
+        let text = try Self.extractPlainText(fromXHTML: html)
+        // Append discrete illustration markers so readers can find and open inline art via the
+        // gallery, without disturbing CoreText pagination of the body text.
+        let illustrations = EPUBIllustrationResolver.illustrations(
+            in: html, chapterDirectory: fileURL.deletingLastPathComponent(), root: extractDir
+        )
+        guard !illustrations.isEmpty else { return text }
+        let markers = illustrations.map(\.marker).joined(separator: "\n")
+        return text + "\n\n" + markers
+    }
+
+    /// Sandboxed local URLs for a chapter's inline illustrations, in document order.
+    func illustrationURLs(for bookID: UUID, chapter: ChapterMeta) -> [URL] {
+        let extractDir = LocalFileStorage.epubExtractDirectory(for: bookID, root: storageRoot)
+        guard let fileURL = try? sandboxedURL(chapter.url, relativeTo: extractDir, root: extractDir, percentEncoded: false),
+              let html = try? LocalTXTProvider.decodeText(from: Data(contentsOf: fileURL)) else { return [] }
+        return EPUBIllustrationResolver.illustrations(
+            in: html, chapterDirectory: fileURL.deletingLastPathComponent(), root: extractDir
+        ).compactMap { relative in
+            let url = extractDir.appendingPathComponent(relative.relativePath).standardizedFileURL
+            guard url.path.hasPrefix(extractDir.standardizedFileURL.path + "/"),
+                  FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return url
+        }
     }
 
     /// Converts EPUB XHTML content into cleanly paragraphed plain text for CoreText pagination.

@@ -416,7 +416,7 @@ final class ReaderPageViewControllerTests: XCTestCase {
             safeTop: 59,
             safeBottom: 34,
             highlightedParagraphIndex: nil,
-            paragraphHighlightsCount: 0,
+            paragraphHighlightsSignature: ReaderPageRenderCache.paragraphHighlightsSignature([:]),
             ttsSpokenParagraphIndex: nil
         ))
         for _ in 0..<40 where ReaderPageRenderCache.shared.cachedEntry(forKey: expectedKey) == nil {

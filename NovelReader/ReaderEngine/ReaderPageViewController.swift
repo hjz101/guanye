@@ -165,6 +165,12 @@ final class ReaderPageRenderCache {
         cache.countLimit = 8
     }
 
+    /// Order-independent signature of the persistent ink map (paragraph index + color), so a
+    /// recolored highlight can never reuse a bitmap rendered with the previous color.
+    static func paragraphHighlightsSignature(_ map: [Int: String]) -> String {
+        map.keys.sorted().map { index in "\(index)=\(map[index] ?? "")" }.joined(separator: ",")
+    }
+
     static func cacheKey(
         renderToken: UUID?,
         pageIndex: Int,
@@ -174,7 +180,7 @@ final class ReaderPageRenderCache {
         safeTop: CGFloat,
         safeBottom: CGFloat,
         highlightedParagraphIndex: Int?,
-        paragraphHighlightsCount: Int,
+        paragraphHighlightsSignature: String,
         ttsSpokenParagraphIndex: Int?
     ) -> String? {
         guard let renderToken,
@@ -188,7 +194,7 @@ final class ReaderPageRenderCache {
         case .previousChapter: roleTag = 1
         case .nextChapter: roleTag = 2
         }
-        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h\(paragraphHighlightsCount)"
+        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h[\(paragraphHighlightsSignature)]"
     }
 
     func cachedEntry(forKey key: String) -> RenderedPageEntry? {
@@ -258,7 +264,7 @@ final class ReaderPageRenderCache {
             scale: min(scale, 2.0)
         )
         let highlightsSnapshot = paragraphHighlights
-        let highlightsCount = highlightsSnapshot.count
+        let highlightsSignature = Self.paragraphHighlightsSignature(highlightsSnapshot)
 
         for idx in candidateIndices {
             guard let key = Self.cacheKey(
@@ -270,7 +276,7 @@ final class ReaderPageRenderCache {
                 safeTop: safeTop,
                 safeBottom: safeBottom,
                 highlightedParagraphIndex: nil,
-                paragraphHighlightsCount: highlightsCount,
+                paragraphHighlightsSignature: highlightsSignature,
                 ttsSpokenParagraphIndex: nil
             ) else { continue }
 
@@ -694,7 +700,8 @@ final class ReaderPageContentViewController: UIViewController {
             ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
             ?? 2.0
 
-        let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|\(pendingHighlightedParagraphIndex ?? -1)|\(pendingParagraphHighlights.count)|\(pendingTTSSpokenParagraphIndex ?? -1)"
+        let highlightsSignature = ReaderPageRenderCache.paragraphHighlightsSignature(pendingParagraphHighlights)
+        let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|\(pendingHighlightedParagraphIndex ?? -1)|\(highlightsSignature)|\(pendingTTSSpokenParagraphIndex ?? -1)"
         if signature == lastRenderKeySignature, renderedEntry != nil {
             return
         }
@@ -709,7 +716,7 @@ final class ReaderPageContentViewController: UIViewController {
             safeTop: safeTop,
             safeBottom: safeBottom,
             highlightedParagraphIndex: pendingHighlightedParagraphIndex,
-            paragraphHighlightsCount: pendingParagraphHighlights.count,
+            paragraphHighlightsSignature: highlightsSignature,
             ttsSpokenParagraphIndex: pendingTTSSpokenParagraphIndex
         )
         let entry = ReaderPageRenderCache.shared.renderSynchronously(

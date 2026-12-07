@@ -73,6 +73,9 @@ final class ReaderPageContentViewController: UIViewController {
     private let pageCount: Int
     private let chapterProgressText: String
     private let config: ReaderTypographyConfig
+    private let fallbackSafeAreaInsets: UIEdgeInsets
+    private var backdropImageView: UIImageView?
+    private var lastBackdropSize: CGSize = .zero
     private var renderView: CoreTextPageView?
     private var pendingHighlightedParagraphIndex: Int?
     private var pendingParagraphHighlights: [Int: String] = [:]
@@ -89,7 +92,8 @@ final class ReaderPageContentViewController: UIViewController {
         chapterProgressText: String,
         pageAttributedText: NSAttributedString,
         config: ReaderTypographyConfig,
-        boundaryRole: ReaderPageBoundaryRole = .current
+        boundaryRole: ReaderPageBoundaryRole = .current,
+        fallbackSafeAreaInsets: UIEdgeInsets = .zero
     ) {
         self.pageIndex = pageIndex
         self.pageCount = pageCount
@@ -99,6 +103,7 @@ final class ReaderPageContentViewController: UIViewController {
         self.pageAttributedText = pageAttributedText
         self.config = config
         self.boundaryRole = boundaryRole
+        self.fallbackSafeAreaInsets = fallbackSafeAreaInsets
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -117,9 +122,18 @@ final class ReaderPageContentViewController: UIViewController {
         view.isOpaque = true
         view.clipsToBounds = true
 
+        let backdropView = UIImageView(frame: view.bounds)
+        backdropView.contentMode = .scaleToFill
+        backdropView.isOpaque = true
+        backdropView.backgroundColor = config.resolvedBackgroundUIColor
+        backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(backdropView)
+        self.backdropImageView = backdropView
+
         let renderView = CoreTextPageView(
             attributedText: pageAttributedText,
-            config: config
+            config: config,
+            fallbackSafeAreaInsets: fallbackSafeAreaInsets
         )
         renderView.frame = view.bounds
         renderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -128,6 +142,7 @@ final class ReaderPageContentViewController: UIViewController {
         renderView.highlightedParagraphIndex = pendingHighlightedParagraphIndex
         renderView.paragraphHighlights = pendingParagraphHighlights
         renderView.ttsSpokenParagraphIndex = pendingTTSSpokenParagraphIndex
+        refreshBackdropIfNeeded()
 
         let hf = config.headerFooterStyle
         let marginColor = config.resolvedTextUIColor.withAlphaComponent(CGFloat(min(max(hf.opacity, 0.2), 0.95)))
@@ -337,18 +352,51 @@ final class ReaderPageContentViewController: UIViewController {
         return renderView.paragraphIndex(at: pointInRender)
     }
 
-    /// Captures a mirrored, softly tinted image of this page for realistic double-sided curl backface.
-    func makeMirroredBackSnapshot() -> UIImage? {
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        backdropImageView?.frame = view.bounds
+        renderView?.frame = view.bounds
+        refreshBackdropIfNeeded()
+    }
+
+    private func refreshBackdropIfNeeded() {
+        let size = view.bounds.size
+        guard size.width > 10, size.height > 10 else { return }
+        if abs(size.width - lastBackdropSize.width) < 0.5 && abs(size.height - lastBackdropSize.height) < 0.5,
+           backdropImageView?.image != nil {
+            return
+        }
+        lastBackdropSize = size
+        let scale = view.window?.screen.scale
+            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
+            ?? 2.0
+        backdropImageView?.image = ReaderPageBackdropCache.shared.backdropImage(
+            for: config,
+            size: size,
+            scale: min(scale, 2.0)
+        )
+    }
+
+    /// Captures a mirrored, softly tinted view or lightweight 1× image for silky 120Hz double-sided curl backface.
+    func makeMirroredBackView() -> UIView? {
         view.layoutIfNeeded()
+        refreshBackdropIfNeeded()
         let size = view.bounds.size
         guard size.width > 10, size.height > 10 else { return nil }
+
+        // Fast pure-GPU path for onscreen pages (<0.5ms, zero 15MB CPU bitmap allocation).
+        if view.window != nil, let gpuSnapshot = view.snapshotView(afterScreenUpdates: false) {
+            gpuSnapshot.frame = CGRect(origin: .zero, size: size)
+            gpuSnapshot.transform = CGAffineTransform(scaleX: -1.0, y: 1.0)
+            return gpuSnapshot
+        }
+
+        // Lightweight 1× offscreen fallback (1/9th the pixels of 3×, avoids main-thread stutter on reverse curl).
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
-        format.scale = view.window?.screen.scale
-            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
-            ?? 3.0
+        format.scale = 1.0
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { ctx in
+        let image = renderer.image { ctx in
             let cg = ctx.cgContext
             let fullRect = CGRect(origin: .zero, size: size)
             config.resolvedBackgroundUIColor.setFill()
@@ -359,10 +407,12 @@ final class ReaderPageContentViewController: UIViewController {
             cg.scaleBy(x: -1.0, y: 1.0)
             view.layer.render(in: cg)
             cg.restoreGState()
-
-            config.resolvedBackgroundUIColor.withAlphaComponent(config.resolvedIsDark ? 0.88 : 0.82).setFill()
-            cg.fill(fullRect)
         }
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleToFill
+        imageView.isOpaque = true
+        imageView.backgroundColor = config.resolvedBackgroundUIColor
+        return imageView
     }
 }
 
@@ -370,18 +420,19 @@ final class ReaderPageContentViewController: UIViewController {
 final class ReaderPageBackViewController: UIViewController {
     let frontPageIndex: Int
     let boundaryRole: ReaderPageBoundaryRole
-    private let backgroundColor: UIColor
-    private let snapshot: UIImage?
+    private let config: ReaderTypographyConfig
+    private let mirroredContentView: UIView?
+    private var veilView: UIView?
 
     init(
         frontPageIndex: Int,
-        backgroundColor: UIColor,
-        snapshot: UIImage?,
+        config: ReaderTypographyConfig,
+        mirroredContentView: UIView?,
         boundaryRole: ReaderPageBoundaryRole = .current
     ) {
         self.frontPageIndex = frontPageIndex
-        self.backgroundColor = backgroundColor
-        self.snapshot = snapshot
+        self.config = config
+        self.mirroredContentView = mirroredContentView
         self.boundaryRole = boundaryRole
         super.init(nibName: nil, bundle: nil)
     }
@@ -393,26 +444,160 @@ final class ReaderPageBackViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = backgroundColor
+        let bgColor = config.resolvedBackgroundUIColor
+        view.backgroundColor = bgColor
         view.isOpaque = true
         view.clipsToBounds = true
 
-        if let snapshot {
-            let imageView = UIImageView(image: snapshot)
-            imageView.contentMode = .scaleToFill
-            imageView.isOpaque = true
-            imageView.backgroundColor = backgroundColor
-            imageView.frame = view.bounds
-            imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.addSubview(imageView)
+        if let content = mirroredContentView {
+            content.frame = view.bounds
+            view.addSubview(content)
         }
+
+        // Keep a softer veil when a wallpaper is active so the curled backface blends with the
+        // tinted wallpaper instead of flashing a harsh bright-white strip near the spine.
+        let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
+        let veilAlpha: CGFloat = hasWallpaper
+            ? (config.resolvedIsDark ? 0.45 : 0.30)
+            : (config.resolvedIsDark ? 0.84 : 0.72)
+        let veil = UIView(frame: view.bounds)
+        veil.backgroundColor = bgColor.withAlphaComponent(veilAlpha)
+        veil.isUserInteractionEnabled = false
+        view.addSubview(veil)
+        self.veilView = veil
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let content = mirroredContentView {
+            // Preserve horizontal mirror transform while matching exact bounds pixel-for-pixel.
+            content.bounds = CGRect(origin: .zero, size: view.bounds.size)
+            content.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        }
+        veilView?.frame = view.bounds
+    }
+}
+
+/// Caches the pre-composited page backdrop (solid color + wallpaper + overlay + procedural paper texture + artwork)
+/// so page turns share a single GPU texture instead of re-scaling a 1600px JPEG on the CPU every frame.
+@MainActor
+private final class ReaderPageBackdropCache {
+    static let shared = ReaderPageBackdropCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 8
+    }
+
+    func backdropImage(for config: ReaderTypographyConfig, size: CGSize, scale: CGFloat) -> UIImage {
+        let w = Int(round(size.width))
+        let h = Int(round(size.height))
+        let key = [
+            "\(w)x\(h)@\(Int(round(scale)))",
+            config.resolvedBackgroundUIColor.hexString,
+            config.resolvedTextUIColor.hexString,
+            config.resolvedIsDark ? "D" : "L",
+            config.paperBackgroundImageFilename ?? "",
+            String(format: "%.1f", config.paperBackgroundBlur),
+            config.paperBackgroundTileMode ? "T" : "F",
+            String(format: "%.2f", config.paperBackgroundOverlayOpacity),
+            config.paperTexture.rawValue,
+            String(format: "%.2f", config.paperTextureIntensity),
+            config.paperBackdropArtwork.rawValue
+        ].joined(separator: "|") as NSString
+
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = scale
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let bounds = CGRect(origin: .zero, size: size)
+            config.resolvedBackgroundUIColor.setFill()
+            cg.fill(bounds)
+
+            if let wallpaper = ThemeAssetStore.shared.blurredImage(
+                named: config.paperBackgroundImageFilename,
+                radius: config.paperBackgroundBlur
+            ) {
+                cg.saveGState()
+                cg.clip(to: bounds)
+                let imgSize = wallpaper.size
+                if imgSize.width > 0 && imgSize.height > 0 {
+                    if config.paperBackgroundTileMode {
+                        let tileSide: CGFloat = min(280, max(120, imgSize.width))
+                        let tileH = tileSide * (imgSize.height / imgSize.width)
+                        var y: CGFloat = 0
+                        while y < bounds.height {
+                            var x: CGFloat = 0
+                            while x < bounds.width {
+                                wallpaper.draw(in: CGRect(x: x, y: y, width: tileSide, height: tileH))
+                                x += tileSide
+                            }
+                            y += tileH
+                        }
+                    } else {
+                        let fillScale = max(bounds.width / imgSize.width, bounds.height / imgSize.height)
+                        let drawW = imgSize.width * fillScale
+                        let drawH = imgSize.height * fillScale
+                        let imgRect = CGRect(
+                            x: (bounds.width - drawW) * 0.5,
+                            y: (bounds.height - drawH) * 0.5,
+                            width: drawW,
+                            height: drawH
+                        )
+                        wallpaper.draw(in: imgRect)
+                    }
+                }
+                config.resolvedBackgroundUIColor
+                    .withAlphaComponent(CGFloat(min(max(config.paperBackgroundOverlayOpacity, 0.15), 0.92)))
+                    .setFill()
+                cg.fill(bounds)
+                cg.restoreGState()
+            }
+
+            if config.paperTexture != .none {
+                PaperTextureRenderer.shared.drawTexture(
+                    config.paperTexture,
+                    intensity: config.paperTextureIntensity,
+                    isDark: config.resolvedIsDark,
+                    in: bounds,
+                    context: cg
+                )
+            }
+
+            if config.paperBackdropArtwork != .none {
+                let artAccent = config.resolvedIsDark
+                    ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
+                    : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+                ReaderBackdropArtworkRenderer.draw(
+                    config.paperBackdropArtwork,
+                    accent: artAccent,
+                    ink: config.resolvedTextUIColor,
+                    isDark: config.resolvedIsDark,
+                    in: bounds,
+                    context: cg
+                )
+            }
+        }
+        cache.setObject(image, forKey: key)
+        return image
     }
 }
 
 private final class CoreTextPageView: UIView {
     private let attributedText: NSAttributedString
     private let config: ReaderTypographyConfig
+    private let fallbackSafeAreaInsets: UIEdgeInsets
+    private lazy var framesetter: CTFramesetter = CTFramesetterCreateWithAttributedString(attributedText)
     private var lastCTFrame: CTFrame?
+    private var lastFrameBoundsSize: CGSize = .zero
+    private var lastFrameSafeTop: CGFloat = -1
+    private var lastFrameSafeBottom: CGFloat = -1
     private var lastDrawRect: CGRect = .zero
     private var lastSafeTop: CGFloat = 0
 
@@ -443,12 +628,17 @@ private final class CoreTextPageView: UIView {
         }
     }
 
-    init(attributedText: NSAttributedString, config: ReaderTypographyConfig) {
+    init(
+        attributedText: NSAttributedString,
+        config: ReaderTypographyConfig,
+        fallbackSafeAreaInsets: UIEdgeInsets = .zero
+    ) {
         self.attributedText = attributedText
         self.config = config
+        self.fallbackSafeAreaInsets = fallbackSafeAreaInsets
         super.init(frame: .zero)
-        isOpaque = true
-        backgroundColor = config.resolvedBackgroundUIColor
+        isOpaque = false
+        backgroundColor = .clear
         contentMode = .redraw
     }
 
@@ -457,99 +647,54 @@ private final class CoreTextPageView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func resolvedSafeInsets() -> (top: CGFloat, bottom: CGFloat) {
+        if window != nil && (safeAreaInsets.top > 0 || safeAreaInsets.bottom > 0) {
+            return (safeAreaInsets.top, safeAreaInsets.bottom)
+        }
+        return (
+            safeAreaInsets.top > 0 ? safeAreaInsets.top : fallbackSafeAreaInsets.top,
+            safeAreaInsets.bottom > 0 ? safeAreaInsets.bottom : fallbackSafeAreaInsets.bottom
+        )
+    }
+
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        setNeedsDisplay()
+        let resolved = resolvedSafeInsets()
+        if abs(resolved.top - lastFrameSafeTop) > 0.5 || abs(resolved.bottom - lastFrameSafeBottom) > 0.5 {
+            setNeedsDisplay()
+        }
     }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        config.resolvedBackgroundUIColor.setFill()
-        ctx.fill(rect)
+        ctx.clear(rect)
 
-        // Optional custom reading wallpaper (cached & blurred/tiled for 120Hz scrolling/curling)
-        if let wallpaper = ThemeAssetStore.shared.blurredImage(
-            named: config.paperBackgroundImageFilename,
-            radius: config.paperBackgroundBlur
-        ) {
-            ctx.saveGState()
-            ctx.clip(to: bounds)
-            let imgSize = wallpaper.size
-            if imgSize.width > 0 && imgSize.height > 0 {
-                if config.paperBackgroundTileMode {
-                    let tileSide: CGFloat = min(280, max(120, imgSize.width))
-                    let tileH = tileSide * (imgSize.height / imgSize.width)
-                    var y: CGFloat = 0
-                    while y < bounds.height {
-                        var x: CGFloat = 0
-                        while x < bounds.width {
-                            wallpaper.draw(in: CGRect(x: x, y: y, width: tileSide, height: tileH))
-                            x += tileSide
-                        }
-                        y += tileH
-                    }
-                } else {
-                    let scale = max(bounds.width / imgSize.width, bounds.height / imgSize.height)
-                    let drawW = imgSize.width * scale
-                    let drawH = imgSize.height * scale
-                    let imgRect = CGRect(
-                        x: (bounds.width - drawW) * 0.5,
-                        y: (bounds.height - drawH) * 0.5,
-                        width: drawW,
-                        height: drawH
-                    )
-                    wallpaper.draw(in: imgRect)
-                }
-            }
-            config.resolvedBackgroundUIColor
-                .withAlphaComponent(CGFloat(min(max(config.paperBackgroundOverlayOpacity, 0.15), 0.92)))
-                .setFill()
-            ctx.fill(bounds)
-            ctx.restoreGState()
-        }
-
-        // Optional built-in procedural paper texture (cached 256×256 pattern, 120Hz safe)
-        if config.paperTexture != .none {
-            PaperTextureRenderer.shared.drawTexture(
-                config.paperTexture,
-                intensity: config.paperTextureIntensity,
-                isDark: config.resolvedIsDark,
-                in: bounds,
-                context: ctx
-            )
-        }
-
-        // Optional built-in zero-asset vector study backdrop or classical woodblock page frame
-        if config.paperBackdropArtwork != .none {
-            let artAccent = config.resolvedIsDark
-                ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
-                : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
-            ReaderBackdropArtworkRenderer.draw(
-                config.paperBackdropArtwork,
-                accent: artAccent,
-                ink: config.resolvedTextUIColor,
-                isDark: config.resolvedIsDark,
-                in: bounds,
-                context: ctx
-            )
-        }
-
-        let safeTop = safeAreaInsets.top
-        let safeBottom = safeAreaInsets.bottom
+        let (safeTop, safeBottom) = resolvedSafeInsets()
         let availableSize = CGSize(width: bounds.width, height: max(80, bounds.height - safeTop - safeBottom))
         let drawRect = TextPaginator.textRenderRect(in: availableSize, config: config)
+
+        let frame: CTFrame
+        if let cached = lastCTFrame,
+           abs(bounds.size.width - lastFrameBoundsSize.width) < 0.5,
+           abs(bounds.size.height - lastFrameBoundsSize.height) < 0.5,
+           abs(safeTop - lastFrameSafeTop) < 0.5,
+           abs(safeBottom - lastFrameSafeBottom) < 0.5 {
+            frame = cached
+        } else {
+            let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+            frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
+            lastCTFrame = frame
+            lastFrameBoundsSize = bounds.size
+            lastFrameSafeTop = safeTop
+            lastFrameSafeBottom = safeBottom
+        }
+        lastDrawRect = drawRect
+        lastSafeTop = safeTop
 
         ctx.saveGState()
         ctx.textMatrix = .identity
         ctx.translateBy(x: drawRect.minX, y: safeTop + drawRect.minY + drawRect.height)
         ctx.scaleBy(x: 1.0, y: -1.0)
-
-        let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
-        let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
-        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
-        lastCTFrame = frame
-        lastDrawRect = drawRect
-        lastSafeTop = safeTop
 
         drawCustomDecorations(for: frame, in: ctx, drawWidth: drawRect.width)
         CTFrameDraw(frame, ctx)
@@ -969,8 +1114,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.dataSource = context.coordinator
         pvc.delegate = context.coordinator
         pvc.isDoubleSided = (transitionStyle == .pageCurl)
-        pvc.view.backgroundColor = config.resolvedBackgroundUIColor
-        pvc.view.isOpaque = true
+        let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
+        let containerBg = hasWallpaper ? UIColor.clear : config.resolvedBackgroundUIColor
+        pvc.view.backgroundColor = containerBg
+        pvc.view.isOpaque = !hasWallpaper
         pvc.view.clipsToBounds = true
 
         var panGestures: [UIGestureRecognizer] = []
@@ -1011,10 +1158,12 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIPageViewController, context: Context) {
         let coord = context.coordinator
         coord.parent = self
-        let bg = config.resolvedBackgroundUIColor
-        uiViewController.view.backgroundColor = bg
+        let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
+        let containerBg = hasWallpaper ? UIColor.clear : config.resolvedBackgroundUIColor
+        uiViewController.view.backgroundColor = containerBg
+        uiViewController.view.isOpaque = !hasWallpaper
         uiViewController.view.clipsToBounds = true
-        uiViewController.view.superview?.backgroundColor = bg
+        uiViewController.view.superview?.backgroundColor = containerBg
         uiViewController.view.superview?.clipsToBounds = true
 
         if let currentVC = uiViewController.viewControllers?.first as? ReaderPageContentViewController {
@@ -1076,7 +1225,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 chapterProgressText: parent.chapterProgressText,
                 pageAttributedText: sliceText,
                 config: parent.config,
-                boundaryRole: .current
+                boundaryRole: .current,
+                fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
             )
             vc.setHighlightedParagraphIndex(parent.highlightedParagraphIndex)
             vc.setParagraphHighlights(parent.paragraphHighlights)
@@ -1087,7 +1237,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
 
         private func preLayoutIfPossible(_ vc: UIViewController) {
             guard let bounds = pageViewController?.view.bounds, bounds.width > 10, bounds.height > 10 else { return }
-            vc.view.frame = CGRect(x: 0, y: 0, width: ceil(bounds.width), height: ceil(bounds.height))
+            vc.view.frame = CGRect(origin: .zero, size: bounds.size)
             vc.view.layoutIfNeeded()
         }
 
@@ -1168,11 +1318,11 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             for frontVC: ReaderPageContentViewController,
             boundaryRole: ReaderPageBoundaryRole = .current
         ) -> ReaderPageBackViewController {
-            let snapshot = frontVC.makeMirroredBackSnapshot()
+            let mirrored = frontVC.makeMirroredBackView()
             let back = ReaderPageBackViewController(
                 frontPageIndex: frontVC.pageIndex,
-                backgroundColor: parent.config.resolvedBackgroundUIColor,
-                snapshot: snapshot,
+                config: parent.config,
+                mirroredContentView: mirrored,
                 boundaryRole: boundaryRole
             )
             preLayoutIfPossible(back)
@@ -1260,20 +1410,24 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             transitionCompleted completed: Bool
         ) {
             isTransitioning = false
+            if completed,
+               let currentVC = pageViewController.viewControllers?.first as? ReaderPageContentViewController {
+                switch currentVC.boundaryRole {
+                case .current:
+                    lastDisplayedPage = currentVC.pageIndex
+                    if pendingNavigation?.token == lastRenderToken {
+                        pendingNavigation = nil
+                    }
+                    parent.onPageChanged(currentVC.pageIndex)
+                case .nextChapter:
+                    pendingNavigation = nil
+                    parent.onRequestNextChapter()
+                case .previousChapter:
+                    pendingNavigation = nil
+                    parent.onRequestPreviousChapter()
+                }
+            }
             applyPendingNavigationIfNeeded()
-            guard completed,
-                  let currentVC = pageViewController.viewControllers?.first as? ReaderPageContentViewController else {
-                return
-            }
-            switch currentVC.boundaryRole {
-            case .current:
-                lastDisplayedPage = currentVC.pageIndex
-                parent.onPageChanged(currentVC.pageIndex)
-            case .nextChapter:
-                parent.onRequestNextChapter()
-            case .previousChapter:
-                parent.onRequestPreviousChapter()
-            }
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
@@ -1333,9 +1487,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             completion: (() -> Void)? = nil
         ) {
             guard let pvc = pageViewController else { return }
-            let bg = parent.config.resolvedBackgroundUIColor
-            pvc.view.backgroundColor = bg
-            pvc.view.superview?.backgroundColor = bg
+            let hasWallpaper = (parent.config.paperBackgroundImageFilename?.isEmpty == false)
+            let containerBg = hasWallpaper ? UIColor.clear : parent.config.resolvedBackgroundUIColor
+            pvc.view.backgroundColor = containerBg
+            pvc.view.superview?.backgroundColor = containerBg
 
             let targetVC = makePageVC(at: targetIndex)
             let previousFront = pvc.viewControllers?.first as? ReaderPageContentViewController

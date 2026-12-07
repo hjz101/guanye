@@ -629,7 +629,12 @@ struct ReaderView: View {
                         }
                     )
                     .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
-                    .background(settings.effectiveBackgroundColor)
+                    .background(
+                        themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                            .readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark) != nil
+                            ? Color.clear
+                            : settings.effectiveBackgroundColor
+                    )
                     .clipped()
                     .id(settings.pageTurnMode)
                 }

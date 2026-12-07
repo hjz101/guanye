@@ -70,4 +70,75 @@ final class ReaderPageViewControllerTests: XCTestCase {
         coord.navigate(to: 0, direction: .reverse, animated: true)
         XCTAssertEqual(coord.lastDisplayedPage, 0)
     }
+
+    func testCurlBackViewFillsBoundsAndCompletedSwipeDiscardsStalePendingNavigation() {
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .day
+        )
+        let body = Array(repeating: "仿真翻页背面与尾帧防闪白验证文本，确保页尾与书脊边界完整填充。", count: 40).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 2)
+
+        let token = UUID()
+        var reportedPages: [Int] = []
+        let representable = ReaderPageViewControllerRepresentable(
+            transitionStyle: .pageCurl,
+            chapterTitle: "第一章",
+            chapterProgressText: "10.0%",
+            fullAttributedText: attr,
+            slices: slices,
+            currentPageIndex: 0,
+            config: config,
+            renderToken: token,
+            onPageChanged: { reportedPages.append($0) },
+            onRequestNextChapter: {},
+            onRequestPreviousChapter: {},
+            onToggleHUD: {}
+        )
+
+        let coord = representable.makeCoordinator()
+        coord.lastRenderToken = token
+        let pvc = UIPageViewController(
+            transitionStyle: .pageCurl,
+            navigationOrientation: .horizontal,
+            options: [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
+        )
+        pvc.dataSource = coord
+        pvc.delegate = coord
+        pvc.isDoubleSided = true
+        pvc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        coord.pageViewController = pvc
+
+        let page0 = coord.makePageVC(at: 0)
+        pvc.setViewControllers([page0], direction: .forward, animated: false)
+        let backVC = try? XCTUnwrap(coord.pageViewController(pvc, viewControllerAfter: page0) as? ReaderPageBackViewController)
+        XCTAssertNotNil(backVC)
+        if let backVC {
+            backVC.view.frame = CGRect(x: 0, y: 0, width: 414, height: 896)
+            backVC.view.setNeedsLayout()
+            backVC.view.layoutIfNeeded()
+            for subview in backVC.view.subviews {
+                XCTAssertEqual(subview.bounds.size, backVC.view.bounds.size, "Backface subviews must cover full bounds without edge gaps")
+            }
+        }
+
+        // Simulate a stale SwiftUI update recording old page 0 while swipe to page 1 is in flight.
+        let page1 = coord.makePageVC(at: 1)
+        coord.pageViewController(pvc, willTransitionTo: [page1])
+        coord.recordDesiredNavigation(page: 0, token: token)
+        pvc.setViewControllers([page1], direction: .forward, animated: false)
+        coord.pageViewController(pvc, didFinishAnimating: true, previousViewControllers: [page0], transitionCompleted: true)
+
+        XCTAssertEqual(coord.lastDisplayedPage, 1)
+        XCTAssertEqual((pvc.viewControllers?.first as? ReaderPageContentViewController)?.pageIndex, 1)
+        XCTAssertEqual(reportedPages, [1])
+    }
 }

@@ -138,4 +138,43 @@ final class OfflineDownloadManager {
     /// Network status for the UI, forwarded from the monitor.
     var networkDescription: String { network.description }
     var isOnWiFi: Bool { network.isOnWiFi }
+
+    /// True when a wifi-only user should be blocked from starting a new download right now.
+    var isNetworkBlocked: Bool {
+        !OfflineDownloadPolicy.mayStart(wifiOnly: wifiOnly, isOnWiFi: network.isOnWiFi, hasWiFi: network.hasWiFi)
+    }
+
+    // MARK: - Mirroring existing cache paths
+
+    /// Mirrors a cache operation that is already driven by its own provider.
+    /// Returns the task id for the caller to pass to `finishMirrored`.
+    @discardableResult
+    func beginMirrored(kind: OfflineDownloadKind, bookID: UUID, bookTitle: String, title: String) -> String? {
+        // A wifi-only user cannot start new work on cellular; existing paths keep their own policy.
+        guard !isNetworkBlocked else { return nil }
+        let task = OfflineDownloadTask(kind: kind, bookID: bookID, bookTitle: bookTitle, title: title)
+        // Re-use an existing row (including a finished one): a second caching pass of the same
+        // chapter/audio episode replaces the previous state rather than stacking duplicate rows.
+        if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+            tasks[index].state = .running(progress: 0)
+            tasks[index].bytesDownloaded = 0
+        } else {
+            var started = task
+            started.state = .running(progress: 0)
+            tasks.append(started)
+        }
+        return task.id
+    }
+
+    /// Marks a mirrored task as succeeded or failed. Bytes are optional for progress display.
+    func finishMirrored(id: String?, bytes: Int64, error: String? = nil) {
+        guard let id, let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        tasks[index].bytesDownloaded = bytes
+        tasks[index].state = error.map { .failed($0) } ?? .succeeded
+    }
+
+    /// Updates a mirrored task's progress without starting a queue runner.
+    func updateMirrored(id: String?, fraction: Double) {
+        reportProgress(id: id ?? "", fraction: fraction)
+    }
 }

@@ -134,6 +134,53 @@ final class OfflineDownloadTests: XCTestCase {
         XCTAssertEqual(manager.tasks.first?.state, .queued)
     }
 
+    func testMirrorReflectsAnExistingCachePathWithoutStartingARunner() {
+        let manager = OfflineDownloadManager()
+        manager.setWiFiOnly(false)
+        var runnerCalls = 0
+        manager.configure { _ in runnerCalls += 1; return 0 }
+
+        let id = manager.beginMirrored(kind: .audioEpisode, bookID: UUID(), bookTitle: "听书", title: "第3集")
+        XCTAssertNotNil(id)
+        XCTAssertEqual(manager.tasks.first?.state, .running(progress: 0))
+        XCTAssertEqual(runnerCalls, 0, "镜像路径不应触发队列自己的 runner")
+
+        manager.updateMirrored(id: id, fraction: 0.4)
+        XCTAssertEqual(manager.tasks.first?.state, .running(progress: 0.4))
+
+        manager.finishMirrored(id: id, bytes: 512)
+        XCTAssertEqual(manager.tasks.first?.state, .succeeded)
+        XCTAssertEqual(manager.tasks.first?.bytesDownloaded, 512)
+    }
+
+    func testMirrorReusesTheSameIDForTheSameBookAndTitle() {
+        let manager = OfflineDownloadManager()
+        manager.setWiFiOnly(false)
+        manager.configure { _ in 0 }
+        let bookID = UUID()
+        let first = manager.beginMirrored(kind: .chapter, bookID: bookID, bookTitle: "书", title: "最新章")
+        manager.finishMirrored(id: first, bytes: 1)
+        let second = manager.beginMirrored(kind: .chapter, bookID: bookID, bookTitle: "书", title: "最新章")
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(manager.tasks.count, 1, "同一章重复缓存不应在队列里产生两条")
+    }
+
+    func testMirrorIsBlockedOnCellularWhenWiFiOnly() {
+        let manager = OfflineDownloadManager()
+        // Default wifiOnly=true, monitor has not reported WiFi yet.
+        XCTAssertTrue(manager.isNetworkBlocked)
+        XCTAssertNil(manager.beginMirrored(kind: .chapter, bookID: UUID(), bookTitle: "书", title: "一"))
+        XCTAssertTrue(manager.tasks.isEmpty)
+    }
+
+    func testMirrorFailureCarriesTheErrorMessage() {
+        let manager = OfflineDownloadManager()
+        manager.setWiFiOnly(false)
+        let id = manager.beginMirrored(kind: .audioEpisode, bookID: UUID(), bookTitle: "书", title: "坏集")
+        manager.finishMirrored(id: id, bytes: 0, error: "源不可用")
+        XCTAssertEqual(manager.tasks.first?.state, .failed("源不可用"))
+    }
+
     // MARK: - Helper
 
     private func wait(

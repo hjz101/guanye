@@ -1774,14 +1774,23 @@ final class TTSPlayer: NSObject {
             let provider = LegadoProvider(source: source)
             for meta in pending {
                 if Task.isCancelled { break }
+                let downloadID = OfflineDownloadManager.shared.beginMirrored(
+                    kind: .audioEpisode, bookID: bookID, bookTitle: book.title, title: meta.title
+                )
+                var downloadedBytes: Int64 = 0
+                var failure: String?
                 if let stream = try? await provider.fetchAudioStream(for: descriptor, chapter: meta),
                    let saved = try? await AudioEpisodeCache.shared.downloadEpisode(
                        bookID: bookID,
                        chapterIndex: meta.index,
                        stream: stream
                    ), saved.isFileURL {
+                    downloadedBytes = (try? saved.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
                     if self.activeBook?.id == bookID { self.refreshCachedEpisodeIndices() }
+                } else {
+                    failure = "有声剧集下载失败"
                 }
+                OfflineDownloadManager.shared.finishMirrored(id: downloadID, bytes: downloadedBytes, error: failure)
                 self.episodeCacheCompleted += 1
             }
         }

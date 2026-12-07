@@ -239,6 +239,11 @@ final class BookshelfUpdateCoordinator {
         guard valid(batch), requestByBook[bookID] == request,
               let index = entries.firstIndex(where: { $0.id == bookID }),
               case .caching(let added) = entries[index].state, let context else { return }
+        let bookTitle = entries[index].title
+        let downloadID = OfflineDownloadManager.shared.beginMirrored(
+            kind: .chapter, bookID: bookID, bookTitle: bookTitle, title: "最新章预缓存"
+        )
+        defer { OfflineDownloadManager.shared.finishMirrored(id: downloadID, bytes: 0) }
         do {
             let parsed = try result.get()
             guard !parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

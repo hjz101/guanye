@@ -138,18 +138,17 @@ struct LocalAudioProvider: Sendable {
     }
 
     /// Appends a single uploaded audio track to an existing `.localAudio` book directory.
+    /// 调用点须保证同一 `bookID` 的追加串行执行（`chapterIndex` 必须是临界区内取到的真实章节数）。
     func appendAudioFile(from srcURL: URL, toBookID bookID: UUID, chapterIndex: Int) async throws -> ChapterMeta {
         let bookDir = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
         let ext = srcURL.pathExtension.lowercased()
-        let relName = String(format: "track_%04d_%d.%@", chapterIndex + 1, Int(Date().timeIntervalSince1970) % 10000, ext.isEmpty ? "mp3" : ext)
+        // UUID 文件名：并发追加同序号音轨时不会落到同一路径互相覆盖（旧实现是秒级时间 + 先删后拷）。
+        let relName = String(format: "track_%04d_%@.%@", chapterIndex + 1, UUID().uuidString, ext.isEmpty ? "mp3" : ext)
         let destURL = bookDir.appendingPathComponent(relName)
 
         let accessed = srcURL.startAccessingSecurityScopedResource()
         defer { if accessed { srcURL.stopAccessingSecurityScopedResource() } }
 
-        if FileManager.default.fileExists(atPath: destURL.path) {
-            try FileManager.default.removeItem(at: destURL)
-        }
         do {
             try FileManager.default.copyItem(at: srcURL, to: destURL)
         } catch {

@@ -25,6 +25,8 @@ final class WiFiTransferServer: @unchecked Sendable {
     private var advertisedHost = "127.0.0.1"
     private var generation = UUID()
     private var connections: [ObjectIdentifier: RequestBuffer] = [:]
+    /// 上传处理串行执行（仅在 queue 上读写）：并发上传同一本有声书时，序号预留与 sessionAudioBook 判断不会交错。
+    private var uploadTail: Task<Void, Never>?
 
     private struct Header {
         let method: String
@@ -230,7 +232,10 @@ final class WiFiTransferServer: @unchecked Sendable {
                 sendJSON(connection: connection, status: "500 Internal Server Error", ok: false, message: "写入临时文件失败"); return
             }
             let uploaded = WiFiUploadedFile(fileName: safeName, tempFileURL: tempURL, byteCount: body.count)
-            Task {
+            // 上传处理串行执行：并发拖入多个文件时，前一个请求仍在 await 中也不会让后一个请求读到陈旧的书籍状态。
+            let previous = uploadTail
+            uploadTail = Task {
+                _ = await previous?.value
                 let outcome = await self.uploadHandler(uploaded)
                 try? FileManager.default.removeItem(at: tempDir)
                 switch outcome {

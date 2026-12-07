@@ -219,6 +219,7 @@ struct WiFiTransferView: View {
                 // If an audiobook was already started in this Wi-Fi session (and isn't a standalone multi-chapter M4B),
                 // append consecutive MP3/M4A tracks into the same multi-episode book automatically.
                 if ext != "m4b", let targetBook = sessionAudioBook {
+                    // 序号必须在 `await` 之前拿到：服务端已把上传处理串行化，这里读到的是上一次追加落库后的真实集数。
                     let nextIndex = targetBook.chapters.count
                     let meta = try await provider.appendAudioFile(
                         from: uploaded.tempFileURL,

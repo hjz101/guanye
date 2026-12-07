@@ -22,6 +22,7 @@ final class ReaderViewModel {
     private let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
     private let chapterListResolver: (@MainActor () async throws -> [ChapterMeta])?
     private let privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))?
+    private let now: () -> Date
     private var environmentPrivacyLocked = false
     @ObservationIgnored private var observedLivePrivacyGeneration: UInt64?
     @ObservationIgnored private(set) var privacyGeneration: UInt64 = 0
@@ -97,7 +98,8 @@ final class ReaderViewModel {
         apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true),
         chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)? = nil,
         chapterListResolver: (@MainActor () async throws -> [ChapterMeta])? = nil,
-        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil
+        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.book = book
         self.modelContext = modelContext
@@ -109,6 +111,7 @@ final class ReaderViewModel {
         self.observedLivePrivacyGeneration = privacyStateProvider?().generation
         self.activeTypographyConfig = settings.typographyConfig(forBookTitle: book.title)
         self.chapters = book.sortedChapters
+        self.now = now
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
         TXTReaderInvalidation.register(self)
@@ -695,26 +698,7 @@ final class ReaderViewModel {
                 return
             }
 
-            let existingByIndex = Dictionary(uniqueKeysWithValues: book.chapters.map { ($0.index, $0) })
-            var addedCount = 0
-            for meta in fetched {
-                if let existing = existingByIndex[meta.index] {
-                    if existing.title != meta.title { existing.title = meta.title }
-                    if existing.url != meta.url { existing.url = meta.url }
-                } else {
-                    let ch = Chapter(
-                        index: meta.index,
-                        title: meta.title,
-                        url: meta.url,
-                        byteOffset: meta.byteOffset,
-                        byteLength: meta.byteLength,
-                        book: book
-                    )
-                    modelContext.insert(ch)
-                    addedCount += 1
-                }
-            }
-            book.totalChapters = max(book.chapters.count, fetched.count)
+            let addedCount = book.mergeOnlineDirectory(fetched, in: modelContext, discoveredAt: now())
             try? modelContext.save()
             chapters = book.sortedChapters
 
@@ -849,6 +833,12 @@ final class ReaderViewModel {
         }
         guard pageSlices.indices.contains(currentPageIndex) else { return "" }
         return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
+    }
+
+    func markVerticalChapterEndVisible(renderToken: UUID) {
+        guard settings.pageTurnMode == .vertical, self.renderToken == renderToken,
+              renderedChapterIndex == currentChapterIndex else { return }
+        saveProgress(finishedChapter: true)
     }
 
     func markAIParagraphVisible(_ index: Int, text: String) {
@@ -1212,11 +1202,13 @@ final class ReaderViewModel {
         return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
     }
 
-    private func saveProgress(updateLastReadAt: Bool = true) {
+    private func saveProgress(updateLastReadAt: Bool = true, finishedChapter: Bool? = nil) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         progressSaveTask?.cancel()
         progressSaveTask = nil
         hasPendingProgressSave = false
+        book.updateUnreadProgress(position: currentChapterIndex,
+            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1))
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         if updateLastReadAt {

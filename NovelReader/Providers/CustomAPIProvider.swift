@@ -183,7 +183,7 @@ struct CustomAPIProvider: BookContentProvider, Sendable {
             request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await ProviderRequestLifetime.data(for: request, session: session)
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的 HTTP 响应")
         }

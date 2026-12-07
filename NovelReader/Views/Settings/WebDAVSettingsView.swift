@@ -132,8 +132,7 @@ struct WebDAVSettingsView: View {
         defer { isBusy = false }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
-            let payload = try WebDAVSyncService.buildPayload(from: modelContext)
-            try await service.uploadBackup(payload)
+            let payload = try await service.uploadCurrentSnapshot(from: modelContext)
             configStore.lastBackupDate = .now
             statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注与划线、\(payload.readingSessions.count) 条阅读记录、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。本地书籍原文件需另行保存。"
         } catch {

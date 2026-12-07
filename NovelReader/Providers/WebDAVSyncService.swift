@@ -112,8 +112,7 @@ final class WebDAVAutoSyncCoordinator {
             defer { self?.activeTask = nil }
             let service = WebDAVSyncService(config: snapshot)
             do {
-                let payload = try WebDAVSyncService.buildPayload(from: modelContext)
-                try await service.uploadBackup(payload)
+                _ = try await service.uploadCurrentSnapshot(from: modelContext)
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
             } catch {
@@ -336,6 +335,35 @@ actor WebDAVVersionStore {
     }
 }
 
+// MARK: - Serial Operation Ownership
+
+/// 同一端点 + 账号的上传与恢复共用一把可等待的串行锁，
+/// 保证快照一定在恢复结果之后生成，且不会有两方同时改写版本基线。
+actor WebDAVOperationGate {
+    static let shared = WebDAVOperationGate()
+
+    private var active: Set<String> = []
+    private var pending: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func acquire(_ key: String) async {
+        if !active.contains(key) {
+            active.insert(key)
+            return
+        }
+        await withCheckedContinuation { pending[key, default: []].append($0) }
+    }
+
+    func release(_ key: String) {
+        guard var queue = pending[key], !queue.isEmpty else {
+            active.remove(key)
+            return
+        }
+        let next = queue.removeFirst()
+        pending[key] = queue.isEmpty ? nil : queue
+        next.resume()
+    }
+}
+
 // MARK: - Native URLSession WebDAV Client
 
 struct WebDAVSyncService: Sendable {
@@ -410,6 +438,25 @@ struct WebDAVSyncService: Sendable {
         // 201 Created, 405 Method Not Allowed (already exists), 301/200 are all acceptable
         if !(200...299).contains(http.statusCode) && http.statusCode != 405 && http.statusCode != 301 {
             throw BookProviderError.networkError("创建目录失败（HTTP \(http.statusCode)）")
+        }
+    }
+
+    /// 唯一的上传入口：快照与版本基线都在串行所有权内生成，
+    /// 因此快照必然晚于任何已完成的恢复，If-Match 用的也是快照所基于的版本。
+    @MainActor
+    func uploadCurrentSnapshot(
+        from context: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) async throws -> NovelReaderBackupPayload {
+        await WebDAVOperationGate.shared.acquire(operationKey)
+        do {
+            let payload = try Self.buildPayload(from: context, themeManager: themeManager)
+            try await uploadBackup(payload)
+            await WebDAVOperationGate.shared.release(operationKey)
+            return payload
+        } catch {
+            await WebDAVOperationGate.shared.release(operationKey)
+            throw error
         }
     }
 
@@ -513,10 +560,17 @@ struct WebDAVSyncService: Sendable {
 
     @MainActor
     func restoreBackup(into context: ModelContext, themeManager: ThemeManager = .shared) async throws -> WebDAVRestoreSummary {
-        let downloaded = try await downloadVersionedBackup()
-        let summary = try Self.mergeRestore(downloaded.payload, into: context, themeManager: themeManager)
-        await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
-        return summary
+        await WebDAVOperationGate.shared.acquire(operationKey)
+        do {
+            let downloaded = try await downloadVersionedBackup()
+            let summary = try Self.mergeRestore(downloaded.payload, into: context, themeManager: themeManager)
+            await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
+            await WebDAVOperationGate.shared.release(operationKey)
+            return summary
+        } catch {
+            await WebDAVOperationGate.shared.release(operationKey)
+            throw error
+        }
     }
 
     private func downloadVersionedBackup() async throws -> (payload: NovelReaderBackupPayload, version: WebDAVRemoteVersion?, base: WebDAVRemoteVersion?, scope: String) {
@@ -542,6 +596,12 @@ struct WebDAVSyncService: Sendable {
     }
 
     private func versionScope(for url: URL) -> String { url.absoluteString + "\n" + config.username }
+
+    /// 与版本基线同一分组：同一备份文件的端点 + 账号，即同一份串行所有权。
+    private var operationKey: String {
+        guard let fileURL = try? backupFileURL() else { return config.username }
+        return versionScope(for: fileURL)
+    }
 
     private func authorizedRequest(url: URL, method: String) -> URLRequest {
         var req = URLRequest(url: url)

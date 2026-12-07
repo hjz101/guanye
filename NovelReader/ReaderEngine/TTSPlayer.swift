@@ -56,6 +56,8 @@ final class TTSPlayer: NSObject {
     private var streamPlaybackObservation: NSKeyValueObservation?
     private var isPreparingStream = false
     private var currentChapterBaseOffset: Double = 0
+    /// 分段声明的本段时长（本地音频 `byteLength`，单位秒）；整文件播放为 0。
+    private var currentChapterDeclaredSeconds: Double = 0
     private var currentChapterEndOffset: Double? = nil
     private var lastPersistedAudioSecond: Int = -1
     private var pausedAt: Date? = nil
@@ -874,9 +876,13 @@ final class TTSPlayer: NSObject {
         errorMessage = nil
 
         let targetChapter = chapters[targetIndex]
+        // 章节身份与本段正文必须始终同一章：先清空旧正文再提交新身份，
+        // 加载成功后才写入新正文；失败时身份对应空正文，播放重试的是目标章而不是续读旧章。
         currentChapterIndex = targetIndex
         let displayTitle = boundSettings?.chineseScriptMode.convert(targetChapter.title) ?? targetChapter.title
         currentChapterTitle = displayTitle
+        paragraphs = []
+        currentParagraphIndex = 0
         currentExcerpt = "正在加载「\(displayTitle)」..."
 
         let modelContext = boundModelContext
@@ -920,6 +926,7 @@ final class TTSPlayer: NSObject {
             } catch {
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
                 self.isLoadingChapter = false
+                self.currentExcerpt = ""
                 self.failPlayback("章节加载失败：\(error.localizedDescription)")
             }
         }
@@ -1351,8 +1358,13 @@ final class TTSPlayer: NSObject {
         isPaused = !wantsPlayback
         errorMessage = nil
         audioCurrentTime = max(0, effectiveStartSec)
+        // 分段声明的时长（byteLength）独立保存，避免整段 asset 时长在上面覆盖分段时长。
+        currentChapterDeclaredSeconds = (book.sourceType == .localAudio && chapter.byteLength > 0)
+            ? Double(chapter.byteLength) : 0
         audioDuration = chapter.byteLength > 0 ? Double(chapter.byteLength) : 0
         currentChapterBaseOffset = book.sourceType == .localAudio ? Double(max(0, chapter.byteOffset)) : 0
+        // byteOffset == 0 也可能是「从 0 开始但有明确结束边界」的分段，此时还无法与整文件区分，
+        // 交给 handleStreamStatusChange 拿到真实 asset 时长后补齐终点。
         currentChapterEndOffset = (book.sourceType == .localAudio && chapter.byteOffset > 0 && chapter.byteLength > 0)
             ? Double(chapter.byteOffset) + Double(chapter.byteLength)
             : nil
@@ -1481,9 +1493,10 @@ final class TTSPlayer: NSObject {
         if canGoNextChapter {
             loadAndPlayAudioChapter(at: currentChapterIndex + 1, resumeSeconds: 0)
         } else {
+            // 先停掉真实输出再写完成状态；否则界面已结束、声音仍在播。
+            // 这里用与手动暂停相同的收口，不 teardown，避免在周期观察者回调里摘掉观察者。
+            suspendMainOutput()
             wantsPlayback = false
-            isPlaying = false
-            isPaused = true
             audioCurrentTime = audioDuration
             persistAudioProgress(force: true)
             flushListeningSession()
@@ -1524,6 +1537,7 @@ final class TTSPlayer: NSObject {
         streamPlayer = nil
         cachedAudioFile = nil
         currentChapterBaseOffset = 0
+        currentChapterDeclaredSeconds = 0
         currentChapterEndOffset = nil
     }
 
@@ -1803,7 +1817,12 @@ final class TTSPlayer: NSObject {
         switch status {
         case .readyToPlay:
             if currentChapterEndOffset == nil, durationSeconds.isFinite, durationSeconds > 0 {
-                audioDuration = durationSeconds
+                if currentChapterDeclaredSeconds > 0, durationSeconds > currentChapterDeclaredSeconds + 1 {
+                    // byteLength 明显短于整段 asset：这是从 0 开始的分段，而非整文件播放。
+                    currentChapterEndOffset = currentChapterBaseOffset + currentChapterDeclaredSeconds
+                } else {
+                    audioDuration = durationSeconds
+                }
             }
             isLoadingChapter = false
             let cacheTag = isCurrentEpisodeCached ? " · 已缓存" : ""

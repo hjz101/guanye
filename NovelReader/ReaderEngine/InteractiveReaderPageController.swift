@@ -32,13 +32,17 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
     var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
-
     /// Extra actions a custom grid cell can trigger. Nil means the controller falls back to the
     /// legacy left/right paging so an unconfigured caller keeps its behaviour.
     var onToggleBookmark: (() -> Void)? = nil
     var onToggleTheme: (() -> Void)? = nil
     var onShowAICompanion: (() -> Void)? = nil
     var onChangeBrightness: ((Double) -> Void)? = nil
+    /// Double-tap word selection: receives the selected text, the page plain text and the UTF-16 range.
+    var onSelectText: ((String, String, ReaderTextSelection) -> Void)? = nil
+    /// True while a selection is active, so page-turn taps are suppressed until it is dismissed.
+    var hasActiveTextSelection: Bool = false
+
 
     func makeUIViewController(context: Context) -> InteractiveReaderPageContainerController {
         let controller = InteractiveReaderPageContainerController()
@@ -120,6 +124,13 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         tap.require(toFail: pan)
         tap.require(toFail: longPress)
         view.addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        // Single tap must wait for the double tap, otherwise the first tap turns the page before
+        // the word-selection gesture gets a chance to win.
+        tap.require(toFail: doubleTap)
+        view.addGestureRecognizer(doubleTap)
     }
 
     override func viewDidLayoutSubviews() {
@@ -428,8 +439,25 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         }
     }
 
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        guard let state, let tapView = gesture.view, !state.hasActiveTextSelection,
+              let currentVC, let onSelectText = state.onSelectText else { return }
+        let location = gesture.location(in: tapView)
+        let pointInPage = currentVC.view.convert(location, from: tapView)
+        guard let index = currentVC.characterIndex(at: pointInPage) else { return }
+        let pageText = currentVC.selectionText
+        let range = ReaderTextSelectionResolver.wordRange(at: index, in: pageText)
+        let selected = ReaderTextSelectionResolver.selectedText(in: pageText, range: range)
+        guard !selected.isEmpty else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onSelectText(selected, pageText, range)
+    }
+
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard let state, let tapView = gesture.view else { return }
+        // While a selection is active, taps outside it are consumed by ReaderView's dismiss layer;
+        // don't also turn the page underneath it.
+        if state.hasActiveTextSelection { return }
         // Fast-reader ergonomics: always snap-finish any in-flight turn cleanly so rapid taps never vanish or stall.
         if let active = activeTransition {
             finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)

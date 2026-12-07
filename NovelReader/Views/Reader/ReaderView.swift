@@ -12,6 +12,14 @@ struct ReaderView: View {
         var id: Int { index }
     }
 
+    /// A word/phrase selected by double-tap in the CoreText page, with its page-relative range.
+    private struct SelectedText: Equatable, Identifiable {
+        let text: String
+        let pageText: String
+        let range: ReaderTextSelection
+        var id: String { "\(range.start)-\(range.end)-\(text)" }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -44,6 +52,8 @@ struct ReaderView: View {
     @State private var aiCompanionInitialQuery: String = ""
     @State private var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State private var selectedParagraph: SelectedParagraph? = nil
+    @State private var selectedText: SelectedText? = nil
+    @State private var dictionaryTerm: String? = nil
     @State private var quoteCardParagraph: SelectedParagraph? = nil
     @State private var quickToast: String? = nil
     @State private var toastTask: Task<Void, Never>? = nil
@@ -173,7 +183,7 @@ struct ReaderView: View {
     private func readerOverlayStack(vm: ReaderViewModel) -> some View {
         Group {
 
-                if (showSettings && !showHUD) || selectedParagraph != nil {
+                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil {
                     Color.clear
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
@@ -182,7 +192,10 @@ struct ReaderView: View {
                         }
                 }
 
-                if let para = selectedParagraph {
+                if let selected = selectedText {
+                    textSelectionDock(selection: selected)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let para = selectedParagraph {
                     paragraphActionDock(para: para, vm: vm)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if showHUD {
@@ -653,6 +666,14 @@ struct ReaderView: View {
                                 onChangeBrightness: { delta in
                                     setBrightness(Double(UIScreen.main.brightness) + delta)
                                 },
+                                onSelectText: { text, pageText, range in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        selectedParagraph = nil
+                                        showHUD = false
+                                        selectedText = SelectedText(text: text, pageText: pageText, range: range)
+                                    }
+                                },
+                                hasActiveTextSelection: selectedText != nil,
                             )
                         } else {
                             ReaderPageViewControllerRepresentable(
@@ -721,6 +742,14 @@ struct ReaderView: View {
                                 onChangeBrightness: { delta in
                                     setBrightness(Double(UIScreen.main.brightness) + delta)
                                 },
+                                onSelectText: { text, pageText, range in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        selectedParagraph = nil
+                                        showHUD = false
+                                        selectedText = SelectedText(text: text, pageText: pageText, range: range)
+                                    }
+                                },
+                                hasActiveTextSelection: selectedText != nil,
                             )
                         }
                     }
@@ -1581,6 +1610,84 @@ struct ReaderView: View {
         }
     }
 
+    /// Action bar for a double-tapped word/phrase. Reuses the frosted study-card dock style so it
+    /// never introduces a new visual language into the reading area.
+    private func textSelectionDock(selection: SelectedText) -> some View {
+        VStack(spacing: 0) {
+            Spacer()
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(selection.text)
+                        .font(.bookSerif(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { selectedText = nil }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 26, height: 26)
+                            .background(palette.cardElevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider().opacity(0.32)
+
+                HStack(spacing: 8) {
+                    paragraphActionPill(title: "词典", icon: "book", accent: true) {
+                        dictionaryTerm = selection.text
+                    }
+                    paragraphActionPill(title: "AI 解释", icon: "sparkles") {
+                        aiCompanionInitialQuery = ReaderTextSelectionResolver.context(
+                            in: selection.pageText, around: selection.range
+                        )
+                        selectedText = nil
+                        showAICompanion = true
+                    }
+                    paragraphActionPill(title: "写摘录", icon: "square.and.pencil") {
+                        quoteCardParagraph = SelectedParagraph(index: 0, text: selection.text)
+                        selectedText = nil
+                    }
+                    paragraphActionPill(title: "复制", icon: "doc.on.doc") {
+                        UIPasteboard.general.string = selection.text
+                        selectedText = nil
+                        showQuickToast("已复制选中文字")
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(palette.cardSurface.opacity(0.84)))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+        .sheet(item: Binding(
+            get: { dictionaryTerm.map { DictionaryTerm(value: $0) } },
+            set: { if $0 == nil { dictionaryTerm = nil } }
+        )) { term in
+            SystemDictionarySheet(term: term.value)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private struct DictionaryTerm: Identifiable {
+        let value: String
+        var id: String { value }
+    }
+
     private func paragraphActionPill(
         title: String,
         icon: String,
@@ -1628,15 +1735,17 @@ struct ReaderView: View {
             showSettings = false
             showHUD = false
             selectedParagraph = nil
+            selectedText = nil
         }
     }
 
     private func toggleOrDismissHUD() {
         withAnimation(.easeInOut(duration: 0.22)) {
-            if showSettings || showHUD || selectedParagraph != nil {
+            if showSettings || showHUD || selectedParagraph != nil || selectedText != nil {
                 showSettings = false
                 showHUD = false
                 selectedParagraph = nil
+                selectedText = nil
             } else {
                 showHUD = true
             }
@@ -1844,4 +1953,16 @@ struct ReaderView: View {
         }
         try? modelContext.save()
     }
+}
+
+/// Thin SwiftUI bridge to Apple's built-in offline dictionary / translation view.
+/// `UIReferenceLibraryViewController` is zero-dependency and works without network.
+private struct SystemDictionarySheet: UIViewControllerRepresentable {
+    let term: String
+
+    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
+        UIReferenceLibraryViewController(term: term)
+    }
+
+    func updateUIViewController(_ uiViewController: UIReferenceLibraryViewController, context: Context) {}
 }

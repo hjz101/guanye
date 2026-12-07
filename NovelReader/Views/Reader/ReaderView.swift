@@ -910,9 +910,15 @@ struct ReaderView: View {
             }
             .padding(.horizontal, settings.horizontalMargin)
         }
-        .onChange(of: vm.currentChapterIndex) { _, _ in
-            withAnimation(.easeOut(duration: 0.2)) {
-                proxy.scrollTo("vertical-chapter-top", anchor: .top)
+        .onChange(of: vm.renderToken) { _, _ in
+            // 换章、搜索与书签锚点都要重新驱动滚动视口；换章时锚点为 0，等价于回顶。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                scrollVerticalToAnchor(proxy, vm: vm)
+            }
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                scrollVerticalToAnchor(proxy, vm: vm)
             }
         }
         .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
@@ -927,6 +933,32 @@ struct ReaderView: View {
             toggleOrDismissHUD()
         }
         }
+    }
+
+    /// 让滚动视口跟随模型里的字符锚点（恢复、书签与搜索定位都只改偏移）。
+    /// 锚点段落尚未注册 id 时 `scrollTo` 是空操作，因此无需额外判空。
+    private func scrollVerticalToAnchor(_ proxy: ScrollViewProxy, vm: ReaderViewModel) {
+        guard let paragraphIndex = verticalAnchorParagraphIndex(for: vm), paragraphIndex > 0 else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo("vertical-chapter-top", anchor: .top)
+            }
+            return
+        }
+        proxy.scrollTo("para-\(paragraphIndex)", anchor: .top)
+    }
+
+    /// 由字符偏移向前找到所属段落的 `.novelParagraphIndex`（标题行与评论行没有该属性，会自动跳过）。
+    private func verticalAnchorParagraphIndex(for vm: ReaderViewModel) -> Int? {
+        let text = vm.fullAttributedText
+        guard text.length > 0 else { return nil }
+        var cursor = min(max(0, vm.currentCharOffset), text.length - 1)
+        while cursor < text.length {
+            var effective = NSRange(location: cursor, length: 0)
+            let attrs = text.attributes(at: cursor, effectiveRange: &effective)
+            if let index = attrs[.novelParagraphIndex] as? Int { return index }
+            cursor = max(NSMaxRange(effective), cursor + 1)
+        }
+        return nil
     }
 
     @ViewBuilder
@@ -967,7 +999,16 @@ struct ReaderView: View {
             HStack(alignment: .bottom, spacing: 6) {
                 Text(paragraph.styledText)
                     .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible { vm.markAIParagraphVisible(idx, text: para) }
+                        if visible {
+                            vm.markAIParagraphVisible(idx, text: para)
+                            // 滚动模式没有翻页事件，用刚完整可见的段落反推所在页，走 handlePageChanged 的延迟保存。
+                            // 页号未变即同一位置，因此天然节流。
+                            // shortcut: 仅认「整段可见」的段落，比视口还高的超长段落不会触发写回，
+                            // 需要时改成按滚动偏移采样。
+                            if let page = vm.pageIndex(containingParagraph: idx), page != vm.currentPageIndex {
+                                vm.handlePageChanged(to: page)
+                            }
+                        }
                     }
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)

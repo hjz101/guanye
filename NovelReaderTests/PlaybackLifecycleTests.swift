@@ -500,6 +500,47 @@ struct PlaybackLifecycleTests {
         h.player.stop()
         let sessions = try h.context.fetch(FetchDescriptor<ReadingSession>())
         #expect(sessions.reduce(0) { $0 + $1.durationSeconds } == 20)
+        #expect(sessions.allSatisfy { $0.activityKind == .listening })
+    }
+
+    @Test func repairingAnotherTXTDoesNotInterruptActiveOutput() async throws {
+        let h = try PlaybackHarness()
+        defer { h.player.stop() }
+        h.startText()
+        await h.wait { h.player.isPlaying }
+        let book = Book(title: "另一本 TXT", sourceType: .localTXT, totalChapters: 1)
+        h.context.insert(book)
+        let data = Data("第一章 开始\n正文\n第二章 结束\n末尾".utf8)
+        h.context.insert(Chapter(index: 0, title: "正文", byteLength: data.count, book: book))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try LocalFileStorage.bookDirectory(for: book.id, root: root)
+        try data.write(to: LocalFileStorage.normalizedTXTURL(for: book.id, root: root))
+        try h.context.save()
+        let preview = try await TXTTOCRepair.preview(book: book, context: h.context, settings: h.settings, rule: .chinese, storageRoot: root)
+        try TXTTOCRepair.apply(preview, to: book, context: h.context, settings: h.settings, player: h.player, storageRoot: root)
+        #expect(h.player.activeBook?.id == h.book.id)
+        #expect(h.player.isPlaying)
+    }
+
+    @Test func typedTTSBookmarkRestoresParagraphAcrossChaptersAndUnknownTXTIsNotGuessed() async throws {
+        let h = try PlaybackHarness()
+        defer { h.player.stop() }
+        h.startText()
+        await h.wait { h.player.isPlaying }
+        let unknown = Bookmark(chapterIndex: 1, chapterTitle: "第二章", charOffset: 1, excerpt: "旧标记", book: h.book)
+        h.player.jumpToAudioNote(unknown)
+        await h.drain()
+        #expect(h.player.currentChapterIndex == 0)
+        #expect(h.player.statusNotice != nil)
+        let typed = Bookmark(chapterIndex: 1, chapterTitle: "第二章", charOffset: 1, excerpt: "正文朗读段落", book: h.book, positionKind: .ttsParagraph)
+        h.player.jumpToAudioNote(typed)
+        await h.wait { !h.player.isLoadingChapter }
+        #expect(h.player.currentChapterIndex == 1)
+        #expect(h.player.currentParagraphIndex == 1)
+        #expect(h.player.currentExcerpt == "第二章正文")
+        h.player.addAudioNote(noteText: "新标记")
+        #expect(h.book.bookmarks.first(where: { $0.excerpt == "新标记" })?.positionKind == .ttsParagraph)
     }
 
     @Test func switchingBooksFlushesOldOwnershipAndFailedLoadAddsNoListening() async throws {

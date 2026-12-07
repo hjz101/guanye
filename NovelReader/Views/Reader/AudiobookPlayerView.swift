@@ -1206,7 +1206,9 @@ struct AudiobookPlayerView: View {
                                         .foregroundStyle(palette.inkPrimary)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text(LocalAudioProvider.formatDuration(TimeInterval(max(0, note.charOffset))))
+                                    Text(note.positionKind == .ttsParagraph ? "朗读第 \(note.charOffset + 1) 段"
+                                         : (note.positionKind == nil && player.activeBook?.sourceType == .localTXT ? "待确认位置"
+                                            : LocalAudioProvider.formatDuration(TimeInterval(max(0, note.charOffset)))))
                                         .font(.caption2.monospacedDigit().weight(.bold))
                                         .foregroundStyle(palette.accent)
                                         .padding(.horizontal, 8)

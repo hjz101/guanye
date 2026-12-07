@@ -56,6 +56,7 @@ struct WebDAVSettingsView: View {
             }
 
             Section("云端同步操作") {
+                NavigationLink("待恢复的 TXT 定位", destination: PendingTXTRecoveryView())
                 Button {
                     Task { await runTest() }
                 } label: {
@@ -151,6 +152,9 @@ struct WebDAVSettingsView: View {
             statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注与划线、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
             if !summary.localBooksRequiringImport.isEmpty {
                 statusMessage = (statusMessage ?? "") + " 以下本地书籍需重新导入原文件：" + summary.localBooksRequiringImport.joined(separator: "、") + "。"
+            }
+            if summary.pendingTXTRecoveries > 0 {
+                statusMessage = (statusMessage ?? "") + " \(summary.pendingTXTRecoveries) 份 TXT 定位因目录不同或身份不足已保留，请查看待恢复定位。"
             }
         } catch {
             statusMessage = "恢复失败：\(error.localizedDescription)"

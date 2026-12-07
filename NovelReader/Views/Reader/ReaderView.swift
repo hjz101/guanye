@@ -1704,7 +1704,7 @@ struct ReaderView: View {
         for record in records {
             modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
                 dayKey: record.dayKey, durationSeconds: record.durationSeconds,
-                recordedAt: now, startedAt: record.startedAt))
+                recordedAt: now, startedAt: record.startedAt, activityKind: .reading))
         }
         try? modelContext.save()
     }

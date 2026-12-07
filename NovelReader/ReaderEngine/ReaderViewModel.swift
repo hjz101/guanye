@@ -102,6 +102,31 @@ final class ReaderViewModel {
         self.chapters = book.sortedChapters
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
+        TXTReaderInvalidation.register(self)
+    }
+
+    func invalidateTXTDirectory() {
+        chapterLoadGeneration &+= 1
+        preloadTask?.cancel()
+        typographyTask?.cancel()
+        cancelBatchCache()
+        isChapterLoadInFlight = false
+        isLoading = false
+        renderedChapterIndex = nil
+        previousChapterLastPage = nil
+        nextChapterFirstPage = nil
+        fullAttributedText = NSAttributedString()
+        pageSlices = []
+        rawChapterText = ""
+        currentChapterText = ""
+        renderToken = UUID()
+    }
+
+    func reloadTXTDirectory() async {
+        chapters = book.sortedChapters
+        currentChapterIndex = book.currentChapterIndex
+        currentCharOffset = book.currentCharOffset
+        await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset)
     }
 
     /// Unlocking permits new explicit requests; work started before the lock remains invalid.
@@ -158,7 +183,7 @@ final class ReaderViewModel {
 
     var isCurrentPositionBookmarked: Bool {
         book.bookmarks.contains {
-            $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
         }
     }
 
@@ -250,6 +275,7 @@ final class ReaderViewModel {
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
+        let directoryConfiguration = book.txtChapterConfigurationData
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
         isLoading = !isInstantAvailable
@@ -264,7 +290,7 @@ final class ReaderViewModel {
             } else {
                 structured = try await resolveStructuredContent(for: chapter)
             }
-            guard generation == chapterLoadGeneration else { return nil }
+            guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData else { return nil }
             try checkPrivacyGeneration(privacyEpoch)
             try Task.checkCancellation()
 
@@ -810,7 +836,7 @@ final class ReaderViewModel {
 
     func toggleBookmark() {
         if let existing = book.bookmarks.first(where: {
-            $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
         }) {
             modelContext.delete(existing)
         } else {
@@ -825,7 +851,8 @@ final class ReaderViewModel {
                 chapterTitle: currentChapterTitle,
                 charOffset: currentCharOffset,
                 excerpt: excerpt,
-                book: book
+                book: book,
+                positionKind: .textUTF16
             )
             modelContext.insert(bookmark)
         }
@@ -838,6 +865,17 @@ final class ReaderViewModel {
     }
 
     func jumpToBookmark(_ bookmark: Bookmark) async {
+        if bookmark.positionKind == .audioSeconds || (book.sourceType == .localTXT && bookmark.positionKind == nil) {
+            errorMessage = "请先在修复目录中确认这条旧标记的正文位置或朗读段落。"
+            return
+        }
+        if bookmark.positionKind == .ttsParagraph {
+            await loadChapter(at: bookmark.chapterIndex, targetCharOffset: 0)
+            guard currentChapterIndex == bookmark.chapterIndex else { return }
+            let paragraph = bookmark.charOffset - (currentChapterTitle.isEmpty ? 0 : 1)
+            if let page = pageIndex(containingParagraph: paragraph) { jumpToPage(page) }
+            return
+        }
         await loadChapter(at: bookmark.chapterIndex, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
     }
 

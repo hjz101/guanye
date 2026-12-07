@@ -1497,6 +1497,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 }
                 lastRenderToken = pending.token
                 let direction: UIPageViewController.NavigationDirection = pending.page >= lastDisplayedPage ? .forward : .reverse
+                // `animated` is false for a chapter hand-off because the curl into the preview page
+                // already ran; this just swaps in the real page, which looks identical on screen.
                 let animated = isSameChapter && abs(pending.page - lastDisplayedPage) == 1
                 navigate(to: pending.page, direction: direction, animated: animated)
                 return
@@ -1842,26 +1844,37 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             animated: Bool,
             completion: (() -> Void)? = nil
         ) {
+            lastDisplayedPage = targetIndex
+            transition(
+                to: makePageVC(at: targetIndex),
+                direction: direction,
+                animated: animated,
+                completion: completion
+            )
+        }
+
+        /// Curls to an explicit page controller. Chapter hand-offs land on a preview page rather
+        /// than an index inside `parent.slices`, so the destination must be passed in directly.
+        private func transition(
+            to targetVC: UIViewController,
+            direction: UIPageViewController.NavigationDirection,
+            animated: Bool,
+            completion: (() -> Void)? = nil
+        ) {
             guard let pvc = pageViewController else { return }
             let hasWallpaper = (parent.config.paperBackgroundImageFilename?.isEmpty == false)
             let containerBg = hasWallpaper ? UIColor.clear : parent.config.resolvedBackgroundUIColor
             pvc.view.backgroundColor = containerBg
             pvc.view.superview?.backgroundColor = containerBg
 
-            let targetVC = makePageVC(at: targetIndex)
             let previousFront = pvc.viewControllers?.first as? ReaderPageContentViewController
-            lastDisplayedPage = targetIndex
+            let backSource: ReaderPageContentViewController? = direction == .forward
+                ? previousFront
+                : (targetVC as? ReaderPageContentViewController)
 
             let controllers: [UIViewController]
-            if animated && parent.transitionStyle == .pageCurl && pvc.isDoubleSided {
-                let backSource: ReaderPageContentViewController
-                if direction == .forward, let previousFront {
-                    backSource = previousFront
-                } else {
-                    backSource = targetVC
-                }
-                let backVC = makeBackVC(for: backSource)
-                controllers = [targetVC, backVC]
+            if animated && parent.transitionStyle == .pageCurl && pvc.isDoubleSided, let backSource {
+                controllers = [targetVC, makeBackVC(for: backSource)]
             } else {
                 controllers = [targetVC]
             }
@@ -1874,7 +1887,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     guard let self, self.transitionGeneration == gen else { return }
                     self.isTransitioning = false
                     completion?()
-                    self.prewarmAdjacentPages(around: targetIndex)
+                    self.prewarmAdjacentPages(around: self.lastDisplayedPage)
                     self.applyPendingNavigationIfNeeded()
                 }
                 // Safety watchdog: UIPageViewController(.pageCurl) can drop completion callbacks under rapid input.
@@ -1883,35 +1896,63 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     guard let self, self.isTransitioning, self.transitionGeneration == gen else { return }
                     self.isTransitioning = false
                     completion?()
-                    self.prewarmAdjacentPages(around: targetIndex)
+                    self.prewarmAdjacentPages(around: self.lastDisplayedPage)
                     self.applyPendingNavigationIfNeeded()
                 }
             } else {
                 pvc.setViewControllers(controllers, direction: direction, animated: false)
                 completion?()
-                prewarmAdjacentPages(around: targetIndex)
+                prewarmAdjacentPages(around: lastDisplayedPage)
             }
         }
 
-        private func goToPreviousPage() {
+        func goToPreviousPage() {
             if lastDisplayedPage > 0 {
                 let target = lastDisplayedPage - 1
                 navigate(to: target, direction: .reverse, animated: true) { [weak self] in
                     self?.emitPageChanged(target)
                 }
-            } else {
+                return
+            }
+            // First page of the chapter: curl into the previous chapter's last page so crossing a
+            // chapter boundary reads as a page turn instead of an instant switch.
+            if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
+               currentPage.boundaryRole == .previousChapter {
+                // Already sitting on the boundary page: request once, never curl a second time.
                 parent.onRequestPreviousChapter()
+                return
+            }
+            guard let previousChapterPage = makeAdjacentBoundaryVC(role: .previousChapter) else {
+                parent.onRequestPreviousChapter()
+                return
+            }
+            transition(to: previousChapterPage, direction: .reverse, animated: true) { [weak self] in
+                self?.parent.onRequestPreviousChapter()
             }
         }
 
-        private func goToNextPage() {
+        func goToNextPage() {
             if lastDisplayedPage + 1 < parent.slices.count {
                 let target = lastDisplayedPage + 1
                 navigate(to: target, direction: .forward, animated: true) { [weak self] in
                     self?.emitPageChanged(target)
                 }
-            } else {
+                return
+            }
+            // Last page of the chapter: curl into the next chapter's first page (the real preview
+            // when it is cached, a loading page otherwise) before asking for the chapter.
+            if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
+               currentPage.boundaryRole == .nextChapter {
+                // Already sitting on the boundary page: request once, never curl a second time.
                 parent.onRequestNextChapter()
+                return
+            }
+            guard let nextChapterPage = makeAdjacentBoundaryVC(role: .nextChapter) else {
+                parent.onRequestNextChapter()
+                return
+            }
+            transition(to: nextChapterPage, direction: .forward, animated: true) { [weak self] in
+                self?.parent.onRequestNextChapter()
             }
         }
     }

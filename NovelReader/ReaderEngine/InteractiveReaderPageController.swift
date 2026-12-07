@@ -20,6 +20,7 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var previousChapterLastPage: AdjacentPagePreview? = nil
     var nextChapterFirstPage: AdjacentPagePreview? = nil
     var tapPagingLayout: TapPagingLayout = .standard
+    var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil
@@ -31,6 +32,13 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
     var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
+
+    /// Extra actions a custom grid cell can trigger. Nil means the controller falls back to the
+    /// legacy left/right paging so an unconfigured caller keeps its behaviour.
+    var onToggleBookmark: (() -> Void)? = nil
+    var onToggleTheme: (() -> Void)? = nil
+    var onShowAICompanion: (() -> Void)? = nil
+    var onChangeBrightness: ((Double) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> InteractiveReaderPageContainerController {
         let controller = InteractiveReaderPageContainerController()
@@ -437,6 +445,21 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 onSelectCommentAnchor(anchorID)
                 return
             }
+        }
+
+        // The custom grid takes precedence: it maps a point to one of 9 actions.
+        if let cell = TapZoneConfiguration.cell(at: location, in: tapView.bounds.size) {
+            let action = state.tapZones[cell.row, cell.column]
+            let actions = TapZoneActions(
+                nextPage: { [weak self] in self?.triggerProgrammaticTurn(direction: .forward) },
+                previousPage: { [weak self] in self?.triggerProgrammaticTurn(direction: .reverse) },
+                toggleHUD: state.onToggleHUD,
+                toggleBookmark: { state.onToggleBookmark?() },
+                toggleTheme: { state.onToggleTheme?() },
+                showAICompanion: { state.onShowAICompanion?() },
+                changeBrightness: { delta in state.onChangeBrightness?(delta) }
+            )
+            if actions.perform(action) { return }
         }
 
         if location.x < width * 0.30 {

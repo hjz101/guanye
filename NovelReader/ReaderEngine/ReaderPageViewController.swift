@@ -1325,6 +1325,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var previousChapterLastPage: AdjacentPagePreview? = nil
     var nextChapterFirstPage: AdjacentPagePreview? = nil
     var tapPagingLayout: TapPagingLayout = .standard
+    var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil
@@ -1336,6 +1337,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
     var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
+    var onToggleBookmark: (() -> Void)? = nil
+    var onToggleTheme: (() -> Void)? = nil
+    var onShowAICompanion: (() -> Void)? = nil
+    var onChangeBrightness: ((Double) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -1784,8 +1789,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             guard width > 0 else { return }
 
             if isTransitioning {
-                // Queue at most one tap during an in-flight curl so rapid tapping flows smoothly
-                // instead of dropping input or triggering UIPageViewController re-entrancy glitches.
+                // Queue at most one tap during an in-flight curl. Custom-grid actions are
+                // resolved from the same point so the queued direction matches the configured cell.
                 if location.x < width * 0.30 {
                     queuedTapDirection = (parent.tapPagingLayout == .standard) ? .reverse : .forward
                 } else if location.x > width * 0.70 {
@@ -1801,6 +1806,21 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     onSelectCommentAnchor(anchorID)
                     return
                 }
+            }
+
+            // Custom 3×3 grid takes precedence over the legacy 30/70 split.
+            if let cell = TapZoneConfiguration.cell(at: location, in: view.bounds.size) {
+                let action = parent.tapZones[cell.row, cell.column]
+                let actions = TapZoneActions(
+                    nextPage: { [weak self] in self?.goToNextPage() },
+                    previousPage: { [weak self] in self?.goToPreviousPage() },
+                    toggleHUD: parent.onToggleHUD,
+                    toggleBookmark: { [weak self] in self?.parent.onToggleBookmark?() },
+                    toggleTheme: { [weak self] in self?.parent.onToggleTheme?() },
+                    showAICompanion: { [weak self] in self?.parent.onShowAICompanion?() },
+                    changeBrightness: { [weak self] delta in self?.parent.onChangeBrightness?(delta) }
+                )
+                if actions.perform(action) { return }
             }
 
             if location.x < width * 0.30 {

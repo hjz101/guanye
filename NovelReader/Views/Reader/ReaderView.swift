@@ -602,6 +602,7 @@ struct ReaderView: View {
                                 previousChapterLastPage: vm.previousChapterLastPage,
                                 nextChapterFirstPage: vm.nextChapterFirstPage,
                                 tapPagingLayout: settings.tapPagingLayout,
+                                tapZones: settings.tapZones,
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
@@ -637,7 +638,21 @@ struct ReaderView: View {
                                 },
                                 onAvailableViewportSizeChanged: { availableSize in
                                     vm.updateViewportSize(availableSize)
-                                }
+                                },
+                                onToggleBookmark: {
+                                    vm.toggleBookmark()
+                                },
+                                onToggleTheme: {
+                                    toggleThemeFromTapZone()
+                                },
+                                onShowAICompanion: {
+                                    aiCompanionInitialQuery = ""
+                                    showHUD = false
+                                    showAICompanion = true
+                                },
+                                onChangeBrightness: { delta in
+                                    setBrightness(Double(UIScreen.main.brightness) + delta)
+                                },
                             )
                         } else {
                             ReaderPageViewControllerRepresentable(
@@ -655,6 +670,7 @@ struct ReaderView: View {
                                 previousChapterLastPage: vm.previousChapterLastPage,
                                 nextChapterFirstPage: vm.nextChapterFirstPage,
                                 tapPagingLayout: settings.tapPagingLayout,
+                                tapZones: settings.tapZones,
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
@@ -690,7 +706,21 @@ struct ReaderView: View {
                                 },
                                 onAvailableViewportSizeChanged: { availableSize in
                                     vm.updateViewportSize(availableSize)
-                                }
+                                },
+                                onToggleBookmark: {
+                                    vm.toggleBookmark()
+                                },
+                                onToggleTheme: {
+                                    toggleThemeFromTapZone()
+                                },
+                                onShowAICompanion: {
+                                    aiCompanionInitialQuery = ""
+                                    showHUD = false
+                                    showAICompanion = true
+                                },
+                                onChangeBrightness: { delta in
+                                    setBrightness(Double(UIScreen.main.brightness) + delta)
+                                },
                             )
                         }
                     }
@@ -1759,10 +1789,23 @@ struct ReaderView: View {
         }
         let base = dragStartBrightness ?? screen.brightness
         let delta = -verticalTranslation / 320.0
-        let target = min(max(base + delta, 0.02), 1.0)
-        screen.brightness = target
-        brightnessHUDValue = target
+        setBrightness(base + delta)
+    }
+
+    /// Shared by the left-edge drag strip and custom tap zones, so both show the same HUD.
+    private func setBrightness(_ target: Double) {
+        guard let screen = activeScreen else { return }
+        let clamped = min(max(target, 0.02), 1.0)
+        screen.brightness = clamped
+        brightnessHUDValue = clamped
         brightnessHideTask?.cancel()
+        scheduleHideBrightnessHUD()
+    }
+
+    private func toggleThemeFromTapZone() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            settings.theme = settings.theme.isDark ? .paper : .dark
+        }
     }
 
     private func scheduleHideBrightnessHUD() {

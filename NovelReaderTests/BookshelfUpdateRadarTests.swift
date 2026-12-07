@@ -21,14 +21,14 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertTrue(BookshelfUpdateRadar.jobs(books: fixture.books, sources: [], api: noAPI).isEmpty)
     }
 
-    func testBatchUsesFivePhysicalSlotsAndNeverDownloadsBody() async throws {
+    func testBatchUsesThreePhysicalSlotsAndNeverDownloadsBody() async throws {
         let f = try Fixture(count: 8)
         f.start()
-        await f.gate.waitForRequests(5)
+        await f.gate.waitForRequests(3)
         let initialRequests = await f.gate.requestCount
-        XCTAssertEqual(initialRequests, 5)
+        XCTAssertEqual(initialRequests, 3)
         for index in 0..<8 {
-            if index >= 5 { await f.gate.waitForRequests(index + 1) }
+            if index >= 3 { await f.gate.waitForRequests(index + 1) }
             await f.gate.finish(index, chapters: Self.directory(4))
         }
         await f.radar.waitForCompletion()
@@ -42,19 +42,19 @@ final class BookshelfUpdateRadarTests: XCTestCase {
     func testTimeoutFinishesWithoutAwaitingUncooperativeRequestsAndBoundsNextBatch() async throws {
         let f = try Fixture(count: 7)
         f.start()
-        await f.gate.waitForRequests(5)
+        await f.gate.waitForRequests(3)
         f.clock.fireAll()
         XCTAssertFalse(f.radar.isRunning)
         XCTAssertEqual(f.radar.entries.filter { if case .failed = $0.state { return true }; return false }.count, 7)
         f.start()
         await Task.yield()
         let stillActive = await f.gate.requestCount
-        XCTAssertEqual(stillActive, 5, "超时请求仍占物理预算，不能在下一批超发")
-        for index in 0..<5 { await f.gate.finish(index, chapters: Self.directory(20)) }
-        await f.gate.waitForRequests(10)
+        XCTAssertEqual(stillActive, 3, "超时请求仍占物理预算，不能在下一批超发")
+        for index in 0..<3 { await f.gate.finish(index, chapters: Self.directory(20)) }
+        await f.gate.waitForRequests(6)
         XCTAssertTrue(f.books.allSatisfy { $0.chapters.count == 3 }, "上一批的迟到结果不能写回")
         // The second batch fills slots only as the first batch's real requests settle.
-        for index in 5..<12 {
+        for index in 3..<10 {
             await f.gate.waitForRequests(index + 1)
             await f.gate.finish(index, chapters: Self.directory(4))
         }
@@ -65,19 +65,19 @@ final class BookshelfUpdateRadarTests: XCTestCase {
     func testCancelPreventsQueuedStartsAndOldCallbacksCannotPolluteRestart() async throws {
         let f = try Fixture(count: 8)
         f.start()
-        await f.gate.waitForRequests(5)
+        await f.gate.waitForRequests(3)
         f.radar.cancel()
         XCTAssertFalse(f.radar.isRunning)
         XCTAssertTrue(f.radar.entries.allSatisfy { $0.state == .cancelled })
         f.start()
-        for index in 0..<5 { await f.gate.finish(index, chapters: Self.directory(99)) }
-        for index in 5..<13 {
+        for index in 0..<3 { await f.gate.finish(index, chapters: Self.directory(99)) }
+        for index in 3..<11 {
             await f.gate.waitForRequests(index + 1)
             await f.gate.finish(index, chapters: Self.directory(4))
         }
         await f.radar.waitForCompletion()
         let allRequests = await f.gate.requestCount
-        XCTAssertEqual(allRequests, 13)
+        XCTAssertEqual(allRequests, 11)
         XCTAssertTrue(f.books.allSatisfy { $0.totalChapters == 4 && $0.unreadUpdateCount == 4 })
         XCTAssertTrue(f.radar.entries.allSatisfy { $0.state == .success(1) })
     }
@@ -85,26 +85,26 @@ final class BookshelfUpdateRadarTests: XCTestCase {
     func testPrivacyLockStopsQueueAndUnlockDoesNotAutoRestart() async throws {
         let f = try Fixture(count: 8)
         f.start()
-        await f.gate.waitForRequests(5)
+        await f.gate.waitForRequests(3)
         f.radar.setPrivacyLocked(true)
         f.start()
-        for index in 0..<5 { await f.gate.finish(index, chapters: Self.directory(99)) }
-        await eventually { await f.gate.finishedCount == 5 }
+        for index in 0..<3 { await f.gate.finish(index, chapters: Self.directory(99)) }
+        await eventually { await f.gate.finishedCount == 3 }
         let lockedRequests = await f.gate.requestCount
-        XCTAssertEqual(lockedRequests, 5)
+        XCTAssertEqual(lockedRequests, 3)
         XCTAssertTrue(f.books.allSatisfy { $0.chapters.count == 3 })
         f.radar.setPrivacyLocked(false)
         await Task.yield()
         XCTAssertFalse(f.radar.isRunning)
         let unlockedRequests = await f.gate.requestCount
-        XCTAssertEqual(unlockedRequests, 5)
+        XCTAssertEqual(unlockedRequests, 3)
     }
 
     func testLivePrivacyGenerationRejectsResultEvenWhenLockAndUnlockHappenBeforeViewUpdate() async throws {
         let f = try Fixture(count: 6)
         let privacy = Privacy()
         f.radar.start(jobs: f.jobs, context: f.context, privacyState: { (privacy.locked, privacy.generation) })
-        await f.gate.waitForRequests(5)
+        await f.gate.waitForRequests(3)
         privacy.locked = true
         privacy.generation += 1
         privacy.locked = false
@@ -112,10 +112,10 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         await f.gate.finish(0, chapters: Self.directory(9))
         await f.radar.waitForCompletion()
         XCTAssertTrue(f.radar.entries.allSatisfy { $0.state == .cancelled })
-        for index in 1..<5 { await f.gate.finish(index, chapters: Self.directory(9)) }
+        for index in 1..<3 { await f.gate.finish(index, chapters: Self.directory(9)) }
         XCTAssertTrue(f.books.allSatisfy { $0.chapters.count == 3 })
         let requestCount = await f.gate.requestCount
-        XCTAssertEqual(requestCount, 5)
+        XCTAssertEqual(requestCount, 3)
     }
 
     func testCancelledBeforeProviderTaskRunsStartsNoNetwork() async throws {
@@ -126,6 +126,23 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         let requestCount = await f.gate.requestCount
         XCTAssertEqual(requestCount, 0)
         XCTAssertTrue(f.radar.entries.allSatisfy { $0.state == .cancelled })
+    }
+
+    func testCancelledRefreshWaiterDoesNotCancelOwnedBatchOrOtherWaiter() async throws {
+        let f = try Fixture(count: 1)
+        f.start()
+        await f.gate.waitForRequests(1)
+        let refreshWaiter = Task { await f.radar.waitForCompletion() }
+        await Task.yield()
+        let otherWaiter = Task { await f.radar.waitForCompletion() }
+        refreshWaiter.cancel()
+        await refreshWaiter.value
+        XCTAssertTrue(f.radar.isRunning, "视图刷新任务更替不能取消协调器持有的追更批次")
+        XCTAssertEqual(f.radar.entries.first?.state, .checking)
+        await f.gate.finish(0, chapters: Self.directory(4))
+        await otherWaiter.value
+        XCTAssertEqual(f.radar.entries.first?.state, .success(1))
+        XCTAssertEqual(f.books[0].chapters.count, 4)
     }
 
     func testLateDeadlineAndCancelledWaiterCannotCancelRestartedBatch() async throws {
@@ -160,6 +177,9 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertEqual(f.radar.entries.filter { $0.state == .success(0) }.count, 1)
         XCTAssertTrue(f.radar.summary.contains("成功 1 · 失败 2 · 取消 0"))
         XCTAssertTrue(f.books.allSatisfy { $0.lastChapterDiscoveredAt == nil })
+        XCTAssertEqual(f.books.filter { $0.lastUpdateCheckAt == f.date }.count, 1)
+        let reloaded = try ModelContext(f.container).fetch(FetchDescriptor<Book>())
+        XCTAssertEqual(reloaded.filter { $0.lastUpdateCheckAt == f.date }.count, 1)
     }
 
     func testAllUnreadUsesReadingHighWaterMarkNotNewChapterDelta() async throws {
@@ -204,17 +224,20 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertEqual(book.unreadUpdateCount, 0, "重读不倒退连续水位")
     }
 
-    func testDiscoverySortingStableAcrossSameBatchRepeatNoGrowthFailureAndReload() async throws {
+    func testDiscoverySortingUsesPerBookCompletionTimeAndPreservesNoGrowthFailureAndReload() async throws {
         let f = try Fixture(count: 3)
         f.books[0].lastChapterDiscoveredAt = Date(timeIntervalSince1970: 10)
         f.books[1].lastChapterDiscoveredAt = Date(timeIntervalSince1970: 20)
         f.start()
         await f.gate.waitForRequests(3)
         try await f.gate.finish(bookID: f.books[2].id, chapters: Self.directory(4))
+        await eventually { f.books[2].chapters.count == 4 }
+        f.clock.date = Date(timeIntervalSince1970: 110)
         try await f.gate.finish(bookID: f.books[0].id, chapters: Self.directory(4))
         try await f.gate.finish(bookID: f.books[1].id, chapters: Self.directory(3))
         await f.radar.waitForCompletion()
-        XCTAssertEqual(f.books[0].lastChapterDiscoveredAt, f.books[2].lastChapterDiscoveredAt)
+        XCTAssertEqual(f.books[2].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(f.books[0].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 110))
         let firstOrder = f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id)
         XCTAssertEqual(firstOrder.last, f.books[1].id, "无新增不升位")
         f.clock.date = Date(timeIntervalSince1970: 200)
@@ -224,7 +247,7 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         try await f.gate.fail(bookID: f.books[1].id)
         try await f.gate.finish(bookID: f.books[2].id, chapters: Self.directory(4))
         await f.radar.waitForCompletion()
-        XCTAssertEqual(f.books[0].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(f.books[0].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 110))
         XCTAssertEqual(f.books[2].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 100))
         XCTAssertEqual(f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id), firstOrder)
         XCTAssertEqual(f.books[1].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 20))
@@ -247,6 +270,36 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         await vm.refreshTOC()
         XCTAssertEqual(f.books[0].lastChapterDiscoveredAt, timestamp)
         XCTAssertEqual(f.books[0].chapters.count, 5)
+    }
+
+    func testReaderRefreshDiscoveryInterleavesWithBatchCompletionsWithoutPromotionOnNoGrowthOrFailure() async throws {
+        let f = try Fixture(count: 3)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        var fails = false
+        let vm = ReaderViewModel(book: f.books[1], modelContext: f.context, settings: ReaderSettingsStore(defaults: defaults),
+            chapterListResolver: {
+                if fails { throw BookProviderError.networkError("离线") }
+                return Self.directory(4)
+            }, now: { f.clock.date })
+        f.start()
+        await f.gate.waitForRequests(3)
+        try await f.gate.finish(bookID: f.books[2].id, chapters: Self.directory(4))
+        await eventually { f.books[2].chapters.count == 4 }
+        f.clock.date = Date(timeIntervalSince1970: 105)
+        await vm.refreshTOC()
+        f.clock.date = Date(timeIntervalSince1970: 110)
+        try await f.gate.finish(bookID: f.books[0].id, chapters: Self.directory(4))
+        try await f.gate.fail(bookID: f.books[1].id)
+        await f.radar.waitForCompletion()
+        XCTAssertEqual(f.books.map(\.lastChapterDiscoveredAt), [110, 105, 100].map { Date(timeIntervalSince1970: $0) })
+        let order = f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id)
+        XCTAssertEqual(order, [f.books[0].id, f.books[1].id, f.books[2].id])
+        f.clock.date = Date(timeIntervalSince1970: 120)
+        await vm.refreshTOC()
+        fails = true
+        await vm.refreshTOC()
+        XCTAssertEqual(f.books[1].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 105))
+        XCTAssertEqual(f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id), order)
     }
 
     private static let api = CustomAPISettingsSnapshot(baseURL: "https://example.invalid", bearerToken: "", useMockMode: false, isEnabled: true)

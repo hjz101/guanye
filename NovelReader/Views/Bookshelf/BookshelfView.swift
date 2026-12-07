@@ -302,7 +302,8 @@ struct BookshelfView: View {
     // MARK: - Header & Search
 
     private var updateRadarCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        @Bindable var settings = settings
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("追更雷达", systemImage: "dot.radiowaves.left.and.right")
                     .font(.bookSerif(size: 18, weight: .semibold))
@@ -317,10 +318,22 @@ struct BookshelfView: View {
                 .accessibilityIdentifier("bookshelf.updateRadar.check")
             }
             if updateRadar.isRunning {
-                ProgressView().tint(palette.accent)
-                Text("正在检查 \(updateRadar.entries.count) 本在线小说")
-                    .font(.caption.monospacedDigit())
+                HStack(spacing: 8) {
+                    ProgressView().tint(palette.accent)
+                    Text("正在检查 \(updateRadar.completedCount)/\(updateRadar.entries.count) 本")
+                        .font(.system(.caption, design: .monospaced))
+                }
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(palette.cardElevated, in: Capsule())
+                .accessibilityIdentifier("bookshelf.updateRadar.progress")
             }
+            Toggle("自动预缓存最新章", isOn: $settings.shelfPrecacheLatestChapter)
+                .font(.caption)
+                .tint(palette.accent)
+                .disabled(updateRadar.isRunning || appPrivacyLocked || ttsPlayer.isPrivacyLocked)
+                .accessibilityIdentifier("bookshelf.updateRadar.precache")
             if !updateRadar.entries.isEmpty {
                 Text(updateRadar.summary).font(.caption.monospacedDigit())
                 DisclosureGroup("本批详情") {
@@ -328,8 +341,11 @@ struct BookshelfView: View {
                         HStack(alignment: .top) {
                             Text(entry.title).font(.bookSerif(size: 14)).lineLimit(2)
                             Spacer(minLength: 8)
-                            Text(radarStateLabel(entry.state)).font(.caption.monospacedDigit())
-                                .multilineTextAlignment(.trailing)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(radarStateLabel(entry.state)).font(.system(.caption, design: .monospaced))
+                                if let message = entry.cacheMessage { Text(message).font(.caption2) }
+                            }
+                            .multilineTextAlignment(.trailing)
                         }
                         .padding(.vertical, 3)
                     }
@@ -337,7 +353,7 @@ struct BookshelfView: View {
                 .font(.caption)
                 .tint(palette.accent)
             }
-            Text("仅检查目录 · 不自动预缓存正文 · 单书含排队限时 30 秒")
+            Text("默认 3 路 · 单书含排队及预缓存限时 30 秒")
                 .font(.caption2)
                 .foregroundStyle(palette.inkMuted)
         }
@@ -349,6 +365,7 @@ struct BookshelfView: View {
     private func radarStateLabel(_ state: BookshelfUpdateRadar.State) -> String {
         switch state {
         case .checking: return "检查中"
+        case .caching(let count): return "新增 \(count) 章 · 预缓存中"
         case .success(let count): return count > 0 ? "成功 · 新增 \(count) 章" : "成功 · 无新增"
         case .failed(let message): return "失败 · \(message)"
         case .cancelled: return "已取消"
@@ -1304,6 +1321,7 @@ struct BookshelfView: View {
             return
         }
         updateRadar.start(jobs: jobs, context: modelContext,
+            precacheLatestChapter: settings.shelfPrecacheLatestChapter,
             privacyState: { (ttsPlayer.isPrivacyLocked, ttsPlayer.privacyGeneration) })
         await updateRadar.waitForCompletion()
     }

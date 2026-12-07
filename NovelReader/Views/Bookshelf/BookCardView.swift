@@ -420,7 +420,7 @@ private struct BookUnreadBadge: View {
     let count: Int
 
     var body: some View {
-        Text("\(count) 未读")
+        Text("+\(count)")
             .font(.system(size: 10, weight: .bold, design: .monospaced))
             .foregroundStyle(AppSkinPalette.covers.highlight)
             .padding(.horizontal, 6)

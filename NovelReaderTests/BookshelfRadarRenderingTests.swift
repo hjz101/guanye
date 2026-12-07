@@ -59,6 +59,83 @@ final class BookshelfRadarRenderingTests: XCTestCase {
         }
     }
 
+    func testProductionRefreshControlAndPrecacheToggleInBothSkins() async throws {
+        XCTAssertTrue(URLProtocol.registerClass(RadarShelfProtocol.self))
+        defer { URLProtocol.unregisterClass(RadarShelfProtocol.self) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for scheme in [ColorScheme.light, .dark] {
+            RadarShelfProtocol.chapterCount = 1
+            let suite = "radar.controls." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = ReaderSettingsStore(defaults: defaults)
+            settings.shelfIsGrid = false
+            settings.shelfSortOrder = .recentUpdate
+            let api = CustomAPIConfigStore(defaults: defaults)
+            api.baseURL = "https://radar-ui.test"
+            api.useMockMode = false
+            api.isEnabled = true
+            let manager = ThemeManager(defaults: defaults)
+            let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])
+            let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            let online = Book(title: "长安夜雨", author: "山河客", sourceType: .customAPI, sourceIdentifier: "shelf")
+            let local = Book(title: "本地精装藏书", sourceType: .localTXT)
+            container.mainContext.insert(online)
+            container.mainContext.insert(local)
+            try container.mainContext.save()
+            let radar = BookshelfUpdateCoordinator()
+            let root = BookshelfView(updateRadar: radar).environment(manager).environment(settings).environment(api)
+                .environment(TTSPlayer()).modelContainer(container).environment(\.colorScheme, scheme)
+            let host = UIHostingController(rootView: root)
+            let window = UIWindow(windowScene: scene)
+            window.frame = scene.coordinateSpace.bounds
+            window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+            try await capture(window, scheme: scheme, state: "production-idle")
+            let scroll = try XCTUnwrap(descendants(host.view).compactMap { $0 as? UIScrollView }.first { $0.refreshControl != nil })
+            let refresh = try XCTUnwrap(scroll.refreshControl, "使用生产 ScrollView 的 refreshable 控件")
+            scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top - 150), animated: false)
+            refresh.beginRefreshing()
+            refresh.sendActions(for: .valueChanged)
+            try await waitUntil { radar.isRunning }
+            try await capture(window, scheme: scheme, state: "production-progress")
+            await radar.waitForCompletion()
+            XCTAssertEqual(radar.entries.count, 1, "本地书不参与")
+            XCTAssertEqual(radar.entries.first?.state, .success(1))
+            XCTAssertEqual(online.unreadNewChapterCount, 1)
+            XCTAssertNil(online.chapters.first?.cachedContent, "开关默认关闭")
+            try await capture(window, scheme: scheme, state: "production-refresh-default-off")
+            let toggle = try XCTUnwrap(descendants(host.view).compactMap { $0 as? UISwitch }.first)
+            toggle.setOn(true, animated: false)
+            toggle.sendActions(for: .valueChanged)
+            try await waitUntil { settings.shelfPrecacheLatestChapter }
+            XCTAssertTrue(ReaderSettingsStore(defaults: defaults).shelfPrecacheLatestChapter)
+            RadarShelfProtocol.chapterCount = 2
+            refresh.beginRefreshing()
+            refresh.sendActions(for: .valueChanged)
+            try await waitUntil { radar.isRunning }
+            await radar.waitForCompletion()
+            XCTAssertEqual(radar.entries.first?.state, .success(1))
+            XCTAssertEqual(online.sortedChapters.last?.cachedContent, "最新章正文")
+            XCTAssertEqual(online.unreadNewChapterCount, 2)
+            XCTAssertEqual(radar.entries.first?.cacheMessage, "最新章已缓存")
+            try await capture(window, scheme: scheme, state: "production-refresh-cached")
+            settings.shelfIsGrid = true
+            try await capture(window, scheme: scheme, state: "production-cached-grid")
+            print("Production shelf controls: refreshControl valueChanged and UISwitch valueChanged, opt-in persisted, latest body saved; no button tap or pull gesture synthesized; scheme=\(scheme)")
+        }
+    }
+
+    private func waitUntil(_ predicate: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(predicate())
+    }
+
+    private func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+
     private func capture(_ window: UIWindow, scheme: ColorScheme, state: String) async throws {
         // Waiting for UIKit layout/animation is visual settling, not a timeout regression clock.
         try await Task.sleep(for: .milliseconds(500))
@@ -90,4 +167,32 @@ final class BookshelfRadarRenderingTests: XCTestCase {
             return ""
         }
     }
+}
+
+private final class RadarShelfProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var count = 1
+    static var chapterCount: Int {
+        get { lock.withLock { count } }
+        set { lock.withLock { count = newValue } }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "radar-ui.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let chapters = Self.chapterCount
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.2) { [self] in
+            let body: Data
+            if request.url!.path.hasSuffix("/chapters") {
+                body = try! JSONSerialization.data(withJSONObject: (0..<chapters).map {
+                    ["id": String($0), "index": $0, "title": "第\($0 + 1)章 归舟"] as [String: Any]
+                })
+            } else {
+                body = Data(#"{"content":"最新章正文"}"#.utf8)
+            }
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() {}
 }

@@ -830,7 +830,8 @@ enum LegadoJSSandbox {
         source: LegadoBookSource?,
         store: LegadoRuntimeStore = .shared,
         session: URLSession = LegadoNetwork.session
-    ) async -> String? {
+    ) async throws -> String? {
+        try Task.checkCancellation()
         guard let rawHeader = source?.header?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawHeader.isEmpty else {
             return nil
@@ -838,7 +839,7 @@ enum LegadoJSSandbox {
         guard rawHeader.contains("<js>") || rawHeader.hasPrefix("@js:") else {
             return rawHeader
         }
-        return try? await runAsync {
+        return try await runAsync {
             resolveSourceHeaderJSONSync(source: source, store: store, session: session)
         }
     }

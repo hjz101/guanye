@@ -702,6 +702,7 @@ struct ReaderView: View {
         let splitHeading = titleStyle.splitChapterNumber
             ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
             : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
+        let renderToken = vm.renderToken
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -777,6 +778,14 @@ struct ReaderView: View {
                     .id("para-\(paragraph.id)")
                 }
 
+                // Completion is visibility of the actual body end, not paragraph creation
+                // or chapter loading. The captured render identity rejects stale callbacks.
+                Color.clear.frame(height: 1)
+                    .id(renderToken)
+                    .onScrollVisibilityChange(threshold: 1) { visible in
+                        if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
+                    }
+
                 // Chapter-level 本章说 card
                 Button {
                     activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
@@ -834,6 +843,7 @@ struct ReaderView: View {
             }
             .padding(.horizontal, settings.horizontalMargin)
         }
+        .id(vm.currentChapterIndex)
         .onChange(of: vm.currentChapterIndex) { _, _ in
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo("vertical-chapter-top", anchor: .top)

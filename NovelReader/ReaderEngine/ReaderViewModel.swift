@@ -22,6 +22,7 @@ final class ReaderViewModel {
     private let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
     private let chapterListResolver: (@MainActor () async throws -> [ChapterMeta])?
     private let privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))?
+    private let now: () -> Date
     private var environmentPrivacyLocked = false
     @ObservationIgnored private var observedLivePrivacyGeneration: UInt64?
     @ObservationIgnored private(set) var privacyGeneration: UInt64 = 0
@@ -89,7 +90,8 @@ final class ReaderViewModel {
         apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true),
         chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)? = nil,
         chapterListResolver: (@MainActor () async throws -> [ChapterMeta])? = nil,
-        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil
+        privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.book = book
         self.modelContext = modelContext
@@ -100,6 +102,7 @@ final class ReaderViewModel {
         self.privacyStateProvider = privacyStateProvider
         self.observedLivePrivacyGeneration = privacyStateProvider?().generation
         self.chapters = book.sortedChapters
+        self.now = now
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         self.currentCharOffset = max(0, book.currentCharOffset)
     }
@@ -644,7 +647,7 @@ final class ReaderViewModel {
                 return
             }
 
-            let addedCount = book.mergeOnlineDirectory(fetched, in: modelContext, discoveredAt: .now)
+            let addedCount = book.mergeOnlineDirectory(fetched, in: modelContext, discoveredAt: now())
             try? modelContext.save()
             chapters = book.sortedChapters
 
@@ -754,6 +757,12 @@ final class ReaderViewModel {
         }
         guard pageSlices.indices.contains(currentPageIndex) else { return "" }
         return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
+    }
+
+    func markVerticalChapterEndVisible(renderToken: UUID) {
+        guard settings.pageTurnMode == .vertical, self.renderToken == renderToken,
+              renderedChapterIndex == currentChapterIndex else { return }
+        saveProgress(finishedChapter: true)
     }
 
     func markAIParagraphVisible(_ index: Int, text: String) {
@@ -1105,10 +1114,10 @@ final class ReaderViewModel {
         return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
     }
 
-    private func saveProgress() {
+    private func saveProgress(finishedChapter: Bool? = nil) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         book.updateUnreadProgress(chapterIndex: currentChapterIndex,
-            finishedChapter: !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1)
+            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1))
         book.currentChapterIndex = currentChapterIndex
         book.currentCharOffset = currentCharOffset
         book.lastReadAt = .now

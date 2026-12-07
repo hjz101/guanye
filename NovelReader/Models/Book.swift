@@ -111,8 +111,17 @@ final class Book {
     /// nil identifies a persisted record from before explicit audio progress migration.
     var audioProgressVersion: Int? = nil
     var totalChapters: Int
-    var unreadUpdateCount: Int = 0
-    /// Continuous reading high-water mark; nil migrates from the persisted resume chapter.
+    @Attribute(originalName: "unreadUpdateCount") var unreadNewChapterCount: Int = 0
+    /// Last successful directory check; failed, cancelled and stale requests never advance it.
+    var lastUpdateCheckAt: Date? = nil
+
+    // Preserve the existing reader and shelf API while migrating its persisted column in place.
+    var unreadUpdateCount: Int {
+        get { unreadNewChapterCount }
+        set { unreadNewChapterCount = newValue }
+    }
+    /// Zero-based position in sortedChapters, like currentChapterIndex; never a source Chapter.index.
+    /// nil migrates from the persisted resume position.
     var readThroughChapterIndex: Int? = nil
     /// Local discovery time, not the source's timestamp or the last successful check.
     var lastChapterDiscoveredAt: Date? = nil
@@ -245,7 +254,7 @@ final class Book {
     func recalculateUnreadChapters() {
         guard isOnlineNovel else { return }
         let through = readThroughChapterIndex ?? max(-1, currentChapterIndex - 1)
-        unreadUpdateCount = chapters.reduce(0) { $0 + ($1.index > through ? 1 : 0) }
+        unreadUpdateCount = max(0, chapters.count - max(0, through + 1))
     }
 
     @discardableResult
@@ -264,6 +273,7 @@ final class Book {
         }
         totalChapters = chapters.count
         if added > 0 { lastChapterDiscoveredAt = discoveredAt }
+        lastUpdateCheckAt = discoveredAt
         recalculateUnreadChapters()
         return added
     }

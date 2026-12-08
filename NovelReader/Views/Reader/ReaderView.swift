@@ -101,6 +101,7 @@ struct ReaderView: View {
         }
             .onAppear {
                 isReaderVisible = true
+                RecentBookBridge.remember(book.id)
                 updateReadingSession()
                 UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
             }

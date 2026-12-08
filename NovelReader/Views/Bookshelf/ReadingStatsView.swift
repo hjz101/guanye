@@ -8,6 +8,8 @@ struct ReadingStatsView: View {
     @Query(sort: \ReadingSession.recordedAt, order: .reverse)
     private var sessions: [ReadingSession]
     @Query private var books: [Book]
+    @Query private var notes: [LocalReaderNote]
+    @State private var showMonthlyReport = false
     private let goals = ReadingGoalStore.shared
 
     private var palette: AppSkinPalette {
@@ -31,6 +33,25 @@ struct ReadingStatsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    Button {
+                        showMonthlyReport = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "calendar.badge.clock")
+                                .foregroundStyle(palette.accent)
+                            Text("生成书房月报长图")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .padding(14)
+                        .studyCard(palette, cornerRadius: 16)
+                    }
+                    .buttonStyle(.plain)
+
                     ReadingGoalsJournal(sessions: snapshots, store: goals, palette: palette)
                     // KPI Summary Strip
                     HStack(spacing: 12) {
@@ -127,6 +148,13 @@ struct ReadingStatsView: View {
         .navigationTitle("阅读手账")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .sheet(isPresented: $showMonthlyReport) {
+            MonthlyReportSheet(report: MonthlyReportCalculator.report(
+                monthKey: MonthlyReportCalculator.monthKey(for: .now),
+                sessions: snapshots,
+                noteContents: notes.map(\.content)
+            ))
+        }
     }
 
     private func kpiCard(label: String, value: String, unit: String) -> some View {

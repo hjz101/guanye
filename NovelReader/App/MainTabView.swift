@@ -284,6 +284,16 @@ struct MainTabView: View {
             }
             return
         }
+        if host == "appearance",
+           let isDark = AppIntentRoute.appearanceIsDark(from: url) {
+            // Theming is non-destructive but still obeys the app lock: locked sessions
+            // must not change UI state behind the privacy shield.
+            guard !ingress.isLocked else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                settings.theme = isDark ? .dark : .paper
+            }
+            return
+        }
         if host == "open",
            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let bookIDStr = components.queryItems?.first(where: { $0.name == "bookId" })?.value,

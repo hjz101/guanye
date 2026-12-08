@@ -4,6 +4,14 @@ import SwiftData
 /// Persists a book's 人物志 and enforces the spoiler ceiling on every read.
 @MainActor
 enum BookCharacterStore {
+    private struct Version: Codable {
+        let chapterIndex: Int
+        let name: String
+        var summary: String
+        var aliases: [String]
+        var updatedAt: Date
+    }
+
     /// Merges AI-extracted characters into the store without ever moving `firstSeenChapterIndex` later.
     ///
     /// Matching is by name or by any alias, so "韩立" and "韩跑跑" update one row instead of two.
@@ -39,13 +47,7 @@ enum BookCharacterStore {
             }
 
             if let entry = match {
-                // New information replaces the old summary; an empty answer never wipes a good one.
-                if !draft.summary.isEmpty { entry.summary = draft.summary }
-                let aliases = Set(entry.aliasList + draft.aliases + [draft.name]).subtracting([entry.name])
-                entry.aliases = aliases.sorted().joined(separator: "、")
-                entry.lastSeenChapterIndex = max(entry.lastSeenChapterIndex, chapterIndex)
-                entry.firstSeenChapterIndex = min(entry.firstSeenChapterIndex, chapterIndex)
-                entry.updatedAt = .now
+                try record(draft, at: chapterIndex, for: entry)
                 byKey[nameKey] = entry
                 for alias in draft.aliases { byKey[key(alias)] = entry }
             } else {
@@ -58,6 +60,7 @@ enum BookCharacterStore {
                     summary: draft.summary,
                     aliases: draft.aliases.joined(separator: "、")
                 )
+                try record(draft, at: chapterIndex, for: entry)
                 context.insert(entry)
                 inserted += 1
                 byKey[nameKey] = entry
@@ -80,6 +83,66 @@ enum BookCharacterStore {
             )
         )) ?? []
         return all.filter { $0.firstSeenChapterIndex <= chapterIndex }
+            .compactMap { projection(of: $0, through: chapterIndex) }
+            .sorted { lhs, rhs in
+                lhs.lastSeenChapterIndex == rhs.lastSeenChapterIndex
+                    ? lhs.name < rhs.name : lhs.lastSeenChapterIndex > rhs.lastSeenChapterIndex
+            }
+    }
+
+    private static func versions(for entry: BookCharacterEntry) -> [Version] {
+        if let json = entry.historyJSON, let data = json.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([Version].self, from: data), !decoded.isEmpty {
+            return decoded
+        }
+        // A legacy summary was only known to be valid at its last update. Inventing an earlier
+        // version here would make a migration itself reveal later information.
+        return [Version(chapterIndex: entry.lastSeenChapterIndex, name: entry.name,
+            summary: entry.summary, aliases: entry.aliasList, updatedAt: entry.updatedAt)]
+    }
+
+    private static func record(_ draft: AICharacterDraft, at chapterIndex: Int, for entry: BookCharacterEntry) throws {
+        var history = versions(for: entry)
+        if let index = history.firstIndex(where: { $0.chapterIndex == chapterIndex }) {
+            if !draft.summary.isEmpty { history[index].summary = draft.summary }
+            history[index].aliases = Set(history[index].aliases + draft.aliases + [draft.name])
+                .subtracting([history[index].name]).sorted()
+            history[index].updatedAt = .now
+        } else {
+            let name = history.filter { $0.chapterIndex <= chapterIndex }
+                .min { $0.chapterIndex < $1.chapterIndex }?.name ?? draft.name
+            history.append(Version(chapterIndex: chapterIndex, name: name, summary: draft.summary,
+                aliases: Set(draft.aliases + [draft.name]).subtracting([name]).sorted(), updatedAt: .now))
+        }
+        history.sort { $0.chapterIndex < $1.chapterIndex }
+        entry.historyJSON = String(decoding: try JSONEncoder().encode(history), as: UTF8.self)
+        entry.firstSeenChapterIndex = min(entry.firstSeenChapterIndex, chapterIndex)
+        entry.lastSeenChapterIndex = max(entry.lastSeenChapterIndex, chapterIndex)
+        if let latest = projection(of: entry, through: entry.lastSeenChapterIndex) {
+            entry.name = latest.name
+            entry.summary = latest.summary
+            entry.aliases = latest.aliases
+        }
+        entry.updatedAt = .now
+    }
+
+    /// An uninserted projection keeps historical reads from mutating the persistent latest record.
+    private static func projection(of entry: BookCharacterEntry, through chapterIndex: Int) -> BookCharacterEntry? {
+        let history = versions(for: entry).filter { $0.chapterIndex <= chapterIndex }
+            .sorted { $0.chapterIndex < $1.chapterIndex }
+        guard let first = history.first, let last = history.last else { return nil }
+        let name = first.name
+        var summary = ""
+        var aliases = Set<String>()
+        for version in history {
+            if !version.summary.isEmpty { summary = version.summary }
+            aliases.formUnion(version.aliases + [version.name])
+        }
+        return BookCharacterEntry(id: entry.id, bookID: entry.bookID, bookTitle: entry.bookTitle,
+            firstSeenChapterIndex: entry.firstSeenChapterIndex,
+            lastSeenChapterIndex: last.chapterIndex,
+            name: name, summary: summary, aliases: aliases.subtracting([name]).sorted().joined(separator: "、"),
+            updatedAt: last.updatedAt)
     }
 
     static func deleteAll(bookID: UUID, in context: ModelContext) throws {

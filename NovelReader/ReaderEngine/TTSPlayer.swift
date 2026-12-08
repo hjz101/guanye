@@ -617,6 +617,7 @@ final class TTSPlayer: NSObject {
     }
 
     func failPlayback(_ message: String) {
+        AppDiagnosticLog.shared.error(.audio, message)
         wantsPlayback = false
         suspendMainOutput()
         isLoadingChapter = false

@@ -252,6 +252,10 @@ enum LegadoNetwork {
         }
 
         let decodedBody = decodeResponseData(data, explicitCharset: option?.charset, response: http)
+        AppDiagnosticLog.shared.debug(
+            .legado,
+            "HTTP \(option?.method?.uppercased() ?? "GET") \(finalURL.host ?? "unknown") -> \(http.statusCode) (\(data.count)B)"
+        )
         return LegadoHTTPResponse(
             finalURL: finalURL.absoluteString,
             body: decodedBody,

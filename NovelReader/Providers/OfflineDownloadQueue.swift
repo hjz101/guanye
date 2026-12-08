@@ -42,6 +42,7 @@ final class OfflineDownloadManager {
         var existing = Set(tasks.map(\.id))
         let additions = newTasks.filter { !$0.state.isTerminal && existing.insert($0.id).inserted }
         guard !additions.isEmpty else { return }
+        AppDiagnosticLog.shared.debug(.download, "入队 \(additions.count) 个离线任务")
         tasks.append(contentsOf: additions)
         pump()
     }
@@ -162,10 +163,12 @@ final class OfflineDownloadManager {
                 guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
                 self.tasks[currentIndex].bytesDownloaded = bytes
                 self.tasks[currentIndex].state = .succeeded
+                AppDiagnosticLog.shared.debug(.download, "任务完成 kind=\(work.kind.rawValue) bytes=\(bytes)")
             } catch {
                 guard self.executionID == token, !Task.isCancelled else { return }
                 guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
                 self.tasks[currentIndex].state = .failed(error.localizedDescription)
+                AppDiagnosticLog.shared.error(.download, "任务失败 kind=\(work.kind.rawValue): \(error.localizedDescription)")
             }
         }
     }

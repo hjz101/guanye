@@ -1,0 +1,375 @@
+import Foundation
+import Observation
+import SwiftData
+
+struct WebDAVConfigSnapshot: Sendable {
+    let serverURL: String
+    let username: String
+    let password: String
+    let remoteFolder: String
+    var credentialFailure: CredentialFailure? = nil
+}
+
+@Observable
+@MainActor
+final class WebDAVConfigStore {
+    static let shared = WebDAVConfigStore()
+
+    private enum Keys {
+        static let serverURL = "webdav.serverURL"
+        static let username = "webdav.username"
+        static let remoteFolder = "webdav.remoteFolder"
+        static let lastBackupDate = "webdav.lastBackupDate"
+        static let autoSyncEnabled = "webdav.autoSyncEnabled"
+        static let passwordAccount = "webdav.appPassword"
+    }
+
+    private let defaults: UserDefaults
+    private let credentials: CredentialVault
+
+    var serverURL: String {
+        didSet { defaults.set(serverURL, forKey: Keys.serverURL) }
+    }
+    var username: String {
+        didSet { defaults.set(username, forKey: Keys.username) }
+    }
+    var password: String {
+        get { credentials.value(account: Keys.passwordAccount) }
+        set { credentials.set(newValue, account: Keys.passwordAccount) }
+    }
+    var credentialState: CredentialState { credentials.state(account: Keys.passwordAccount) }
+    func retryCredential() { credentials.retry(account: Keys.passwordAccount) }
+    func flushCredentials() { credentials.flush(account: Keys.passwordAccount) }
+    var remoteFolder: String {
+        didSet { defaults.set(remoteFolder, forKey: Keys.remoteFolder) }
+    }
+    var autoSyncEnabled: Bool {
+        didSet { defaults.set(autoSyncEnabled, forKey: Keys.autoSyncEnabled) }
+    }
+    var lastAutoSyncStatus: String = ""
+    var lastBackupDate: Date? {
+        didSet {
+            if let d = lastBackupDate {
+                defaults.set(d.timeIntervalSince1970, forKey: Keys.lastBackupDate)
+            } else {
+                defaults.removeObject(forKey: Keys.lastBackupDate)
+            }
+        }
+    }
+
+    var isCredentialsReady: Bool {
+        !serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !password.isEmpty
+    }
+
+    init(defaults: UserDefaults = .standard, credentials: CredentialVault = .shared) {
+        self.defaults = defaults
+        self.credentials = credentials
+        self.serverURL = defaults.string(forKey: Keys.serverURL) ?? "https://dav.jianguoyun.com/dav/"
+        self.username = defaults.string(forKey: Keys.username) ?? ""
+        let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
+        self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
+        self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? false
+        let ts = defaults.double(forKey: Keys.lastBackupDate)
+        self.lastBackupDate = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+    }
+
+    var snapshot: WebDAVConfigSnapshot {
+        WebDAVConfigSnapshot(
+            serverURL: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password,
+            remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+            credentialFailure: credentialState.readFailure
+        )
+    }
+}
+
+/// Throttled background WebDAV auto-sync coordinator triggered on reader exit / app background.
+@MainActor
+final class WebDAVAutoSyncCoordinator {
+    static let shared = WebDAVAutoSyncCoordinator()
+
+    private var lastAttemptDate: Date = .distantPast
+    private var activeTask: Task<Void, Never>?
+    let minimumCooldownSeconds: TimeInterval = 30
+
+    private init() {}
+
+    func scheduleSilentSync(modelContext: ModelContext, trigger: String, force: Bool = false) {
+        let store = WebDAVConfigStore.shared
+        guard store.autoSyncEnabled, store.isCredentialsReady else { return }
+        if !force && Date().timeIntervalSince(lastAttemptDate) < minimumCooldownSeconds {
+            return
+        }
+        guard activeTask == nil else { return }
+
+        lastAttemptDate = .now
+        let snapshot = store.snapshot
+
+        activeTask = Task { [weak self] in
+            defer { self?.activeTask = nil }
+            let service = WebDAVSyncService(config: snapshot)
+            do {
+                _ = try await service.uploadCurrentSnapshot(from: modelContext)
+                store.lastBackupDate = .now
+                store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
+            } catch {
+                store.lastAutoSyncStatus = "静默同步失败（\(trigger)）：\(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+// MARK: - Portable Backup Schema
+
+struct NovelReaderBackupPayload: Codable, Sendable {
+    static let currentSchemaVersion = 4
+    let schemaVersion: Int
+    let exportedAt: Date
+    let books: [BookBackupDTO]
+    let bookSources: [BookSourceBackupDTO]
+    let replaceRules: [ReplaceRuleBackupDTO]
+    let themes: ThemeBackupDTO?
+    let notes: [ReaderNoteBackupDTO]
+    let readingSessions: [ReadingSessionBackupDTO]
+    let pendingTXTRecoveries: [PendingTXTRecoveryPayload]
+
+    init(
+        schemaVersion: Int,
+        exportedAt: Date,
+        books: [BookBackupDTO],
+        bookSources: [BookSourceBackupDTO],
+        replaceRules: [ReplaceRuleBackupDTO],
+        themes: ThemeBackupDTO? = nil,
+        notes: [ReaderNoteBackupDTO] = [],
+        readingSessions: [ReadingSessionBackupDTO] = [],
+        pendingTXTRecoveries: [PendingTXTRecoveryPayload] = []
+    ) {
+        self.schemaVersion = schemaVersion
+        self.exportedAt = exportedAt
+        self.books = books
+        self.bookSources = bookSources
+        self.replaceRules = replaceRules
+        self.themes = themes
+        self.notes = notes
+        self.readingSessions = readingSessions
+        self.pendingTXTRecoveries = pendingTXTRecoveries
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        exportedAt = try c.decode(Date.self, forKey: .exportedAt)
+        books = try c.decodeIfPresent([BookBackupDTO].self, forKey: .books) ?? []
+        bookSources = try c.decodeIfPresent([BookSourceBackupDTO].self, forKey: .bookSources) ?? []
+        replaceRules = try c.decodeIfPresent([ReplaceRuleBackupDTO].self, forKey: .replaceRules) ?? []
+        themes = try c.decodeIfPresent(ThemeBackupDTO.self, forKey: .themes)
+        notes = try c.decodeIfPresent([ReaderNoteBackupDTO].self, forKey: .notes) ?? []
+        readingSessions = try c.decodeIfPresent([ReadingSessionBackupDTO].self, forKey: .readingSessions) ?? []
+        pendingTXTRecoveries = try c.decodeIfPresent([PendingTXTRecoveryPayload].self, forKey: .pendingTXTRecoveries) ?? []
+        try validateVersion()
+    }
+
+    func validateVersion() throws {
+        guard (1...Self.currentSchemaVersion).contains(schemaVersion) else {
+            throw BookProviderError.parseError("不支持备份版本 \(schemaVersion)，请更新应用后再恢复或同步")
+        }
+    }
+}
+
+struct ReaderNoteBackupDTO: Codable, Sendable, Equatable {
+    let id: UUID
+    let bookID: UUID
+    let chapterIndex: Int
+    let paragraphIndex: Int
+    let paragraphExcerpt: String
+    let content: String
+    let highlightColorHex: String
+    let bookTitle: String
+    let chapterTitle: String
+    let createdAt: Date
+}
+
+struct ReadingSessionBackupDTO: Codable, Sendable {
+    let id: UUID
+    let bookID: UUID
+    let bookTitle: String
+    let dayKey: String
+    let durationSeconds: Int
+    let recordedAt: Date
+    var activityKindRaw: String? = nil
+    var startedAt: Date? = nil
+}
+
+struct ThemeBackupDTO: Codable, Sendable {
+    let customPacks: [ThemePack]
+    let activePackID: String?
+    let bookThemeBindings: [String: String]?
+    /// Referenced custom wallpaper & icon files encoded as base64 (capped for fast JSON sync).
+    let assetsBase64: [String: String]?
+}
+
+struct BookBackupDTO: Codable, Sendable {
+    let id: UUID
+    let title: String
+    let author: String
+    let intro: String
+    let sourceTypeRaw: String
+    let sourceIdentifier: String
+    let bookURL: String
+    let tocURL: String
+    let coverRemoteURL: String?
+    let currentChapterIndex: Int
+    let currentCharOffset: Int
+    var audioResumeSeconds: Int? = nil
+    var audioProgressVersion: Int? = nil
+    let totalChapters: Int
+    var isPinned: Bool
+    var shelfGroup: String
+    let lastReadAt: Date
+    var bookmarks: [BookmarkBackupDTO]
+    var txtChapterConfiguration: TXTChapterConfiguration? = nil
+    var txtDirectoryIdentity: TXTDirectoryIdentity? = nil
+
+    var restoredAudioResumeSeconds: Int {
+        if let audioResumeSeconds { return audioResumeSeconds }
+        guard audioProgressVersion == nil,
+              BookSourceType(rawValue: sourceTypeRaw)?.isAudio == true else { return 0 }
+        return max(0, currentCharOffset)
+    }
+}
+
+struct BookmarkBackupDTO: Codable, Sendable, Equatable {
+    var id: UUID? = nil
+    let chapterIndex: Int
+    let chapterTitle: String
+    let charOffset: Int
+    let excerpt: String
+    let note: String
+    let createdAt: Date
+    var positionKindRaw: String? = nil
+}
+
+struct BookSourceBackupDTO: Codable, Sendable {
+    let sourceURL: String
+    let name: String
+    let groupName: String
+    let enabled: Bool
+    let rawJSON: String
+}
+
+struct ReplaceRuleBackupDTO: Codable, Sendable, Equatable {
+    let name: String
+    let pattern: String
+    let replacement: String
+    let isRegex: Bool
+    let isEnabled: Bool
+    let scope: String
+}
+
+struct WebDAVRestoreSummary: Sendable {
+    let booksUpdated: Int
+    let booksAdded: Int
+    let bookmarksAdded: Int
+    let sourcesMerged: Int
+    let sourcesSkipped: Int
+    let rulesMerged: Int
+    let themesMerged: Int
+    let notesAdded: Int
+    let sessionsAdded: Int
+    let localBooksRequiringImport: [String]
+    let pendingTXTRecoveries: Int
+}
+
+/// The remote version this device has actually uploaded or restored, not merely observed.
+enum WebDAVRemoteVersion: Codable, Equatable, Sendable {
+    case etag(String)
+    case lastModified(String)
+
+    static func from(_ response: HTTPURLResponse) -> Self? {
+        if let tag = response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces),
+           tag.hasPrefix("\""), tag.hasSuffix("\""), tag.count >= 2,
+           !tag.dropFirst().dropLast().contains("\"") {
+            return .etag(tag)
+        }
+        // HTTP date validators are usable only when the response establishes that they
+        // are old enough to be strong (RFC 9110 §8.8.2.2). Fail closed otherwise.
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let modified = response.value(forHTTPHeaderField: "Last-Modified"),
+           let date = response.value(forHTTPHeaderField: "Date"),
+           let modifiedDate = formatter.date(from: modified), let responseDate = formatter.date(from: date),
+           responseDate.timeIntervalSince(modifiedDate) >= 60 {
+            return .lastModified(modified)
+        }
+        return nil
+    }
+
+    func apply(to request: inout URLRequest) {
+        switch self {
+        case .etag(let value): request.setValue(value, forHTTPHeaderField: "If-Match")
+        case .lastModified(let value): request.setValue(value, forHTTPHeaderField: "If-Unmodified-Since")
+        }
+    }
+}
+
+actor WebDAVVersionStore {
+    static let shared = WebDAVVersionStore()
+    private let defaults: UserDefaults
+
+    init(suiteName: String? = nil) {
+        self.defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    func version(for scope: String) -> WebDAVRemoteVersion? {
+        guard let data = defaults.data(forKey: key(scope)) else { return nil }
+        return try? JSONDecoder().decode(WebDAVRemoteVersion.self, from: data)
+    }
+
+    /// A late completion may not roll back a newer locally accepted remote version.
+    func replace(_ value: WebDAVRemoteVersion?, for scope: String, expected: WebDAVRemoteVersion?) {
+        guard version(for: scope) == expected else { return }
+        if let value, let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: key(scope))
+        } else {
+            defaults.removeObject(forKey: key(scope))
+        }
+    }
+
+    private func key(_ scope: String) -> String {
+        "webdav.remoteBase." + Data(scope.utf8).base64EncodedString()
+    }
+}
+
+// MARK: - Serial Operation Ownership
+
+/// 同一端点 + 账号的上传与恢复共用一把可等待的串行锁，
+/// 保证快照一定在恢复结果之后生成，且不会有两方同时改写版本基线。
+actor WebDAVOperationGate {
+    static let shared = WebDAVOperationGate()
+
+    private var active: Set<String> = []
+    private var pending: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func acquire(_ key: String) async {
+        if !active.contains(key) {
+            active.insert(key)
+            return
+        }
+        await withCheckedContinuation { pending[key, default: []].append($0) }
+    }
+
+    func release(_ key: String) {
+        guard var queue = pending[key], !queue.isEmpty else {
+            active.remove(key)
+            return
+        }
+        let next = queue.removeFirst()
+        pending[key] = queue.isEmpty ? nil : queue
+        next.resume()
+    }
+}

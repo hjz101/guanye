@@ -1,0 +1,415 @@
+import Foundation
+import SwiftData
+
+extension WebDAVSyncService {
+    // MARK: - SwiftData Snapshot Export & Merge Restore
+
+    @MainActor
+    static func buildPayload(
+        from modelContext: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) throws -> NovelReaderBackupPayload {
+        let books = try modelContext.fetch(FetchDescriptor<Book>())
+        let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
+        let rules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
+        let notes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())
+        let sessions = try modelContext.fetch(FetchDescriptor<ReadingSession>())
+
+        let bookDTOs = books.map { b in
+            b.migrateLegacyAudioProgressIfNeeded()
+            return BookBackupDTO(
+                id: b.id,
+                title: b.title,
+                author: b.author,
+                intro: b.intro,
+                sourceTypeRaw: b.sourceTypeRaw,
+                sourceIdentifier: b.sourceIdentifier,
+                bookURL: b.bookURL,
+                tocURL: b.tocURL,
+                coverRemoteURL: b.coverRemoteURL,
+                currentChapterIndex: b.currentChapterIndex,
+                currentCharOffset: b.currentCharOffset,
+                audioResumeSeconds: b.audioResumeSeconds,
+                audioProgressVersion: b.audioProgressVersion,
+                totalChapters: b.totalChapters,
+                isPinned: b.isPinned,
+                shelfGroup: b.shelfGroup,
+                lastReadAt: b.lastReadAt,
+                bookmarks: b.bookmarks.map {
+                    BookmarkBackupDTO(
+                        id: $0.id,
+                        chapterIndex: $0.chapterIndex,
+                        chapterTitle: $0.chapterTitle,
+                        charOffset: $0.charOffset,
+                        excerpt: $0.excerpt,
+                        note: $0.note,
+                        createdAt: $0.createdAt,
+                        positionKindRaw: $0.positionKindRaw
+                    )
+                },
+                txtChapterConfiguration: b.txtChapterConfiguration,
+                txtDirectoryIdentity: TXTDirectoryIdentity.current(for: b)
+            )
+        }
+
+        let sourceDTOs = sources.map {
+            BookSourceBackupDTO(
+                sourceURL: $0.sourceURL,
+                name: $0.name,
+                groupName: $0.groupName,
+                enabled: $0.enabled,
+                rawJSON: $0.rawJSON
+            )
+        }
+
+        let ruleDTOs = rules.map {
+            ReplaceRuleBackupDTO(
+                name: $0.name,
+                pattern: $0.pattern,
+                replacement: $0.replacement,
+                isRegex: $0.isRegex,
+                isEnabled: $0.isEnabled,
+                scope: $0.scope
+            )
+        }
+
+        let customPacks = themeManager.customPacks
+        let themeDTO: ThemeBackupDTO?
+        if !customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty {
+            var assetsBase64: [String: String] = [:]
+            var totalAssetBytes = 0
+            let maxSingleFileBytes = 4 * 1024 * 1024
+            let maxTotalBytes = 16 * 1024 * 1024
+            for pack in customPacks {
+                for filename in pack.referencedAssetFilenames {
+                    guard assetsBase64[filename] == nil,
+                          let fileURL = themeManager.assetStore.fileURL(for: filename),
+                          let raw = try? Data(contentsOf: fileURL),
+                          raw.count <= maxSingleFileBytes,
+                          totalAssetBytes + raw.count <= maxTotalBytes else { continue }
+                    assetsBase64[filename] = raw.base64EncodedString()
+                    totalAssetBytes += raw.count
+                }
+            }
+            themeDTO = ThemeBackupDTO(
+                customPacks: customPacks,
+                activePackID: themeManager.activePackID,
+                bookThemeBindings: themeManager.bookThemeBindings.isEmpty ? nil : themeManager.bookThemeBindings,
+                assetsBase64: assetsBase64.isEmpty ? nil : assetsBase64
+            )
+        } else {
+            themeDTO = nil
+        }
+
+        return NovelReaderBackupPayload(
+            schemaVersion: NovelReaderBackupPayload.currentSchemaVersion,
+            exportedAt: .now,
+            books: bookDTOs,
+            bookSources: sourceDTOs,
+            replaceRules: ruleDTOs,
+            themes: themeDTO,
+            notes: notes.map {
+                ReaderNoteBackupDTO(id: $0.id, bookID: $0.bookID, chapterIndex: $0.chapterIndex, paragraphIndex: $0.paragraphIndex, paragraphExcerpt: $0.paragraphExcerpt, content: $0.content, highlightColorHex: $0.highlightColorHex, bookTitle: $0.bookTitle, chapterTitle: $0.chapterTitle, createdAt: $0.createdAt)
+            },
+            readingSessions: sessions.map {
+                ReadingSessionBackupDTO(id: $0.id, bookID: $0.bookID, bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds, recordedAt: $0.recordedAt, activityKindRaw: $0.activityKindRaw, startedAt: $0.startedAt)
+            },
+            pendingTXTRecoveries: modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
+                ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()).map { try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: $0.payloadData) } : []
+        )
+    }
+
+    @MainActor
+    static func matchingRestoreBook(_ dto: BookBackupDTO, in books: [Book]) -> Book? {
+        if let exact = books.first(where: { $0.id == dto.id }) { return exact }
+        if !dto.bookURL.isEmpty {
+            let candidates = books.filter { $0.title == dto.title && $0.author == dto.author
+                && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL }
+            if candidates.count == 1 { return candidates.first }
+        }
+        if dto.sourceTypeRaw == BookSourceType.localTXT.rawValue {
+            guard let identity = dto.txtDirectoryIdentity else { return nil }
+            let candidates = books.filter {
+                $0.sourceType == .localTXT && $0.title == dto.title && $0.author == dto.author
+                    && TXTDirectoryIdentity.current(for: $0) == identity
+            }
+            return candidates.count == 1 ? candidates.first : nil
+        }
+        return nil
+    }
+
+    @MainActor
+    static func mergeRestore(
+        _ payload: NovelReaderBackupPayload,
+        into modelContext: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) throws -> WebDAVRestoreSummary {
+        try payload.validateVersion()
+        // Preserve the caller's pending edits before starting a recoverable restore.
+        try modelContext.save()
+        var existingBooks = try modelContext.fetch(FetchDescriptor<Book>())
+        let existingSources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
+        var existingRules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
+        let existingNotes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())
+        let existingSessions = try modelContext.fetch(FetchDescriptor<ReadingSession>())
+
+        var booksUpdated = 0
+        var booksAdded = 0
+        var bookmarksAdded = 0
+        var bookIDMapping: [UUID: UUID] = [:]
+        var localBooksRequiringImport: [String] = []
+        var blockedTXTBooks = Set<UUID>()
+        var pending = modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
+            ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()) : []
+        var pendingKeys = Set(pending.map { $0.key })
+        func retain(_ recovery: PendingTXTRecoveryPayload) throws {
+            guard !pendingKeys.contains(recovery.key) else { return }
+            guard modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" }) else {
+                throw BookProviderError.parseError("本地数据库缺少待恢复定位存储，尚未写入，请更新后重试")
+            }
+            let record = try PendingTXTRecovery(recovery)
+            modelContext.insert(record)
+            pending.append(record)
+            pendingKeys.insert(record.key)
+        }
+        for recovery in payload.pendingTXTRecoveries { try retain(recovery) }
+
+        for dto in payload.books {
+            let matched = matchingRestoreBook(dto, in: existingBooks)
+
+            let targetBook: Book
+            let safeTXTDirectory = dto.sourceTypeRaw != BookSourceType.localTXT.rawValue
+                || (dto.txtDirectoryIdentity != nil
+                    && dto.txtDirectoryIdentity?.rule == (dto.txtChapterConfiguration?.rule ?? .automatic)
+                    && matched.flatMap { TXTDirectoryIdentity.current(for: $0) } == dto.txtDirectoryIdentity)
+            if !safeTXTDirectory {
+                blockedTXTBooks.insert(dto.id)
+                try retain(PendingTXTRecoveryPayload(book: dto, notes: payload.notes.filter { $0.bookID == dto.id },
+                    reason: matched == nil ? "请重新导入 TXT 原文件，再核对目录身份后恢复定位" : "原文件、目录或分章规则不同，等待安全恢复定位"))
+            }
+            if let existing = matched {
+                if safeTXTDirectory && dto.lastReadAt >= existing.lastReadAt {
+                    existing.currentChapterIndex = dto.currentChapterIndex
+                    existing.currentCharOffset = dto.currentCharOffset
+                    existing.audioResumeSeconds = dto.restoredAudioResumeSeconds
+                    existing.audioProgressVersion = 1
+                    existing.lastReadAt = dto.lastReadAt
+                    if existing.sourceType == .localTXT, let configuration = dto.txtChapterConfiguration {
+                        existing.txtChapterConfigurationData = try JSONEncoder().encode(configuration)
+                    }
+                }
+                existing.isPinned = existing.isPinned || dto.isPinned
+                if existing.shelfGroup.isEmpty && !dto.shelfGroup.isEmpty {
+                    existing.shelfGroup = dto.shelfGroup
+                }
+                targetBook = existing
+                booksUpdated += 1
+            } else if dto.sourceTypeRaw == BookSourceType.customAPI.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoSource.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoAudio.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoManga.rawValue
+                        || dto.sourceTypeRaw == BookSourceType.legadoVideo.rawValue {
+                let newBook = Book(
+                    id: dto.id,
+                    title: dto.title,
+                    author: dto.author,
+                    intro: dto.intro,
+                    sourceType: BookSourceType(rawValue: dto.sourceTypeRaw) ?? .customAPI,
+                    sourceIdentifier: dto.sourceIdentifier,
+                    bookURL: dto.bookURL,
+                    tocURL: dto.tocURL,
+                    coverRemoteURL: dto.coverRemoteURL,
+                    currentChapterIndex: dto.currentChapterIndex,
+                    currentCharOffset: dto.currentCharOffset,
+                    audioResumeSeconds: dto.restoredAudioResumeSeconds,
+                    audioProgressVersion: 1,
+                    totalChapters: dto.totalChapters,
+                    lastReadAt: dto.lastReadAt
+                )
+                newBook.isPinned = dto.isPinned
+                newBook.shelfGroup = dto.shelfGroup
+                modelContext.insert(newBook)
+                existingBooks.append(newBook)
+                targetBook = newBook
+                booksAdded += 1
+            } else {
+                // Local TXT/EPUB binary is not in JSON backup; skip creating broken empty shell
+                localBooksRequiringImport.append(dto.title)
+                continue
+            }
+            bookIDMapping[dto.id] = targetBook.id
+
+            guard safeTXTDirectory else { continue }
+            for bm in dto.bookmarks {
+                let duplicate = targetBook.bookmarks.first {
+                    if let id = bm.id { return $0.id == id }
+                    return $0.chapterIndex == bm.chapterIndex && $0.charOffset == bm.charOffset
+                        && $0.excerpt == bm.excerpt && $0.note == bm.note
+                }
+                if let duplicate {
+                    if duplicate.positionKindRaw == nil { duplicate.positionKindRaw = bm.positionKindRaw }
+                } else {
+                    let record = Bookmark(
+                        id: bm.id ?? UUID(),
+                        chapterIndex: bm.chapterIndex,
+                        chapterTitle: bm.chapterTitle,
+                        charOffset: bm.charOffset,
+                        excerpt: bm.excerpt,
+                        note: bm.note,
+                        createdAt: bm.createdAt,
+                        book: targetBook,
+                        positionKind: bm.positionKindRaw.flatMap(BookmarkPositionKind.init(rawValue:))
+                    )
+                    modelContext.insert(record)
+                    bookmarksAdded += 1
+                }
+            }
+        }
+
+        var sourcesMerged = 0
+        var sourcesSkipped = 0
+        var sourcesByURL = existingSources.reduce(into: [String: BookSourceRecord]()) { index, source in
+            if index[source.sourceURL] == nil { index[source.sourceURL] = source }
+        }
+        for s in payload.bookSources {
+            if let existing = sourcesByURL[s.sourceURL] {
+                // The portable schema has no source modification timestamp. Preserve local edits.
+                if existing.name != s.name || existing.groupName != s.groupName || existing.enabled != s.enabled || existing.rawJSON != s.rawJSON {
+                    sourcesSkipped += 1
+                }
+            } else {
+                let record = BookSourceRecord(
+                    sourceURL: s.sourceURL,
+                    name: s.name,
+                    groupName: s.groupName,
+                    enabled: s.enabled,
+                    rawJSON: s.rawJSON
+                )
+                modelContext.insert(record)
+                sourcesByURL[s.sourceURL] = record
+                sourcesMerged += 1
+            }
+        }
+
+        var rulesMerged = 0
+        for r in payload.replaceRules {
+            let exists = existingRules.contains { $0.pattern == r.pattern && $0.replacement == r.replacement && $0.scope == r.scope && $0.isRegex == r.isRegex }
+            if !exists {
+                let record = ReplaceRule(
+                    name: r.name,
+                    pattern: r.pattern,
+                    replacement: r.replacement,
+                    isRegex: r.isRegex,
+                    isEnabled: r.isEnabled,
+                    scope: r.scope
+                )
+                modelContext.insert(record)
+                existingRules.append(record)
+                rulesMerged += 1
+            }
+        }
+
+        var notesByID = Dictionary(existingNotes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var notesAdded = 0
+        for note in payload.notes {
+            if blockedTXTBooks.contains(note.bookID) { continue }
+            if let existing = notesByID[note.id] {
+                if let bookID = bookIDMapping[note.bookID] { existing.bookID = bookID }
+            } else {
+                let record = LocalReaderNote(id: note.id, bookID: bookIDMapping[note.bookID] ?? note.bookID, chapterIndex: note.chapterIndex, paragraphIndex: note.paragraphIndex, paragraphExcerpt: note.paragraphExcerpt, content: note.content, highlightColorHex: note.highlightColorHex, bookTitle: note.bookTitle, chapterTitle: note.chapterTitle, createdAt: note.createdAt)
+                modelContext.insert(record)
+                notesByID[note.id] = record
+                notesAdded += 1
+            }
+        }
+        var sessionsByID = Dictionary(existingSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var sessionsAdded = 0
+        for session in payload.readingSessions {
+            if let existing = sessionsByID[session.id] {
+                if let bookID = bookIDMapping[session.bookID] { existing.bookID = bookID }
+                existing.durationSeconds = max(existing.durationSeconds, session.durationSeconds)
+                if existing.activityKindRaw == nil { existing.activityKindRaw = session.activityKindRaw }
+                if existing.startedAt == nil { existing.startedAt = session.startedAt }
+            } else {
+                let record = ReadingSession(id: session.id, bookID: bookIDMapping[session.bookID] ?? session.bookID, bookTitle: session.bookTitle, dayKey: session.dayKey, durationSeconds: max(0, session.durationSeconds), recordedAt: session.recordedAt,
+                    startedAt: session.startedAt, activityKind: session.activityKindRaw.flatMap(ReadingActivityKind.init(rawValue:)))
+                modelContext.insert(record)
+                sessionsByID[session.id] = record
+                sessionsAdded += 1
+            }
+        }
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            throw error
+        }
+
+        var themesMerged = 0
+        if let themeBackup = payload.themes {
+            var remappedAssets: [String: String] = [:]
+            if let assetsMap = themeBackup.assetsBase64 {
+                for (origName, b64) in assetsMap {
+                    let cleanName = URL(fileURLWithPath: origName).lastPathComponent
+                    if themeManager.assetStore.fileURL(for: cleanName) != nil {
+                        remappedAssets[cleanName] = cleanName
+                    } else if let data = Data(base64Encoded: b64) {
+                        let ext = URL(fileURLWithPath: cleanName).pathExtension
+                        if let saved = try? themeManager.assetStore.saveRawAssetData(data, preferredExtension: ext) {
+                            remappedAssets[cleanName] = saved
+                        }
+                    }
+                }
+            }
+
+            func resolveRestoredAsset(_ ref: String?) -> String? {
+                guard let ref, !ref.isEmpty else { return nil }
+                let clean = URL(fileURLWithPath: ref).lastPathComponent
+                if let mapped = remappedAssets[clean] { return mapped }
+                return themeManager.assetStore.fileURL(for: clean) != nil ? clean : nil
+            }
+
+            for rawPack in themeBackup.customPacks where !rawPack.isBuiltIn {
+                var pack = rawPack
+                pack.chrome.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.backgroundImageFilename)
+                pack.readerPaper.backgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.backgroundImageFilename)
+                pack.readerPaper.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.darkBackgroundImageFilename)
+                var icons: [String: ThemeIconOverride] = [:]
+                for (slotKey, ov) in rawPack.iconOverrides {
+                    var copy = ov
+                    copy.imageFilename = resolveRestoredAsset(ov.imageFilename)
+                    if copy.imageFilename != nil || (copy.symbolName?.isEmpty == false) {
+                        icons[slotKey] = copy
+                    }
+                }
+                pack.iconOverrides = icons
+                guard themeManager.updatePack(pack, pruneOrphans: false) else {
+                    throw themeManager.persistenceFailure
+                }
+                themesMerged += 1
+            }
+
+            if let bindings = themeBackup.bookThemeBindings {
+                for (bookKey, packID) in bindings {
+                    if let uuid = UUID(uuidString: bookKey) {
+                        themeManager.bindTheme(packID, for: bookIDMapping[uuid] ?? uuid)
+                    }
+                }
+            }
+        }
+
+        return WebDAVRestoreSummary(
+            booksUpdated: booksUpdated,
+            booksAdded: booksAdded,
+            bookmarksAdded: bookmarksAdded,
+            sourcesMerged: sourcesMerged,
+            sourcesSkipped: sourcesSkipped,
+            rulesMerged: rulesMerged,
+            themesMerged: themesMerged,
+            notesAdded: notesAdded,
+            sessionsAdded: sessionsAdded,
+            localBooksRequiringImport: localBooksRequiringImport,
+            pendingTXTRecoveries: pending.count
+        )
+    }
+}

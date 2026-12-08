@@ -1,5 +1,29 @@
 import Foundation
 
+/// Preserves one search result's chapter identity and the coordinate system of its location.
+struct LocalLibraryReadingTarget: Equatable, Sendable {
+    enum Position: Equatable, Sendable {
+        case searchMatch(InBookSearchMatch)
+        case paragraph(Int)
+        case bookmark(UUID)
+    }
+
+    let chapterID: UUID?
+    /// Fallback array position for legacy notes whose chapter no longer has a persistent identity.
+    let chapterIndex: Int
+    let position: Position
+
+    var id: String {
+        let chapter = chapterID?.uuidString ?? String(chapterIndex)
+        switch position {
+        case .searchMatch(let match):
+            return "\(chapter)-\(match.bodyParagraphIndex)-\(match.localHitRange.location)-\(match.localHitRange.length)"
+        case .paragraph(let index): return "\(chapter)-paragraph-\(index)"
+        case .bookmark(let id): return "\(chapter)-bookmark-\(id.uuidString)"
+        }
+    }
+}
+
 /// One hit in the local library search: body text, a bookmark, or a reader note.
 struct LocalLibraryHit: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable {
@@ -18,13 +42,14 @@ struct LocalLibraryHit: Identifiable, Equatable, Sendable {
     let snippet: String
     /// UTF-16 range of the keyword inside `snippet`.
     let highlightRange: Range<Int>
-    /// Byte/paragraph anchor for jumping into the reader.
+    /// Body paragraph used for the result's context and accessibility metadata.
     let paragraphIndex: Int
+    let readingTarget: LocalLibraryReadingTarget
 
     init(
         kind: Kind, bookID: UUID, bookTitle: String, chapterIndex: Int,
         chapterTitle: String, snippet: String, highlightRange: Range<Int>, paragraphIndex: Int,
-        id: String? = nil
+        id: String? = nil, readingTarget: LocalLibraryReadingTarget? = nil
     ) {
         self.kind = kind
         self.bookID = bookID
@@ -34,7 +59,9 @@ struct LocalLibraryHit: Identifiable, Equatable, Sendable {
         self.snippet = snippet
         self.highlightRange = highlightRange
         self.paragraphIndex = paragraphIndex
-        self.id = id ?? "\(kind.rawValue)-\(bookID.uuidString)-\(chapterIndex)-\(paragraphIndex)-\(highlightRange.lowerBound)"
+        let target = readingTarget ?? LocalLibraryReadingTarget(chapterID: nil, chapterIndex: chapterIndex, position: .paragraph(paragraphIndex))
+        self.readingTarget = target
+        self.id = id ?? "\(kind.rawValue)-\(bookID.uuidString)-\(target.id)"
     }
 }
 
@@ -53,47 +80,31 @@ enum LocalLibraryMatcher {
     static func ranges(of keyword: String, in text: String, limit: Int) -> [Range<Int>] {
         let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
-        let foldedNeedle = folded(needle)
-        guard !foldedNeedle.isEmpty else { return [] }
-        let foldedText = folded(text)
-
         var results: [Range<Int>] = []
-        var searchStart = foldedText.startIndex
-        while results.count < limit, searchStart < foldedText.endIndex {
-            let found = foldedText.range(of: foldedNeedle, range: searchStart..<foldedText.endIndex)
-            guard let foldedRange = found else { break }
-            // Folding preserves UTF-16 length for CJK/Latin; map back through the original string.
-            let lower = foldedText.utf16.distance(from: foldedText.startIndex, to: foldedRange.lowerBound)
-            let upper = foldedText.utf16.distance(from: foldedText.startIndex, to: foldedRange.upperBound)
+        var searchStart = text.startIndex
+        while results.count < limit, searchStart < text.endIndex {
+            guard let found = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive],
+                                         range: searchStart..<text.endIndex, locale: .current), !found.isEmpty else { break }
+            let lower = found.lowerBound.utf16Offset(in: text)
+            let upper = found.upperBound.utf16Offset(in: text)
             results.append(lower..<upper)
-            searchStart = foldedRange.upperBound
+            searchStart = found.upperBound
         }
         return results
     }
 
     /// A short snippet around a UTF-16 range, with the matched keyword's UTF-16 range in the snippet.
     static func snippet(in text: String, around match: Range<Int>) -> (text: String, highlight: Range<Int>) {
-        let utf16 = Array(text.utf16)
+        let source = text as NSString
         let lower = max(0, match.lowerBound - snippetRadius)
-        let upper = min(utf16.count, match.upperBound + snippetRadius)
-        let prefix = lower > 0 ? "…" : ""
-        let suffix = upper < utf16.count ? "…" : ""
-        // Decode by scalars so a snippet never ends inside a surrogate pair.
-        var piece = ""
-        var cursor = 0
-        for scalar in text.unicodeScalars {
-            let next = cursor + scalar.utf16.count
-            if cursor >= lower, next <= upper { piece.unicodeScalars.append(scalar) }
-            cursor = next
-            if cursor >= upper { break }
-        }
-        let highlightStart = prefix.utf16.count + (match.lowerBound - lower)
+        let upper = min(source.length, match.upperBound + snippetRadius)
+        let range = source.rangeOfComposedCharacterSequences(for: NSRange(location: lower, length: upper - lower))
+        let prefix = range.location > 0 ? "…" : ""
+        let suffix = NSMaxRange(range) < source.length ? "…" : ""
+        let piece = source.substring(with: range)
+        let highlightStart = prefix.utf16.count + (match.lowerBound - range.location)
         let highlightEnd = highlightStart + (match.upperBound - match.lowerBound)
         return (prefix + piece + suffix, highlightStart..<highlightEnd)
-    }
-
-    private static func folded(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 
     /// Converts a UTF-16 range to a String.Index range for safe AttributedString highlighting.

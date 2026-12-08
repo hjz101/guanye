@@ -36,6 +36,7 @@ struct ReaderView: View {
     private let onReaderReady: (@MainActor () -> Void)?
     /// Chapter index to open instead of the saved reading position (used by local library search).
     private let jumpToChapterIndex: Int?
+    private let localSearchTarget: LocalLibraryReadingTarget?
 
     @State var viewModel: ReaderViewModel?
     @State var volumeMonitor = VolumeKeyMonitor()
@@ -79,7 +80,8 @@ struct ReaderView: View {
         initialPresentation: InitialPresentation = .body,
         viewModel: ReaderViewModel? = nil,
         onReaderReady: (@MainActor () -> Void)? = nil,
-        jumpToChapterIndex: Int? = nil
+        jumpToChapterIndex: Int? = nil,
+        localSearchTarget: LocalLibraryReadingTarget? = nil
     ) {
         precondition(viewModel == nil || viewModel?.book.id == book.id)
         self.book = book
@@ -87,6 +89,7 @@ struct ReaderView: View {
         self.suppliedViewModel = viewModel
         self.onReaderReady = onReaderReady
         self.jumpToChapterIndex = jumpToChapterIndex
+        self.localSearchTarget = localSearchTarget
         _showHUD = State(initialValue: initialPresentation == .hud)
     }
 
@@ -94,7 +97,7 @@ struct ReaderView: View {
         Group {
             if book.sourceType == .localPDF {
                 // PDF has its own PDFKit-based reader; the CoreText pipeline has no text to paginate.
-                PDFReaderView(book: book, initialPageIndex: jumpToChapterIndex)
+                PDFReaderView(book: book, initialPageIndex: localSearchTarget?.chapterIndex ?? jumpToChapterIndex)
             } else {
                 readerRootStage
             }
@@ -251,7 +254,10 @@ struct ReaderView: View {
                 guard !vm.isPrivacyLocked else { return }
                 await vm.loadInitialChapter()
                 guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
-                if let targetChapter = jumpToChapterIndex, vm.chapters.indices.contains(targetChapter) {
+                if let localSearchTarget {
+                    await vm.loadLocalLibraryTarget(localSearchTarget)
+                    guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
+                } else if let targetChapter = jumpToChapterIndex, vm.chapters.indices.contains(targetChapter) {
                     await vm.loadChapter(at: targetChapter, targetCharOffset: 0, jumpToLastPage: false)
                     guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled else { return }
                 }

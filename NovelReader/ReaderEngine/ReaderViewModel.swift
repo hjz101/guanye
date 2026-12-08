@@ -15,6 +15,14 @@ struct AdjacentPagePreview: @unchecked Sendable {
 @Observable
 @MainActor
 final class ReaderViewModel {
+    struct ScrollAnchor: Equatable {
+        let id = UUID()
+        let chapterIndex: Int
+        let renderToken: UUID
+        let charOffset: Int
+        let startsNewViewport: Bool
+    }
+
     let book: Book
     let modelContext: ModelContext
     let settings: ReaderSettingsStore
@@ -50,6 +58,9 @@ final class ReaderViewModel {
     let verticalStyling = ReaderParagraphStyler()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
+    private(set) var scrollAnchor: ScrollAnchor?
+    var pendingVerticalScrollAnchor: ScrollAnchor?
+    var applyingVerticalScrollAnchor: ScrollAnchor?
     var previousChapterLastPage: AdjacentPagePreview? = nil
     var nextChapterFirstPage: AdjacentPagePreview? = nil
 
@@ -121,6 +132,9 @@ final class ReaderViewModel {
     }
 
     func invalidateTXTDirectory() {
+        scrollAnchor = nil
+        pendingVerticalScrollAnchor = nil
+        applyingVerticalScrollAnchor = nil
         chapterLoadGeneration &+= 1
         preloadTask?.cancel()
         typographyTask?.cancel()
@@ -164,6 +178,9 @@ final class ReaderViewModel {
     }
 
     private func invalidatePrivacyWork() {
+        scrollAnchor = nil
+        pendingVerticalScrollAnchor = nil
+        applyingVerticalScrollAnchor = nil
         privacyGeneration &+= 1
         chapterLoadGeneration &+= 1
         preloadTask?.cancel()
@@ -383,6 +400,7 @@ final class ReaderViewModel {
             // The entire candidate is ready. No suspension occurs while committing its visible state.
             activeTypographyConfig = config
             verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
+            let startsNewViewport = renderedChapterIndex != index
             currentChapterIndex = index
             rawChapterTitle = chapter.title
             currentChapterTitle = title
@@ -400,6 +418,8 @@ final class ReaderViewModel {
             renderedChapterIndex = index
             visibleAIParagraphs.removeAll()
             renderToken = UUID()
+            publishScrollAnchor(charOffset: jumpToLastPage ? currentCharOffset : searchOffset ?? targetCharOffset,
+                                startsNewViewport: startsNewViewport)
             isChapterLoadInFlight = false
             isLoading = false
             errorMessage = nil
@@ -422,6 +442,43 @@ final class ReaderViewModel {
 
     func loadSearchMatch(_ match: InBookSearchMatch) async {
         await loadChapter(at: match.chapterIndex, searchMatch: match)
+    }
+
+    func loadLocalLibraryTarget(_ target: LocalLibraryReadingTarget) async {
+        let privacyGeneration = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: privacyGeneration) else { return }
+        let index: Int
+        if let chapterID = target.chapterID {
+            guard let resolved = chapters.firstIndex(where: { $0.id == chapterID }) else { return }
+            index = resolved
+        } else {
+            guard chapters.indices.contains(target.chapterIndex) else { return }
+            index = target.chapterIndex
+        }
+        switch target.position {
+        case .searchMatch(let match):
+            await loadSearchMatch(InBookSearchMatch(
+                chapterIndex: index, chapterTitle: match.chapterTitle,
+                bodyParagraphIndex: match.bodyParagraphIndex, paragraphOccurrence: match.paragraphOccurrence,
+                paragraphText: match.paragraphText, localHitRange: match.localHitRange,
+                needle: match.needle, snippet: match.snippet
+            ))
+        case .paragraph(let paragraph):
+            guard let generation = await loadChapter(at: index), generation == chapterLoadGeneration,
+                  currentChapterIndex == index, canContinue(privacyGeneration: privacyGeneration) else { return }
+            jumpToParagraph(paragraph)
+        case .bookmark(let bookmarkID):
+            guard let bookmark = book.bookmarks.first(where: { $0.id == bookmarkID }) else { return }
+            await jumpToBookmark(bookmark, chapterIndex: index)
+        }
+    }
+
+    func publishScrollAnchor(charOffset: Int? = nil, startsNewViewport: Bool = false) {
+        let anchor = ScrollAnchor(chapterIndex: currentChapterIndex, renderToken: renderToken,
+                                  charOffset: charOffset ?? currentCharOffset, startsNewViewport: startsNewViewport)
+        scrollAnchor = anchor
+        pendingVerticalScrollAnchor = settings.pageTurnMode == .vertical ? anchor : nil
+        applyingVerticalScrollAnchor = nil
     }
 
     private func commitMediaHandoff(chapter: Chapter, index: Int, sourceType: BookSourceType) {

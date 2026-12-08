@@ -90,11 +90,11 @@ struct MainTabView: View {
     @State private var localSearchTarget: LocalSearchTarget?
     @State private var pendingLocalSearchTarget: LocalSearchTarget?
 
-    /// A book opened from local-library search at a specific chapter.
+    /// A book opened from local-library search with its exact reading anchor.
     private struct LocalSearchTarget: Identifiable {
         let book: Book
-        let chapterIndex: Int
-        var id: String { "\(book.id.uuidString)-\(chapterIndex)" }
+        let readingTarget: LocalLibraryReadingTarget
+        var id: String { "\(book.id.uuidString)-\(readingTarget.id)" }
     }
 
     @FocusState private var isSearchFieldFocused: Bool
@@ -128,11 +128,11 @@ struct MainTabView: View {
                     SourceSearchView(
                         searchText: $searchQuery,
                         submitToken: searchSubmitToken,
-                        onOpenLocalBook: { book, chapterIndex, _ in
+                        onOpenLocalBook: { book, readingTarget in
                             selectedTab = .bookshelf
                             isSearchExpanded = false
-                            if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, chapterIndex: chapterIndex) }
-                            else { localSearchTarget = LocalSearchTarget(book: book, chapterIndex: chapterIndex) }
+                            if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                            else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
                         }
                     )
                     .transition(.opacity)
@@ -240,7 +240,7 @@ struct MainTabView: View {
                 .environment(\.appPrivacyLocked, privacyLocked)
         }
         .fullScreenCover(item: $localSearchTarget) { target in
-            ReaderView(book: target.book, jumpToChapterIndex: target.chapterIndex)
+            ReaderView(book: target.book, localSearchTarget: target.readingTarget)
                 .id(target.id)
                 .environment(\.appPrivacyLocked, privacyLocked)
         }

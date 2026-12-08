@@ -35,6 +35,7 @@ struct OfflineDownloadTask: Identifiable, Equatable, Sendable {
     let title: String
     var state: OfflineDownloadState
     var bytesDownloaded: Int64
+    let chapterTarget: OfflineChapterTarget?
 
     init(
         id: String? = nil,
@@ -43,7 +44,8 @@ struct OfflineDownloadTask: Identifiable, Equatable, Sendable {
         bookTitle: String,
         title: String,
         state: OfflineDownloadState = .queued,
-        bytesDownloaded: Int64 = 0
+        bytesDownloaded: Int64 = 0,
+        chapterTarget: OfflineChapterTarget? = nil
     ) {
         self.id = id ?? "\(kind.rawValue)-\(bookID.uuidString)-\(title)"
         self.kind = kind
@@ -52,6 +54,7 @@ struct OfflineDownloadTask: Identifiable, Equatable, Sendable {
         self.title = title
         self.state = state
         self.bytesDownloaded = bytesDownloaded
+        self.chapterTarget = chapterTarget
     }
 }
 

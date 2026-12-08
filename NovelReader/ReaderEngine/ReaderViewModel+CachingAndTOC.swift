@@ -3,6 +3,18 @@ import SwiftData
 import UIKit
 
 extension ReaderViewModel {
+    /// The download center owns these jobs beyond this reader's lifetime. The existing
+    /// batch path below retains its generation-scoped contract for in-reader callers.
+    func enqueueOfflineChapters(limit: Int?) {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()),
+              book.sourceType == .customAPI || book.sourceType == .legadoSource else { return }
+        let start = min(max(0, currentChapterIndex), chapters.count)
+        let count = min(max(0, limit ?? chapters.count), chapters.count - start)
+        let tasks = OfflineDownloadTask.chapterTasks(for: book, positions: Array(start..<(start + count)))
+        OfflineDownloadManager.shared.enqueue(tasks)
+        tocRefreshMessage = tasks.isEmpty ? "所选章节均已缓存" : "已加入下载中心：\(tasks.count) 章"
+    }
+
     /// Quietly caches the next 2 online chapters and pre-paginates adjacent boundary pages
     /// so horizontal swipe/curl smoothly turns across chapters without getting stuck.
     func schedulePreloadAndAdjacentPages(around index: Int) {

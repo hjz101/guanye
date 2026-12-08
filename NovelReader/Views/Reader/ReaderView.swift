@@ -70,6 +70,7 @@ struct ReaderView: View {
     @State var brightnessHideTask: Task<Void, Never>?
     @State var readingRecorder = ReadingIntervalRecorder()
     @State var isReaderVisible = false
+    @State var verticalParagraphVisibility = ReaderVerticalParagraphVisibility()
 
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)

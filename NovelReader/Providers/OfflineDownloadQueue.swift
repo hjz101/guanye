@@ -16,25 +16,31 @@ final class OfflineDownloadManager {
     private(set) var activeTaskID: String?
     /// Book whose audio is currently playing. Its cached files must never be evicted.
     var activePlaybackBookID: UUID?
+    private(set) var isPrivacyLocked = false
+    private(set) var privacyGeneration: UInt64 = 0
 
     @ObservationIgnored private var network: OfflineNetworkMonitor
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var runner: (@MainActor (OfflineDownloadTask) async throws -> Int64)?
+    @ObservationIgnored private var mirroredRunners: [String: @MainActor @Sendable (OfflineDownloadTask) async throws -> Int64] = [:]
+    @ObservationIgnored private var executionID = UUID()
 
     init(network: OfflineNetworkMonitor = OfflineNetworkMonitor()) {
         self.network = network
+        network.onChange = { [weak self] in self?.networkDidChange() }
     }
 
     /// Injects the fetcher. Returns the number of bytes committed to disk.
     func configure(runner: @escaping @MainActor (OfflineDownloadTask) async throws -> Int64) {
         self.runner = runner
+        pump()
     }
 
     // MARK: - Queue control
 
     func enqueue(_ newTasks: [OfflineDownloadTask]) {
-        let existing = Set(tasks.map(\.id))
-        let additions = newTasks.filter { !existing.contains($0.id) && !$0.state.isTerminal }
+        var existing = Set(tasks.map(\.id))
+        let additions = newTasks.filter { !$0.state.isTerminal && existing.insert($0.id).inserted }
         guard !additions.isEmpty else { return }
         tasks.append(contentsOf: additions)
         pump()
@@ -42,9 +48,7 @@ final class OfflineDownloadManager {
 
     func pause() {
         isPaused = true
-        runTask?.cancel()
-        runTask = nil
-        activeTaskID = nil
+        stopExecution()
         // Running jobs return to the queue so a later resume retries them from the start.
         for index in tasks.indices where tasks[index].state.isRunning {
             tasks[index].state = .paused
@@ -60,27 +64,59 @@ final class OfflineDownloadManager {
     }
 
     func cancel(id: String) {
-        tasks.removeAll { $0.id == id }
         if activeTaskID == id {
-            runTask?.cancel()
-            runTask = nil
-            activeTaskID = nil
+            stopExecution()
         }
+        tasks.removeAll { $0.id == id }
+        mirroredRunners.removeValue(forKey: id)
         pump()
+    }
+
+    func retry(id: String) {
+        guard let index = tasks.firstIndex(where: { $0.id == id }),
+              case .failed = tasks[index].state else { return }
+        tasks[index].state = .queued
+        tasks[index].bytesDownloaded = 0
+        pump()
+    }
+
+    func cancelDownloads(for bookID: UUID) {
+        if tasks.contains(where: { $0.bookID == bookID && $0.id == activeTaskID }) { stopExecution() }
+        tasks.removeAll { $0.bookID == bookID && !$0.state.isTerminal }
+        let activeIDs = Set(tasks.map(\.id))
+        mirroredRunners = mirroredRunners.filter { activeIDs.contains($0.key) }
+        pump()
+    }
+
+    func setPrivacyLocked(_ locked: Bool) {
+        guard locked != isPrivacyLocked else { return }
+        isPrivacyLocked = locked
+        privacyGeneration &+= 1
+        if locked { requeueActiveExecution() } else { pump() }
     }
 
     func clearCompleted() {
         tasks.removeAll { $0.state.isTerminal }
+        let activeIDs = Set(tasks.map(\.id))
+        mirroredRunners = mirroredRunners.filter { activeIDs.contains($0.key) }
+    }
+
+    func clearSuccessfulTasks(for bookID: UUID, preservingAudio: Bool) {
+        tasks.removeAll { $0.bookID == bookID && $0.state == .succeeded
+            && !(preservingAudio && $0.kind == .audioEpisode) }
+        let activeIDs = Set(tasks.map(\.id))
+        mirroredRunners = mirroredRunners.filter { activeIDs.contains($0.key) }
     }
 
     func setWiFiOnly(_ enabled: Bool) {
         wifiOnly = enabled
-        pump()
+        networkDidChange()
     }
 
     /// Clears cached files for a book, skipping the one currently playing.
     func clearCache(for bookID: UUID, using clear: @MainActor (UUID) -> Void) {
         guard !OfflineDownloadPolicy.isPlaying(bookID, activePlaybackBookID: activePlaybackBookID) else { return }
+        cancelDownloads(for: bookID)
         clear(bookID)
         // Terminal tasks are the ones that actually put bytes on disk.
         tasks.removeAll { $0.bookID == bookID && $0.state == .succeeded }
@@ -89,14 +125,16 @@ final class OfflineDownloadManager {
     // MARK: - Execution
 
     private func pump() {
-        guard runTask == nil, !isPaused, let runner else { return }
+        guard runTask == nil, !isPaused, !isPrivacyLocked else { return }
         let nextIndex = tasks.firstIndex {
             if case .queued = $0.state { return true }
             return false
         }
         guard let nextIndex else { return }
 
-        let taskID = tasks[nextIndex].id
+        let work = tasks[nextIndex]
+        let taskID = work.id
+        guard let taskRunner = mirroredRunners[taskID] ?? runner else { return }
         guard OfflineDownloadPolicy.mayStart(
             wifiOnly: wifiOnly,
             isOnWiFi: network.isOnWiFi,
@@ -104,24 +142,50 @@ final class OfflineDownloadManager {
         ) else { return }
 
         activeTaskID = taskID
-        tasks[nextIndex].state = .running(progress: 0)
+        let token = UUID()
+        executionID = token
         runTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.executionID == token, !Task.isCancelled else { return }
+            guard let index = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
+            self.tasks[index].state = .running(progress: 0)
             defer {
-                self.runTask = nil
-                self.activeTaskID = nil
-                self.pump()
+                if self.executionID == token {
+                    self.runTask = nil
+                    self.activeTaskID = nil
+                    self.pump()
+                }
             }
             do {
-                let bytes = try await runner(self.tasks[nextIndex])
+                let bytes = try await taskRunner(work)
+                try Task.checkCancellation()
+                guard self.executionID == token else { return }
                 guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
                 self.tasks[currentIndex].bytesDownloaded = bytes
                 self.tasks[currentIndex].state = .succeeded
             } catch {
+                guard self.executionID == token, !Task.isCancelled else { return }
                 guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
                 self.tasks[currentIndex].state = .failed(error.localizedDescription)
             }
         }
+    }
+
+    private func stopExecution() {
+        executionID = UUID()
+        runTask?.cancel()
+        runTask = nil
+        activeTaskID = nil
+    }
+
+    private func requeueActiveExecution() {
+        let id = activeTaskID
+        stopExecution()
+        if let index = tasks.firstIndex(where: { $0.id == id }) { tasks[index].state = .queued }
+    }
+
+    private func networkDidChange() {
+        if isNetworkBlocked { requeueActiveExecution() }
+        pump()
     }
 
     /// Allows an injected runner to report partial progress from its own callbacks.
@@ -149,9 +213,15 @@ final class OfflineDownloadManager {
     /// Mirrors a cache operation that is already driven by its own provider.
     /// Returns the task id for the caller to pass to `finishMirrored`.
     @discardableResult
-    func beginMirrored(kind: OfflineDownloadKind, bookID: UUID, bookTitle: String, title: String) -> String? {
+    func beginMirrored(
+        kind: OfflineDownloadKind,
+        bookID: UUID,
+        bookTitle: String,
+        title: String,
+        retryRunner: (@MainActor @Sendable (OfflineDownloadTask) async throws -> Int64)? = nil
+    ) -> String? {
         // A wifi-only user cannot start new work on cellular; existing paths keep their own policy.
-        guard !isNetworkBlocked else { return nil }
+        guard !isNetworkBlocked, !isPrivacyLocked else { return nil }
         let task = OfflineDownloadTask(kind: kind, bookID: bookID, bookTitle: bookTitle, title: title)
         // Re-use an existing row (including a finished one): a second caching pass of the same
         // chapter/audio episode replaces the previous state rather than stacking duplicate rows.
@@ -163,6 +233,7 @@ final class OfflineDownloadManager {
             started.state = .running(progress: 0)
             tasks.append(started)
         }
+        if let retryRunner { mirroredRunners[task.id] = retryRunner }
         return task.id
     }
 

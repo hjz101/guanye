@@ -136,7 +136,10 @@ struct AudiobookPlayerView: View {
                 ReaderTOCView(
                     chapters: player.chapters,
                     currentChapterIndex: player.currentChapterIndex,
-                    cachedIndicesOverride: player.isAudioStreamMode ? player.cachedEpisodeIndices : nil,
+                    cachedIndicesOverride: player.isAudioStreamMode
+                        ? Set(player.chapters.enumerated().compactMap { position, chapter in
+                            player.cachedEpisodeIndices.contains(chapter.index) ? position : nil
+                        }) : nil,
                     isAudioBook: player.isAudioStreamMode
                 ) { targetIndex in
                     showTOCSheet = false

@@ -68,7 +68,8 @@ final class AudioEpisodeCache: @unchecked Sendable {
     }
 
     /// Request identity is separate from the offline chapter slot: changed authorization never joins an old download.
-    func downloadEpisode(bookID: UUID, chapterIndex: Int, stream: LegadoProvider.ResolvedAudioStream) async throws -> URL? {
+    func downloadEpisode(bookID: UUID, chapterIndex: Int, stream: LegadoProvider.ResolvedAudioStream,
+                         beforeCommit: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> URL? {
         try Task.checkCancellation()
         guard Self.isCacheableSingleFileStream(stream.url) else { return nil }
         var request = URLRequest(url: stream.url)
@@ -80,7 +81,7 @@ final class AudioEpisodeCache: @unchecked Sendable {
         let stem = String(format: "ep_%05d", chapterIndex)
         let revision = disk.reserve(target: folder.appendingPathComponent(stem).path, identity: identity)
         let prefix = stem + "." + identity + "."
-        let key = "\(bookID.uuidString)|\(chapterIndex)|\(identity)|\(revision.id)"
+        let key = "\(bookID.uuidString)|\(chapterIndex)|\(identity)|\(revision.id)" + (beforeCommit == nil ? "" : "|\(UUID())")
         return try await flights.value(for: key) { [self, request] token in
             try token.check()
             if let existing = disk.find(in: folder, prefix: prefix, minimumSize: 1024) { return existing }
@@ -100,8 +101,17 @@ final class AudioEpisodeCache: @unchecked Sendable {
             } else {
                 ext = mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") ? "m4a" : "mp3"
             }
-            let saved = try token.commit {
-                try disk.move(temporary, to: folder.appendingPathComponent(prefix + ext), revision: revision)
+            let destination = folder.appendingPathComponent(prefix + ext)
+            let saved: URL?
+            if let beforeCommit {
+                // Validation and atomic publication share one MainActor turn. Directory/privacy
+                // changes cannot interleave between the identity check and the file move.
+                saved = try await MainActor.run {
+                    try beforeCommit()
+                    return try token.commit { try disk.move(temporary, to: destination, revision: revision) }
+                }
+            } else {
+                saved = try token.commit { try disk.move(temporary, to: destination, revision: revision) }
             }
             NotificationCenter.default.post(name: Self.didChange, object: nil)
             return saved
@@ -110,11 +120,27 @@ final class AudioEpisodeCache: @unchecked Sendable {
 
     func diskCacheSizeBytes() -> Int64 { disk.sizeBytes() }
 
+    func diskCacheSizeBytes(for bookID: UUID) -> Int64 {
+        disk.allFiles(in: bookFolder(for: bookID)).reduce(0) {
+            $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+
     func clearCache(for bookID: UUID? = nil) {
         flights.clear(where: { key in bookID.map { key.hasPrefix($0.uuidString + "|") } ?? true }) {
             disk.clear(in: bookID.map(bookFolder(for:)))
         }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
+    }
+
+    func clearCache(excluding protectedBookID: UUID?) {
+        guard let protectedBookID else { clearCache(); return }
+        let folders = (try? FileManager.default.contentsOfDirectory(at: cacheDirectory,
+            includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for folder in folders {
+            guard let id = UUID(uuidString: folder.lastPathComponent), id != protectedBookID else { continue }
+            clearCache(for: id)
+        }
     }
 }
 

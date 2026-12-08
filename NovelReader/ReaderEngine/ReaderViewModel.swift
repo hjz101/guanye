@@ -58,6 +58,7 @@ final class ReaderViewModel {
     var baseChapterComments: ChapterCommentsBundle = .empty
     var chapterComments: ChapterCommentsBundle = .empty
     var currentChapterLocalNotes: [LocalReaderNote] = []
+    var localNotesRevision: UInt64 = 0
     /// Permanent user highlight ink hex keyed by 0-based body paragraph index.
     var paragraphHighlights: [Int: String] = [:]
     var fullAttributedText: NSAttributedString = NSAttributedString()

@@ -52,6 +52,62 @@ final class MangaAdvancedTests: XCTestCase {
         XCTAssertEqual(book.totalChapters, 2)
     }
 
+    func testPageJumpClampsToChapterAndRejectsEmptyOrNonfiniteTargets() {
+        XCTAssertEqual(MangaReaderInteraction.pageIndex(for: -20, pageCount: 5, canCommit: true), 0)
+        XCTAssertEqual(MangaReaderInteraction.pageIndex(for: 99, pageCount: 5, canCommit: true), 4)
+        XCTAssertEqual(MangaReaderInteraction.pageIndex(for: 2.6, pageCount: 5, canCommit: true), 3)
+        XCTAssertNil(MangaReaderInteraction.pageIndex(for: 0, pageCount: 0, canCommit: true))
+        XCTAssertNil(MangaReaderInteraction.pageIndex(for: .nan, pageCount: 5, canCommit: true))
+        XCTAssertNil(MangaReaderInteraction.pageIndex(for: .infinity, pageCount: 5, canCommit: true))
+    }
+
+    func testPageJumpRejectsLockedOrExpiredSessionBeforeProducingTarget() {
+        XCTAssertNil(MangaReaderInteraction.pageIndex(for: 3, pageCount: 8, canCommit: false),
+                     "A privacy lock, stale chapter epoch, or stale privacy generation must block seeking")
+        XCTAssertEqual(MangaReaderInteraction.pageIndex(for: 3, pageCount: 8, canCommit: true), 3)
+    }
+
+    func testSpreadSelectionFindsLogicalPageInEitherReadingDirection() {
+        XCTAssertEqual(MangaReaderInteraction.spreadAnchor(pageIndex: 3, doublePage: true), 2)
+        XCTAssertEqual(MangaReaderInteraction.spreadAnchor(pageIndex: 4, doublePage: true), 4)
+        XCTAssertEqual(MangaReaderInteraction.spreadAnchor(pageIndex: 3, doublePage: false), 3)
+        // RTL's visual pair [3, 2] still selects logical spread 2.
+        let rtl = MangaPageLayout.rows(pageCount: 5, doublePage: true, rightToLeft: true)
+        XCTAssertEqual(rtl.first { $0.contains(3) }?.min(), 2)
+    }
+
+    func testZoomClampsAndOnlyCapturesPanBeyondNativePagingThreshold() {
+        var zoom = MangaPageZoom()
+        XCTAssertFalse(zoom.capturesPan)
+        zoom.setScale(0.2)
+        XCTAssertEqual(zoom.scale, 1)
+        zoom.setScale(1.01)
+        XCTAssertFalse(zoom.capturesPan, "Native left/right paging must remain available at the threshold")
+        zoom.setScale(1.02)
+        XCTAssertTrue(zoom.capturesPan)
+        zoom.setScale(8)
+        XCTAssertEqual(zoom.scale, 2.8)
+        zoom.setScale(.nan)
+        XCTAssertEqual(zoom.scale, 1)
+    }
+
+    func testDoubleTapAndPageResetClearPanAndRestoreNativePaging() {
+        var zoom = MangaPageZoom()
+        zoom.toggleDoubleTap()
+        XCTAssertEqual(zoom.scale, 2)
+        zoom.pan(to: CGSize(width: 900, height: -900), viewport: CGSize(width: 200, height: 400))
+        XCTAssertEqual(zoom.offset, CGSize(width: 100, height: -200))
+        zoom.toggleDoubleTap()
+        XCTAssertEqual(zoom.scale, 1)
+        XCTAssertEqual(zoom.offset, .zero)
+        zoom.toggleDoubleTap()
+        zoom.pan(to: CGSize(width: 40, height: 30), viewport: CGSize(width: 200, height: 400))
+        zoom.reset()
+        XCTAssertEqual(zoom.scale, 1)
+        XCTAssertEqual(zoom.offset, .zero)
+        XCTAssertFalse(zoom.capturesPan)
+    }
+
     // MARK: - Reading mode
 
     func testVerticalIsNotPagedAndOthersAre() {

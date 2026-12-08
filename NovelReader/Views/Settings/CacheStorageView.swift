@@ -6,11 +6,14 @@ struct CacheStorageView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
     @Query private var chapters: [Chapter]
+    @Query private var books: [Book]
 
     @State private var coverBytes: Int64 = 0
     @State private var audioCacheBytes: Int64 = 0
     @State private var localBooksBytes: Int64 = 0
     @State private var statusBanner: String?
+    @State private var bookUsage: [BookCacheUsage] = []
+    @State private var refreshTask: Task<Void, Never>?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -18,6 +21,7 @@ struct CacheStorageView: View {
 
     private var cachedOnlineChapters: [Chapter] {
         chapters.filter { ch in
+            guard let book = ch.book, book.sourceType == .customAPI || book.sourceType.isLegadoBacked else { return false }
             let hasContent = !(ch.cachedContent?.isEmpty ?? true)
             let hasComments = !(ch.cachedCommentsJSON?.isEmpty ?? true)
             return hasContent || hasComments
@@ -109,9 +113,10 @@ struct CacheStorageView: View {
                 }
 
                 Button {
-                    AudioEpisodeCache.shared.clearCache()
+                    clearAudioCache()
                     refreshSizes()
-                    statusBanner = "已清理在线有声剧集缓存。"
+                    statusBanner = OfflineDownloadManager.shared.activePlaybackBookID == nil
+                        ? "已清理在线有声剧集缓存。" : "已清理其他音频，正在播放的书籍音频已保留。"
                 } label: {
                     Label("清理有声缓存", systemImage: "headphones")
                         .foregroundStyle(palette.accent)
@@ -123,9 +128,15 @@ struct CacheStorageView: View {
             Section {
                 Button(role: .destructive) {
                     CoverImageCache.shared.clearCache()
-                    AudioEpisodeCache.shared.clearCache()
+                    clearAudioCache()
+                    for book in books {
+                        OfflineDownloadManager.shared.cancelDownloads(for: book.id)
+                        MangaImageCache.shared.clearCache(for: book.id)
+                    }
                     clearOnlineChapterCache()
-                    statusBanner = "已清理全部封面、正文、段评与有声缓存。"
+                    statusBanner = OfflineDownloadManager.shared.activePlaybackBookID == nil
+                        ? "已清理封面、正文、段评、漫画与有声缓存。"
+                        : "已清理缓存；正在播放的音频与本地原文件已保留。"
                 } label: {
                     HStack {
                         Spacer()
@@ -134,9 +145,24 @@ struct CacheStorageView: View {
                         Spacer()
                     }
                 }
-                .disabled(coverBytes == 0 && audioCacheBytes == 0 && cachedOnlineChapters.isEmpty)
+                .foregroundStyle(palette.accent)
+                .disabled(coverBytes == 0 && audioCacheBytes == 0 && cachedOnlineChapters.isEmpty && bookUsage.allSatisfy { $0.mangaBytes == 0 })
             }
             .listRowBackground(palette.cardSurface)
+
+            Section("按书籍占用（由大到小）") {
+                ForEach(bookUsage) { usage in
+                    bookStorageRow(usage)
+                        .listRowBackground(palette.canvasTop)
+                        .listRowSeparator(.hidden)
+                }
+                if bookUsage.isEmpty {
+                    Text("暂无书籍缓存与本地文件")
+                        .font(.footnote)
+                        .foregroundStyle(palette.inkMuted)
+                        .listRowBackground(palette.cardSurface)
+                }
+            }
 
             Section("本地藏书占用（仅统计，不会清理）") {
                 HStack {
@@ -159,15 +185,101 @@ struct CacheStorageView: View {
         .onAppear {
             refreshSizes()
         }
+        .onChange(of: textCacheBytes) { _, _ in refreshSizes() }
+        .onChange(of: books.map(\.id)) { _, _ in refreshSizes() }
+        .onReceive(NotificationCenter.default.publisher(for: AudioEpisodeCache.didChange)) { _ in refreshSizes() }
+        .onDisappear { refreshTask?.cancel() }
+    }
+
+    private func bookStorageRow(_ usage: BookCacheUsage) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(usage.title)
+                    .font(.bookSerif(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Text(formatBytes(usage.totalBytes))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize()
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { usageLabels(usage) }
+                VStack(alignment: .leading, spacing: 5) { usageLabels(usage) }
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(palette.inkSecondary)
+            if OfflineDownloadManager.shared.activePlaybackBookID == usage.id {
+                Label("正在播放：清理时保留音频缓存", systemImage: "headphones")
+                    .font(.caption2)
+                    .foregroundStyle(palette.accent)
+            }
+            HStack {
+                Text("本地原文件仅统计，清理后仍保留")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                Button("清理缓存") { clearBook(usage.id) }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .disabled(usage.cacheBytes == 0)
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .studyCard(palette)
+    }
+
+    @ViewBuilder private func usageLabels(_ usage: BookCacheUsage) -> some View {
+        Text("正文 \(formatBytes(usage.textBytes))")
+        Text("音频 \(formatBytes(usage.audioBytes))")
+        Text("漫画 \(formatBytes(usage.mangaBytes))")
+        Text("本地 \(formatBytes(usage.localBytes))")
+    }
+
+    private func clearBook(_ id: UUID) {
+        guard let book = books.first(where: { $0.id == id }) else { return }
+        do {
+            let protected = try BookCacheStorage.clear(book: book, context: modelContext)
+            statusBanner = protected ? "已清理《\(book.title)》缓存，正在播放的音频已保留。"
+                : "已清理《\(book.title)》缓存，本地原文件已保留。"
+        } catch { statusBanner = "清理失败：\(error.localizedDescription)" }
+        refreshSizes()
+    }
+
+    private func clearAudioCache() {
+        let manager = OfflineDownloadManager.shared
+        for book in books { manager.cancelDownloads(for: book.id) }
+        AudioEpisodeCache.shared.clearCache(excluding: manager.activePlaybackBookID)
     }
 
     private func refreshSizes() {
         coverBytes = CoverImageCache.shared.diskCacheSizeBytes()
         audioCacheBytes = AudioEpisodeCache.shared.diskCacheSizeBytes()
         localBooksBytes = LocalFileStorage.booksStorageSizeBytes()
+        let snapshots: [BookCacheUsage] = books.map {
+            BookCacheUsage(id: $0.id, title: $0.title, textBytes: BookCacheStorage.textBytes(for: $0),
+                           audioBytes: 0, mangaBytes: 0, localBytes: 0)
+        }
+        let root = LocalFileStorage.booksRootDirectory
+        refreshTask?.cancel()
+        refreshTask = Task {
+            let work = Task.detached(priority: .utility) {
+                let measured = snapshots.map { BookCacheStorage.measure($0, localRoot: root) }
+                return measured.sorted {
+                    if $0.totalBytes == $1.totalBytes { return $0.id.uuidString < $1.id.uuidString }
+                    return $0.totalBytes > $1.totalBytes
+                }
+            }
+            let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            bookUsage = result
+        }
     }
 
     private func clearOnlineChapterCache() {
+        for book in books { OfflineDownloadManager.shared.cancelDownloads(for: book.id) }
         let targets = cachedOnlineChapters
         for ch in targets {
             ch.cachedContent = nil

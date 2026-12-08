@@ -465,7 +465,16 @@ extension TTSPlayer {
             for meta in pending {
                 if Task.isCancelled { break }
                 let downloadID = OfflineDownloadManager.shared.beginMirrored(
-                    kind: .audioEpisode, bookID: bookID, bookTitle: book.title, title: meta.title
+                    kind: .audioEpisode, bookID: bookID, bookTitle: book.title, title: meta.title,
+                    retryRunner: { _ in
+                        guard let stream = try? await provider.fetchAudioStream(for: descriptor, chapter: meta),
+                              let saved = try await AudioEpisodeCache.shared.downloadEpisode(
+                                  bookID: bookID, chapterIndex: meta.index, stream: stream
+                              ), saved.isFileURL else {
+                            throw NSError(domain: "OfflineDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "有声剧集下载失败"])
+                        }
+                        return Int64((try saved.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                    }
                 )
                 var downloadedBytes: Int64 = 0
                 var failure: String?

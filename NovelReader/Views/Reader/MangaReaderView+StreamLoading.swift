@@ -12,6 +12,7 @@ extension MangaReaderView {
         prefetchTask = nil
         loadingNextChapterIndex = nil
         isLoadingInitial = false
+        resetZoom()
     }
 
     private func beginLoad() -> UUID {
@@ -47,12 +48,32 @@ extension MangaReaderView {
         return try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: chapter)
     }
 
+    /// Slider requests and native paging both pass through the live privacy/epoch gate.
+    func jumpToPage(_ proposed: Double) {
+        guard let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }),
+              let pageIndex = MangaReaderInteraction.pageIndex(for: proposed, pageCount: section.images.count,
+                                                               canCommit: canCommit(epoch: section.epoch)) else { return }
+        resetZoom()
+        handleTileAppear(section: section, pageIndex: pageIndex)
+        scrollTarget = PageTarget(sectionID: section.id, pageIndex: pageIndex)
+        scrollRequestToken = UUID()
+    }
+
+    func selectPagedTarget(_ target: PageTarget) {
+        guard let section = loadedSections.first(where: { $0.id == target.sectionID }),
+              section.images.indices.contains(target.pageIndex), canCommit(epoch: section.epoch) else { return }
+        resetZoom()
+        handleTileAppear(section: section, pageIndex: target.pageIndex)
+    }
+
     func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
-        guard canCommit(epoch: section.epoch), loadedSections.contains(where: { $0.id == section.id }) else { return }
+        guard canCommit(epoch: section.epoch), section.images.indices.contains(pageIndex),
+              loadedSections.contains(where: { $0.id == section.id }) else { return }
         visiblePageIndex = pageIndex
         visibleChapterTotalPages = section.images.count
 
         if currentChapterIndex != section.chapterIndex {
+            resetZoom()
             currentChapterIndex = section.chapterIndex
             resources.commit(section.images, at: section.chapterIndex)
             persistProgress(chapterIndex: section.chapterIndex)
@@ -67,7 +88,7 @@ extension MangaReaderView {
     }
 
     private func persistProgress(chapterIndex: Int) {
-        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, hasCurrentPrivacyGeneration else { return }
+        guard canCommit(epoch: loads.epoch) else { return }
         book.currentChapterIndex = chapterIndex
         book.lastReadAt = .now
         if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
@@ -134,7 +155,8 @@ extension MangaReaderView {
         }
         currentChapterIndex = index
         visiblePageIndex = 0
-        zoomScale = 1.0
+        resetZoom()
+        scrollTarget = nil
         isLoadingInitial = true
 
         let ch = chapters[index]
@@ -152,7 +174,11 @@ extension MangaReaderView {
 
     private func commitChapter(_ images: [LegadoProvider.ResolvedMangaImage], index: Int, title: String, epoch: UUID) {
         guard canCommit(epoch: epoch) else { return }
+        MangaImageCache.shared.register(images, for: book.id)
         resources.commit(images, at: index)
+        resetZoom()
+        visiblePageIndex = 0
+        scrollTarget = nil
         loadedSections = [LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)]
         currentChapterIndex = index
         visibleChapterTotalPages = images.count
@@ -186,6 +212,7 @@ extension MangaReaderView {
             guard canCommit(epoch: epoch),
                   loadedSections.last?.id == lastLoaded.id, loadedSections.last?.chapterIndex == nextIdx - 1 else { return }
             if !loadedSections.contains(where: { $0.chapterIndex == nextIdx }) {
+                MangaImageCache.shared.register(resolved, for: book.id)
                 loadedSections.append(LoadedChapterSection(epoch: epoch, chapterIndex: nextIdx, chapterTitle: ch.title, images: resolved))
                 // Cap memory footprint on ultra-long binges by keeping the latest 8 chapters in view hierarchy
                 if loadedSections.count > 8 {

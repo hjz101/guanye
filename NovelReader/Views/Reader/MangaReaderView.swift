@@ -45,8 +45,23 @@ struct MangaReaderView: View {
     @State var nextChapterError: (chapterIndex: Int, message: String)? = nil
     @State private var showHUD = true
     @State private var showTOC = false
-    @State var zoomScale: CGFloat = 1.0
-    @State private var gestureScale: CGFloat = 1.0
+    struct PageTarget: Hashable {
+        let sectionID: UUID
+        let pageIndex: Int
+    }
+
+    private struct PagedRow: Identifiable {
+        let section: LoadedChapterSection
+        let pages: [Int]
+        var id: PageTarget { PageTarget(sectionID: section.id, pageIndex: pages.min() ?? 0) }
+    }
+
+    @State var pageZoom = MangaPageZoom()
+    @State var gestureScale: CGFloat = 1.0
+    @State private var panOrigin: CGSize?
+    @State var scrollTarget: PageTarget?
+    @State var scrollRequestToken = UUID()
+    var zoomScale: CGFloat { pageZoom.scale }
     @State var scrollResetToken = UUID()
     @State var prefetchTask: Task<Void, Never>?
     @State var loads = MediaLoadSession()
@@ -123,10 +138,11 @@ struct MangaReaderView: View {
                                     chapterDividerBanner(section: section)
                                 }
 
-                                ForEach(section.images) { item in
+                                ForEach(Array(section.images.enumerated()), id: \.offset) { pageIndex, item in
                                     MangaPageTileView(item: item, palette: palette)
+                                        .id(PageTarget(sectionID: section.id, pageIndex: pageIndex))
                                         .onAppear {
-                                            handleTileAppear(section: section, pageIndex: item.index)
+                                            handleTileAppear(section: section, pageIndex: pageIndex)
                                         }
                                 }
                             }
@@ -140,16 +156,19 @@ struct MangaReaderView: View {
                     .simultaneousGesture(
                         MagnifyGesture()
                             .onChanged { value in
+                                guard canCommit(epoch: loads.epoch) else { return }
                                 gestureScale = value.magnification
                             }
                             .onEnded { value in
-                                zoomScale = min(max(zoomScale * value.magnification, 1.0), 2.8)
+                                guard canCommit(epoch: loads.epoch) else { return }
+                                pageZoom.setScale(zoomScale * value.magnification)
                                 gestureScale = 1.0
                             }
                     )
                     .onTapGesture(count: 2) {
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            zoomScale = zoomScale > 1.2 ? 1.0 : 2.0
+                            guard canCommit(epoch: loads.epoch) else { return }
+                            pageZoom.toggleDoubleTap()
                         }
                     }
                     .onTapGesture {
@@ -159,6 +178,10 @@ struct MangaReaderView: View {
                     }
                     .onChange(of: scrollResetToken) { _, _ in
                         proxy.scrollTo("manga-top", anchor: .top)
+                    }
+                    .onChange(of: scrollRequestToken) { _, _ in
+                        guard let target = scrollTarget, canCommit(epoch: loads.epoch) else { return }
+                        proxy.scrollTo(target, anchor: .top)
                     }
                 }
                 .ignoresSafeArea()
@@ -175,6 +198,8 @@ struct MangaReaderView: View {
             }
         }
         .statusBarHidden(!showHUD)
+        .onChange(of: settings.mangaReadingMode) { _, _ in resetZoom() }
+        .onChange(of: settings.mangaDoublePageEnabled) { _, _ in resetZoom() }
         .sheet(isPresented: $showTOC) {
             ReaderTOCView(
                 chapters: chapters,
@@ -208,66 +233,106 @@ struct MangaReaderView: View {
         }
     }
 
-    /// Page-by-page reading for Japanese-style right-to-left and left-to-right modes.
-    /// The vertical webtoon path above stays untouched; both share `handleTileAppear` for progress.
+    private var pagedRows: [PagedRow] {
+        loadedSections.flatMap { section in
+            MangaPageLayout.rows(pageCount: section.images.count,
+                                 doublePage: settings.mangaDoublePageEnabled,
+                                 rightToLeft: settings.mangaReadingMode == .rightToLeft)
+                .map { PagedRow(section: section, pages: $0) }
+        }
+    }
+
+    private var selectedPagedTarget: PageTarget? {
+        guard let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) else { return pagedRows.first?.id }
+        return PageTarget(sectionID: section.id, pageIndex: MangaReaderInteraction.spreadAnchor(
+            pageIndex: visiblePageIndex, doublePage: settings.mangaDoublePageEnabled
+        ))
+    }
+
+    /// Each spread keeps its chapter identity; chapter-local page numbers never collide.
     private var pagedMangaContent: some View {
-        let images = loadedSections.flatMap(\.images)
-        let rows = MangaPageLayout.rows(
-            pageCount: images.count,
-            doublePage: settings.mangaDoublePageEnabled,
-            rightToLeft: settings.mangaReadingMode == .rightToLeft
-        )
-        let indices = Array(rows.indices)
-        return ZStack {
-            if rows.isEmpty {
+        ZStack {
+            if pagedRows.isEmpty {
                 ProgressView().tint(palette.accent)
             } else {
                 TabView(selection: Binding(
-                    get: { min(max(0, visiblePageIndex), max(0, images.count - 1)) },
-                    set: { newValue in
-                        visiblePageIndex = newValue
-                        if let item = images.indices.contains(newValue) ? images[newValue] : nil,
-                           let section = loadedSections.first(where: { $0.images.contains(item) }) {
-                            handleTileAppear(section: section, pageIndex: item.index)
-                        }
+                    get: { selectedPagedTarget },
+                    set: { target in
+                        guard let target else { return }
+                        selectPagedTarget(target)
                     }
                 )) {
-                    ForEach(indices, id: \.self) { rowIndex in
-                        HStack(spacing: 0) {
-                            ForEach(rows[rowIndex], id: \.self) { pageIndex in
-                                if images.indices.contains(pageIndex) {
-                                    MangaPageTileView(item: images[pageIndex], palette: palette)
-                                        .onAppear {
-                                            if let section = loadedSections.first(where: { $0.images.contains(images[pageIndex]) }) {
-                                                handleTileAppear(section: section, pageIndex: images[pageIndex].index)
-                                            }
-                                        }
-                                }
+                    ForEach(pagedRows) { row in
+                        pagedSpread(row)
+                            .tag(Optional(row.id))
+                            .onAppear {
+                                guard selectedPagedTarget == row.id else { return }
+                                handleTileAppear(section: row.section, pageIndex: visiblePageIndex)
                             }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .tag(rows[rowIndex].first ?? 0)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .ignoresSafeArea()
             }
+        }
+        .onAppear { prefetchImages(loadedSections.flatMap(\.images)) }
+    }
 
-            // Lightweight prefetch progress strip at the top, visible while images are fetched.
-            if prefetchTask != nil, visibleChapterTotalPages > 0 {
-                VStack {
-                    ProgressView(value: Double(min(visiblePageIndex + 1, visibleChapterTotalPages)),
-                                 total: Double(max(1, visibleChapterTotalPages)))
-                        .tint(palette.accent)
-                        .padding(.horizontal, 20)
-                    Spacer()
+    private func pagedSpread(_ row: PagedRow) -> some View {
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                ForEach(row.pages, id: \.self) { pageIndex in
+                    MangaPageTileView(item: row.section.images[pageIndex], palette: palette)
+                        .frame(width: geometry.size.width / CGFloat(max(1, row.pages.count)))
                 }
-                .padding(.top, 54)
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .scaleEffect(min(max(zoomScale * gestureScale, 1), 2.8))
+            .offset(pageZoom.offset)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        guard canCommit(epoch: row.section.epoch), selectedPagedTarget == row.id else { return }
+                        gestureScale = value.magnification
+                    }
+                    .onEnded { value in
+                        guard canCommit(epoch: row.section.epoch), selectedPagedTarget == row.id else { return }
+                        pageZoom.setScale(zoomScale * value.magnification)
+                        pageZoom.pan(to: pageZoom.offset, viewport: geometry.size)
+                        gestureScale = 1
+                    }
+            )
+            .highPriorityGesture(
+                DragGesture()
+                    .onChanged { value in
+                        guard canCommit(epoch: row.section.epoch), pageZoom.capturesPan, selectedPagedTarget == row.id else { return }
+                        if panOrigin == nil { panOrigin = pageZoom.offset }
+                        let origin = panOrigin ?? .zero
+                        pageZoom.pan(to: CGSize(width: origin.width + value.translation.width,
+                                                height: origin.height + value.translation.height), viewport: geometry.size)
+                    }
+                    .onEnded { _ in panOrigin = nil },
+                including: pageZoom.capturesPan ? .all : .subviews
+            )
+            .onTapGesture(count: 2) {
+                guard canCommit(epoch: row.section.epoch), selectedPagedTarget == row.id else { return }
+                withAnimation(.easeInOut(duration: 0.2)) { pageZoom.toggleDoubleTap() }
+                gestureScale = 1
+                panOrigin = nil
+            }
+            .onTapGesture {
+                guard canCommit(epoch: row.section.epoch) else { return }
+                withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() }
+            }
+            .clipped()
         }
-        .onAppear {
-            prefetchImages(images)
-        }
+    }
+
+    func resetZoom() {
+        pageZoom.reset()
+        gestureScale = 1
+        panOrigin = nil
     }
 
     private func prefetchImages(_ images: [LegadoProvider.ResolvedMangaImage]) {
@@ -338,7 +403,7 @@ struct MangaReaderView: View {
                     .font(.bookSerif(size: 13.5, weight: .semibold))
                     .foregroundStyle(palette.inkMuted)
                 Text(currentChapterTitle)
-                    .font(.caption2)
+                    .font(.bookSerif(size: 11.5, weight: .regular))
                     .foregroundStyle(palette.inkMuted.opacity(0.8))
             }
             .frame(maxWidth: .infinity)
@@ -364,7 +429,7 @@ struct MangaReaderView: View {
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
                 Text(currentChapterTitle)
-                    .font(.caption2)
+                    .font(.bookSerif(size: 11.5, weight: .regular))
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(1)
             }
@@ -373,10 +438,10 @@ struct MangaReaderView: View {
 
             if zoomScale > 1.05 {
                 Button {
-                    withAnimation { zoomScale = 1.0 }
+                    withAnimation { resetZoom() }
                 } label: {
                     Text("\(Int(zoomScale * 100))%")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .font(.system(.caption2, design: .monospaced).weight(.semibold))
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -387,7 +452,7 @@ struct MangaReaderView: View {
 
             if visibleChapterTotalPages > 0 {
                 Text("\(min(visiblePageIndex + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
-                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .font(.system(.caption2, design: .monospaced).weight(.medium))
                     .foregroundStyle(palette.inkSecondary)
                     .padding(.trailing, 4)
             }
@@ -401,6 +466,34 @@ struct MangaReaderView: View {
     }
 
     private var bottomHUD: some View {
+        VStack(spacing: 4) {
+            if visibleChapterTotalPages > 1 {
+                HStack(spacing: 10) {
+                    Text("\(min(visiblePageIndex + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
+                        .font(.system(.caption, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Slider(value: Binding(
+                        get: { Double(min(max(visiblePageIndex, 0), visibleChapterTotalPages - 1)) },
+                        set: { jumpToPage($0) }
+                    ), in: 0...Double(visibleChapterTotalPages - 1), step: 1)
+                    .tint(palette.accent)
+                    .accessibilityLabel("本话页码")
+                    .accessibilityValue("第 \(visiblePageIndex + 1) 页，共 \(visibleChapterTotalPages) 页")
+                    .accessibilityIdentifier("manga-page-slider")
+                }
+                .padding(.horizontal, 10)
+            }
+            chapterControls
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
+        .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(palette.cardBorder, lineWidth: 0.8))
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+    }
+
+    private var chapterControls: some View {
         HStack(spacing: 14) {
             Button {
                 if currentChapterIndex > 0 {
@@ -456,7 +549,7 @@ struct MangaReaderView: View {
             }
 
             Text("第 \(currentChapterIndex + 1)/\(max(1, chapters.count)) 话")
-                .font(.caption.monospacedDigit())
+                .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(palette.inkSecondary)
 
             Spacer()
@@ -474,11 +567,5 @@ struct MangaReaderView: View {
             .disabled(currentChapterIndex + 1 >= chapters.count)
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
     }
 }

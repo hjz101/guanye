@@ -1,10 +1,14 @@
 import SwiftUI
+import SwiftData
 
 /// Visual queue centre for chapter / manga / audio offline downloads.
 struct OfflineDownloadCenterView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @State private var manager = OfflineDownloadManager.shared
+    @State private var statusMessage: String?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -27,6 +31,9 @@ struct OfflineDownloadCenterView: View {
                         )
 
                         controlCard
+                        if let statusMessage {
+                            Text(statusMessage).font(.footnote).foregroundStyle(palette.accent)
+                        }
 
                         if manager.tasks.isEmpty {
                             emptyCard
@@ -40,10 +47,7 @@ struct OfflineDownloadCenterView: View {
             }
             .navigationTitle("下载中心")
             .navigationBarTitleDisplayMode(.inline)
-            .task {
-                // Production runner is installed by the host; without one the queue stays idle.
-                // The view still displays persisted/completed tasks and space statistics.
-            }
+            .hidesMainDock()
     }
 
     private var controlCard: some View {
@@ -142,11 +146,18 @@ struct OfflineDownloadCenterView: View {
 
             HStack(spacing: 8) {
                 Text(task.bookTitle)
-                    .font(.caption2)
+                    .font(.bookSerif(size: 11))
                     .foregroundStyle(palette.inkMuted)
                     .lineLimit(1)
                 Spacer()
                 statusLabel(task.state)
+            }
+            if case .failed = task.state {
+                Button("重试此项") { manager.retry(id: task.id) }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+                    .disabled(appPrivacyLocked)
             }
 
             if case .running(let progress) = task.state {
@@ -187,15 +198,34 @@ struct OfflineDownloadCenterView: View {
             Text("按书籍占用").font(.bookSerif(size: 16, weight: .semibold)).foregroundStyle(palette.inkSecondary)
             ForEach(manager.groupedSpace, id: \.bookID) { group in
                 HStack {
-                    Text(group.title).font(.caption).foregroundStyle(palette.inkPrimary).lineLimit(1)
+                    Text(group.title).font(.bookSerif(size: 14)).foregroundStyle(palette.inkPrimary).lineLimit(2)
                     Spacer()
                     Text(ByteCountFormatter.string(fromByteCount: group.bytes, countStyle: .file))
                         .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.inkMuted)
+                    Button("清理") { clearBook(group.bookID) }
+                        .font(.caption)
+                        .foregroundStyle(palette.accent)
+                        .disabled(manager.activePlaybackBookID == group.bookID || appPrivacyLocked)
+                }
+                if manager.activePlaybackBookID == group.bookID {
+                    Text("正在播放，暂不清理该书缓存")
+                        .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                 }
             }
         }
         .padding(14)
         .studyCard(palette)
+    }
+
+    private func clearBook(_ id: UUID) {
+        guard !appPrivacyLocked, manager.activePlaybackBookID != id else { return }
+        do {
+            let query = FetchDescriptor<Book>(predicate: #Predicate { $0.id == id })
+            guard let book = try modelContext.fetch(query).first else { return }
+            try BookCacheStorage.clear(book: book, context: modelContext, manager: manager)
+            statusMessage = "已清理《\(book.title)》缓存"
+        } catch { statusMessage = "读取书籍失败：\(error.localizedDescription)" }
     }
 }

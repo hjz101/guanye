@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ReaderTOCView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ThemeManager.self) private var themeManager
 
     let chapters: [Chapter]
@@ -11,115 +12,265 @@ struct ReaderTOCView: View {
     var onRefreshTOC: (() -> Void)? = nil
     var cachedIndicesOverride: Set<Int>? = nil
     var isAudioBook: Bool = false
+    var bookmarks: [Bookmark]? = nil
+    var notes: [LocalReaderNote]? = nil
+    var onSelectBookmark: ((Bookmark) -> Void)? = nil
+    var onDeleteBookmark: ((Bookmark) -> Void)? = nil
+    var onSelectNote: ((LocalReaderNote) -> Void)? = nil
+    var onDeleteNote: ((LocalReaderNote) -> Void)? = nil
     let onSelectChapter: (Int) -> Void
 
     @State private var isReversed = false
     @State private var searchText = ""
+    @State private var section = RecordSection.chapters
+
+    private enum RecordSection: String, CaseIterable, Identifiable {
+        case chapters = "目录"
+        case bookmarks = "书签"
+        case notes = "笔记"
+        var id: Self { self }
+    }
+
+    struct ChapterRow: Identifiable {
+        let position: Int
+        let chapter: Chapter
+        var id: Int { position }
+
+        func isCached(overrideIndices: Set<Int>?) -> Bool {
+            chapter.isCached || overrideIndices?.contains(position) == true
+        }
+    }
+
+    static func chapterRows(chapters: [Chapter], query: String, isReversed: Bool) -> [ChapterRow] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = chapters.enumerated().compactMap { position, chapter in
+            query.isEmpty || chapter.title.localizedCaseInsensitiveContains(query)
+                ? ChapterRow(position: position, chapter: chapter) : nil
+        }
+        return isReversed ? Array(rows.reversed()) : rows
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private var displayedChapters: [Chapter] {
-        let base = isReversed ? Array(chapters.reversed()) : chapters
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return base }
-        return base.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    private var displayedChapters: [ChapterRow] {
+        Self.chapterRows(chapters: chapters, query: searchText, isReversed: isReversed)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let msg = refreshMessage, !msg.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: msg.contains("失败") ? "exclamationmark.circle" : "checkmark.circle")
-                            .font(.caption2)
-                            .foregroundStyle(palette.accent)
-                        Text(msg)
-                            .font(.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 7)
-                    .background(palette.cardElevated.opacity(0.6))
-                    .transition(.opacity)
-                }
-
-                ScrollViewReader { proxy in
-                    List(displayedChapters) { chapter in
-                        let isCurrent = chapter.index == currentChapterIndex
-                        Button {
-                            onSelectChapter(chapter.index)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(String(format: "%02d", chapter.index + 1))
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
-                                    .frame(minWidth: 26, alignment: .leading)
-
-                                Text(chapter.title)
-                                    .font(isCurrent ? .bookSerif(size: 15.5, weight: .bold) : .body)
-                                    .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
-                                    .lineLimit(1)
-
-                                Spacer()
-
-                                if chapter.isCached || (cachedIndicesOverride?.contains(chapter.index) == true) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(isAudioBook ? palette.accent : palette.inkMuted)
-                                }
-                            }
-                            .padding(.vertical, 3)
+                if appPrivacyLocked {
+                    ContentUnavailableView("阅读已锁定", systemImage: "lock")
+                        .foregroundStyle(palette.inkSecondary)
+                } else {
+                    if bookmarks != nil || notes != nil {
+                        Picker("阅读记录", selection: $section) {
+                            ForEach(RecordSection.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        .studyListRow(palette, highlighted: isCurrent)
-                        .id(chapter.index)
+                        .pickerStyle(.segmented)
+                        .tint(palette.accent)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .onAppear {
-                        proxy.scrollTo(currentChapterIndex, anchor: .center)
+                    if section == .chapters {
+                        if let msg = refreshMessage, !msg.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: msg.contains("失败") ? "exclamationmark.circle" : "checkmark.circle")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.accent)
+                                Text(msg)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 7)
+                            .background(palette.cardElevated.opacity(0.6))
+                            .transition(.opacity)
+                        }
+
+                        ScrollViewReader { proxy in
+                            List(displayedChapters) { row in
+                                let isCurrent = row.position == currentChapterIndex
+                                Button {
+                                    onSelectChapter(row.position)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text(String(format: "%02d", row.position + 1))
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                            .frame(minWidth: 26, alignment: .leading)
+
+                                        Text(row.chapter.title)
+                                            .font(.bookSerif(size: 15.5, weight: isCurrent ? .bold : .regular))
+                                            .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
+                                            .lineLimit(1)
+
+                                        Spacer()
+
+                                        if row.isCached(overrideIndices: cachedIndicesOverride) {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(isAudioBook ? palette.accent : palette.inkMuted)
+                                        }
+                                    }
+                                    .padding(.vertical, 3)
+                                }
+                                .studyListRow(palette, highlighted: isCurrent)
+                                .id(row.position)
+                            }
+                            .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                            .onAppear {
+                                proxy.scrollTo(currentChapterIndex, anchor: .center)
+                            }
+                        }
+                    } else if section == .bookmarks {
+                        bookmarkList
+                    } else {
+                        noteList
                     }
                 }
             }
             .studyCanvas(palette)
-            .navigationTitle(isAudioBook ? "剧集（共 \(chapters.count) 集）" : "目录（共 \(chapters.count) 章）")
+            .navigationTitle(isAudioBook ? "剧集" : "目录")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: isAudioBook ? "筛选剧集" : "筛选章节")
+            .searchable(text: $searchText, prompt: section == .chapters ? (isAudioBook ? "筛选剧集" : "筛选章节") : "搜索记录")
+            .onChange(of: appPrivacyLocked) { _, locked in
+                if locked { searchText = "" }
+            }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isReversed.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 7) {
+                        Text(isAudioBook ? "剧集" : section.rawValue)
+                            .font(.bookSerif(size: 17, weight: .semibold))
+                        Text("\(appPrivacyLocked ? 0 : recordCount)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(palette.inkSecondary)
                     }
-                    .accessibilityLabel(isReversed ? "切换正序" : "切换倒序")
+                    .foregroundStyle(palette.inkPrimary)
                 }
-
-                if let onRefreshTOC {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: onRefreshTOC) {
-                            if isRefreshing {
-                                ProgressView()
-                                    .tint(palette.accent)
-                                    .scaleEffect(0.8)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(palette.inkPrimary)
+                if section == .chapters {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                isReversed.toggle()
                             }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
                         }
-                        .disabled(isRefreshing)
-                        .accessibilityLabel("刷新目录")
+                        .accessibilityLabel(isReversed ? "切换正序" : "切换倒序")
+                    }
+
+                    if let onRefreshTOC {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: onRefreshTOC) {
+                                if isRefreshing {
+                                    ProgressView()
+                                        .tint(palette.accent)
+                                        .scaleEffect(0.8)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                }
+                            }
+                            .disabled(isRefreshing || appPrivacyLocked)
+                            .accessibilityLabel("刷新目录")
+                        }
                     }
                 }
             }
         }
+    }
+
+    private var recordCount: Int {
+        switch section {
+        case .chapters: chapters.count
+        case .bookmarks: bookmarks?.count ?? 0
+        case .notes: notes?.count ?? 0
+        }
+    }
+
+    private func matches(_ values: String...) -> Bool {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || values.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var bookmarkList: some View {
+        let records = (bookmarks ?? []).filter { matches($0.chapterTitle, $0.excerpt, $0.note) }
+        return List {
+            if records.isEmpty { emptyRecords("还没有书签", systemImage: "bookmark") }
+            ForEach(records) { bookmark in
+                Button {
+                    onSelectBookmark?(bookmark)
+                } label: {
+                    recordLabel(
+                        title: bookmark.chapterTitle, excerpt: bookmark.excerpt, content: bookmark.note,
+                        date: bookmark.createdAt)
+                }
+                .disabled(onSelectBookmark == nil)
+                .studyListRow(palette)
+                .swipeActions(edge: .trailing) {
+                    if let onDeleteBookmark {
+                        Button("删除", systemImage: "trash", role: .destructive) { onDeleteBookmark(bookmark) }
+                            .tint(palette.accent)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden)
+    }
+
+    private var noteList: some View {
+        let records = (notes ?? []).filter { matches($0.chapterTitle, $0.paragraphExcerpt, $0.content) }
+        return List {
+            if records.isEmpty { emptyRecords("还没有笔记", systemImage: "note.text") }
+            ForEach(records) { note in
+                Button {
+                    onSelectNote?(note)
+                } label: {
+                    recordLabel(
+                        title: note.chapterTitle, excerpt: note.paragraphExcerpt, content: note.content,
+                        date: note.createdAt)
+                }
+                .disabled(onSelectNote == nil)
+                .studyListRow(palette)
+                .swipeActions(edge: .trailing) {
+                    if let onDeleteNote {
+                        Button("删除", systemImage: "trash", role: .destructive) { onDeleteNote(note) }
+                            .tint(palette.accent)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden)
+    }
+
+    private func recordLabel(title: String, excerpt: String, content: String, date: Date) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title.isEmpty ? "章节记录" : title)
+                .font(.bookSerif(size: 15.5, weight: .semibold)).foregroundStyle(palette.inkPrimary).lineLimit(1)
+            if !excerpt.isEmpty {
+                Text(excerpt).font(.subheadline).foregroundStyle(palette.inkSecondary).lineLimit(2)
+            }
+            if !content.isEmpty {
+                Text(content).font(.subheadline).foregroundStyle(palette.inkPrimary).lineLimit(3)
+            }
+            Text(date, style: .date).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.inkMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+    }
+
+    private func emptyRecords(_ title: String, systemImage: String) -> some View {
+        ContentUnavailableView(searchText.isEmpty ? title : "没有匹配记录", systemImage: systemImage)
+            .foregroundStyle(palette.inkSecondary)
+            .studyListRow(palette)
     }
 }

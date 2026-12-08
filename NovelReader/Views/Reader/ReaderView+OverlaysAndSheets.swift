@@ -145,12 +145,38 @@ extension ReaderView {
                     refreshMessage: vm.tocRefreshMessage,
                     onRefreshTOC: {
                         Task { await vm.refreshTOC() }
+                    },
+                    bookmarks: appPrivacyLocked || vm.isPrivacyLocked ? [] : book.sortedBookmarks,
+                    notes: appPrivacyLocked ? [] : vm.tocNotes,
+                    onSelectBookmark: { bookmark in
+                        guard !appPrivacyLocked, !vm.isPrivacyLocked,
+                              book.bookmarks.contains(where: { $0.id == bookmark.id }) else { return }
+                        showTOC = false
+                        showHUD = false
+                        Task { await vm.jumpToBookmark(bookmark) }
+                    },
+                    onDeleteBookmark: { bookmark in
+                        guard !appPrivacyLocked, !vm.isPrivacyLocked,
+                              book.bookmarks.contains(where: { $0.id == bookmark.id }) else { return }
+                        vm.deleteBookmark(bookmark)
+                    },
+                    onSelectNote: { note in
+                        guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+                        showTOC = false
+                        showHUD = false
+                        Task { await vm.jumpToLocalNote(note) }
+                    },
+                    onDeleteNote: { note in
+                        guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+                        vm.deleteLocalNote(note)
                     }
                 ) { targetIndex in
+                    guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
                     showTOC = false
                     showHUD = false
                     Task { await vm.loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false) }
                 }
+                .environment(\.appPrivacyLocked, appPrivacyLocked || vm.isPrivacyLocked)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -197,7 +223,12 @@ extension ReaderView {
                 isBatchCaching: viewModel?.isBatchCaching ?? false,
                 batchCacheCompleted: viewModel?.batchCacheCompleted ?? 0,
                 batchCacheTotal: viewModel?.batchCacheTotal ?? 0,
-                onBatchCache: { limit in viewModel?.startBatchCache(limit: limit) },
+                onBatchCache: { limit in
+                    guard let vm = viewModel, !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+                    vm.enqueueOfflineChapters(limit: limit)
+                    showSettings = false
+                    showQuickToast(vm.tocRefreshMessage ?? "已加入下载中心")
+                },
                 onCancelBatchCache: { viewModel?.cancelBatchCache() }
             ) {
                 viewModel?.applyTypographyChange()

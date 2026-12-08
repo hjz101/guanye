@@ -7,6 +7,58 @@ import XCTest
 
 @MainActor
 final class ScrollAnchorRegressionTests: XCTestCase {
+    func testPartiallyVisibleLongParagraphUpdatesAndPersistsReadingPosition() async throws {
+        let prefix = (0..<20).map { "第\($0)段灯火照见纸页，风过长安城。" }.joined(separator: "\n")
+        let longParagraph = String(repeating: "这一整段比视口高得多，仍然需要保存阅读位置。", count: 90)
+        let fixture = try AuditScrollReaderFixture(body: prefix + "\n" + longParagraph + "\n尾段。")
+        defer { fixture.cleanup() }
+        var ready = false
+        let (window, host) = try fixture.hostReader { ready = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let loaded = await eventually { ready && fixture.vm.pendingVerticalScrollAnchor == nil && self.readerScrollView(in: host.view).map { $0.contentSize.height > $0.bounds.height * 4 } == true }
+        XCTAssertTrue(loaded)
+        let scroll = try XCTUnwrap(readerScrollView(in: host.view))
+        let longParagraphPage = try XCTUnwrap(fixture.vm.pageIndex(containingParagraph: 20))
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height * 0.6), animated: false)
+        host.view.layoutIfNeeded()
+        let updated = await eventually { fixture.vm.currentCharOffset > 0 && fixture.vm.currentPageIndex == longParagraphPage }
+        XCTAssertTrue(updated, "A paragraph taller than the viewport can never reach full visibility")
+        fixture.vm.flushProgressSave()
+        XCTAssertGreaterThan(fixture.book.currentCharOffset, 0)
+        XCTAssertEqual(fixture.vm.currentPageIndex, longParagraphPage)
+    }
+
+    func testVisibleParagraphSetTracksTheTopParagraphAndRejectsOldRenders() {
+        var visibility = ReaderVerticalParagraphVisibility()
+        let oldToken = UUID()
+        let token = UUID()
+        XCTAssertEqual(visibility.update(paragraphIndex: 7, isVisible: true, renderToken: token, currentRenderToken: token), 7)
+        XCTAssertEqual(visibility.update(paragraphIndex: 4, isVisible: true, renderToken: token, currentRenderToken: token), 4)
+        XCTAssertEqual(visibility.update(paragraphIndex: 8, isVisible: true, renderToken: token, currentRenderToken: token), 4)
+        XCTAssertEqual(visibility.update(paragraphIndex: 4, isVisible: false, renderToken: token, currentRenderToken: token), 7)
+        XCTAssertNil(visibility.update(paragraphIndex: 0, isVisible: true, renderToken: oldToken, currentRenderToken: token))
+        XCTAssertEqual(visibility.firstVisibleParagraph, 7)
+        XCTAssertEqual(visibility.update(paragraphIndex: 1, isVisible: true, renderToken: oldToken, currentRenderToken: oldToken), 1)
+        XCTAssertEqual(visibility.visibleParagraphs, [1], "A new chapter/render must clear the old visible set")
+        XCTAssertNil(visibility.update(paragraphIndex: 1, isVisible: false, renderToken: oldToken, currentRenderToken: oldToken))
+    }
+
+    func testVisibilityCannotOverwriteAPendingAnchorOrUseAnOldRenderToken() async throws {
+        let fixture = try AuditScrollReaderFixture()
+        defer { fixture.cleanup() }
+        let vm = fixture.vm
+        defer { vm.setPrivacyLocked(true) }
+        await vm.loadInitialChapter()
+        let anchor = try XCTUnwrap(vm.pendingVerticalScrollAnchor)
+        vm.updateVerticalReadingPosition(paragraphIndex: 60, renderToken: vm.renderToken)
+        XCTAssertEqual(vm.currentCharOffset, 0, "Restoration owns the position until its scroll anchor is applied")
+        vm.didApplyVerticalScrollAnchor(anchor)
+        vm.updateVerticalReadingPosition(paragraphIndex: 60, renderToken: UUID())
+        XCTAssertEqual(vm.currentCharOffset, 0)
+        vm.updateVerticalReadingPosition(paragraphIndex: 60, renderToken: vm.renderToken)
+        XCTAssertGreaterThan(vm.currentCharOffset, 0)
+    }
+
     func testSearchingForTheEndOfTheChapterMustScrollToTheResult() async throws {
         let fixture = try AuditScrollReaderFixture()
         defer { fixture.cleanup() }
@@ -92,7 +144,7 @@ private final class AuditScrollReaderFixture {
     let body: String
     let vm: ReaderViewModel
 
-    init() throws {
+    init(body customBody: String? = nil) throws {
         defaults = UserDefaults(suiteName: suite)!
         manager = ThemeManager(defaults: defaults, storageDirectory: storage)
         settings = ReaderSettingsStore(defaults: defaults, themeManager: manager)
@@ -106,8 +158,8 @@ private final class AuditScrollReaderFixture {
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         context = ModelContext(models)
-        body = (0..<80).map { "第\($0)段，灯火落在书页上，窗外的风掠过长安城。阅读会继续向下展开，位置应当随之保存。" }.joined(separator: "\n")
-            + "\nUNIQUE-TAIL-SEARCH-TARGET 全章最后一段。"
+        body = customBody ?? ((0..<80).map { "第\($0)段，灯火落在书页上，窗外的风掠过长安城。阅读会继续向下展开，位置应当随之保存。" }.joined(separator: "\n")
+            + "\nUNIQUE-TAIL-SEARCH-TARGET 全章最后一段。")
         book = Book(title: "滚动定位测试", sourceType: .localTXT, totalChapters: 1)
         context.insert(book)
         chapter = Chapter(index: 0, title: "第一章 滚动定位", cachedContent: body, book: book)

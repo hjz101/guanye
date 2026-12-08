@@ -38,7 +38,7 @@ extension DiscoverView {
                         }
 
                         Text(current.book.title)
-                            .font(.bookSerif(size: 19, weight: .bold))
+                            .font(.appTitle(size: 19, weight: .bold, palette: palette))
                             .foregroundStyle(palette.inkPrimary)
                             .lineLimit(1)
 

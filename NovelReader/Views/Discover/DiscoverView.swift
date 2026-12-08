@@ -159,7 +159,9 @@ struct DiscoverView: View {
                             emptySourcesCard
                                 .padding(.horizontal, 18)
                         } else {
-                            sourceSelectorStrip
+                            if !palette.usesLiquidGlassChrome {
+                                sourceSelectorStrip
+                            }
 
                             if let ctx = activeFilterContext {
                                 quickExploreFilterPanel(
@@ -222,47 +224,112 @@ struct DiscoverView: View {
         }
     }
 
-    // MARK: - Top Header
+    // MARK: - Slim Unified Header with Source Dropdown & Liquid Glass Controls
+
+    private var activeSourceBadgeTitle: String {
+        switch selection {
+        case .allAggregated: return "全部源"
+        case .singleSource:
+            if let src = activeSingleSource {
+                return Self.shortSourceTitle(src.bookSourceName)
+            }
+            return "单源"
+        case .customAPI: return "自有书库"
+        }
+    }
 
     private var headerSection: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(headerSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(palette.inkMuted)
-                    .lineLimit(1)
-                Text(headerTitle)
-                    .font(.bookSerif(size: 30, weight: .bold))
+        HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(focusedKind?.title ?? "发现")
+                    .font(.appTitle(size: 32, weight: .bold, palette: palette))
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
+
+                if totalActiveDiscoverSources > 0 {
+                    Menu {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                selection = .allAggregated
+                                focusedKind = nil
+                                spotlightIndex = 0
+                            }
+                        } label: {
+                            if selection == .allAggregated {
+                                Label("全部聚合", systemImage: "checkmark")
+                            } else {
+                                Text("全部聚合")
+                            }
+                        }
+
+                        if !exploreSources.isEmpty {
+                            Section("单个书源") {
+                                ForEach(exploreSources, id: \.bookSourceUrl) { src in
+                                    let isSelected = (selection == .singleSource(src.bookSourceUrl))
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            selection = .singleSource(src.bookSourceUrl)
+                                            focusedKind = nil
+                                            spotlightIndex = 0
+                                        }
+                                    } label: {
+                                        if isSelected {
+                                            Label(src.bookSourceName, systemImage: "checkmark")
+                                        } else {
+                                            Text(src.bookSourceName)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if hasRealCustomAPI {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    selection = .customAPI
+                                    focusedKind = nil
+                                }
+                            } label: {
+                                if selection == .customAPI {
+                                    Label("自有书库", systemImage: "checkmark")
+                                } else {
+                                    Text("自有书库")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(activeSourceBadgeTitle)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(selection == .allAggregated ? palette.inkSecondary : palette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(palette.cardElevated, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 if activeSingleSource != nil && !singleSourceKinds.isEmpty {
                     Button {
                         showCategorySheet = true
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .font(.caption.weight(.semibold))
+                            ThemeSlotIconView(slot: .discoverFilter, size: 13.5, weight: .semibold)
                             Text("分类")
                                 .font(.caption.weight(.semibold))
                         }
-                        .foregroundStyle(focusedKind != nil ? palette.primaryButtonFg : palette.inkPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(
-                            focusedKind != nil ? palette.accent : palette.cardSurface,
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                focusedKind != nil ? Color.clear : palette.cardBorder,
-                                lineWidth: palette.cardBorderWidth
-                            )
-                        )
+                        .foregroundStyle(focusedKind != nil ? palette.accent : palette.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 38)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -271,16 +338,17 @@ struct DiscoverView: View {
                     BookSourceManagerView()
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(palette.cardSurface, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("管理书源")
             }
-            .padding(.bottom, 2)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         }
         .padding(.horizontal, 18)
     }

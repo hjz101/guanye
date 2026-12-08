@@ -193,4 +193,79 @@ final class LegadoSafetyTests: XCTestCase {
         let books = try await engine.extractBookResultsAsync(rule: rule, in: #"{"title":"wrong","items":[{"title":"one","url":"/1"},{"title":"two","url":"/2"}]}"#, sourceName: "test", sourceIdentifier: "https://safe.test")
         XCTAssertEqual(books.map(\.title), ["one", "two"])
     }
+
+    func testExplicitScriptCookiesPersistWhenCookieJarIsDisabledAndSupportBareDomains() async throws {
+        let suite = "LegadoScriptCookiesDisabledJar.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+
+        let sourceA = LegadoBookSource(bookSourceUrl: "大灰狼融合VIP5.0", bookSourceName: "A", enabledCookieJar: false)
+        let sourceB = LegadoBookSource(bookSourceUrl: "其他聚合源", bookSourceName: "B", enabledCookieJar: false)
+
+        let configA = LegadoJSContextConfig(source: sourceA, baseUrl: "https://api.example.test", store: store)
+        let configB = LegadoJSContextConfig(source: sourceB, baseUrl: "https://api.example.test", store: store)
+
+        let stored = try await LegadoJSSandbox.evaluateAsync(
+            script: """
+            cookie.setCookie('https://api.example.test', 'qttoken=secret-key;deviceId=dev-1');
+            cookie.setCookie('fanqienovel.com', 'sessionid=fq-99');
+            cookie.setCookie('javascript:alert(1)', 'bad=1');
+            cookie.setCookie('/relative', 'bad=2');
+            cookie.getKey('https://api.example.test', 'qttoken') + '|' + java.getCookie('https://api.example.test', 'deviceId') + '|' + cookie.getKey('fanqienovel.com', 'sessionid');
+            """,
+            result: "",
+            config: configA
+        )
+        XCTAssertEqual(stored, "secret-key|dev-1|fq-99")
+        XCTAssertEqual(store.getCookieValue(for: "https://fanqienovel.com/api", key: "sessionid", sourceKey: sourceA.bookSourceUrl), "fq-99")
+
+        // Source B remains strictly isolated from Source A's script cookies.
+        let leaked = try await LegadoJSSandbox.evaluateAsync(
+            script: "cookie.getCookie('https://api.example.test') + '|' + cookie.getKey('fanqienovel.com', 'sessionid');",
+            result: "",
+            config: configB
+        )
+        XCTAssertEqual(leaked, "|")
+
+        // Bare domain removeCookie cleans up cleanly.
+        let afterRemove = try await LegadoJSSandbox.evaluateAsync(
+            script: "cookie.removeCookie('fanqienovel.com'); cookie.getKey('fanqienovel.com', 'sessionid');",
+            result: "",
+            config: configA
+        )
+        XCTAssertEqual(afterRemove, "")
+    }
+
+    func testMergedLoginInfoPreservesScriptManagedKeysAndDropsDeletedKeys() {
+        let items = [
+            LegadoLoginUIItem(name: "邮箱", type: "text"),
+            LegadoLoginUIItem(name: "密码", type: "password"),
+            LegadoLoginUIItem(name: "检测登录", type: "button", action: "checkStatus()")
+        ]
+
+        // Existing store has script-written `密钥`, while UI form only has email/password.
+        let merged = BookSourceLoginView.mergedLoginInfoForPersist(
+            existing: ["邮箱": "old@qq.com", "密码": "old", "密钥": "token-abc"],
+            formValues: ["邮箱": "new@qq.com", "密码": ""],
+            uiItems: items
+        )
+        XCTAssertEqual(merged["邮箱"], "new@qq.com")
+        XCTAssertEqual(merged["密码"], "")
+        XCTAssertEqual(merged["密钥"], "token-abc")
+
+        // After logout removes `密钥` from store, stale formValues must not resurrect it.
+        let afterLogout = BookSourceLoginView.mergedLoginInfoForPersist(
+            existing: ["邮箱": "new@qq.com", "密码": ""],
+            formValues: ["邮箱": "new@qq.com", "密码": "", "密钥": "stale-token"],
+            uiItems: items
+        )
+        XCTAssertNil(afterLogout["密钥"])
+    }
+
+    func testParseAudioStreamSpecExtractsEscapedJSONURL() {
+        let raw = #"{"url":"https:\/\/cdn.example.test\/audio\/ep001.mp3?token=abc"}"#
+        let stream = LegadoProvider.parseAudioStreamSpec(raw, baseUrl: "https://source.example.test")
+        XCTAssertEqual(stream?.url.absoluteString, "https://cdn.example.test/audio/ep001.mp3?token=abc")
+    }
 }

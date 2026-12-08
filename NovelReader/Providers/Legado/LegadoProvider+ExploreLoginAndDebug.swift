@@ -149,7 +149,10 @@ extension LegadoProvider {
             store.setSourceVariable(str, sourceKey: source.bookSourceUrl)
         }
 
-        var mergedForm = formValues
+        var mergedForm = store.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        for (key, value) in formValues {
+            mergedForm[key] = value
+        }
         mergedForm[item.name] = selectedValue
         if let data = try? JSONSerialization.data(withJSONObject: mergedForm),
            let jsonStr = String(data: data, encoding: .utf8) {

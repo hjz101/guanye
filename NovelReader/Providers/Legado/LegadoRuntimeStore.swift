@@ -264,6 +264,26 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         saveLocked(records, sourceKey: sourceKey)
     }
 
+    private static func normalizedCookieURL(from urlString: String) -> URL? {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.contains("://") {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = url.host, !host.isEmpty else { return nil }
+            return url
+        }
+        // Legado scripts frequently pass bare hosts (e.g. "fanqienovel.com") to cookie.getKey/removeCookie.
+        guard !trimmed.hasPrefix("/"),
+              !trimmed.contains("@"),
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let url = URL(string: "https://" + trimmed),
+              url.user == nil, url.password == nil,
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
     /// Script-readable cookies exclude HttpOnly; requests use the separate accessor below.
     func getCookie(for urlString: String, sourceKey: String? = nil) -> String {
         cookieHeader(for: urlString, sourceKey: sourceKey, includeHTTPOnly: false)
@@ -272,7 +292,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         cookieHeader(for: urlString, sourceKey: sourceKey, includeHTTPOnly: true)
     }
     private func cookieHeader(for urlString: String, sourceKey: String?, includeHTTPOnly: Bool) -> String {
-        guard let url = URL(string: urlString) else { return "" }
+        guard let url = Self.normalizedCookieURL(from: urlString) else { return "" }
         return lock.withLock {
             recordsLocked(sourceKey).filter { $0.matches(url) && (includeHTTPOnly || !$0.httpOnly) }
                 .sorted { $0.path.count > $1.path.count }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
@@ -283,7 +303,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     func setCookie(_ cookieString: String, for urlString: String, sourceKey: String? = nil) {
-        guard let url = URL(string: urlString) else { return }
+        guard let url = Self.normalizedCookieURL(from: urlString) else { return }
         let parts = cookieString.components(separatedBy: ";")
         let attributes: Set<String> = ["path", "domain", "secure", "httponly", "expires", "max-age", "samesite"]
         let hasAttributes = parts.dropFirst().contains { attributes.contains($0.trimmingCharacters(in: .whitespaces).components(separatedBy: "=")[0].lowercased()) }
@@ -296,7 +316,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         setCookie(cookieString, for: urlString, sourceKey: sourceKey)
     }
     func removeCookie(for urlString: String, sourceKey: String? = nil) {
-        guard let url = URL(string: urlString) else { return }
+        guard let url = Self.normalizedCookieURL(from: urlString) else { return }
         lock.withLock { saveLocked(recordsLocked(sourceKey).filter { !$0.matches(url) || $0.httpOnly }, sourceKey: sourceKey) }
     }
     func getCookieValue(for urlString: String, key: String, sourceKey: String? = nil) -> String {

@@ -298,6 +298,7 @@ extension TTSPlayer {
                 self.cachedAudioFile = nil
                 self.isLoadingChapter = false
                 self.isPlaying = false
+                self.currentExcerpt = "音频加载失败"
                 self.failPlayback("音频加载失败：\(error.localizedDescription)")
             }
         }

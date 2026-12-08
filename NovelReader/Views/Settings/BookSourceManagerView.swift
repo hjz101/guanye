@@ -3,51 +3,51 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BookSourceManagerView: View {
-    private enum HealthState: Equatable {
+    enum HealthState: Equatable {
         case checking
         case healthy(ms: Int, count: Int)
         case empty(ms: Int)
         case failed(reason: String)
     }
 
-    private enum HealthFilter: String, CaseIterable {
+    enum HealthFilter: String, CaseIterable {
         case all = "全部"
         case healthy = "可用"
         case failed = "失效"
     }
 
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) var modelContext
+    @Environment(\.colorScheme) var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \BookSourceRecord.updatedAt, order: .reverse)
-    private var sources: [BookSourceRecord]
+    var sources: [BookSourceRecord]
 
     @State private var searchText = ""
     @State private var selectedGroup = "全部"
-    @State private var healthFilter: HealthFilter = .all
+    @State var healthFilter: HealthFilter = .all
     @State private var showPasteSheet = false
     @State private var showURLAlert = false
     @State private var importURLString = ""
-    @State private var statusBanner: String?
-    @State private var isImporting = false
+    @State var statusBanner: String?
+    @State var isImporting = false
 
     // Batch health check state
-    @State private var healthResults: [String: HealthState] = [:]
-    @State private var isHealthChecking = false
-    @State private var checkedCount = 0
-    @State private var checkTotal = 0
-    @State private var healthTask: Task<Void, Never>?
+    @State var healthResults: [String: HealthState] = [:]
+    @State var isHealthChecking = false
+    @State var checkedCount = 0
+    @State var checkTotal = 0
+    @State var healthTask: Task<Void, Never>?
     @State private var sortByLatency = false
     @State private var showDeleteFailedConfirm = false
 
     // Remote subscriptions
-    @State private var subscriptionStore = BookSourceSubscriptionStore.shared
+    @State var subscriptionStore = BookSourceSubscriptionStore.shared
     @State private var showAddSubscriptionAlert = false
     @State private var newSubName = ""
     @State private var newSubURL = ""
 
-    private var palette: AppSkinPalette {
+    var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
@@ -56,21 +56,21 @@ struct BookSourceManagerView: View {
         return ["全部"] + names.sorted()
     }
 
-    private var failedSourceURLs: Set<String> {
+    var failedSourceURLs: Set<String> {
         Set(healthResults.compactMap { key, val in
             if case .failed = val { return key }
             return nil
         })
     }
 
-    private var healthyCount: Int {
+    var healthyCount: Int {
         healthResults.values.filter {
             if case .healthy = $0 { return true }
             return false
         }.count
     }
 
-    private var filteredSources: [BookSourceRecord] {
+    var filteredSources: [BookSourceRecord] {
         var list = sources
         if selectedGroup != "全部" {
             list = list.filter { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
@@ -526,390 +526,5 @@ struct BookSourceManagerView: View {
                 Task { await importFromURL(importURLString) }
             }
         }
-    }
-
-    @ViewBuilder
-    private func healthBadge(for state: HealthState) -> some View {
-        switch state {
-        case .checking:
-            ProgressView()
-                .controlSize(.mini)
-        case .healthy(let ms, _):
-            Text("\(ms)ms")
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(AppSkinPalette.covers.highlight)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(palette.accent, in: Capsule())
-        case .empty(let ms):
-            Text("空结果 · \(ms)ms")
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(palette.inkSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(palette.cardElevated, in: Capsule())
-        case .failed:
-            Text("失效")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(palette.inkPrimary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(palette.inkMuted.opacity(0.22), in: Capsule())
-        }
-    }
-
-    // MARK: - Batch Health Check
-
-    private func startBatchHealthCheck() {
-        healthTask?.cancel()
-        let targets = filteredSources
-        guard !targets.isEmpty else { return }
-
-        healthFilter = .all
-        isHealthChecking = true
-        checkedCount = 0
-        checkTotal = targets.count
-        var initial: [String: HealthState] = [:]
-        for r in targets {
-            initial[r.sourceURL] = .checking
-        }
-        healthResults = initial
-
-        let workItems: [(url: String, parsed: LegadoBookSource?)] = targets.map { ($0.sourceURL, $0.parsedSource) }
-
-        healthTask = Task {
-            let maxConcurrency = 6
-            var nextIndex = 0
-
-            await withTaskGroup(of: (String, HealthState).self) { group in
-                func enqueueNext() {
-                    guard nextIndex < workItems.count else { return }
-                    let item = workItems[nextIndex]
-                    nextIndex += 1
-                    group.addTask {
-                        await Self.probeSource(url: item.url, source: item.parsed)
-                    }
-                }
-
-                for _ in 0..<min(maxConcurrency, workItems.count) {
-                    enqueueNext()
-                }
-
-                for await (url, state) in group {
-                    if Task.isCancelled { break }
-                    healthResults[url] = state
-                    checkedCount += 1
-                    enqueueNext()
-                }
-            }
-
-            guard !Task.isCancelled else { return }
-            isHealthChecking = false
-            statusBanner = "体检完成：可用 \(healthyCount) 条，失效 \(failedSourceURLs.count) 条。"
-        }
-    }
-
-    private nonisolated static func probeSource(url: String, source: LegadoBookSource?) async -> (String, HealthState) {
-        guard let source else {
-            return (url, .failed(reason: "JSON 解析失败"))
-        }
-        let keyword = (source.ruleSearch?.checkKeyWord?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "斗破"
-        let start = ContinuousClock.now
-        do {
-            let items = try await LegadoProvider(source: source).search(keyword: keyword)
-            let dur = start.duration(to: .now)
-            let ms = max(1, Int((Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18) * 1000))
-            if items.isEmpty {
-                return (url, .empty(ms: ms))
-            }
-            return (url, .healthy(ms: ms, count: items.count))
-        } catch {
-            return (url, .failed(reason: error.localizedDescription))
-        }
-    }
-
-    private func disableFailedSources() {
-        let failed = failedSourceURLs
-        guard !failed.isEmpty else { return }
-        var disabled = 0
-        for rec in sources where failed.contains(rec.sourceURL) && rec.enabled {
-            rec.enabled = false
-            disabled += 1
-        }
-        try? modelContext.save()
-        statusBanner = "已一键停用 \(disabled) 个失效书源。"
-    }
-
-    private func deleteFailedSources() {
-        let targets = sources.filter { failedSourceURLs.contains($0.sourceURL) }
-        guard !targets.isEmpty else { return }
-        let count = targets.count
-        for rec in targets {
-            healthResults.removeValue(forKey: rec.sourceURL)
-            modelContext.delete(rec)
-        }
-        try? modelContext.save()
-        healthFilter = .all
-        statusBanner = "已彻底清理 \(count) 个失效书源。"
-    }
-
-    private func refreshSubscriptions() async {
-        let summary = await subscriptionStore.refreshAll(into: modelContext, existingRecords: sources)
-        statusBanner = "订阅更新完成（成功 \(summary.updatedSubscriptions) / 失败 \(summary.failedSubscriptions)）：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条，保留本地修改 \(summary.skippedSources) 条。"
-    }
-
-    private func setAllEnabled(_ enabled: Bool) {
-        for rec in filteredSources {
-            rec.enabled = enabled
-        }
-        try? modelContext.save()
-        statusBanner = enabled ? "已启用当前列表中的 \(filteredSources.count) 个书源。" : "已停用当前列表中的 \(filteredSources.count) 个书源。"
-    }
-
-    private func importFromURL(_ urlStr: String) async {
-        guard let url = URL(string: urlStr.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            statusBanner = "请输入有效的 http/https 链接"
-            return
-        }
-        isImporting = true
-        defer { isImporting = false }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            importFromData(data)
-        } catch {
-            statusBanner = "下载书源失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func importFromData(_ data: Data) {
-        do {
-            let decoded = try LegadoBookSource.decodeSources(from: data)
-            var inserted = 0
-            var updated = 0
-
-            for source in decoded {
-                let rawJSON = source.toPrettyJSONString()
-                if let existing = sources.first(where: { $0.sourceURL == source.bookSourceUrl }) {
-                    existing.name = source.bookSourceName
-                    existing.groupName = source.bookSourceGroup ?? ""
-                    existing.enabled = source.enabled
-                    existing.rawJSON = rawJSON
-                    existing.updatedAt = .now
-                    updated += 1
-                } else {
-                    let record = BookSourceRecord(
-                        sourceURL: source.bookSourceUrl,
-                        name: source.bookSourceName,
-                        groupName: source.bookSourceGroup ?? "",
-                        enabled: source.enabled,
-                        rawJSON: rawJSON
-                    )
-                    modelContext.insert(record)
-                    inserted += 1
-                }
-            }
-            try modelContext.save()
-            statusBanner = "导入完成：新增 \(inserted) 条，更新 \(updated) 条。"
-        } catch {
-            statusBanner = "解析失败：\(error.localizedDescription)"
-        }
-    }
-}
-
-private struct PasteBookSourceSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ThemeManager.self) private var themeManager
-    let onImport: (String) -> Void
-    @State private var jsonText = ""
-
-    private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("粘贴单个或多个阅读 3.0 书源 JSON（支持数组 `[...]` 或单对象 `{...}`）")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .padding(.horizontal)
-
-                TextEditor(text: $jsonText)
-                    .font(.caption.monospaced())
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(palette.cardBorder, lineWidth: 1)
-                    )
-                    .padding(.horizontal)
-            }
-            .padding(.top, 12)
-            .studyCanvas(palette)
-            .navigationTitle("粘贴书源 JSON")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("导入") {
-                        onImport(jsonText)
-                        dismiss()
-                    }
-                    .disabled(jsonText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-    }
-}
-
-struct BookSourceDetailDebugView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ReaderSettingsStore.self) private var settings
-    @Environment(ThemeManager.self) private var themeManager
-    @Bindable var record: BookSourceRecord
-
-    @State private var debugKeyword = "测试"
-    @State private var debugSteps: [LegadoDebugStep] = []
-    @State private var isDebugging = false
-    @State private var jsonError: String?
-
-    private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
-    }
-
-    var body: some View {
-        Form {
-            Section("基本信息") {
-                LabeledContent("名称", value: record.name)
-                LabeledContent("地址", value: record.sourceURL)
-                Toggle("启用该书源", isOn: $record.enabled)
-                    .tint(palette.accent)
-                    .onChange(of: record.enabled) { _, _ in try? modelContext.save() }
-
-                if let parsed = record.parsedSource,
-                   (!parsed.parsedLoginUI.isEmpty || (parsed.loginUrl?.isEmpty == false)) {
-                    NavigationLink {
-                        BookSourceLoginView(source: parsed)
-                    } label: {
-                        Label("登录与书源设置（loginUi）", systemImage: "person.badge.key")
-                            .foregroundStyle(palette.accent)
-                    }
-                }
-            }
-            .listRowBackground(palette.cardSurface)
-
-            Section("单源调试器（搜索 → 目录 → 正文）") {
-                HStack {
-                    TextField("输入调试关键词", text: $debugKeyword)
-                        .textInputAutocapitalization(.never)
-                    Button("运行调试") {
-                        Task { await runDebug() }
-                    }
-                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                    .disabled(isDebugging || debugKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                .onAppear {
-                    if let checkKey = record.parsedSource?.ruleSearch?.checkKeyWord, !checkKey.isEmpty, debugKeyword == "测试" {
-                        debugKeyword = checkKey
-                    }
-                }
-
-                if isDebugging {
-                    HStack {
-                        ProgressView()
-                            .tint(palette.accent)
-                        Text("正在执行规则流水线...")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                    }
-                }
-
-                ForEach(debugSteps) { step in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Image(systemName: step.success ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(step.success ? palette.accent : palette.inkMuted)
-                            Text(step.stage)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                            Spacer()
-                            Text("\(step.durationMs) ms")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(palette.inkMuted)
-                        }
-                        Text(step.summary)
-                            .font(.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                        if !step.detail.isEmpty {
-                            Text(step.detail)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.inkMuted)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-            .listRowBackground(palette.cardSurface)
-
-            Section("原始书源配置") {
-                DisclosureGroup("展开查看 / 编辑 JSON（\(record.rawJSON.count) 字符）") {
-                    TextEditor(text: $record.rawJSON)
-                        .font(.caption.monospaced())
-                        .frame(minHeight: 240)
-
-                    if let jsonError {
-                        Text(jsonError)
-                            .font(.caption)
-                            .foregroundStyle(palette.accent)
-                    }
-
-                    Button("校验并保存修改") {
-                        saveEditedJSON()
-                    }
-                    .foregroundStyle(palette.accent)
-                }
-            }
-            .listRowBackground(palette.cardSurface)
-        }
-        .scrollContentBackground(.hidden)
-        .studyCanvas(palette)
-        .navigationTitle("书源详情与调试")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesMainDock()
-    }
-
-    private func runDebug() async {
-        guard let source = record.parsedSource else {
-            jsonError = "当前 JSON 无法解析，请先修正后保存。"
-            return
-        }
-        jsonError = nil
-        isDebugging = true
-        defer { isDebugging = false }
-        let provider = LegadoProvider(source: source)
-        debugSteps = await provider.runDebugPipeline(keyword: debugKeyword)
-    }
-
-    private func saveEditedJSON() {
-        guard let data = record.rawJSON.data(using: .utf8),
-              let parsed = try? JSONDecoder().decode(LegadoBookSource.self, from: data) else {
-            jsonError = "JSON 格式无效或缺少 bookSourceUrl / bookSourceName"
-            return
-        }
-        jsonError = nil
-        record.name = parsed.bookSourceName
-        record.groupName = parsed.bookSourceGroup ?? ""
-        record.enabled = parsed.enabled
-        record.rawJSON = parsed.toPrettyJSONString()
-        record.updatedAt = .now
-        try? modelContext.save()
     }
 }

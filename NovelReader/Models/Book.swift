@@ -288,6 +288,7 @@ final class Book {
     @discardableResult
     func mergeOnlineDirectory(_ fetched: [ChapterMeta], in context: ModelContext, discoveredAt: Date) -> Int {
         let previous = chapters
+        let previousPositions = sortedChapters.map(\.id)
         let byIndex = Dictionary(grouping: previous, by: \.index)
         let byURL = Dictionary(grouping: previous.filter { !$0.url.isEmpty }, by: \.url)
         var seen = Set<Int>()
@@ -304,6 +305,7 @@ final class Book {
         }
         let reservedIDs = Set(stableMatches.values.map(\.id))
         var retainedIDs = Set<UUID>()
+        var preservedIdentityIDs = Set<UUID>()
 
         var added = 0
         for meta in directory {
@@ -316,6 +318,11 @@ final class Book {
                 if stable == nil && !identicalWithoutURL {
                     chapter.cachedContent = nil
                     chapter.cachedCommentsJSON = nil
+                }
+                if stable != nil || identicalWithoutURL
+                    || (chapter.url.isEmpty && byIndex[meta.index]?.count == 1 && chapter.title == meta.title
+                        && chapter.byteOffset == meta.byteOffset && chapter.byteLength == meta.byteLength) {
+                    preservedIdentityIDs.insert(chapter.id)
                 }
                 chapter.index = meta.index
                 chapter.title = meta.title
@@ -343,8 +350,29 @@ final class Book {
         }
 
         totalChapters = seen.count
-        // `currentChapterIndex` is a position in `sortedChapters`, not a source index.
-        currentChapterIndex = min(currentChapterIndex, max(0, seen.count - 1))
+        let ordered = sortedChapters
+        let positionsByID = Dictionary(uniqueKeysWithValues: ordered.enumerated().compactMap { position, chapter in
+            preservedIdentityIDs.contains(chapter.id) ? (chapter.id, position) : nil
+        })
+        func migratedPosition(_ position: Int) -> Int? {
+            guard previousPositions.indices.contains(position) else { return nil }
+            return positionsByID[previousPositions[position]]
+        }
+        if let position = migratedPosition(currentChapterIndex) {
+            currentChapterIndex = position
+        } else {
+            currentChapterIndex = 0
+            currentCharOffset = 0
+        }
+        for bookmark in bookmarks {
+            // Detached annotations retain their contents; -1 can never resolve to another chapter.
+            bookmark.chapterIndex = migratedPosition(bookmark.chapterIndex) ?? -1
+        }
+        if context.container.schema.entities.contains(where: { $0.name == "LocalReaderNote" }) {
+            let bookID = id
+            let notes = (try? context.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID }))) ?? []
+            for note in notes { note.chapterIndex = migratedPosition(note.chapterIndex) ?? -1 }
+        }
         if added > 0 { lastChapterDiscoveredAt = discoveredAt }
         lastUpdateCheckAt = discoveredAt
         recalculateUnreadChapters()

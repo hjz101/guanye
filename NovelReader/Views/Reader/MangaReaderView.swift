@@ -201,6 +201,7 @@ struct MangaReaderView: View {
         .onDisappear {
             isVisible = false
             _ = loads.begin()
+            loadingNextChapterIndex = nil
             resources.clear()
             prefetchTask?.cancel()
             prefetchTask = nil
@@ -271,7 +272,7 @@ struct MangaReaderView: View {
 
     private func prefetchImages(_ images: [LegadoProvider.ResolvedMangaImage]) {
         prefetchTask?.cancel()
-        let epoch = loads.begin()
+        let epoch = loads.epoch
         let window = MangaPageLayout.prefetchWindow(current: visiblePageIndex, pageCount: images.count)
         prefetchTask = Task(priority: .utility) {
             for index in window {

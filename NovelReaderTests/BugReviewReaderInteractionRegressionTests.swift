@@ -223,6 +223,79 @@ final class BugReviewReaderInteractionRegressionTests: XCTestCase {
             "𠮷野家", "Tapping 𠮷 must not return the preceding unrelated A"
         )
     }
+
+    func testCustomNonPagingTapPreservesQueuedExternalNavigationAndNotificationPolicy() throws {
+        for action in [TapZoneAction.none, .toggleHUD, .addBookmark, .toggleTheme, .showAICompanion, .brightnessUp, .brightnessDown] {
+            var calls: [String] = []
+            var pages: [Int] = []
+            var zones = TapZonePreset.classic.configuration
+            zones[1, 2] = action
+            let (attr, slices) = payload()
+            let state = InteractiveReaderPageRepresentable(
+                pageTurnMode: .cover, chapterTitle: "第一章", chapterProgressText: "10%",
+                fullAttributedText: attr, slices: slices, currentPageIndex: 0, config: config(), renderToken: UUID(),
+                tapZones: zones, onPageChanged: { pages.append($0) },
+                onRequestNextChapter: {}, onRequestPreviousChapter: {}, onToggleHUD: { calls.append("menu") },
+                onToggleBookmark: { calls.append("bookmark") }, onToggleTheme: { calls.append("theme") },
+                onShowAICompanion: { calls.append("ai") }, onChangeBrightness: { calls.append("brightness:\($0)") }
+            )
+            let controller = InteractiveReaderPageContainerController()
+            let win = try window(root: controller)
+            defer { win.isHidden = true; win.rootViewController = nil }
+            controller.apply(state: state, animatedIfSameChapter: false)
+            controller.triggerProgrammaticTurn(direction: .forward, targetPageIndex: 1, notifyPageChanged: false)
+            controller.pendingPageIndex = 3
+            let target = try XCTUnwrap(controller.activeTransition?.targetVC)
+            let tap = Review2ReaderFixedTap(point: CGPoint(x: 350, y: 422))
+            controller.view.addGestureRecognizer(tap)
+
+            controller.handleTap(tap)
+
+            XCTAssertEqual(controller.pendingPageIndex, 3, "\(action) must preserve external navigation")
+            XCTAssertTrue(controller.activeTransition?.targetVC === target)
+            XCTAssertFalse(controller.notifyOnCompletion)
+            XCTAssertTrue(pages.isEmpty, "External turns must not emit a user-page callback")
+            let expected: [String]
+            switch action {
+            case .none: expected = []
+            case .toggleHUD: expected = ["menu"]
+            case .addBookmark: expected = ["bookmark"]
+            case .toggleTheme: expected = ["theme"]
+            case .showAICompanion: expected = ["ai"]
+            case .brightnessUp: expected = ["brightness:0.05"]
+            case .brightnessDown: expected = ["brightness:-0.05"]
+            default: XCTFail("Unexpected paging action"); expected = []
+            }
+            XCTAssertEqual(calls, expected)
+            controller.finalizeTransition(completed: true, notifyCallback: controller.notifyOnCompletion)
+            XCTAssertEqual(controller.lastDisplayedPage, 3)
+            XCTAssertTrue(pages.isEmpty)
+        }
+    }
+
+    func testCustomPagingTapInterruptsExternalAnimationWithoutEmittingItsCallback() throws {
+        var pages: [Int] = []
+        let (attr, slices) = payload()
+        let state = InteractiveReaderPageRepresentable(
+            pageTurnMode: .cover, chapterTitle: "第一章", chapterProgressText: "10%",
+            fullAttributedText: attr, slices: slices, currentPageIndex: 0, config: config(), renderToken: UUID(),
+            onPageChanged: { pages.append($0) }, onRequestNextChapter: {}, onRequestPreviousChapter: {}, onToggleHUD: {}
+        )
+        let controller = InteractiveReaderPageContainerController()
+        let win = try window(root: controller)
+        defer { win.isHidden = true; win.rootViewController = nil }
+        controller.apply(state: state, animatedIfSameChapter: false)
+        controller.triggerProgrammaticTurn(direction: .forward, targetPageIndex: 1, notifyPageChanged: false)
+        controller.pendingPageIndex = 3
+        let tap = Review2ReaderFixedTap(point: CGPoint(x: 350, y: 422))
+        controller.view.addGestureRecognizer(tap)
+        controller.handleTap(tap)
+        XCTAssertNil(controller.pendingPageIndex)
+        XCTAssertTrue(pages.isEmpty)
+        XCTAssertEqual(controller.activeTransition?.targetVC.pageIndex, 2)
+        controller.finalizeTransition(completed: true, notifyCallback: controller.notifyOnCompletion)
+        XCTAssertEqual(pages, [2])
+    }
 }
 
 @MainActor

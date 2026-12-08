@@ -5,6 +5,88 @@ import Testing
 
 @MainActor
 struct ReaderPrivacyGateTests {
+    @Test func privacyLockFlushesConfirmedPageBeforeTheDebounceAndReopensAtThatPage() async throws {
+        for useLiveGate in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("privacy-progress-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fixture = try PrivacyReaderFixture(storageURL: root.appendingPathComponent("reader.store"))
+            defer { fixture.cleanup() }
+            fixture.book.sourceType = .customAPI
+            fixture.settings.pageTurnMode = .cover
+            var liveState = (isLocked: false, generation: UInt64(0))
+            let body = String(repeating: "已显示的阅读位置必须在隐私锁时保留。\n", count: 500)
+            let vm = fixture.makeViewModel(privacyStateProvider: { liveState }) { _ in Self.content(body) }
+            await vm.loadInitialChapter()
+            vm.preloadTask?.cancel()
+            vm.deferIntraChapterPersistence = true
+            let page = try #require(vm.pageSlices.indices.last)
+            #expect(page > 0)
+            vm.handlePageChanged(to: page)
+            let offset = vm.currentCharOffset
+            #expect(vm.hasPendingProgressSave)
+            #expect(fixture.book.currentCharOffset != offset)
+            if useLiveGate {
+                liveState = (true, 1)
+                _ = vm.currentPrivacyGeneration()
+            } else {
+                vm.setPrivacyLocked(true)
+            }
+            #expect(!vm.hasPendingProgressSave)
+            let freshContext = ModelContext(fixture.context.container)
+            let saved = try #require(freshContext.fetch(FetchDescriptor<Book>()).first)
+            #expect(saved.currentChapterIndex == 0)
+            #expect(saved.currentCharOffset == offset)
+            #expect(saved.lastFinishedChapterIndex == 0)
+            let reopened = ReaderViewModel(book: saved, modelContext: freshContext, settings: fixture.settings,
+                                           chapterResolver: { _ in Self.content(body) })
+            await reopened.loadInitialChapter()
+            reopened.preloadTask?.cancel()
+            #expect(reopened.currentPageIndex == page)
+            #expect(reopened.currentCharOffset == offset)
+        }
+    }
+
+    @Test func privacyLockDoesNotSaveAnUnrenderedOrFailedPosition() throws {
+        let fixture = try PrivacyReaderFixture()
+        defer { fixture.cleanup() }
+        let vm = fixture.makeViewModel { _ in Self.content("正文") }
+        vm.currentChapterIndex = 2
+        vm.currentCharOffset = 999
+        vm.hasPendingProgressSave = true
+        vm.errorMessage = "加载失败"
+        vm.setPrivacyLocked(true)
+        #expect(fixture.book.currentChapterIndex == 0)
+        #expect(fixture.book.currentCharOffset == 0)
+    }
+
+    @Test func privacyLockFlushesLastConfirmedPageWhileAnotherChapterIsLoading() async throws {
+        let fixture = try PrivacyReaderFixture()
+        defer { fixture.cleanup() }
+        fixture.settings.pageTurnMode = .cover
+        let gate = PrivacyRequestGate<ParsedStructuredChapter>()
+        let vm = fixture.makeViewModel { chapter in
+            if chapter.index == 1 { return try await gate.resolve() }
+            return Self.content(String(repeating: "最后确认的位置来自已显示的这一章。\n", count: 300))
+        }
+        await vm.loadInitialChapter()
+        vm.preloadTask?.cancel()
+        vm.deferIntraChapterPersistence = true
+        vm.handlePageChanged(to: 1)
+        let offset = vm.currentCharOffset
+        #expect(offset > 0 && vm.hasPendingProgressSave)
+        let pending = Task { await vm.loadChapter(at: 1) }
+        await gate.waitUntilRequested()
+        vm.setPrivacyLocked(true)
+        #expect(fixture.book.currentChapterIndex == 0)
+        #expect(fixture.book.currentCharOffset == offset)
+        #expect(!vm.hasPendingProgressSave)
+        gate.finish(.success(Self.content("尚未显示的下一章")))
+        await pending.value
+        #expect(fixture.book.currentChapterIndex == 0)
+        #expect(fixture.book.currentCharOffset == offset)
+    }
+
     @Test func liveLockAndUnlockInvalidatesAChapterWithoutLeavingTheReaderLocked() async throws {
         let gate = PrivacyRequestGate<ParsedStructuredChapter>()
         let fixture = try PrivacyReaderFixture()
@@ -239,11 +321,13 @@ private final class PrivacyReaderFixture {
     let context: ModelContext
     let book: Book
 
-    init(emptyOnline: Bool = false) throws {
+    init(emptyOnline: Bool = false, storageURL: URL? = nil) throws {
         defaults = UserDefaults(suiteName: suite)!
         settings = ReaderSettingsStore(defaults: defaults)
-        let container = try ModelContainer(for: Book.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let configuration = storageURL.map { ModelConfiguration(url: $0) } ?? ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Book.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self, configurations: configuration)
         context = ModelContext(container)
+        context.autosaveEnabled = false
         book = Book(title: "锁屏阅读", sourceType: emptyOnline ? .customAPI : .localTXT, sourceIdentifier: "test-reader", totalChapters: emptyOnline ? 0 : 3, lastReadAt: Date(timeIntervalSince1970: 0))
         context.insert(book)
         book.chapters = emptyOnline ? [] : (0..<3).map { Chapter(index: $0, title: "原始第\($0)章", cachedContent: "相邻缓存", book: book) }

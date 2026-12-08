@@ -100,6 +100,15 @@ final class MangaImageCache: @unchecked Sendable {
         return try await flights.value(for: key) { [self] token in
             try token.check()
             if let image = memory.object(forKey: key as NSString) { return image }
+            if item.url.isFileURL {
+                let data = try Data(contentsOf: item.url)
+                try token.check()
+                guard let image = Self.decode(data) else {
+                    throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
+                }
+                try token.commit { memory.setObject(image, forKey: key as NSString, cost: data.count) }
+                return image
+            }
             let file = disk.directory.appendingPathComponent(key + ".img")
             if let data = disk.read(file) {
                 if let image = Self.decode(data) {

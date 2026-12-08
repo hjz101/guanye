@@ -15,6 +15,13 @@ struct AdjacentPagePreview: @unchecked Sendable {
 @Observable
 @MainActor
 final class ReaderViewModel {
+    struct ProgressSnapshot {
+        let chapterID: UUID
+        let meta: ChapterMeta
+        let charOffset: Int
+        let finishedChapter: Bool
+    }
+
     struct ScrollAnchor: Equatable {
         let id = UUID()
         let chapterIndex: Int
@@ -92,6 +99,7 @@ final class ReaderViewModel {
     /// Bumped on every source switch. The switch recreates every `Chapter` entity, so results that
     /// were fetched for the old source must be dropped instead of landing on same-index chapters.
     var sourceGeneration: UInt64 = 0
+    var directoryGeneration: UInt64 = 0
     var renderedChapterIndex: Int?
     var visibleAIParagraphs: [Int: String] = [:]
     /// When `true` (used by live `ReaderView`), intra-chapter page turns debounce SwiftData writes
@@ -100,6 +108,7 @@ final class ReaderViewModel {
     @ObservationIgnored var deferIntraChapterPersistence: Bool = false
     @ObservationIgnored var progressSaveTask: Task<Void, Never>?
     @ObservationIgnored var hasPendingProgressSave: Bool = false
+    @ObservationIgnored var pendingProgressSnapshot: ProgressSnapshot?
 
     var preloadTask: Task<Void, Never>?
     var typographyTask: Task<Void, Never>?
@@ -132,6 +141,7 @@ final class ReaderViewModel {
     }
 
     func invalidateTXTDirectory() {
+        directoryGeneration &+= 1
         scrollAnchor = nil
         pendingVerticalScrollAnchor = nil
         applyingVerticalScrollAnchor = nil
@@ -178,6 +188,7 @@ final class ReaderViewModel {
     }
 
     private func invalidatePrivacyWork() {
+        flushProgressSave()
         scrollAnchor = nil
         pendingVerticalScrollAnchor = nil
         applyingVerticalScrollAnchor = nil
@@ -186,7 +197,6 @@ final class ReaderViewModel {
         preloadTask?.cancel()
         typographyTask?.cancel()
         progressSaveTask?.cancel()
-        hasPendingProgressSave = false
         cancelBatchCache()
         isChapterLoadInFlight = false
         isLoading = false
@@ -243,10 +253,14 @@ final class ReaderViewModel {
 
     private func fetchMissingOnlineChapters() async {
         let generation = currentPrivacyGeneration()
+        var directoryEpoch = directoryGeneration
+        let sourceEpoch = sourceGeneration
         guard canContinue(privacyGeneration: generation) else { return }
         isLoading = true
         errorMessage = nil
-        defer { if generation == privacyGeneration { isLoading = false } }
+        defer {
+            if generation == privacyGeneration, directoryEpoch == directoryGeneration { isLoading = false }
+        }
 
         let descriptor = BookDescriptor(book: book)
         do {
@@ -272,12 +286,15 @@ final class ReaderViewModel {
                 }
             }
 
-            guard canContinue(privacyGeneration: generation) else { return }
+            guard canContinue(privacyGeneration: generation), directoryGeneration == directoryEpoch,
+                  sourceGeneration == sourceEpoch else { return }
             guard !fetched.isEmpty else {
                 errorMessage = "暂未拉取到章节目录，请重试或检查书源配置"
                 return
             }
 
+            invalidateDirectoryWork()
+            directoryEpoch = directoryGeneration
             var created: [Chapter] = []
             created.reserveCapacity(fetched.count)
             for meta in fetched {
@@ -296,7 +313,8 @@ final class ReaderViewModel {
             try? modelContext.save()
             chapters = created
         } catch {
-            guard canContinue(privacyGeneration: generation) else { return }
+            guard canContinue(privacyGeneration: generation), directoryGeneration == directoryEpoch,
+                  sourceGeneration == sourceEpoch else { return }
             errorMessage = "目录拉取失败：\(error.localizedDescription)"
         }
     }
@@ -309,6 +327,10 @@ final class ReaderViewModel {
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
         let chapter = chapters[index]
+        let chapterID = chapter.id
+        let chapterMeta = chapter.meta
+        let sourceEpoch = sourceGeneration
+        let directoryEpoch = directoryGeneration
         let directoryConfiguration = book.txtChapterConfigurationData
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
@@ -324,7 +346,9 @@ final class ReaderViewModel {
             } else {
                 structured = try await resolveStructuredContent(for: chapter)
             }
-            guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData else { return nil }
+            guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData,
+                  isCurrentChapterRequest(chapterID: chapterID, meta: chapterMeta, sourceGeneration: sourceEpoch,
+                                          directoryGeneration: directoryEpoch) else { throw CancellationError() }
             try checkPrivacyGeneration(privacyEpoch)
             try Task.checkCancellation()
 
@@ -364,13 +388,13 @@ final class ReaderViewModel {
             // A local CBZ carries its page list in the chapter url; hand off to the existing manga reader.
             if book.sourceType == .localCBZ {
                 let urls = LocalCBZProvider().imageURLs(for: book.id, pageList: chapter.url)
-                if !urls.isEmpty {
-                    try Task.checkCancellation()
-                    detectedMangaImages = urls.enumerated().map {
-                        LegadoProvider.ResolvedMangaImage(index: $0.offset, url: $0.element, headers: [:])
-                    }
-                    return generation
+                guard !urls.isEmpty else { throw BookProviderError.parseError("本地漫画图片不存在，请重新导入") }
+                try Task.checkCancellation()
+                commitMediaHandoff(chapter: chapter, index: index, sourceType: .localCBZ)
+                detectedMangaImages = urls.enumerated().map {
+                    LegadoProvider.ResolvedMangaImage(index: $0.offset, url: $0.element, headers: [:])
                 }
+                return generation
             }
 
             let stripped = TextPaginator.stripDuplicateLeadingTitle(
@@ -455,6 +479,10 @@ final class ReaderViewModel {
             guard chapters.indices.contains(target.chapterIndex) else { return }
             index = target.chapterIndex
         }
+        if let meta = target.chapterMeta {
+            let chapter = chapters[index]
+            guard chapter.url == meta.url, !meta.url.isEmpty || chapter.meta == meta else { return }
+        }
         switch target.position {
         case .searchMatch(let match):
             await loadSearchMatch(InBookSearchMatch(
@@ -478,6 +506,12 @@ final class ReaderViewModel {
                                   charOffset: charOffset ?? currentCharOffset, startsNewViewport: startsNewViewport)
         scrollAnchor = anchor
         pendingVerticalScrollAnchor = settings.pageTurnMode == .vertical ? anchor : nil
+        applyingVerticalScrollAnchor = nil
+    }
+
+    func clearScrollAnchor() {
+        scrollAnchor = nil
+        pendingVerticalScrollAnchor = nil
         applyingVerticalScrollAnchor = nil
     }
 

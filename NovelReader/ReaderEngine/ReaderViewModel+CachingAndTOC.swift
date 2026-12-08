@@ -45,6 +45,10 @@ extension ReaderViewModel {
             return
         }
         let chapter = chapters[targetIndex]
+        let chapterID = chapter.id
+        let meta = chapter.meta
+        let sourceEpoch = sourceGeneration
+        let directoryEpoch = directoryGeneration
         // Only build preview from local or already-cached content (never block UI with extra network requests)
         let isReadyLocally = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
@@ -95,7 +99,9 @@ extension ReaderViewModel {
             )
         }.value
 
-        guard canContinue(privacyGeneration: generation), let preview else { return }
+        guard canContinue(privacyGeneration: generation), let preview,
+              isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: sourceEpoch,
+                                      directoryGeneration: directoryEpoch) else { return }
         if isNext {
             nextChapterFirstPage = preview
         } else {
@@ -139,19 +145,23 @@ extension ReaderViewModel {
         if sourceType == .legadoSource && resolvedLegadoSource == nil { return }
 
         let capturedSourceGeneration = sourceGeneration
+        let capturedDirectoryGeneration = directoryGeneration
         isBatchCaching = true
         batchCacheCompleted = 0
         batchCacheTotal = pendingItems.count
 
         batchCacheTask = Task { [weak self] in
             guard let self, self.canContinue(privacyGeneration: generation) else { return }
-            defer { if generation == self.privacyGeneration { self.isBatchCaching = false } }
+            defer {
+                if generation == self.privacyGeneration, capturedSourceGeneration == self.sourceGeneration,
+                   capturedDirectoryGeneration == self.directoryGeneration { self.isBatchCaching = false }
+            }
 
             let maxConcurrency = 4
             var nextCursor = 0
             var unsavedWrites = 0
 
-            await withTaskGroup(of: (Int, UUID, ParsedStructuredChapter?).self) { group in
+            await withTaskGroup(of: (Int, UUID, ChapterMeta, ParsedStructuredChapter?).self) { group in
                 func enqueueNext() {
                     guard nextCursor < pendingItems.count else { return }
                     let work = pendingItems[nextCursor]
@@ -164,7 +174,7 @@ extension ReaderViewModel {
                             apiSnapshot: apiSnapshot,
                             legadoSource: resolvedLegadoSource
                         )
-                        return (work.index, work.chapterID, parsed)
+                        return (work.index, work.chapterID, work.meta, parsed)
                     }
                 }
 
@@ -172,16 +182,19 @@ extension ReaderViewModel {
                     enqueueNext()
                 }
 
-                for await (idx, chapterID, parsed) in group {
-                    guard self.canContinue(privacyGeneration: generation) else {
+                for await (idx, chapterID, meta, parsed) in group {
+                    guard self.canContinue(privacyGeneration: generation),
+                          self.sourceGeneration == capturedSourceGeneration,
+                          self.directoryGeneration == capturedDirectoryGeneration else {
                         group.cancelAll()
                         break
                     }
                     // 换源/目录重建后同一索引可能已指向另一章，必须按源代次与章节身份双重校验。
                     if let parsed, !parsed.plainText.isEmpty,
-                       self.sourceGeneration == capturedSourceGeneration,
                        self.chapters.indices.contains(idx),
-                       self.chapters[idx].id == chapterID {
+                       self.chapters[idx].id == chapterID,
+                       self.isCurrentChapterRequest(chapterID: chapterID, meta: meta,
+                           sourceGeneration: capturedSourceGeneration, directoryGeneration: capturedDirectoryGeneration) {
                         let ch = self.chapters[idx]
                         ch.cachedContent = parsed.plainText
                         ch.cachedCommentsJSON = self.encodeCommentsJSON(parsed.comments)
@@ -194,7 +207,9 @@ extension ReaderViewModel {
                             await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
                         }
                     }
-                    guard self.canContinue(privacyGeneration: generation) else {
+                    guard self.canContinue(privacyGeneration: generation),
+                          self.sourceGeneration == capturedSourceGeneration,
+                          self.directoryGeneration == capturedDirectoryGeneration else {
                         group.cancelAll()
                         break
                     }
@@ -203,7 +218,8 @@ extension ReaderViewModel {
                 }
             }
 
-            if unsavedWrites > 0, self.canContinue(privacyGeneration: generation) {
+            if unsavedWrites > 0, self.canContinue(privacyGeneration: generation),
+               self.sourceGeneration == capturedSourceGeneration, self.directoryGeneration == capturedDirectoryGeneration {
                 try? self.modelContext.save()
             }
         }
@@ -234,6 +250,24 @@ extension ReaderViewModel {
         }
     }
 
+    func isCurrentChapterRequest(chapterID: UUID, meta: ChapterMeta, sourceGeneration: UInt64, directoryGeneration: UInt64) -> Bool {
+        self.sourceGeneration == sourceGeneration && self.directoryGeneration == directoryGeneration
+            && book.chapters.contains { $0.id == chapterID && $0.meta == meta }
+    }
+
+    func invalidateDirectoryWork() {
+        directoryGeneration &+= 1
+        chapterLoadGeneration &+= 1
+        preloadTask?.cancel()
+        typographyTask?.cancel()
+        cancelBatchCache()
+        isChapterLoadInFlight = false
+        isLoading = false
+        isRefreshingTOC = false
+        previousChapterLastPage = nil
+        nextChapterFirstPage = nil
+    }
+
     func cancelBatchCache() {
         batchCacheTask?.cancel()
         isBatchCaching = false
@@ -244,9 +278,16 @@ extension ReaderViewModel {
     func refreshTOC() async {
         let generation = currentPrivacyGeneration()
         guard canContinue(privacyGeneration: generation), !isRefreshingTOC else { return }
+        let reloadUnrenderedChapter = isChapterLoadInFlight
+        flushProgressSave()
+        invalidateDirectoryWork()
+        var refreshEpoch = directoryGeneration
+        let sourceEpoch = sourceGeneration
         isRefreshingTOC = true
         tocRefreshMessage = nil
-        defer { if generation == privacyGeneration { isRefreshingTOC = false } }
+        defer {
+            if generation == privacyGeneration, refreshEpoch == directoryGeneration { isRefreshingTOC = false }
+        }
 
         if book.sourceType == .localTXT || book.sourceType == .localEPUB {
             chapters = book.sortedChapters
@@ -278,23 +319,64 @@ extension ReaderViewModel {
                 }
             }
 
-            guard canContinue(privacyGeneration: generation) else { return }
+            guard canContinue(privacyGeneration: generation), directoryGeneration == refreshEpoch,
+                  sourceGeneration == sourceEpoch else { return }
             guard !fetched.isEmpty else {
                 tocRefreshMessage = "未获取到章节，请稍后重试"
                 return
             }
 
+            flushProgressSave()
+            let renderedChapter = renderedChapterIndex.flatMap { chapters.indices.contains($0) ? chapters[$0] : nil }
+            let renderedID = renderedChapter?.id
+            let renderedMeta = renderedChapter?.meta
+            invalidateDirectoryWork()
+            refreshEpoch = directoryGeneration
+            isRefreshingTOC = true
             let addedCount = book.mergeOnlineDirectory(fetched, in: modelContext, discoveredAt: now())
             try? modelContext.save()
             chapters = book.sortedChapters
+            currentChapterIndex = book.currentChapterIndex
+            currentCharOffset = book.currentCharOffset
+            clearScrollAnchor()
+            if let renderedID, let renderedMeta, chapters.indices.contains(currentChapterIndex),
+               chapters[currentChapterIndex].id == renderedID,
+               chapters[currentChapterIndex].title == renderedMeta.title,
+               chapters[currentChapterIndex].url == renderedMeta.url,
+               chapters[currentChapterIndex].byteOffset == renderedMeta.byteOffset,
+               chapters[currentChapterIndex].byteLength == renderedMeta.byteLength {
+                renderedChapterIndex = currentChapterIndex
+                let state = localNotesAndComments(chapterIndex: currentChapterIndex, baseComments: baseChapterComments)
+                currentChapterLocalNotes = state.notes
+                paragraphHighlights = state.highlights
+                chapterComments = state.comments
+                renderToken = UUID()
+                publishScrollAnchor(startsNewViewport: true)
+                schedulePreloadAndAdjacentPages(around: currentChapterIndex)
+            } else {
+                renderedChapterIndex = nil
+                currentPageIndex = 0
+                fullAttributedText = NSAttributedString()
+                pageSlices = []
+                currentChapterText = ""
+                rawChapterText = ""
+                visibleAIParagraphs.removeAll()
+                renderToken = UUID()
+                if renderedID != nil || reloadUnrenderedChapter {
+                    await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset)
+                }
+            }
 
+            guard canContinue(privacyGeneration: generation), directoryGeneration == refreshEpoch,
+                  sourceGeneration == sourceEpoch else { return }
             if addedCount > 0 {
                 tocRefreshMessage = "已刷新，新增 \(addedCount) 章"
             } else {
                 tocRefreshMessage = "已是最新目录（共 \(chapters.count) 章）"
             }
         } catch {
-            guard canContinue(privacyGeneration: generation) else { return }
+            guard canContinue(privacyGeneration: generation), directoryGeneration == refreshEpoch,
+                  sourceGeneration == sourceEpoch else { return }
             tocRefreshMessage = "刷新失败：\(error.localizedDescription)"
         }
     }
@@ -303,7 +385,7 @@ extension ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
         // 新源会把每个 Chapter 实体全部替换掉：作废进行中的批量缓存及其迟到结果。
         sourceGeneration &+= 1
-        cancelBatchCache()
+        invalidateDirectoryWork()
         chapters = book.sortedChapters
         let targetIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         await loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false)
@@ -347,6 +429,9 @@ extension ReaderViewModel {
             byteOffset: chapter.byteOffset,
             byteLength: chapter.byteLength
         )
+        let chapterID = chapter.id
+        let capturedSourceGeneration = sourceGeneration
+        let capturedDirectoryGeneration = directoryGeneration
 
         switch book.sourceType {
         case .localTXT:
@@ -370,6 +455,8 @@ extension ReaderViewModel {
             try checkPrivacyGeneration(generation)
             let comments = await provider.fetchComments(for: descriptor, chapter: meta)
             try checkPrivacyGeneration(generation)
+            guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                          directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
             chapter.cachedContent = content
             chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
             try? modelContext.save()
@@ -385,6 +472,8 @@ extension ReaderViewModel {
             }
             let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
             try checkPrivacyGeneration(generation)
+            guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                          directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
             chapter.cachedContent = parsed.plainText
             chapter.cachedCommentsJSON = encodeCommentsJSON(parsed.comments)
             try? modelContext.save()

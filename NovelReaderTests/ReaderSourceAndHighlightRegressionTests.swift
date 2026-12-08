@@ -7,6 +7,103 @@ import XCTest
 
 @MainActor
 final class ReaderSourceAndHighlightRegressionTests: XCTestCase {
+    func testRefreshRejectsLateBodyAndBatchCacheForSameChapterIDWithChangedURL() async throws {
+        for (batch, completesDuringRefresh) in [(false, false), (true, false), (false, true), (true, true)] {
+            let server = try await AuditReaderHTTPFixture()
+            defer { server.close() }
+            let suite = "directory-body-race.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let container = try ModelContainer(for: Book.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self,
+                                               configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let context = ModelContext(container)
+            let book = Book(title: "目录更新竞态", sourceType: .customAPI, sourceIdentifier: "online", totalChapters: 1)
+            context.insert(book)
+            let chapter = Chapter(index: 0, title: "第一章", url: "old-0", book: book)
+            context.insert(chapter)
+            try context.save()
+            let id = chapter.id
+            let directory = [ChapterMeta(index: 0, title: "第一章", url: "new-0")]
+            var directoryReply: CheckedContinuation<[ChapterMeta], Never>?
+            let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults),
+                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", useMockMode: false, isEnabled: true),
+                chapterListResolver: {
+                    if completesDuringRefresh { return await withCheckedContinuation { directoryReply = $0 } }
+                    return directory
+                })
+            let pending: Task<Void, Never>
+            if batch {
+                vm.startBatchCache(limit: nil)
+                pending = try XCTUnwrap(vm.batchCacheTask)
+            } else {
+                pending = Task { _ = try? await vm.resolveStructuredContent(for: chapter) }
+            }
+            for _ in 0..<200 where !server.hasHeldOldRequest {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(server.hasHeldOldRequest)
+            let refresh = Task { await vm.refreshTOC() }
+            if completesDuringRefresh {
+                for _ in 0..<200 where directoryReply == nil { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertNotNil(directoryReply)
+                server.releaseOldResponse()
+                await pending.value
+                XCTAssertNil(chapter.cachedContent, "Starting a directory refresh must already invalidate old requests")
+                directoryReply?.resume(returning: directory)
+            }
+            await refresh.value
+            XCTAssertEqual(book.sortedChapters[0].id, id)
+            XCTAssertEqual(book.sortedChapters[0].url, "new-0")
+            server.releaseOldResponse()
+            await pending.value
+            XCTAssertNil(chapter.cachedContent, "Late A must not populate B (batch: \(batch))")
+            XCTAssertNil(chapter.cachedCommentsJSON)
+            XCTAssertTrue(vm.currentChapterText.isEmpty)
+            vm.cancelBatchCache()
+        }
+    }
+
+    func testBodyAndBatchWritesRejectEachChangedChapterMetadataFieldWithoutRefresh() async throws {
+        let cases = (0..<5).flatMap { field in [(field, false), (field, true)] }
+        for (field, batch) in cases {
+            let server = try await AuditReaderHTTPFixture()
+            defer { server.close() }
+            let suite = "chapter-meta-race.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let container = try ModelContainer(for: Book.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self,
+                                               configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let context = ModelContext(container)
+            let book = Book(title: "元数据竞态", sourceType: .customAPI, sourceIdentifier: "online")
+            context.insert(book)
+            let chapter = Chapter(index: 0, title: "第一章", url: "old-0", book: book)
+            context.insert(chapter)
+            try context.save()
+            let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults),
+                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", useMockMode: false, isEnabled: true))
+            let pending: Task<Void, Never>
+            if batch {
+                vm.startBatchCache(limit: nil)
+                pending = try XCTUnwrap(vm.batchCacheTask)
+            } else {
+                pending = Task { _ = try? await vm.resolveStructuredContent(for: chapter) }
+            }
+            for _ in 0..<200 where !server.hasHeldOldRequest { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(server.hasHeldOldRequest)
+            switch field {
+            case 0: chapter.index = 2
+            case 1: chapter.title = "改名"
+            case 2: chapter.url = "new-0"
+            case 3: chapter.byteOffset = 10
+            default: chapter.byteLength = 20
+            }
+            server.releaseOldResponse()
+            await pending.value
+            XCTAssertNil(chapter.cachedContent, "Metadata field \(field) changed during request")
+            XCTAssertNil(chapter.cachedCommentsJSON)
+        }
+    }
+
     func testLateBatchCacheResponseMustNotOverwriteReplacementSourceChapter() async throws {
         let server = try await AuditReaderHTTPFixture()
         defer { server.close() }

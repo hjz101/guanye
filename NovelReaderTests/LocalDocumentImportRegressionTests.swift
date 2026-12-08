@@ -1,4 +1,6 @@
 import Foundation
+import SwiftData
+import SwiftUI
 import UIKit
 import XCTest
 import ZIPFoundation
@@ -49,13 +51,16 @@ final class LocalDocumentImportRegressionTests: XCTestCase {
         XCTAssertEqual(unwrapped.chapters.first?.url, "page:0")
     }
 
+    @MainActor
     func testPrepareImportsCBZAsLocalMangaBook() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("sample.cbz")
         let archive = try Archive(url: url, accessMode: .create)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
         let png = try XCTUnwrap(
-            UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2))
+            UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2), format: format)
                 .image { context in
                     UIColor.brown.setFill()
                     context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
@@ -81,5 +86,67 @@ final class LocalDocumentImportRegressionTests: XCTestCase {
         XCTAssertEqual(unwrapped.chapters.count, 1)
         let pages = try XCTUnwrap(unwrapped.chapters.first?.url).split(separator: "\n").map(String.init)
         XCTAssertEqual(pages, ["page1.png", "page2.png"])
+
+        let container = try ModelContainer(for: Book.self, BookSourceRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        try AppFileImport.commitBook(unwrapped, originalURL: url, modelContext: context)
+        let book = try XCTUnwrap(context.fetch(FetchDescriptor<Book>()).first)
+        XCTAssertTrue(book.isMangaBook, "The bookshelf must route this book directly to MangaReaderView")
+        let suite = "cbz-bookshelf.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("themes"))
+        let player = TTSPlayer(engineConfig: TTSEngineConfigStore(defaults: defaults))
+        defer { player.stop() }
+        let item = LegadoProvider.ResolvedMangaImage(index: 0, url: try XCTUnwrap(LocalCBZProvider().imageURLs(for: book.id, pageList: book.sortedChapters[0].url).first), headers: [:])
+        let reader = MangaReaderView(book: book)
+            .environment(manager).environment(player).environment(ReaderSettingsStore(defaults: defaults))
+            .modelContainer(container)
+        let host = UIHostingController(rootView: reader)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+        for _ in 0..<200 where MangaImageCache.shared.memoryImage(for: item) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let image = try XCTUnwrap(MangaImageCache.shared.memoryImage(for: item), "Opening a persisted CBZ without a remote source must load and decode page 1")
+        XCTAssertEqual(image.cgImage?.width, 2)
+        XCTAssertEqual(image.cgImage?.height, 2)
+        XCTAssertEqual(book.sourceType, .localCBZ)
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults))
+        await vm.loadInitialChapter()
+        XCTAssertEqual(vm.detectedMangaImages?.first?.url, item.url)
+        XCTAssertFalse(vm.isChapterLoadInFlight)
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertNil(vm.errorMessage)
+    }
+
+    @MainActor
+    func testLocalMangaImageFetchHonorsCancellationAndCachesDecodedImageInMemory() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("page.png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let data = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 3, height: 4), format: format).image { _ in }.pngData())
+        try data.write(to: url)
+        let cache = MangaImageCache(directory: root.appendingPathComponent("cache"))
+        let item = LegadoProvider.ResolvedMangaImage(index: 0, url: url, headers: [:])
+        let cancelled = Task { try await cache.fetchImage(item) }
+        cancelled.cancel()
+        do { _ = try await cancelled.value; XCTFail("Cancelled local fetch must not publish") } catch is CancellationError {}
+        XCTAssertNil(cache.memoryImage(for: item))
+        let image = try await cache.fetchImage(item)
+        XCTAssertEqual(image.cgImage?.width, 3)
+        XCTAssertEqual(image.cgImage?.height, 4)
+        try FileManager.default.removeItem(at: url)
+        let cached = try await cache.fetchImage(item)
+        XCTAssertTrue(image === cached)
+        cache.clearCache()
+        XCTAssertNil(cache.memoryImage(for: item))
     }
 }

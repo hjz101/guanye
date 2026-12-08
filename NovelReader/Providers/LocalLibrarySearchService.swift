@@ -12,6 +12,7 @@ struct LocalLibraryReadingTarget: Equatable, Sendable {
     /// Fallback array position for legacy notes whose chapter no longer has a persistent identity.
     let chapterIndex: Int
     let position: Position
+    var chapterMeta: ChapterMeta? = nil
 
     var id: String {
         let chapter = chapterID?.uuidString ?? String(chapterIndex)

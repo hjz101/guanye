@@ -106,8 +106,10 @@ final class MangaPrivacyTests: XCTestCase {
     }
 
     private func host(_ fixture: Fixture, privacy: PrivacyState, gate: ChapterGate, scheme: ColorScheme) throws -> (UIWindow, UIViewController) {
+        let settings = ReaderSettingsStore(defaults: UserDefaults(suiteName: fixture.suite)!)
         let root = PrivacyManga(book: fixture.book, privacy: privacy, gate: gate)
             .environment(fixture.manager).environment(fixture.player)
+            .environment(settings)
             .environment(\.colorScheme, scheme).modelContainer(fixture.container)
         let host = UIHostingController(rootView: root)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

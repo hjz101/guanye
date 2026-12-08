@@ -73,6 +73,8 @@ final class ReaderSettingsStore {
         static let appLockEnabled = "security.appLockEnabled"
         static let showInlineComments = "reader.showInlineComments"
         static let tapPagingLayout = "reader.tapPagingLayout"
+        static let mangaReadingMode = "reader.manga.mode"
+        static let mangaDoublePage = "reader.manga.doublePage"
         static let tapZones = "reader.tapZones.v1"
         static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
         static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
@@ -157,6 +159,14 @@ final class ReaderSettingsStore {
         didSet { defaults.set(tapPagingLayout.rawValue, forKey: Keys.tapPagingLayout) }
     }
 
+    /// Manga reading direction and landscape double-page spread.
+    var mangaReadingMode: MangaReadingMode {
+        didSet { defaults.set(mangaReadingMode.rawValue, forKey: Keys.mangaReadingMode) }
+    }
+    var mangaDoublePageEnabled: Bool {
+        didSet { defaults.set(mangaDoublePageEnabled, forKey: Keys.mangaDoublePage) }
+    }
+
     /// Custom 3×3 tap grid. Persisted even while the legacy `tapPagingLayout` remains the selector,
     /// so switching back and forth never discards a user's custom grid.
     var tapZones: TapZoneConfiguration {
@@ -213,6 +223,8 @@ final class ReaderSettingsStore {
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.showInlineComments = defaults.object(forKey: Keys.showInlineComments) as? Bool ?? true
         self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
+        self.mangaReadingMode = MangaReadingMode(rawValue: defaults.string(forKey: Keys.mangaReadingMode) ?? "") ?? .vertical
+        self.mangaDoublePageEnabled = defaults.object(forKey: Keys.mangaDoublePage) as? Bool ?? false
         let loadedZones: TapZoneConfiguration
         if let data = defaults.data(forKey: Keys.tapZones),
            let decoded = try? JSONDecoder().decode(TapZoneConfiguration.self, from: data) {

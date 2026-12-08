@@ -152,6 +152,7 @@ struct MangaReaderView: View {
     @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
+    @Environment(ReaderSettingsStore.self) private var settings
     @Query private var sourceRecords: [BookSourceRecord]
 
     let book: Book
@@ -241,6 +242,8 @@ struct MangaReaderView: View {
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
+            } else if settings.mangaReadingMode.isPaged {
+                pagedMangaContent
             } else {
                 ScrollViewReader { proxy in
                     ScrollView([.vertical, zoomScale > 1.01 ? .horizontal : []], showsIndicators: false) {
@@ -334,6 +337,80 @@ struct MangaReaderView: View {
             resources.clear()
             prefetchTask?.cancel()
             prefetchTask = nil
+        }
+    }
+
+    /// Page-by-page reading for Japanese-style right-to-left and left-to-right modes.
+    /// The vertical webtoon path above stays untouched; both share `handleTileAppear` for progress.
+    private var pagedMangaContent: some View {
+        let images = loadedSections.flatMap(\.images)
+        let rows = MangaPageLayout.rows(
+            pageCount: images.count,
+            doublePage: settings.mangaDoublePageEnabled,
+            rightToLeft: settings.mangaReadingMode == .rightToLeft
+        )
+        let indices = Array(rows.indices)
+        return ZStack {
+            if rows.isEmpty {
+                ProgressView().tint(palette.accent)
+            } else {
+                TabView(selection: Binding(
+                    get: { min(max(0, visiblePageIndex), max(0, images.count - 1)) },
+                    set: { newValue in
+                        visiblePageIndex = newValue
+                        if let item = images.indices.contains(newValue) ? images[newValue] : nil,
+                           let section = loadedSections.first(where: { $0.images.contains(item) }) {
+                            handleTileAppear(section: section, pageIndex: item.index)
+                        }
+                    }
+                )) {
+                    ForEach(indices, id: \.self) { rowIndex in
+                        HStack(spacing: 0) {
+                            ForEach(rows[rowIndex], id: \.self) { pageIndex in
+                                if images.indices.contains(pageIndex) {
+                                    MangaPageTileView(item: images[pageIndex], palette: palette)
+                                        .onAppear {
+                                            if let section = loadedSections.first(where: { $0.images.contains(images[pageIndex]) }) {
+                                                handleTileAppear(section: section, pageIndex: images[pageIndex].index)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .tag(rows[rowIndex].first ?? 0)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .ignoresSafeArea()
+            }
+
+            // Lightweight prefetch progress strip at the top, visible while images are fetched.
+            if prefetchTask != nil, visibleChapterTotalPages > 0 {
+                VStack {
+                    ProgressView(value: Double(min(visiblePageIndex + 1, visibleChapterTotalPages)),
+                                 total: Double(max(1, visibleChapterTotalPages)))
+                        .tint(palette.accent)
+                        .padding(.horizontal, 20)
+                    Spacer()
+                }
+                .padding(.top, 54)
+            }
+        }
+        .onAppear {
+            prefetchImages(images)
+        }
+    }
+
+    private func prefetchImages(_ images: [LegadoProvider.ResolvedMangaImage]) {
+        prefetchTask?.cancel()
+        let epoch = loads.begin()
+        let window = MangaPageLayout.prefetchWindow(current: visiblePageIndex, pageCount: images.count)
+        prefetchTask = Task(priority: .utility) {
+            for index in window {
+                guard canCommit(epoch: epoch), images.indices.contains(index) else { return }
+                _ = try? await MangaImageCache.shared.fetchImage(images[index])
+            }
         }
     }
 
@@ -480,6 +557,35 @@ struct MangaReaderView: View {
             .buttonStyle(.plain)
 
             Spacer()
+
+            Button {
+                let all = MangaReadingMode.allCases
+                let next = all[(all.firstIndex(of: settings.mangaReadingMode)! + 1) % all.count]
+                settings.mangaReadingMode = next
+                scrollResetToken = UUID()
+            } label: {
+                Image(systemName: settings.mangaReadingMode.systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 34, height: 34)
+                    .background(palette.accent.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("阅读方向（\(settings.mangaReadingMode.label)）")
+
+            if settings.mangaReadingMode.isPaged {
+                Button {
+                    settings.mangaDoublePageEnabled.toggle()
+                } label: {
+                    Image(systemName: settings.mangaDoublePageEnabled ? "rectangle.split.2x1" : "rectangle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(palette.cardElevated.opacity(0.82), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(settings.mangaDoublePageEnabled ? "关闭双页跨页" : "开启双页跨页")
+            }
 
             Text("第 \(currentChapterIndex + 1)/\(max(1, chapters.count)) 话")
                 .font(.caption.monospacedDigit())

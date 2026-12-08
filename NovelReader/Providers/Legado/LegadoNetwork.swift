@@ -147,6 +147,20 @@ enum LegadoNetwork {
 
     // MARK: - Internal Helpers
 
+    /// Reuses HTTP URL options and header precedence for a browser request. WebKit gets
+    /// automatic cookies only by seeding its isolated store, preserving domain/path flags.
+    static func mediaBrowserRequest(urlSpec: String, baseUrl: String, sourceHeaderJSON: String?,
+                                    store: LegadoRuntimeStore, sourceKey: String, enabledCookieJar: Bool) throws -> URLRequest {
+        let (url, option) = parseURLSpec(urlSpec)
+        let prepared = try buildURLRequest(rawURL: url, option: option, baseUrl: baseUrl,
+                                           sourceHeaderJSON: sourceHeaderJSON, keyword: "", page: 1,
+                                           store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar)
+        var request = prepared.request
+        request.setValue(prepared.explicitCookie, forHTTPHeaderField: "Cookie")
+        request.timeoutInterval = 15
+        return request
+    }
+
     private static func buildURLRequest(
         rawURL: String,
         option: RequestOption?,

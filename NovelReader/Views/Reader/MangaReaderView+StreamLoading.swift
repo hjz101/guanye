@@ -44,6 +44,7 @@ extension MangaReaderView {
             guard !urls.isEmpty else { throw BookProviderError.parseError("本地漫画图片不存在，请重新导入") }
             return urls.enumerated().map { LegadoProvider.ResolvedMangaImage(index: $0.offset, url: $0.element, headers: [:]) }
         }
+        if let cached = MangaImageCache.shared.cachedChapterImages(for: BookDescriptor(book: book), chapter: chapter) { return cached }
         guard let provider = resolveProvider() else { throw BookProviderError.notConfigured("未找到对应的漫画书源") }
         return try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: chapter)
     }

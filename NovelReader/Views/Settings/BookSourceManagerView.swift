@@ -31,6 +31,8 @@ struct BookSourceManagerView: View {
     @State private var importURLString = ""
     @State var statusBanner: String?
     @State var isImporting = false
+    @State var showJSONExport = false
+    @State var exportDocument = BookSourceJSONDocument()
 
     // Batch health check state
     @State var healthResults: [String: HealthState] = [:]
@@ -423,6 +425,11 @@ struct BookSourceManagerView: View {
                             }
                         }
                         .studyListRow(palette)
+                        .contextMenu {
+                            Button { prepareJSONExport([record]) } label: {
+                                Label("导出此书源 JSON", systemImage: "square.and.arrow.up")
+                            }
+                        }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 modelContext.delete(record)
@@ -466,6 +473,11 @@ struct BookSourceManagerView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { prepareJSONExport(filteredSources) } label: {
+                        Label("导出当前筛选 JSON", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(filteredSources.isEmpty)
+                    Divider()
                     Button {
                         showPasteSheet = true
                     } label: {
@@ -511,6 +523,13 @@ struct BookSourceManagerView: View {
         }
         .onDisappear {
             healthTask?.cancel()
+        }
+        .fileExporter(isPresented: $showJSONExport, document: exportDocument,
+                      contentType: .json, defaultFilename: "Legado书源") { result in
+            switch result {
+            case .success: statusBanner = "书源 JSON 已导出"
+            case .failure(let error): statusBanner = "导出失败：\(error.localizedDescription)"
+            }
         }
         .sheet(isPresented: $showPasteSheet) {
             PasteBookSourceSheet { rawText in

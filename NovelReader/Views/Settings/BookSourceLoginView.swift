@@ -119,7 +119,7 @@ struct BookSourceLoginView: View {
         .navigationTitle("书源登录与配置")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
-        .task {
+        .task(id: uiBridge.loginRefreshTokens[source.bookSourceUrl]) {
             await initializeLoginUI()
         }
     }

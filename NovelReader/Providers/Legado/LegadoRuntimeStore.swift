@@ -365,11 +365,23 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     /// Browser stores are ephemeral and seeded only with this source. Preserve HttpOnly
     /// metadata and remove cookies deleted in the browser, without flattening into JS text.
     func synchronizeBrowserCookies(_ cookies: [HTTPCookie], sourceKey: String) {
-        let records = cookies.map { cookie in CookieRecord(name: cookie.name, value: cookie.value,
+        let records = Self.browserCookieRecords(cookies)
+        lock.withLock { saveLocked(records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }, sourceKey: sourceKey) }
+    }
+
+    /// An unseeded browser cannot replace the source's other domains. Script-style
+    /// merging also prevents visible cookies from downgrading existing HttpOnly cookies.
+    func mergeBrowserCookies(_ cookies: [HTTPCookie], sourceKey: String) {
+        let records = Self.browserCookieRecords(cookies.filter { !$0.isHTTPOnly })
+            .filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }
+        lock.withLock { mergeLocked(records, sourceKey: sourceKey, fromScript: true) }
+    }
+
+    private static func browserCookieRecords(_ cookies: [HTTPCookie]) -> [CookieRecord] {
+        cookies.map { cookie in CookieRecord(name: cookie.name, value: cookie.value,
             domain: cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased(),
             path: cookie.path, hostOnly: !cookie.domain.hasPrefix("."), secure: cookie.isSecure,
             httpOnly: cookie.isHTTPOnly, expires: cookie.expiresDate) }
-        lock.withLock { saveLocked(records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }, sourceKey: sourceKey) }
     }
 
     // MARK: - Memory & Disk Cache
@@ -457,6 +469,19 @@ final class LegadoUIBridge {
     var toastMessage: String?
     var recentLogs: [String] = []
     var activeBrowserRequest: LegadoBrowserRequest?
+    private(set) var exploreRefreshTokens: [String: UUID] = [:]
+    private(set) var loginRefreshTokens: [String: UUID] = [:]
+
+    func refreshExplore(sourceKey: String) {
+        guard !sourceKey.isEmpty else { return }
+        exploreRefreshTokens[sourceKey] = UUID()
+        DiscoverExploreCache.shared.invalidate(sourceURL: sourceKey)
+    }
+
+    func reLoginView(sourceKey: String) {
+        guard !sourceKey.isEmpty else { return }
+        loginRefreshTokens[sourceKey] = UUID()
+    }
 
     private var toastDismissTask: Task<Void, Never>?
     private var browserCompletion: ((LegadoBrowserResult) -> Void)?

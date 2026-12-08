@@ -69,13 +69,14 @@ struct LegadoWebViewSheet: View {
 
         let finalURL = webView.url?.absoluteString ?? (currentURL.isEmpty ? request.url : currentURL)
 
-        if request.enabledCookieJar, let sourceKey = request.sourceKey {
+        if request.sourceKey != nil {
             let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
             guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
-            request.store.synchronizeBrowserCookies(cookies, sourceKey: sourceKey)
+            request.persistBrowserCookies(cookies)
         }
 
         let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+        guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
         webViewRef = nil
         onFinish(LegadoBrowserResult(url: finalURL, body: html))
     }
@@ -146,6 +147,15 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
 }
 
 extension LegadoBrowserRequest {
+    func persistBrowserCookies(_ cookies: [HTTPCookie]) {
+        guard let sourceKey else { return }
+        if enabledCookieJar {
+            store.synchronizeBrowserCookies(cookies, sourceKey: sourceKey)
+        } else {
+            store.mergeBrowserCookies(cookies, sourceKey: sourceKey)
+        }
+    }
+
     @MainActor
     func makeWebConfiguration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()

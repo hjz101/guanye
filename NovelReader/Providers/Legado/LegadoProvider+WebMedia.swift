@@ -1,0 +1,80 @@
+import Foundation
+
+extension LegadoProvider {
+    /// Shared audio/video pipeline, with browser work reserved for explicitly opted-in sources.
+    func resolveMediaStream(for book: BookDescriptor, chapter: ChapterMeta, media: String) async throws -> ResolvedAudioStream {
+        var finalURL = chapter.url
+        var statusCode: Int?
+        var extracted = ""
+        do {
+            try Task.checkCancellation()
+            guard !chapter.url.isEmpty else { throw BookProviderError.parseError("媒体章节链接为空") }
+            let header = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+            let baseHeaders = Self.decodeHeaderJSON(header)
+            let rule = source.ruleContent
+            let contentRule = rule?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let wantsBrowser = rule?.webView == true || !(rule?.sourceRegex?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let (chapterURL, _) = LegadoNetwork.parseURLSpec(chapter.url)
+            if contentRule.isEmpty,
+               LegadoMediaMatcher.extract(from: chapterURL, baseURL: source.bookSourceUrl) != nil,
+               let stream = Self.parseAudioStreamSpec(chapter.url, baseUrl: source.bookSourceUrl, fallbackHeaders: baseHeaders) {
+                return stream
+            }
+
+            let response = try await LegadoNetwork.fetch(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
+                                                        sourceHeaderJSON: header, store: store, session: session,
+                                                        sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
+            finalURL = response.finalURL
+            statusCode = response.statusCode
+            extracted = response.body
+            let snapshot = LegadoJSBookSnapshot(id: book.id.uuidString, name: book.title, bookUrl: book.bookURL,
+                                               tocUrl: book.tocURL, durChapterIndex: chapter.index, durChapterTitle: chapter.title)
+            let engine = LegadoRuleEngine(config: LegadoJSContextConfig(source: source, baseUrl: finalURL, book: snapshot,
+                                                                        chapterIndex: chapter.index, resolvedHeaderJSON: header,
+                                                                        store: store, session: session))
+            do {
+                if !contentRule.isEmpty { extracted = try await engine.evaluateStringAsync(rule: contentRule, in: response.body) }
+                if let replacement = rule?.replaceRegex, !replacement.isEmpty {
+                    let parts = replacement.components(separatedBy: "##")
+                    if parts.count >= 2 {
+                        extracted = engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: extracted)
+                    }
+                }
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || !wantsBrowser { throw error }
+                extracted = ""
+            }
+            let baseURL = URL(string: finalURL)?.host != nil ? finalURL : source.bookSourceUrl
+            // Strip inline options only for validation, then retain their playback headers.
+            let (outputURL, _) = LegadoNetwork.parseURLSpec(extracted)
+            if let url = LegadoMediaMatcher.extract(from: outputURL, baseURL: baseURL, sourceRegex: rule?.sourceRegex,
+                                                    isJavaScriptResult: !contentRule.isEmpty && !wantsBrowser),
+               !["html", "htm"].contains(url.pathExtension.lowercased()) {
+                let inline = Self.parseAudioStreamSpec(extracted, baseUrl: baseURL, fallbackHeaders: baseHeaders)
+                return ResolvedAudioStream(url: url, headers: inline?.headers ?? baseHeaders)
+            }
+            if let url = LegadoMediaMatcher.extract(from: finalURL, baseURL: baseURL) {
+                return ResolvedAudioStream(url: url, headers: baseHeaders)
+            }
+            if wantsBrowser {
+                let request = try LegadoNetwork.mediaBrowserRequest(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
+                                                                    sourceHeaderJSON: header, store: store,
+                                                                    sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
+                let sniffer = await LegadoWebMediaSniffer()
+                let url = try await sniffer.sniff(request: request, source: source, store: store)
+                try Task.checkCancellation()
+                var headers = baseHeaders
+                if headers.keys.allSatisfy({ $0.caseInsensitiveCompare("Referer") != .orderedSame }) { headers["Referer"] = baseURL }
+                return ResolvedAudioStream(url: url, headers: headers)
+            }
+            throw BookProviderError.parseError("未能从书源解析出有效的\(media)播放地址")
+        } catch {
+            if error is CancellationError || Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            let line = LegadoMediaDiagnostic.line(media: media, sourceName: source.bookSourceName,
+                                                  finalURL: finalURL, statusCode: statusCode, output: extracted)
+            await LegadoUIBridge.shared.appendLog(line)
+            throw error
+        }
+    }
+}

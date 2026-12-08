@@ -26,6 +26,25 @@ private final class LegadoCookieProtocol: URLProtocol, @unchecked Sendable {
 }
 
 final class LegadoNetworkSafetyTests: XCTestCase {
+    func testVisibleBrowserCookieMergeDoesNotEnableAutomaticHTTPJar() async throws {
+        let suite = "BrowserDisabledHTTP.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+        let key = "disabled-browser"
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "target.test", .path: "/", .name: "sessionid", .value: "browser"]))
+        store.mergeBrowserCookies([cookie], sourceKey: key)
+        XCTAssertEqual(store.getCookieValue(for: "target.test", key: "sessionid", sourceKey: key), "browser")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LegadoCookieProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let response = try await LegadoNetwork.fetch(urlSpec: "https://target.test/private/echo", baseUrl: "https://source.test",
+                                                     store: store, session: session, sourceKey: key, enabledCookieJar: false)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(response.body.utf8)) as? [String: Any])
+        XCTAssertEqual(body["cookie"] as? String, "none")
+    }
+
     func testExplicitCookieSurvivesOnlySameOriginRedirectsWhenJarIsDisabled() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [LegadoCookieProtocol.self]

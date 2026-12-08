@@ -1,0 +1,110 @@
+import SwiftData
+import XCTest
+@testable import NovelReader
+
+final class ReaderOptimizationTests: XCTestCase {
+    func testMangaPendingTasksRespectChapterPositionsCacheAndPrivacy() {
+        let bookID = UUID()
+        let tasks = (0..<15).map { position in
+            OfflineDownloadTask(kind: .mangaPage, bookID: bookID, bookTitle: "漫画", title: "同名",
+                chapterTarget: OfflineChapterTarget(chapterID: UUID(), position: position,
+                    meta: ChapterMeta(index: position * 2, title: "同名", url: "https://site.test/\(position)"),
+                    sourceType: .legadoManga, sourceIdentifier: "source", bookURL: "book", tocURL: "toc", directoryIDs: []))
+        }
+        let pending = MangaOfflineSupport.pendingTasks(tasks, cachedChapterIndices: [6, 10], currentPosition: 2, limit: 10,
+                                                       isOnline: true, isPrivacyLocked: false)
+        XCTAssertEqual(pending.compactMap { $0.chapterTarget?.position }, [4, 6, 7, 8, 9, 10, 11, 12])
+        let all = MangaOfflineSupport.pendingTasks(tasks, cachedChapterIndices: [6, 10], currentPosition: 14, limit: nil,
+                                                   isOnline: true, isPrivacyLocked: false)
+        XCTAssertEqual(all.count, 13)
+        XCTAssertEqual(all.first?.chapterTarget?.position, 0)
+        XCTAssertTrue(MangaOfflineSupport.pendingTasks(tasks, cachedChapterIndices: [], currentPosition: 2, limit: 10,
+                                                       isOnline: false, isPrivacyLocked: false).isEmpty)
+        XCTAssertTrue(MangaOfflineSupport.pendingTasks(tasks, cachedChapterIndices: [], currentPosition: 2, limit: 10,
+                                                       isOnline: true, isPrivacyLocked: true).isEmpty)
+    }
+
+    func testMangaChapterManifestUsesSourceIdentityAndVerifiesEveryDiskPage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MangaManifest-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let page = directory.appendingPathComponent("page.png")
+        try Data([1, 2, 3]).write(to: page)
+        let image = LegadoProvider.ResolvedMangaImage(index: 0, url: page, headers: [:])
+        let book = BookDescriptor(id: UUID(), title: "漫画", sourceType: .legadoManga, sourceIdentifier: "A", bookURL: "book", tocURL: "toc")
+        let chapter = ChapterMeta(index: 20, title: "第二话", url: "https://site.test/chapter")
+        let cache = MangaImageCache(directory: directory)
+        XCTAssertNil(cache.cachedChapterImages(for: book, chapter: chapter))
+        try cache.registerChapter([image], for: book, chapter: chapter)
+        XCTAssertEqual(cache.cachedChapterImages(for: book, chapter: chapter), [image])
+        let reloaded = MangaImageCache(directory: directory)
+        XCTAssertEqual(reloaded.cachedChapterImages(for: book, chapter: chapter), [image])
+        let switched = BookDescriptor(id: book.id, title: book.title, sourceType: book.sourceType, sourceIdentifier: "B", bookURL: "book", tocURL: "toc")
+        XCTAssertNil(cache.cachedChapterImages(for: switched, chapter: chapter))
+        XCTAssertNil(cache.cachedChapterImages(for: book, chapter: ChapterMeta(index: 20, title: "第二话", url: "https://site.test/changed")))
+        try FileManager.default.removeItem(at: page)
+        XCTAssertNil(cache.cachedChapterImages(for: book, chapter: chapter))
+        try Data([1]).write(to: page)
+        cache.clearCache(for: book.id)
+        XCTAssertNil(cache.cachedChapterImages(for: book, chapter: chapter))
+    }
+
+    func testMediaDiagnosticsNeverContainCredentialsOrOpaqueOutput() {
+        for raw in [#"{"password":"password-secret","sessionid":"cookie-secret"}"#,
+                    "https://user:password-secret@cdn.test/private/token-secret.mp3?token=token-secret",
+                    "Authorization: Bearer token-secret; Cookie: sessionid=cookie-secret",
+                    "<html>password-secret token-secret</html>", "opaque-secret"] {
+            let log = LegadoMediaDiagnostic.line(media: "音频", sourceName: "测试源", finalURL: "https://user:pw@cdn.test/token-secret?token=cookie-secret",
+                                                  statusCode: 403, output: raw)
+            for secret in ["password-secret", "cookie-secret", "token-secret", "opaque-secret", "user:pw"] {
+                XCTAssertFalse(log.contains(secret), log)
+            }
+            XCTAssertTrue(log.contains("cdn.test"))
+            XCTAssertTrue(log.contains("403"))
+            XCTAssertLessThanOrEqual(LegadoMediaDiagnostic.summary(raw).count, 120)
+        }
+    }
+
+    func testExportRetainsUnknownFieldsAndOverridesCurrentRecordFlags() throws {
+        let raw = #"{"bookSourceUrl":"https://source.test","bookSourceName":"源","enabled":true,"futureField":{"x":1},"ruleContent":{"webView":"1","webJs":"play()"}}"#
+        let data = try BookSourceJSONExport.encode([.init(rawJSON: raw, enabled: false, group: "收藏")])
+        let array = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        XCTAssertEqual(array.count, 1)
+        XCTAssertEqual(array[0]["enabled"] as? Bool, false)
+        XCTAssertEqual(array[0]["bookSourceGroup"] as? String, "收藏")
+        XCTAssertEqual((array[0]["futureField"] as? [String: Int])?["x"], 1)
+        XCTAssertEqual(try LegadoBookSource.decodeSources(from: data).count, 1)
+        XCTAssertThrowsError(try BookSourceJSONExport.encode([.init(rawJSON: "{}", enabled: true, group: "")]))
+        XCTAssertThrowsError(try BookSourceJSONExport.encode([]))
+    }
+
+    func testAudioSourceMigrationPreservesAggregateAudioAndRejectsTextCandidates() {
+        func candidate(_ type: BookSourceType, _ url: String = "https://site.test/book") -> SearchBookResult {
+            SearchBookResult(id: "candidate", title: "书", author: "作者", intro: "", coverURL: nil,
+                             bookURL: url, tocURL: "toc", latestChapter: nil, sourceName: "源", sourceIdentifier: "source", sourceType: type)
+        }
+        XCTAssertEqual(SourceSwitchPolicy.targetType(currentIsAudio: true, candidate: candidate(.legadoAudio)), .legadoAudio)
+        XCTAssertEqual(SourceSwitchPolicy.targetType(currentIsAudio: true, candidate: candidate(.legadoSource, "https://site.test/book?tab=audio")), .legadoAudio)
+        XCTAssertEqual(SourceSwitchPolicy.targetType(currentIsAudio: true, candidate: candidate(.legadoSource), sourceInAudioMode: true), .legadoAudio)
+        XCTAssertNil(SourceSwitchPolicy.targetType(currentIsAudio: true, candidate: candidate(.legadoSource)))
+        XCTAssertNil(SourceSwitchPolicy.targetType(currentIsAudio: true, candidate: candidate(.customAPI)))
+        XCTAssertEqual(SourceSwitchPolicy.targetType(currentIsAudio: false, candidate: candidate(.legadoSource)), .legadoSource)
+        let chapters = [ChapterMeta(index: 10, title: "第一集", url: "a"), ChapterMeta(index: 30, title: " 第二集 ", url: "b")]
+        XCTAssertEqual(SourceSwitchPolicy.chapterPosition(chapters, title: "第二集", fallback: 99), 1)
+        XCTAssertEqual(SourceSwitchPolicy.chapterPosition(chapters, title: "缺失", fallback: -1), 0)
+        XCTAssertEqual(SourceSwitchPolicy.chapterPosition(chapters, title: "缺失", fallback: 99), 1)
+    }
+
+    @MainActor
+    func testSearchCacheCoverageIgnoresEmptyBodiesAndQueueTargetsUsePositions() {
+        let book = Book(title: "在线小说", sourceType: .legadoSource)
+        let chapters = [Chapter(index: 5, title: "一", cachedContent: "已缓存", book: book),
+                        Chapter(index: 10, title: "二", cachedContent: "", book: book),
+                        Chapter(index: 99, title: "三", book: book)]
+        book.chapters = chapters
+        XCTAssertEqual(InBookSearchCacheSupport.cachedCount(chapters), 1)
+        let pending = OfflineDownloadTask.chapterTasks(for: book, positions: Array(chapters.indices))
+        XCTAssertEqual(pending.compactMap { $0.chapterTarget?.position }, [1, 2])
+        XCTAssertEqual(pending.compactMap { $0.chapterTarget?.meta.index }, [10, 99])
+    }
+}

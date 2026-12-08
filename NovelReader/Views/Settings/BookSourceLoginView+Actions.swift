@@ -164,6 +164,7 @@ extension BookSourceLoginView {
 
         let provider = LegadoProvider(source: source)
         let resolved = await provider.resolveLoginUI()
+        guard !Task.isCancelled else { return }
         uiItems = resolved
         isLoadingUI = false
         loadSavedFormValues(for: resolved)
@@ -171,8 +172,10 @@ extension BookSourceLoginView {
         var resolvedSelects: [String: String] = [:]
         for item in resolved where item.isSelect {
             resolvedSelects[item.name] = await provider.resolveLoginUISelectValue(for: item)
+            guard !Task.isCancelled else { return }
         }
         selectValues = resolvedSelects
+        sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: source.bookSourceUrl)
     }
 
     func loadSavedFormValues(for items: [LegadoLoginUIItem]) {

@@ -14,6 +14,7 @@ struct AudiobookPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) var themeManager
     @Environment(TTSPlayer.self) var player
+    @Environment(\.appPrivacyLocked) var appPrivacyLocked
 
     /// Optional callback invoked when the user taps "看原文" (e.g., open ReaderView from Bookshelf,
     /// or simply return to the underlying ReaderView when already reading).
@@ -28,6 +29,9 @@ struct AudiobookPlayerView: View {
     @State var showAudioEnhancementsSheet = false
     @State var showAudioNotesSheet = false
     @State var draftNoteText = ""
+    @State var showSourceSwitch = false
+    @State var showParsingLogs = false
+    @State var uiBridge = LegadoUIBridge.shared
 
     @Namespace private var modeNamespace
 
@@ -162,12 +166,23 @@ struct AudiobookPlayerView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }
+        .sheet(isPresented: $showSourceSwitch) {
+            if let book = player.activeBook {
+                SourceSwitchSheet(book: book, currentChapterTitle: player.currentChapterTitle, preserveAudio: true,
+                                  onSourceSwitching: { player.prepareForAudioSourceSwitch() },
+                                  onSourceSwitched: { player.reloadAudioAfterSourceSwitch() })
+            }
+        }
+        .sheet(isPresented: $showParsingLogs) {
+            parsingLogsSheet.presentationDetents([.medium, .large])
+        }
     }
 
     // MARK: - Top Bar
 
     private var topBar: some View {
         HStack(spacing: 12) {
+            if canSwitchAudioSource || !uiBridge.recentLogs.isEmpty { sourceRecoveryMenu }
             Button {
                 dismiss()
             } label: {
@@ -318,6 +333,18 @@ struct AudiobookPlayerView: View {
                 .foregroundStyle(palette.inkPrimary)
                 .lineLimit(2)
             Spacer()
+            if canSwitchAudioSource {
+                Button("换源") { showSourceSwitch = true }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .disabled(player.isPrivacyLocked || appPrivacyLocked)
+            }
+            if !uiBridge.recentLogs.isEmpty {
+                Button { showParsingLogs = true } label: {
+                    Image(systemName: "text.magnifyingglass").foregroundStyle(palette.accent)
+                }
+                .accessibilityLabel("最近解析日志")
+            }
             Button("重试") {
                 player.jumpToChapter(at: player.currentChapterIndex)
             }

@@ -11,8 +11,29 @@ extension DiscoverView {
         case .singleSource:
             if let source = activeSingleSource {
                 if let kind = focusedKind {
+                    // Refresh classifications too: JS filters can change both URLs and options.
+                    var activeKind = kind
+                    if DiscoverExploreCache.shared.kindsBySource[source.bookSourceUrl] == nil {
+                        do {
+                            let kinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                            guard !Task.isCancelled else { return }
+                            singleSourceKinds = kinds
+                            DiscoverExploreCache.shared.kindsBySource[source.bookSourceUrl] = kinds
+                            guard let refreshed = kinds.first(where: { $0.id == kind.id || $0.title == kind.title }) else {
+                                focusedKind = nil
+                                await loadSingleSourceStorefront(for: source, forceRefresh: forceRefresh)
+                                return
+                            }
+                            activeKind = refreshed
+                            focusedKind = refreshed
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            focusedError = error.localizedDescription
+                            return
+                        }
+                    }
                     focusedPage = 1
-                    await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: forceRefresh)
+                    await loadFocusedBooks(kind: activeKind, source: source, page: 1, append: false, forceRefresh: forceRefresh)
                 } else {
                     await loadSingleSourceStorefront(for: source, forceRefresh: forceRefresh)
                 }

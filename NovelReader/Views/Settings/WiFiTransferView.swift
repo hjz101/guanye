@@ -177,40 +177,16 @@ struct WiFiTransferView: View {
         let ext = uploaded.tempFileURL.pathExtension.lowercased()
         do {
             switch ext {
-            case "txt", "epub":
+            case "txt", "epub", "pdf", "cbz":
                 let tempURL = uploaded.tempFileURL
-                let imported = try await Task.detached(priority: .userInitiated) {
-                    if ext == "epub" {
-                        return try LocalEPUBProvider().importFile(from: tempURL)
-                    } else {
-                        return try LocalTXTProvider().importFile(from: tempURL)
-                    }
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    try await AppFileImport.prepare(tempURL)
                 }.value
-
-                let book = Book(
-                    id: imported.bookID,
-                    title: imported.title,
-                    author: imported.author,
-                    intro: imported.intro,
-                    sourceType: imported.sourceType,
-                    sourceIdentifier: imported.bookID.uuidString,
-                    bookURL: uploaded.fileName,
-                    coverLocalPath: imported.coverLocalPath,
-                    totalChapters: imported.chapters.count
-                )
-                modelContext.insert(book)
-                for meta in imported.chapters {
-                    modelContext.insert(Chapter(
-                        index: meta.index,
-                        title: meta.title,
-                        url: meta.url,
-                        byteOffset: meta.byteOffset,
-                        byteLength: meta.byteLength,
-                        book: book
-                    ))
+                guard let imported = prepared else {
+                    throw BookProviderError.parseError("暂不支持 .\(ext) 格式")
                 }
-                try modelContext.save()
-                let msg = "已入架《\(book.title)》（\(book.totalChapters) 章）"
+                try AppFileImport.commitBook(imported, originalURL: tempURL, modelContext: modelContext, fileName: uploaded.fileName)
+                let msg = "已入架《\(imported.title)》（\(imported.chapters.count) 章）"
                 transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                 return .success(msg)
 

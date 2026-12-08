@@ -20,11 +20,11 @@ enum AppFileImport {
     }
 
     @MainActor
-    static func commitBook(_ imported: ImportedLocalBook, originalURL: URL, modelContext: ModelContext) throws {
+    static func commitBook(_ imported: ImportedLocalBook, originalURL: URL, modelContext: ModelContext, fileName: String? = nil) throws {
         let book = Book(
             id: imported.bookID, title: imported.title, author: imported.author, intro: imported.intro,
             sourceType: imported.sourceType, sourceIdentifier: imported.bookID.uuidString,
-            bookURL: originalURL.lastPathComponent, coverLocalPath: imported.coverLocalPath,
+            bookURL: fileName ?? originalURL.lastPathComponent, coverLocalPath: imported.coverLocalPath,
             totalChapters: imported.chapters.count
         )
         modelContext.insert(book)

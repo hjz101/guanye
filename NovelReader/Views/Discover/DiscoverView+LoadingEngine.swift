@@ -1,0 +1,420 @@
+import SwiftUI
+
+extension DiscoverView {
+
+    // MARK: - Concurrent Loading Engine
+
+    func triggerReload(forceRefresh: Bool) async {
+        switch selection {
+        case .allAggregated:
+            await loadAllAggregatedShelves(forceRefresh: forceRefresh)
+        case .singleSource:
+            if let source = activeSingleSource {
+                if let kind = focusedKind {
+                    focusedPage = 1
+                    await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: forceRefresh)
+                } else {
+                    await loadSingleSourceStorefront(for: source, forceRefresh: forceRefresh)
+                }
+            }
+        case .customAPI:
+            await loadCustomAPIBooks(forceRefresh: forceRefresh)
+        }
+    }
+
+    private func loadAllAggregatedShelves(forceRefresh: Bool) async {
+        let gen = UUID()
+        loadGeneration = gen
+        let cache = DiscoverExploreCache.shared
+        let activeMode = aggregatedMediaMode
+        let sources: [LegadoBookSource] = {
+            guard let activeMode else { return exploreSources }
+            let matched = exploreSources.filter { src in
+                sourceMatchesAggregatedMode(src, mode: activeMode, cachedKinds: cache.kindsBySource[src.bookSourceUrl] ?? [])
+            }
+            return matched.isEmpty ? exploreSources : matched
+        }()
+
+        // Build initial skeleton shelves immediately so UI renders instantaneously
+        var initialShelves: [DiscoverShelfState] = sources.map { src in
+            let cachedKinds = cache.kindsBySource[src.bookSourceUrl] ?? []
+            let firstKind = Self.preferredInitialKind(in: cachedKinds)
+            let cachedBooks: [SearchBookResult]
+            if !forceRefresh, let k = firstKind {
+                cachedBooks = cache.booksByKey[cache.cacheKey(sourceURL: src.bookSourceUrl, kindID: k.id)] ?? []
+            } else {
+                cachedBooks = []
+            }
+            let title = firstKind != nil
+                ? "\(Self.shortSourceTitle(src.bookSourceName)) · \(firstKind!.title)"
+                : Self.shortSourceTitle(src.bookSourceName)
+            return DiscoverShelfState(
+                id: src.bookSourceUrl,
+                sourceURL: src.bookSourceUrl,
+                sourceName: src.bookSourceName,
+                kind: firstKind,
+                title: title,
+                books: cachedBooks,
+                isLoading: cachedBooks.isEmpty,
+                errorMessage: nil
+            )
+        }
+
+        let includeCustomAPI = hasRealCustomAPI && (activeMode == nil || activeMode == .novel)
+        if includeCustomAPI {
+            let cachedAPI = !forceRefresh ? customAPIBooks : []
+            initialShelves.append(
+                DiscoverShelfState(
+                    id: "__custom_api__",
+                    sourceURL: "__custom_api__",
+                    sourceName: "自有书库",
+                    kind: nil,
+                    title: "自有书库 · 站长精选",
+                    books: cachedAPI,
+                    isLoading: cachedAPI.isEmpty,
+                    errorMessage: nil
+                )
+            )
+        }
+
+        aggregatedShelves = initialShelves
+
+        // Stream each source concurrently so fast sources render immediately without waiting on slow ones!
+        await withTaskGroup(of: Void.self) { group in
+            for src in sources {
+                group.addTask {
+                    await self.fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
+                }
+            }
+            if includeCustomAPI {
+                group.addTask {
+                    await self.fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
+                }
+            }
+        }
+    }
+
+    private func fetchAndUpdateAggregatedShelf(
+        for source: LegadoBookSource,
+        generation: UUID,
+        forceRefresh: Bool
+    ) async {
+        let cache = DiscoverExploreCache.shared
+        do {
+            let kinds: [LegadoExploreKind]
+            if !forceRefresh, let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
+                kinds = cached
+            } else {
+                kinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                guard !Task.isCancelled, loadGeneration == generation else { return }
+                cache.kindsBySource[source.bookSourceUrl] = kinds
+            }
+
+            guard loadGeneration == generation else { return }
+            guard let targetKind = Self.preferredInitialKind(in: kinds) else {
+                updateAggregatedShelf(id: source.bookSourceUrl) {
+                    $0.isLoading = false
+                    $0.errorMessage = "该书源暂无可解析榜单"
+                }
+                return
+            }
+
+            let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: targetKind.id)
+            let fetchedBooks: [SearchBookResult]
+            if !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+                fetchedBooks = cached
+            } else {
+                fetchedBooks = try await LegadoProvider(source: source).explore(urlSpec: targetKind.url, page: 1)
+                guard !Task.isCancelled, loadGeneration == generation else { return }
+                if !fetchedBooks.isEmpty {
+                    cache.booksByKey[key] = fetchedBooks
+                }
+            }
+
+            guard loadGeneration == generation else { return }
+            updateAggregatedShelf(id: source.bookSourceUrl) {
+                $0.title = "\(Self.shortSourceTitle(source.bookSourceName)) · \(targetKind.title)"
+                $0.books = fetchedBooks
+                $0.isLoading = false
+                $0.errorMessage = nil
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard loadGeneration == generation else { return }
+            updateAggregatedShelf(id: source.bookSourceUrl) {
+                $0.isLoading = false
+                $0.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func fetchAndUpdateCustomAPIAggregatedShelf(generation: UUID, forceRefresh: Bool) async {
+        if !forceRefresh && !customAPIBooks.isEmpty {
+            updateAggregatedShelf(id: "__custom_api__") {
+                $0.books = customAPIBooks
+                $0.isLoading = false
+            }
+            return
+        }
+        let provider = CustomAPIProvider(config: apiConfig.snapshot)
+        let fetched = (try? await provider.search(keyword: "")) ?? []
+        guard loadGeneration == generation else { return }
+        customAPIBooks = fetched
+        updateAggregatedShelf(id: "__custom_api__") {
+            $0.books = fetched
+            $0.isLoading = false
+        }
+    }
+
+    func reloadSingleAggregatedShelf(shelfID: String, forceRefresh: Bool) async {
+        let gen = loadGeneration
+        if shelfID == "__custom_api__" {
+            updateAggregatedShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+            await fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
+        } else if let src = exploreSources.first(where: { $0.bookSourceUrl == shelfID }) {
+            updateAggregatedShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+            await fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
+        }
+    }
+
+    private func updateAggregatedShelf(id: String, mutate: (inout DiscoverShelfState) -> Void) {
+        if let idx = aggregatedShelves.firstIndex(where: { $0.id == id }) {
+            mutate(&aggregatedShelves[idx])
+        }
+    }
+
+    // MARK: - Single-Source Multi-Shelf Loading (Plan 5)
+
+    func loadSingleSourceStorefront(for source: LegadoBookSource, forceRefresh: Bool) async {
+        let gen = UUID()
+        loadGeneration = gen
+        let cache = DiscoverExploreCache.shared
+        singleKindsError = nil
+
+        let loadedKinds: [LegadoExploreKind]
+        if !forceRefresh, let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
+            loadedKinds = cached
+            singleSourceKinds = cached
+        } else {
+            isLoadingSingleKinds = true
+            do {
+                loadedKinds = try await LegadoProvider(source: source).fetchExploreKinds()
+                guard !Task.isCancelled, loadGeneration == gen else { return }
+                cache.kindsBySource[source.bookSourceUrl] = loadedKinds
+                singleSourceKinds = loadedKinds
+                isLoadingSingleKinds = false
+            } catch is CancellationError {
+                guard loadGeneration == gen else { return }
+                isLoadingSingleKinds = false
+                return
+            } catch {
+                guard !Task.isCancelled, loadGeneration == gen else { return }
+                isLoadingSingleKinds = false
+                singleKindsError = error.localizedDescription
+                singleSourceKinds = []
+                singleSourceShelves = []
+                return
+            }
+        }
+
+        let allRankingKinds = Self.rankingKinds(in: loadedKinds)
+        guard !allRankingKinds.isEmpty else {
+            singleSourceShelves = []
+            return
+        }
+
+        let eagerCount = 3
+        // Seed all ranking shelves directly so scrolling expands every ranking smoothly without a redundant picker;
+        // top 3 fetch immediately while deeper shelves lazy-load on appear (or render at 0ms if cached).
+        singleSourceShelves = allRankingKinds.enumerated().map { idx, kind in
+            let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+            let cached = !forceRefresh ? (cache.booksByKey[key] ?? []) : []
+            let isEager = idx < eagerCount
+            return DiscoverShelfState(
+                id: kind.id,
+                sourceURL: source.bookSourceUrl,
+                sourceName: source.bookSourceName,
+                kind: kind,
+                title: kind.title,
+                books: cached,
+                isLoading: isEager && cached.isEmpty,
+                hasLoaded: !cached.isEmpty,
+                errorMessage: nil
+            )
+        }
+
+        // Concurrently populate the initial top 3 ranking shelves immediately!
+        await withTaskGroup(of: Void.self) { group in
+            for kind in allRankingKinds.prefix(eagerCount) {
+                group.addTask {
+                    await self.fetchSingleStoreShelf(kind: kind, source: source, generation: gen, forceRefresh: forceRefresh)
+                }
+            }
+        }
+    }
+
+    func ensureSingleStoreShelfLoaded(shelfID: String, source: LegadoBookSource) {
+        guard let shelf = singleSourceShelves.first(where: { $0.id == shelfID }),
+              !shelf.hasLoaded,
+              !shelf.isLoading,
+              let kind = shelf.kind else { return }
+        let gen = loadGeneration
+        updateSingleStoreShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+        Task {
+            await fetchSingleStoreShelf(kind: kind, source: source, generation: gen, forceRefresh: false)
+        }
+    }
+
+    private func fetchSingleStoreShelf(
+        kind: LegadoExploreKind,
+        source: LegadoBookSource,
+        generation: UUID,
+        forceRefresh: Bool
+    ) async {
+        let cache = DiscoverExploreCache.shared
+        let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+
+        if !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+            updateSingleStoreShelf(id: kind.id) {
+                $0.books = cached
+                $0.isLoading = false
+                $0.hasLoaded = true
+                $0.errorMessage = nil
+            }
+            return
+        }
+
+        do {
+            let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            if !fetched.isEmpty {
+                cache.booksByKey[key] = fetched
+            }
+            updateSingleStoreShelf(id: kind.id) {
+                $0.books = fetched
+                $0.isLoading = false
+                $0.hasLoaded = true
+                $0.errorMessage = nil
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard loadGeneration == generation else { return }
+            updateSingleStoreShelf(id: kind.id) {
+                $0.isLoading = false
+                $0.hasLoaded = true
+                $0.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func reloadSingleStoreShelf(shelfID: String, source: LegadoBookSource, forceRefresh: Bool) async {
+        guard let shelf = singleSourceShelves.first(where: { $0.id == shelfID }),
+              let kind = shelf.kind else { return }
+        updateSingleStoreShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
+        await fetchSingleStoreShelf(kind: kind, source: source, generation: loadGeneration, forceRefresh: forceRefresh)
+    }
+
+    private func updateSingleStoreShelf(id: String, mutate: (inout DiscoverShelfState) -> Void) {
+        if let idx = singleSourceShelves.firstIndex(where: { $0.id == id }) {
+            mutate(&singleSourceShelves[idx])
+        }
+    }
+
+    func openFocusedCategory(_ kind: LegadoExploreKind, from source: LegadoBookSource) {
+        focusedKind = kind
+        focusedPage = 1
+        Task {
+            await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: false)
+        }
+    }
+
+    func loadFocusedBooks(
+        kind: LegadoExploreKind,
+        source: LegadoBookSource,
+        page: Int,
+        append: Bool,
+        forceRefresh: Bool
+    ) async {
+        let cache = DiscoverExploreCache.shared
+        let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
+        let generation = loadGeneration
+
+        if !append && !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+            focusedBooks = cached
+            focusedError = nil
+            isLoadingFocused = false
+            return
+        }
+
+        isLoadingFocused = true
+        focusedError = nil
+        if !append { focusedBooks = [] }
+        defer { if loadGeneration == generation { isLoadingFocused = false } }
+
+        do {
+            let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            if append {
+                let existing = Set(focusedBooks.map(\.id))
+                focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
+            } else {
+                focusedBooks = fetched
+                if !fetched.isEmpty { cache.booksByKey[key] = fetched }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            focusedError = error.localizedDescription
+        }
+    }
+
+    private func loadCustomAPIBooks(forceRefresh: Bool) async {
+        guard hasRealCustomAPI else {
+            customAPIBooks = []
+            return
+        }
+        if !forceRefresh && !customAPIBooks.isEmpty { return }
+        isLoadingCustomAPI = true
+        defer { isLoadingCustomAPI = false }
+        let provider = CustomAPIProvider(config: apiConfig.snapshot)
+        customAPIBooks = (try? await provider.search(keyword: "")) ?? []
+    }
+
+    // MARK: - Helpers
+
+    static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
+        if kind.isSelectFilter || kind.kindType == "button" { return true }
+        let u = kind.url
+        let t = kind.title
+        return u.contains("setVariable")
+            || u.contains("refreshExplore")
+            || u.contains("startBrowser")
+            || u.contains("longToast")
+            || t.contains("个人中心")
+            || t.hasPrefix("登录")
+            || t.hasPrefix("登陆")
+    }
+
+    static func rankingKinds(in loaded: [LegadoExploreKind]) -> [LegadoExploreKind] {
+        let primary = loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
+        if !primary.isEmpty { return primary }
+        return loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) }
+    }
+
+    static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
+        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty })
+    }
+
+    /// Trims noisy emoji/version suffixes from long Legado source names for crisp pills and shelf titles.
+    static func shortSourceTitle(_ raw: String) -> String {
+        let stripped = raw
+            .replacingOccurrences(of: #"[\(\（][^)\）]*[\)\）]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*\d+\.\d+(\.\d+)*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = stripped.isEmpty ? raw : stripped
+        return candidate.count > 12 ? String(candidate.prefix(12)) : candidate
+    }
+}

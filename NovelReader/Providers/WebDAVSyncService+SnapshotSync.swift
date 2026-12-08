@@ -121,19 +121,25 @@ extension WebDAVSyncService {
 
     @MainActor
     static func matchingRestoreBook(_ dto: BookBackupDTO, in books: [Book]) -> Book? {
-        if let exact = books.first(where: { $0.id == dto.id }) { return exact }
-        if !dto.bookURL.isEmpty {
-            let candidates = books.filter { $0.title == dto.title && $0.author == dto.author
-                && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL }
-            if candidates.count == 1 { return candidates.first }
-        }
-        if dto.sourceTypeRaw == BookSourceType.localTXT.rawValue {
-            guard let identity = dto.txtDirectoryIdentity else { return nil }
+        if dto.sourceTypeRaw == BookSourceType.localTXT.rawValue, let identity = dto.txtDirectoryIdentity {
+            guard identity.rule == (dto.txtChapterConfiguration?.rule ?? .automatic) else { return nil }
+            // UUID and file names cannot establish a TXT position's directory identity. An old
+            // UUID may refer to a rebuilt TOC while a fresh import has the exact original TOC.
+            if let exact = books.first(where: { $0.id == dto.id && $0.sourceType == .localTXT
+                && TXTDirectoryIdentity.current(for: $0) == identity }) { return exact }
             let candidates = books.filter {
                 $0.sourceType == .localTXT && $0.title == dto.title && $0.author == dto.author
                     && TXTDirectoryIdentity.current(for: $0) == identity
             }
             return candidates.count == 1 ? candidates.first : nil
+        }
+        // Legacy TXT backups may still map history and themes; mergeRestore keeps their
+        // positions quarantined until a complete directory identity is available.
+        if let exact = books.first(where: { $0.id == dto.id }) { return exact }
+        if !dto.bookURL.isEmpty {
+            let candidates = books.filter { $0.title == dto.title && $0.author == dto.author
+                && $0.sourceTypeRaw == dto.sourceTypeRaw && $0.bookURL == dto.bookURL }
+            if candidates.count == 1 { return candidates.first }
         }
         return nil
     }
@@ -176,6 +182,10 @@ extension WebDAVSyncService {
 
         for dto in payload.books {
             let matched = matchingRestoreBook(dto, in: existingBooks)
+            // Shelf metadata belongs to the same local book even when its directory changed.
+            // Keep this fallback separate from the position identity checked below.
+            let metadataOnlyTXTBook = matched == nil && dto.sourceTypeRaw == BookSourceType.localTXT.rawValue
+                ? existingBooks.first { $0.id == dto.id && $0.sourceType == .localTXT } : nil
 
             let targetBook: Book
             let safeTXTDirectory = dto.sourceTypeRaw != BookSourceType.localTXT.rawValue
@@ -187,7 +197,7 @@ extension WebDAVSyncService {
                 try retain(PendingTXTRecoveryPayload(book: dto, notes: payload.notes.filter { $0.bookID == dto.id },
                     reason: matched == nil ? "请重新导入 TXT 原文件，再核对目录身份后恢复定位" : "原文件、目录或分章规则不同，等待安全恢复定位"))
             }
-            if let existing = matched {
+            if let existing = matched ?? metadataOnlyTXTBook {
                 if safeTXTDirectory && dto.lastReadAt >= existing.lastReadAt {
                     existing.currentChapterIndex = dto.currentChapterIndex
                     existing.currentCharOffset = dto.currentCharOffset

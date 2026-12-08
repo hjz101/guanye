@@ -1,0 +1,301 @@
+import SwiftUI
+
+extension ReaderView {
+    @ViewBuilder
+    func readerOverlayStack(vm: ReaderViewModel) -> some View {
+        Group {
+
+                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            dismissAllReaderOverlays()
+                        }
+                }
+
+                if let selected = selectedText {
+                    textSelectionDock(selection: selected)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let para = selectedParagraph {
+                    paragraphActionDock(para: para, vm: vm)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if showHUD {
+                    hudOverlay(vm: vm)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else if ttsPlayer.isActive {
+                    VStack {
+                        Spacer()
+                        TTSMiniPlayerBar(
+                            player: ttsPlayer,
+                            onExpand: {
+                                showAudioPlayer = true
+                            },
+                            onClose: {
+                                ttsPlayer.stop()
+                                syncVolumeMonitor(vm: vm)
+                            }
+                        )
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if isAutoPaging {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.circle.fill")
+                                .foregroundStyle(palette.accent)
+                            Text("自动翻页 · 每 \(Int(settings.autoPageIntervalSeconds)) 秒")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.inkPrimary)
+                            Button("暂停") {
+                                stopAutoPaging()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                        .shadow(color: palette.shelfShadow, radius: 10, y: 4)
+                        .padding(.bottom, 22)
+                    }
+                    .transition(.opacity)
+                }
+
+                // Left-edge vertical brightness gesture strip
+                if settings.brightnessGestureEnabled && !showHUD && !showSettings {
+                    HStack {
+                        Color.clear
+                            .frame(width: 26)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 12)
+                                    .onChanged { value in
+                                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                                        adjustBrightness(verticalTranslation: value.translation.height)
+                                    }
+                                    .onEnded { _ in
+                                        dragStartBrightness = nil
+                                        scheduleHideBrightnessHUD()
+                                    }
+                            )
+                        Spacer()
+                    }
+                    .ignoresSafeArea()
+                }
+
+                // Quick action toast pill (e.g. Copy / Purify feedback)
+                if let toast = quickToast {
+                    VStack {
+                        Text(toast)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                            .shadow(color: palette.shelfShadow, radius: 10, y: 4)
+                            .padding(.top, 56)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+
+                // Brightness visual HUD pill
+                if let brightness = brightnessHUDValue {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: brightness > 0.5 ? "sun.max.fill" : "sun.min.fill")
+                                .font(.caption)
+                                .foregroundStyle(palette.accent)
+                            ProgressView(value: Double(brightness))
+                                .tint(palette.accent)
+                                .frame(width: 110)
+                            Text("\(Int(brightness * 100))%")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .shadow(color: palette.shelfShadow.opacity(0.14), radius: 10, y: 4)
+                        .padding(.top, 56)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    var readerRootStage: some View {
+        readerMediaCoversStage
+        .sheet(isPresented: $showTOC) {
+            if let vm = viewModel {
+                ReaderTOCView(
+                    chapters: vm.chapters,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    isRefreshing: vm.isRefreshingTOC,
+                    refreshMessage: vm.tocRefreshMessage,
+                    onRefreshTOC: {
+                        Task { await vm.refreshTOC() }
+                    }
+                ) { targetIndex in
+                    showTOC = false
+                    showHUD = false
+                    Task { await vm.loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false) }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+            }
+        }
+        .sheet(isPresented: $showSourceSwitch) {
+            if let vm = viewModel {
+                SourceSwitchSheet(
+                    book: book,
+                    currentChapterTitle: vm.currentChapterTitle
+                ) {
+                    Task { await vm.reloadAfterSourceSwitch() }
+                }
+            }
+        }
+        .sheet(isPresented: $showInBookSearch) {
+            if let vm = viewModel {
+                InBookSearchSheet(book: book, chapters: vm.chapters) { match in
+                    showHUD = false
+                    Task { await vm.loadSearchMatch(match) }
+                }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            ReaderSettingsSheet(
+                bookID: book.id,
+                bookTitle: book.title,
+                isAutoPaging: isAutoPaging,
+                onToggleAutoPaging: {
+                    showSettings = false
+                    if isAutoPaging {
+                        stopAutoPaging()
+                    } else if let vm = viewModel {
+                        startAutoPaging(vm: vm)
+                    }
+                },
+                onOpenInBookSearch: {
+                    showSettings = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showInBookSearch = true
+                    }
+                },
+                canBatchCache: book.sourceType == .customAPI || book.sourceType == .legadoSource,
+                isBatchCaching: viewModel?.isBatchCaching ?? false,
+                batchCacheCompleted: viewModel?.batchCacheCompleted ?? 0,
+                batchCacheTotal: viewModel?.batchCacheTotal ?? 0,
+                onBatchCache: { limit in viewModel?.startBatchCache(limit: limit) },
+                onCancelBatchCache: { viewModel?.cancelBatchCache() }
+            ) {
+                viewModel?.applyTypographyChange()
+            }
+            .presentationDetents([.height(424), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(424)))
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+        }
+        .sheet(item: $activeCommentSelection) { selection in
+            if let vm = viewModel {
+                ChapterCommentsSheet(
+                    chapterTitle: vm.currentChapterTitle,
+                    anchorID: selection.anchor.id,
+                    chapterGodHighlights: vm.chapterGodHighlights,
+                    localNotes: vm.localNotes(for: selection.anchor.paragraphIndex).map {
+                        ChapterCommentsSheet.LocalNoteRow(
+                            id: $0.id,
+                            content: $0.content,
+                            paragraphExcerpt: $0.paragraphExcerpt,
+                            createdAt: $0.createdAt
+                        )
+                    },
+                    onAddLocalNote: { content in
+                        vm.submitLocalNote(content, for: selection)
+                    },
+                    onDeleteLocalNote: { noteID in
+                        guard vm.commentAnchor(for: selection) != nil else { return }
+                        guard let note = vm.currentChapterLocalNotes.first(where: { $0.id == noteID }) else { return }
+                        vm.deleteLocalNote(note)
+                    },
+                    commentAnchorProvider: { _ in
+                        vm.commentAnchor(for: selection)
+                    }
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var readerMediaCoversStage: some View {
+        readerLifecycleStage
+        .sheet(item: $quoteCardParagraph) { para in
+            QuoteCardSheet(
+                excerpt: para.text,
+                noteText: viewModel?.localNotes(for: para.index).first(where: { !$0.content.isEmpty })?.content ?? "",
+                bookTitle: book.title,
+                author: book.author,
+                chapterTitle: viewModel?.currentChapterTitle ?? ""
+            )
+        }
+        .sheet(isPresented: $showIllustrationGallery) {
+            EPUBIllustrationGallery(urls: illustrationURLs, chapterTitle: viewModel?.currentChapterTitle ?? "")
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAICompanion) {
+            if let vm = viewModel {
+                AIReadingCompanionSheet(
+                    book: book,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterTitle: vm.currentChapterTitle,
+                    currentChapterText: vm.aiReadContextText,
+                    initialQuery: aiCompanionInitialQuery
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .sheet(isPresented: $showHighlightRules, onDismiss: {
+            viewModel?.applyTypographyChange()
+        }) {
+            HighlightRulesView(currentBookTitle: book.title, isSheet: true)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
+            if viewModel?.detectedAudioStream != nil {
+                dismiss()
+            }
+        }) {
+            AudiobookPlayerView {
+                showAudioPlayer = false
+            }
+        }
+        .fullScreenCover(isPresented: $showMangaReader, onDismiss: {
+            if viewModel?.detectedMangaImages != nil {
+                dismiss()
+            }
+        }) {
+            MangaReaderView(book: book, initialImages: viewModel?.detectedMangaImages)
+        }
+        .fullScreenCover(isPresented: $showVideoPlayer, onDismiss: {
+            if viewModel?.detectedVideoStream != nil {
+                dismiss()
+            }
+        }) {
+            VideoPlayerView(book: book, initialStream: viewModel?.detectedVideoStream)
+        }
+    }
+}

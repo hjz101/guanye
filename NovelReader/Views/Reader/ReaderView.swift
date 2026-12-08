@@ -20,14 +20,14 @@ struct ReaderView: View {
         var id: String { "\(range.start)-\(range.end)-\(text)" }
     }
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
     @Environment(\.dismiss) var dismiss
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
+    @Environment(\.scenePhase) var scenePhase
+    @Environment(\.modelContext) var modelContext
+    @Environment(\.appPrivacyLocked) var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) var settings
-    @Environment(CustomAPIConfigStore.self) private var apiConfig
-    @Environment(ThemeManager.self) private var themeManager
+    @Environment(CustomAPIConfigStore.self) var apiConfig
+    @Environment(ThemeManager.self) var themeManager
     @Environment(TTSPlayer.self) var ttsPlayer
 
     let book: Book
@@ -37,18 +37,18 @@ struct ReaderView: View {
     /// Chapter index to open instead of the saved reading position (used by local library search).
     private let jumpToChapterIndex: Int?
 
-    @State private var viewModel: ReaderViewModel?
-    @State private var volumeMonitor = VolumeKeyMonitor()
-    @State private var chapterSyncOwner = UUID()
-    @State private var restoreChapterSyncOnAppear = false
+    @State var viewModel: ReaderViewModel?
+    @State var volumeMonitor = VolumeKeyMonitor()
+    @State var chapterSyncOwner = UUID()
+    @State var restoreChapterSyncOnAppear = false
     @State var showHUD = false
     @State var showTOC = false
     @State var showSettings = false
     @State var showSourceSwitch = false
-    @State private var showInBookSearch = false
+    @State var showInBookSearch = false
     @State var showAudioPlayer = false
-    @State private var showMangaReader = false
-    @State private var showVideoPlayer = false
+    @State var showMangaReader = false
+    @State var showVideoPlayer = false
     @State var showAICompanion = false
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
@@ -59,16 +59,16 @@ struct ReaderView: View {
     @State var selectedText: SelectedText? = nil
     @State var dictionaryTerm: String? = nil
     @State var quoteCardParagraph: SelectedParagraph? = nil
-    @State private var quickToast: String? = nil
-    @State private var toastTask: Task<Void, Never>? = nil
+    @State var quickToast: String? = nil
+    @State var toastTask: Task<Void, Never>? = nil
 
     @State var isAutoPaging = false
-    @State private var autoPageTask: Task<Void, Never>?
-    @State private var brightnessHUDValue: CGFloat? = nil
-    @State private var dragStartBrightness: CGFloat? = nil
-    @State private var brightnessHideTask: Task<Void, Never>?
-    @State private var readingRecorder = ReadingIntervalRecorder()
-    @State private var isReaderVisible = false
+    @State var autoPageTask: Task<Void, Never>?
+    @State var brightnessHUDValue: CGFloat? = nil
+    @State var dragStartBrightness: CGFloat? = nil
+    @State var brightnessHideTask: Task<Void, Never>?
+    @State var readingRecorder = ReadingIntervalRecorder()
+    @State var isReaderVisible = false
 
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -198,140 +198,7 @@ struct ReaderView: View {
         }
     }
 
-    @ViewBuilder
-    private func readerOverlayStack(vm: ReaderViewModel) -> some View {
-        Group {
-
-                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            dismissAllReaderOverlays()
-                        }
-                }
-
-                if let selected = selectedText {
-                    textSelectionDock(selection: selected)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let para = selectedParagraph {
-                    paragraphActionDock(para: para, vm: vm)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if showHUD {
-                    hudOverlay(vm: vm)
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                } else if ttsPlayer.isActive {
-                    VStack {
-                        Spacer()
-                        TTSMiniPlayerBar(
-                            player: ttsPlayer,
-                            onExpand: {
-                                showAudioPlayer = true
-                            },
-                            onClose: {
-                                ttsPlayer.stop()
-                                syncVolumeMonitor(vm: vm)
-                            }
-                        )
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 12)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if isAutoPaging {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 12) {
-                            Image(systemName: "play.circle.fill")
-                                .foregroundStyle(palette.accent)
-                            Text("自动翻页 · 每 \(Int(settings.autoPageIntervalSeconds)) 秒")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(palette.inkPrimary)
-                            Button("暂停") {
-                                stopAutoPaging()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
-                        .shadow(color: palette.shelfShadow, radius: 10, y: 4)
-                        .padding(.bottom, 22)
-                    }
-                    .transition(.opacity)
-                }
-
-                // Left-edge vertical brightness gesture strip
-                if settings.brightnessGestureEnabled && !showHUD && !showSettings {
-                    HStack {
-                        Color.clear
-                            .frame(width: 26)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 12)
-                                    .onChanged { value in
-                                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                                        adjustBrightness(verticalTranslation: value.translation.height)
-                                    }
-                                    .onEnded { _ in
-                                        dragStartBrightness = nil
-                                        scheduleHideBrightnessHUD()
-                                    }
-                            )
-                        Spacer()
-                    }
-                    .ignoresSafeArea()
-                }
-
-                // Quick action toast pill (e.g. Copy / Purify feedback)
-                if let toast = quickToast {
-                    VStack {
-                        Text(toast)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.inkPrimary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 9)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
-                            .shadow(color: palette.shelfShadow, radius: 10, y: 4)
-                            .padding(.top, 56)
-                        Spacer()
-                    }
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
-
-                // Brightness visual HUD pill
-                if let brightness = brightnessHUDValue {
-                    VStack {
-                        HStack(spacing: 10) {
-                            Image(systemName: brightness > 0.5 ? "sun.max.fill" : "sun.min.fill")
-                                .font(.caption)
-                                .foregroundStyle(palette.accent)
-                            ProgressView(value: Double(brightness))
-                                .tint(palette.accent)
-                                .frame(width: 110)
-                            Text("\(Int(brightness * 100))%")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(palette.inkPrimary)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .shadow(color: palette.shelfShadow.opacity(0.14), radius: 10, y: 4)
-                        .padding(.top, 56)
-                        Spacer()
-                    }
-                    .allowsHitTesting(false)
-                .transition(.opacity)
-            }
-        }
-    }
-
-    private var readerLifecycleStage: some View {
+    var readerLifecycleStage: some View {
         readerCoreCanvas
         .onAppear {
             themeManager.activeBookOverrideID = book.id
@@ -435,171 +302,6 @@ struct ReaderView: View {
                targetPage != vm.currentPageIndex {
                 vm.jumpToPage(targetPage)
             }
-        }
-    }
-
-    private var readerRootStage: some View {
-        readerMediaCoversStage
-        .sheet(isPresented: $showTOC) {
-            if let vm = viewModel {
-                ReaderTOCView(
-                    chapters: vm.chapters,
-                    currentChapterIndex: vm.currentChapterIndex,
-                    isRefreshing: vm.isRefreshingTOC,
-                    refreshMessage: vm.tocRefreshMessage,
-                    onRefreshTOC: {
-                        Task { await vm.refreshTOC() }
-                    }
-                ) { targetIndex in
-                    showTOC = false
-                    showHUD = false
-                    Task { await vm.loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false) }
-                }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-            }
-        }
-        .sheet(isPresented: $showSourceSwitch) {
-            if let vm = viewModel {
-                SourceSwitchSheet(
-                    book: book,
-                    currentChapterTitle: vm.currentChapterTitle
-                ) {
-                    Task { await vm.reloadAfterSourceSwitch() }
-                }
-            }
-        }
-        .sheet(isPresented: $showInBookSearch) {
-            if let vm = viewModel {
-                InBookSearchSheet(book: book, chapters: vm.chapters) { match in
-                    showHUD = false
-                    Task { await vm.loadSearchMatch(match) }
-                }
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            ReaderSettingsSheet(
-                bookID: book.id,
-                bookTitle: book.title,
-                isAutoPaging: isAutoPaging,
-                onToggleAutoPaging: {
-                    showSettings = false
-                    if isAutoPaging {
-                        stopAutoPaging()
-                    } else if let vm = viewModel {
-                        startAutoPaging(vm: vm)
-                    }
-                },
-                onOpenInBookSearch: {
-                    showSettings = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        showInBookSearch = true
-                    }
-                },
-                canBatchCache: book.sourceType == .customAPI || book.sourceType == .legadoSource,
-                isBatchCaching: viewModel?.isBatchCaching ?? false,
-                batchCacheCompleted: viewModel?.batchCacheCompleted ?? 0,
-                batchCacheTotal: viewModel?.batchCacheTotal ?? 0,
-                onBatchCache: { limit in viewModel?.startBatchCache(limit: limit) },
-                onCancelBatchCache: { viewModel?.cancelBatchCache() }
-            ) {
-                viewModel?.applyTypographyChange()
-            }
-            .presentationDetents([.height(424), .large])
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(424)))
-            .presentationDragIndicator(.visible)
-            .presentationCornerRadius(28)
-        }
-        .sheet(item: $activeCommentSelection) { selection in
-            if let vm = viewModel {
-                ChapterCommentsSheet(
-                    chapterTitle: vm.currentChapterTitle,
-                    anchorID: selection.anchor.id,
-                    chapterGodHighlights: vm.chapterGodHighlights,
-                    localNotes: vm.localNotes(for: selection.anchor.paragraphIndex).map {
-                        ChapterCommentsSheet.LocalNoteRow(
-                            id: $0.id,
-                            content: $0.content,
-                            paragraphExcerpt: $0.paragraphExcerpt,
-                            createdAt: $0.createdAt
-                        )
-                    },
-                    onAddLocalNote: { content in
-                        vm.submitLocalNote(content, for: selection)
-                    },
-                    onDeleteLocalNote: { noteID in
-                        guard vm.commentAnchor(for: selection) != nil else { return }
-                        guard let note = vm.currentChapterLocalNotes.first(where: { $0.id == noteID }) else { return }
-                        vm.deleteLocalNote(note)
-                    },
-                    commentAnchorProvider: { _ in
-                        vm.commentAnchor(for: selection)
-                    }
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var readerMediaCoversStage: some View {
-        readerLifecycleStage
-        .sheet(item: $quoteCardParagraph) { para in
-            QuoteCardSheet(
-                excerpt: para.text,
-                noteText: viewModel?.localNotes(for: para.index).first(where: { !$0.content.isEmpty })?.content ?? "",
-                bookTitle: book.title,
-                author: book.author,
-                chapterTitle: viewModel?.currentChapterTitle ?? ""
-            )
-        }
-        .sheet(isPresented: $showIllustrationGallery) {
-            EPUBIllustrationGallery(urls: illustrationURLs, chapterTitle: viewModel?.currentChapterTitle ?? "")
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showAICompanion) {
-            if let vm = viewModel {
-                AIReadingCompanionSheet(
-                    book: book,
-                    currentChapterIndex: vm.currentChapterIndex,
-                    currentChapterTitle: vm.currentChapterTitle,
-                    currentChapterText: vm.aiReadContextText,
-                    initialQuery: aiCompanionInitialQuery
-                )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            }
-        }
-        .sheet(isPresented: $showHighlightRules, onDismiss: {
-            viewModel?.applyTypographyChange()
-        }) {
-            HighlightRulesView(currentBookTitle: book.title, isSheet: true)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
-            if viewModel?.detectedAudioStream != nil {
-                dismiss()
-            }
-        }) {
-            AudiobookPlayerView {
-                showAudioPlayer = false
-            }
-        }
-        .fullScreenCover(isPresented: $showMangaReader, onDismiss: {
-            if viewModel?.detectedMangaImages != nil {
-                dismiss()
-            }
-        }) {
-            MangaReaderView(book: book, initialImages: viewModel?.detectedMangaImages)
-        }
-        .fullScreenCover(isPresented: $showVideoPlayer, onDismiss: {
-            if viewModel?.detectedVideoStream != nil {
-                dismiss()
-            }
-        }) {
-            VideoPlayerView(book: book, initialStream: viewModel?.detectedVideoStream)
         }
     }
 
@@ -839,210 +541,5 @@ struct ReaderView: View {
                 }
             }
         }
-    }
-
-    func showQuickToast(_ text: String) {
-        toastTask?.cancel()
-        withAnimation(.easeInOut(duration: 0.2)) {
-            quickToast = text
-        }
-        toastTask = Task {
-            try? await Task.sleep(for: .seconds(1.8))
-            if !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    quickToast = nil
-                }
-            }
-        }
-    }
-
-    func dismissAllReaderOverlays() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            showSettings = false
-            showHUD = false
-            selectedParagraph = nil
-            selectedText = nil
-        }
-    }
-
-    func toggleOrDismissHUD() {
-        withAnimation(.easeInOut(duration: 0.22)) {
-            if showSettings || showHUD || selectedParagraph != nil || selectedText != nil {
-                showSettings = false
-                showHUD = false
-                selectedParagraph = nil
-                selectedText = nil
-            } else {
-                showHUD = true
-            }
-        }
-    }
-
-    func activeTTSSpokenParagraphIndex(for vm: ReaderViewModel) -> Int? {
-        guard ttsPlayer.isActive,
-              !ttsPlayer.isAudioStreamMode,
-              ttsPlayer.activeBook?.id == book.id,
-              ttsPlayer.currentChapterIndex == vm.currentChapterIndex else {
-            return nil
-        }
-        let bodyIdx = ttsPlayer.currentParagraphIndex - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-        return bodyIdx >= 0 ? bodyIdx : nil
-    }
-
-    private func bindTTSChapterSync(vm: ReaderViewModel) {
-        ttsPlayer.setChapterSyncHandler(owner: chapterSyncOwner) { syncedBookID, chapterIdx in
-            guard !vm.isPrivacyLocked, syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
-            let privacyGeneration = vm.currentPrivacyGeneration()
-            Task {
-                guard vm.currentPrivacyGeneration() == privacyGeneration else { return }
-                await vm.loadChapter(at: chapterIdx, targetCharOffset: 0, jumpToLastPage: false)
-            }
-        }
-        restoreChapterSyncOnAppear = false
-    }
-
-    private func launchDetectedAudioStream(_ stream: LegadoProvider.ResolvedAudioStream, vm: ReaderViewModel) {
-        guard !showAudioPlayer, !appPrivacyLocked, !vm.isPrivacyLocked else { return }
-        recordReadingSession()
-        volumeMonitor.stop()
-        ttsPlayer.startAudioBook(
-            book: book,
-            chapterIndex: vm.currentChapterIndex,
-            resumeSeconds: 0,
-            preResolvedStream: stream,
-            modelContext: modelContext,
-            settings: settings,
-            apiConfig: apiConfig.snapshot
-        )
-        updateReadingSession()
-        showAudioPlayer = true
-    }
-
-    func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
-        recordReadingSession()
-        bindTTSChapterSync(vm: vm)
-        ttsPlayer.startBookPlayback(
-            book: book,
-            chapters: vm.chapters,
-            chapterIndex: vm.currentChapterIndex,
-            chapterTitle: vm.currentChapterTitle,
-            text: vm.currentChapterText,
-            modelContext: modelContext,
-            settings: settings,
-            apiConfigSnapshot: apiConfig.snapshot,
-            startingAt: paragraphIndex
-        )
-        updateReadingSession()
-        volumeMonitor.stop()
-    }
-
-    private func syncVolumeMonitor(vm: ReaderViewModel) {
-        if !appPrivacyLocked && !vm.isPrivacyLocked && settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
-            volumeMonitor.onVolumeUp = {
-                Task { await vm.turnPageBackward() }
-            }
-            volumeMonitor.onVolumeDown = {
-                Task { await vm.turnPageForward() }
-            }
-            volumeMonitor.start()
-        } else {
-            volumeMonitor.stop()
-        }
-    }
-
-    private func startAutoPaging(vm: ReaderViewModel) {
-        let privacyGeneration = vm.currentPrivacyGeneration()
-        guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
-        stopAutoPaging()
-        isAutoPaging = true
-        autoPageTask = Task {
-            while !Task.isCancelled && isAutoPaging {
-                let seconds = max(2.0, settings.autoPageIntervalSeconds)
-                try? await Task.sleep(for: .seconds(seconds))
-                if Task.isCancelled || !isAutoPaging { break }
-                guard vm.currentPrivacyGeneration() == privacyGeneration, !vm.isPrivacyLocked else {
-                    isAutoPaging = false
-                    break
-                }
-                if vm.currentChapterIndex + 1 >= vm.chapters.count && vm.currentPageIndex + 1 >= vm.pageSlices.count {
-                    isAutoPaging = false
-                    break
-                }
-                await vm.turnPageForward()
-            }
-        }
-    }
-
-    func stopAutoPaging() {
-        autoPageTask?.cancel()
-        autoPageTask = nil
-        isAutoPaging = false
-    }
-
-    private var activeScreen: UIScreen? {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
-    }
-
-    private func adjustBrightness(verticalTranslation: CGFloat) {
-        guard let screen = activeScreen else { return }
-        if dragStartBrightness == nil {
-            dragStartBrightness = screen.brightness
-        }
-        let base = dragStartBrightness ?? screen.brightness
-        let delta = -verticalTranslation / 320.0
-        setBrightness(base + delta)
-    }
-
-    /// Shared by the left-edge drag strip and custom tap zones, so both show the same HUD.
-    private func setBrightness(_ target: Double) {
-        guard let screen = activeScreen else { return }
-        let clamped = min(max(target, 0.02), 1.0)
-        screen.brightness = clamped
-        brightnessHUDValue = clamped
-        brightnessHideTask?.cancel()
-        scheduleHideBrightnessHUD()
-    }
-
-    private func toggleThemeFromTapZone() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            settings.theme = settings.theme.isDark ? .paper : .dark
-        }
-    }
-
-    private func scheduleHideBrightnessHUD() {
-        brightnessHideTask?.cancel()
-        brightnessHideTask = Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            if !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    brightnessHUDValue = nil
-                }
-            }
-        }
-    }
-
-    private var shouldTrackReading: Bool {
-        isReaderVisible && scenePhase == .active && !ttsPlayer.wantsPlayback && !ttsPlayer.isPrivacyLocked
-    }
-
-    private func updateReadingSession() {
-        if shouldTrackReading {
-            readingRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
-        } else {
-            viewModel?.flushProgressSave(updateLastReadAt: true)
-            recordReadingSession()
-        }
-    }
-
-    private func recordReadingSession() {
-        let now = Date.now
-        let records = readingRecorder.finish(at: now, minimumSeconds: 5)
-        guard !records.isEmpty else { return }
-        for record in records {
-            modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
-                dayKey: record.dayKey, durationSeconds: record.durationSeconds,
-                recordedAt: now, startedAt: record.startedAt, activityKind: .reading))
-        }
-        try? modelContext.save()
     }
 }

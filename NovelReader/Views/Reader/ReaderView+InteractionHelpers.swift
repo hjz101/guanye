@@ -1,0 +1,209 @@
+import SwiftData
+import SwiftUI
+
+extension ReaderView {
+    func showQuickToast(_ text: String) {
+        toastTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            quickToast = text
+        }
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    quickToast = nil
+                }
+            }
+        }
+    }
+
+    func dismissAllReaderOverlays() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showSettings = false
+            showHUD = false
+            selectedParagraph = nil
+            selectedText = nil
+        }
+    }
+
+    func toggleOrDismissHUD() {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            if showSettings || showHUD || selectedParagraph != nil || selectedText != nil {
+                showSettings = false
+                showHUD = false
+                selectedParagraph = nil
+                selectedText = nil
+            } else {
+                showHUD = true
+            }
+        }
+    }
+
+    func activeTTSSpokenParagraphIndex(for vm: ReaderViewModel) -> Int? {
+        guard ttsPlayer.isActive,
+              !ttsPlayer.isAudioStreamMode,
+              ttsPlayer.activeBook?.id == book.id,
+              ttsPlayer.currentChapterIndex == vm.currentChapterIndex else {
+            return nil
+        }
+        let bodyIdx = ttsPlayer.currentParagraphIndex - (vm.currentChapterTitle.isEmpty ? 0 : 1)
+        return bodyIdx >= 0 ? bodyIdx : nil
+    }
+
+    func bindTTSChapterSync(vm: ReaderViewModel) {
+        ttsPlayer.setChapterSyncHandler(owner: chapterSyncOwner) { syncedBookID, chapterIdx in
+            guard !vm.isPrivacyLocked, syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+            let privacyGeneration = vm.currentPrivacyGeneration()
+            Task {
+                guard vm.currentPrivacyGeneration() == privacyGeneration else { return }
+                await vm.loadChapter(at: chapterIdx, targetCharOffset: 0, jumpToLastPage: false)
+            }
+        }
+        restoreChapterSyncOnAppear = false
+    }
+
+    func launchDetectedAudioStream(_ stream: LegadoProvider.ResolvedAudioStream, vm: ReaderViewModel) {
+        guard !showAudioPlayer, !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+        recordReadingSession()
+        volumeMonitor.stop()
+        ttsPlayer.startAudioBook(
+            book: book,
+            chapterIndex: vm.currentChapterIndex,
+            resumeSeconds: 0,
+            preResolvedStream: stream,
+            modelContext: modelContext,
+            settings: settings,
+            apiConfig: apiConfig.snapshot
+        )
+        updateReadingSession()
+        showAudioPlayer = true
+    }
+
+    func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
+        recordReadingSession()
+        bindTTSChapterSync(vm: vm)
+        ttsPlayer.startBookPlayback(
+            book: book,
+            chapters: vm.chapters,
+            chapterIndex: vm.currentChapterIndex,
+            chapterTitle: vm.currentChapterTitle,
+            text: vm.currentChapterText,
+            modelContext: modelContext,
+            settings: settings,
+            apiConfigSnapshot: apiConfig.snapshot,
+            startingAt: paragraphIndex
+        )
+        updateReadingSession()
+        volumeMonitor.stop()
+    }
+
+    func syncVolumeMonitor(vm: ReaderViewModel) {
+        if !appPrivacyLocked && !vm.isPrivacyLocked && settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
+            volumeMonitor.onVolumeUp = {
+                Task { await vm.turnPageBackward() }
+            }
+            volumeMonitor.onVolumeDown = {
+                Task { await vm.turnPageForward() }
+            }
+            volumeMonitor.start()
+        } else {
+            volumeMonitor.stop()
+        }
+    }
+
+    func startAutoPaging(vm: ReaderViewModel) {
+        let privacyGeneration = vm.currentPrivacyGeneration()
+        guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+        stopAutoPaging()
+        isAutoPaging = true
+        autoPageTask = Task {
+            while !Task.isCancelled && isAutoPaging {
+                let seconds = max(2.0, settings.autoPageIntervalSeconds)
+                try? await Task.sleep(for: .seconds(seconds))
+                if Task.isCancelled || !isAutoPaging { break }
+                guard vm.currentPrivacyGeneration() == privacyGeneration, !vm.isPrivacyLocked else {
+                    isAutoPaging = false
+                    break
+                }
+                if vm.currentChapterIndex + 1 >= vm.chapters.count && vm.currentPageIndex + 1 >= vm.pageSlices.count {
+                    isAutoPaging = false
+                    break
+                }
+                await vm.turnPageForward()
+            }
+        }
+    }
+
+    func stopAutoPaging() {
+        autoPageTask?.cancel()
+        autoPageTask = nil
+        isAutoPaging = false
+    }
+
+    private var activeScreen: UIScreen? {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
+    }
+
+    func adjustBrightness(verticalTranslation: CGFloat) {
+        guard let screen = activeScreen else { return }
+        if dragStartBrightness == nil {
+            dragStartBrightness = screen.brightness
+        }
+        let base = dragStartBrightness ?? screen.brightness
+        let delta = -verticalTranslation / 320.0
+        setBrightness(base + delta)
+    }
+
+    /// Shared by the left-edge drag strip and custom tap zones, so both show the same HUD.
+    func setBrightness(_ target: Double) {
+        guard let screen = activeScreen else { return }
+        let clamped = min(max(target, 0.02), 1.0)
+        screen.brightness = clamped
+        brightnessHUDValue = clamped
+        brightnessHideTask?.cancel()
+        scheduleHideBrightnessHUD()
+    }
+
+    func toggleThemeFromTapZone() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            settings.theme = settings.theme.isDark ? .paper : .dark
+        }
+    }
+
+    func scheduleHideBrightnessHUD() {
+        brightnessHideTask?.cancel()
+        brightnessHideTask = Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    brightnessHUDValue = nil
+                }
+            }
+        }
+    }
+
+    var shouldTrackReading: Bool {
+        isReaderVisible && scenePhase == .active && !ttsPlayer.wantsPlayback && !ttsPlayer.isPrivacyLocked
+    }
+
+    func updateReadingSession() {
+        if shouldTrackReading {
+            readingRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+        } else {
+            viewModel?.flushProgressSave(updateLastReadAt: true)
+            recordReadingSession()
+        }
+    }
+
+    func recordReadingSession() {
+        let now = Date.now
+        let records = readingRecorder.finish(at: now, minimumSeconds: 5)
+        guard !records.isEmpty else { return }
+        for record in records {
+            modelContext.insert(ReadingSession(bookID: record.bookID, bookTitle: record.bookTitle,
+                dayKey: record.dayKey, durationSeconds: record.durationSeconds,
+                recordedAt: now, startedAt: record.startedAt, activityKind: .reading))
+        }
+        try? modelContext.save()
+    }
+}

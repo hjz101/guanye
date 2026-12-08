@@ -2,6 +2,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 import JavaScriptCore
+import PublicSuffixList
 
 extension LegadoJSSandbox {
     // MARK: - Rhino Compatibility Shim
@@ -36,6 +37,7 @@ extension LegadoJSSandbox {
       android: {
         util: {
           Base64: {
+            __javaSimpleName: 'Base64',
             encodeToString: function(input, flags) {
               if (typeof input === 'string') return input;
               return String(input || '');
@@ -46,9 +48,11 @@ extension LegadoJSSandbox {
       java: {
         lang: {
           Thread: {
+            __javaSimpleName: 'Thread',
             sleep: function(ms) { __legadoSleep(Number(ms) || 0); }
           },
           System: {
+            __javaSimpleName: 'System',
             arraycopy: function(src, srcPos, dest, destPos, length) {
               for (var i = 0; i < length; i++) {
                 dest[destPos + i] = src[srcPos + i];
@@ -66,6 +70,7 @@ extension LegadoJSSandbox {
         },
         util: {
           Arrays: {
+            __javaSimpleName: 'Arrays',
             copyOf: function(arr, newLen) {
               var out = new Array(newLen);
               for (var i = 0; i < newLen; i++) {
@@ -77,16 +82,34 @@ extension LegadoJSSandbox {
         },
         net: {
           URL: function(u) {
+            if (!(this instanceof Packages.java.net.URL)) return new Packages.java.net.URL(u);
             var s = String(u || '');
             var m = s.match(/^(https?:)\\/\\/([^\\/?#]+)([^?#]*)/i);
             this._raw = s;
             this._protocol = m ? m[1].replace(':', '') : 'https';
             this._host = m ? m[2] : '';
             this._path = m ? (m[3] || '/') : '/';
-            this.getHost = function() { return this._host.split(':')[0]; };
-            this.getProtocol = function() { return this._protocol; };
-            this.getPath = function() { return this._path; };
+            this.host = this._host.split(':')[0];
+            this.protocol = this._protocol;
+            this.path = this._path;
+            this.getHost = function() { return this.host; };
+            this.getProtocol = function() { return this.protocol; };
+            this.getPath = function() { return this.path; };
             this.toString = function() { return this._raw; };
+          }
+        }
+      },
+      okhttp3: {
+        HttpUrl: {
+          __javaSimpleName: 'HttpUrl',
+          parse: function(u) {
+            var s = String(u || '');
+            return {
+              topPrivateDomain: function() {
+                var d = __legadoTopPrivateDomain(s);
+                return d ? d : null;
+              }
+            };
           }
         }
       },
@@ -135,11 +158,66 @@ extension LegadoJSSandbox {
         }
       }
     };
-    var javaImporter = function() { return {}; };
+    (function() {
+      var named = [
+        [Packages.android.util.Base64, 'Base64'],
+        [Packages.java.lang.Thread, 'Thread'],
+        [Packages.java.lang.System, 'System'],
+        [Packages.java.lang.String, 'String'],
+        [Packages.java.util.Arrays, 'Arrays'],
+        [Packages.java.net.URL, 'URL'],
+        [Packages.okhttp3.HttpUrl, 'HttpUrl']
+      ];
+      for (var i = 0; i < named.length; i++) {
+        try {
+          Object.defineProperty(named[i][0], '__javaSimpleName', { value: named[i][1], enumerable: false, configurable: true });
+        } catch (_) {}
+      }
+      if (typeof String.fromCharCode === 'function') Packages.java.lang.String.fromCharCode = String.fromCharCode;
+      if (typeof String.fromCodePoint === 'function') Packages.java.lang.String.fromCodePoint = String.fromCodePoint;
+      if (typeof String.raw === 'function') Packages.java.lang.String.raw = String.raw;
+    })();
+    var javaImporter = function() {
+      var importer = {};
+      function importClass(cls) {
+        if (!cls || (typeof cls !== 'object' && typeof cls !== 'function')) {
+          throw new TypeError('Invalid Java class');
+        }
+        var name = cls.__javaSimpleName || cls.name;
+        if (name) {
+          importer[name] = cls;
+        }
+      }
+      function importPackage(pkg) {
+        if (!pkg || typeof pkg !== 'object') return;
+        for (var k in pkg) {
+          if (Object.prototype.hasOwnProperty.call(pkg, k)) {
+            importer[k] = pkg[k];
+          }
+        }
+      }
+      Object.defineProperty(importer, 'importClass', { value: importClass, enumerable: false, configurable: true });
+      Object.defineProperty(importer, 'importPackage', { value: importPackage, enumerable: false, configurable: true });
+      for (var i = 0; i < arguments.length; i++) {
+        var arg = arguments[i];
+        if (!arg) continue;
+        if (arg.__javaSimpleName || typeof arg === 'function') importClass(arg);
+        else importPackage(arg);
+      }
+      return importer;
+    };
     var JavaImporter = javaImporter;
     """
 
     // MARK: - Binary / Crypto Helpers
+
+    static func topPrivateDomain(for urlString: String) -> String {
+        guard let url = URL(string: urlString),
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return ""
+        }
+        return PublicSuffixList.effectiveTLDPlusOne(host) ?? ""
+    }
 
     static func convertChineseScript(_ text: String, toTraditional: Bool) -> String {
         guard !text.isEmpty else { return text }

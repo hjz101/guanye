@@ -268,4 +268,30 @@ final class LegadoSafetyTests: XCTestCase {
         let stream = LegadoProvider.parseAudioStreamSpec(raw, baseUrl: "https://source.example.test")
         XCTAssertEqual(stream?.url.absoluteString, "https://cdn.example.test/audio/ep001.mp3?token=abc")
     }
+
+    func testJavaImporterImportClassURLAndHttpUrlTopPrivateDomain() throws {
+        let script = """
+        var ji = new JavaImporter();
+        ji.importClass(Packages.android.util.Base64);
+        ji.importClass(Packages.java.lang.String);
+        ji.importClass(Packages.java.net.URL);
+        ji.importClass(Packages.okhttp3.HttpUrl);
+        with (ji) {
+            var u1 = URL('https://sub.fanqienovel.com:8443/path/a?x=1');
+            var u2 = new URL('http://example.co.uk/test');
+            [
+                u1.host,
+                u1.getHost(),
+                u1.protocol,
+                u1.path,
+                HttpUrl.parse('https://sub.fanqienovel.com/foo').topPrivateDomain(),
+                HttpUrl.parse('https://a.example.co.uk/foo').topPrivateDomain(),
+                Base64.encodeToString('ok', 2),
+                String.fromCharCode(65) + String(42)
+            ].join('|');
+        }
+        """
+        let output = try LegadoJSSandbox.evaluate(script: script, result: "", baseUrl: "https://safe.test")
+        XCTAssertEqual(output, "sub.fanqienovel.com|sub.fanqienovel.com|https|/path/a|fanqienovel.com|example.co.uk|ok|A42")
+    }
 }

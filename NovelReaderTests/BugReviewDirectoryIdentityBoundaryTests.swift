@@ -5,6 +5,126 @@ import XCTest
 
 @MainActor
 final class BugReviewDirectoryIdentityBoundaryTests: XCTestCase {
+    func testInsertedChapterMigratesProgressBookmarksNotesAndSearchTargetsByIdentity() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let book = makeBook(in: context)
+        book.chapters[0].cachedContent = "甲章正文"
+        let original = Chapter(index: 1, title: "乙章", url: "https://old.test/c1",
+                               cachedContent: String(repeating: "稳定锚点留在原章节。\n", count: 250), book: book)
+        context.insert(original)
+        book.currentChapterIndex = 1
+        let mark = Bookmark(chapterIndex: 1, chapterTitle: original.title, charOffset: 20, excerpt: "稳定锚点书签", book: book, positionKind: .textUTF16)
+        let note = LocalReaderNote(bookID: book.id, chapterIndex: 1, paragraphIndex: 0, content: "稳定锚点笔记")
+        context.insert(mark)
+        context.insert(note)
+        try context.save()
+        let suite = "directory-migration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ReaderSettingsStore(defaults: defaults)
+        settings.pageTurnMode = .vertical
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: settings,
+            chapterResolver: { ParsedStructuredChapter(plainText: $0.cachedContent ?? "公告", comments: .empty) },
+            chapterListResolver: { [
+                ChapterMeta(index: 0, title: "公告", url: "https://old.test/notice"),
+                ChapterMeta(index: 1, title: "原第一章", url: "https://old.test/c0"),
+                ChapterMeta(index: 2, title: "乙章", url: "https://old.test/c1")
+            ] })
+        await vm.loadInitialChapter()
+        vm.jumpToPage(1)
+        let offset = vm.currentCharOffset
+        let search = LocalLibrarySearchService()
+        var oldHits: [LocalLibraryHit] = []
+        await search.search(keyword: "稳定锚点", in: context, onBatch: { oldHits += $0 }, onFinish: {}).value
+        let oldTarget = try XCTUnwrap(oldHits.first { $0.kind == .content }?.readingTarget)
+
+        await vm.refreshTOC()
+
+        XCTAssertEqual(book.currentChapterIndex, 2)
+        XCTAssertEqual(book.currentCharOffset, offset)
+        XCTAssertEqual(vm.currentChapterIndex, 2)
+        XCTAssertEqual(vm.renderedChapterIndex, 2)
+        XCTAssertEqual(vm.currentCharOffset, offset)
+        XCTAssertEqual(vm.scrollAnchor?.chapterIndex, 2)
+        XCTAssertEqual(vm.pendingVerticalScrollAnchor?.chapterIndex, 2)
+        XCTAssertEqual(mark.chapterIndex, 2)
+        XCTAssertEqual(note.chapterIndex, 2)
+        XCTAssertEqual(book.sortedChapters[2].id, original.id)
+        var newHits: [LocalLibraryHit] = []
+        await search.search(keyword: "稳定锚点", in: context, onBatch: { newHits += $0 }, onFinish: {}).value
+        XCTAssertEqual(Set(newHits.map(\.kind)), [.content, .bookmark, .note])
+        for hit in newHits {
+            XCTAssertEqual(hit.chapterIndex, 2)
+            XCTAssertEqual(hit.readingTarget.chapterIndex, 2)
+            XCTAssertEqual(hit.readingTarget.chapterID, original.id)
+        }
+        await vm.loadLocalLibraryTarget(oldTarget)
+        XCTAssertEqual(vm.currentChapterIndex, 2, "A result captured before refresh must follow its chapter UUID")
+        vm.preloadTask?.cancel()
+    }
+
+    func testRemovedOrReplacedChapterDetachesAnnotationsAndResetsResumeOffset() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let book = makeBook(in: context)
+        book.currentCharOffset = 123
+        let mark = Bookmark(chapterIndex: 0, chapterTitle: "原第一章", charOffset: 123, excerpt: "保留内容", book: book)
+        let note = LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 3, content: "保留笔记")
+        context.insert(mark)
+        context.insert(note)
+        book.mergeOnlineDirectory([ChapterMeta(index: 0, title: "另一章", url: "https://old.test/replacement")], in: context, discoveredAt: .now)
+        XCTAssertEqual(book.currentChapterIndex, 0)
+        XCTAssertEqual(book.currentCharOffset, 0)
+        XCTAssertEqual(mark.chapterIndex, -1)
+        XCTAssertEqual(note.chapterIndex, -1)
+        XCTAssertEqual(mark.excerpt, "保留内容")
+        XCTAssertEqual(note.content, "保留笔记")
+    }
+
+    func testSearchTargetsRejectReusedChapterIDAfterItsOriginalURLIsRemoved() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let book = makeBook(in: context)
+        let chapter = try XCTUnwrap(book.chapters.first)
+        chapter.cachedContent = "原章搜索锚点"
+        let mark = Bookmark(chapterIndex: 0, chapterTitle: chapter.title, charOffset: 0, excerpt: "书签搜索锚点", book: book, positionKind: .textUTF16)
+        context.insert(mark)
+        context.insert(LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 0, content: "笔记搜索锚点"))
+        try context.save()
+        let search = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        await search.search(keyword: "搜索锚点", in: context, onBatch: { hits += $0 }, onFinish: {}).value
+        XCTAssertEqual(hits.count, 3)
+        let id = chapter.id
+        book.mergeOnlineDirectory([ChapterMeta(index: 0, title: "替换章节", url: "https://old.test/replacement")], in: context, discoveredAt: .now)
+        XCTAssertEqual(book.sortedChapters[0].id, id)
+        let suite = "removed-search-target.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var requests = 0
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults),
+                                 chapterResolver: { _ in requests += 1; return ParsedStructuredChapter(plainText: "不应加载", comments: .empty) })
+        for hit in hits { await vm.loadLocalLibraryTarget(hit.readingTarget) }
+        XCTAssertEqual(requests, 0, "Old search hits cannot follow a reused model ID into a different chapter")
+        XCTAssertTrue(vm.currentChapterText.isEmpty)
+    }
+
+    func testSearchHitUsesSortedPositionForSparseSourceIndices() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let book = makeBook(in: context)
+        book.chapters[0].index = 10
+        book.chapters[0].cachedContent = "稀疏索引搜索锚点"
+        try context.save()
+        let search = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        await search.search(keyword: "搜索锚点", in: context, onBatch: { hits += $0 }, onFinish: {}).value
+        let hit = try XCTUnwrap(hits.first)
+        XCTAssertEqual(hit.chapterIndex, 10)
+        XCTAssertEqual(hit.readingTarget.chapterIndex, 0)
+    }
+
     func testRenumberingMovesCachedBodyAndCommentsWithStableURL() throws {
         let container = try makeContainer()
         let context = container.mainContext
@@ -168,7 +288,7 @@ final class BugReviewDirectoryIdentityBoundaryTests: XCTestCase {
     }
 
     private func makeContainer() throws -> ModelContainer {
-        let schema = Schema([Book.self, Chapter.self, Bookmark.self])
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self])
         return try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
     }
 

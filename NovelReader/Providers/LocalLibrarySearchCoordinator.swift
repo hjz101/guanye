@@ -91,7 +91,7 @@ final class LocalLibrarySearchService {
                         chapterIndex: chapter.index, chapterTitle: title,
                         snippet: snippet.text, highlightRange: snippet.highlight,
                         paragraphIndex: match.bodyParagraphIndex,
-                        readingTarget: LocalLibraryReadingTarget(chapterID: chapter.id, chapterIndex: chapterPosition, position: .searchMatch(match))
+                        readingTarget: LocalLibraryReadingTarget(chapterID: chapter.id, chapterIndex: chapterPosition, position: .searchMatch(match), chapterMeta: chapter.meta)
                     ))
                     perBook += 1
                 }
@@ -112,7 +112,8 @@ final class LocalLibrarySearchService {
                     id: "note-\(note.id.uuidString)",
                     readingTarget: LocalLibraryReadingTarget(
                         chapterID: chapters.indices.contains(note.chapterIndex) ? chapters[note.chapterIndex].id : nil,
-                        chapterIndex: note.chapterIndex, position: .paragraph(max(0, note.paragraphIndex)))
+                        chapterIndex: note.chapterIndex, position: .paragraph(max(0, note.paragraphIndex)),
+                        chapterMeta: chapters.indices.contains(note.chapterIndex) ? chapters[note.chapterIndex].meta : nil)
                 ))
                 perBook += 1
                 try await emitIfNeeded()
@@ -131,7 +132,8 @@ final class LocalLibrarySearchService {
                     id: "bookmark-\(mark.id.uuidString)",
                     readingTarget: LocalLibraryReadingTarget(
                         chapterID: chapters.indices.contains(mark.chapterIndex) ? chapters[mark.chapterIndex].id : nil,
-                        chapterIndex: mark.chapterIndex, position: .bookmark(mark.id))
+                        chapterIndex: mark.chapterIndex, position: .bookmark(mark.id),
+                        chapterMeta: chapters.indices.contains(mark.chapterIndex) ? chapters[mark.chapterIndex].meta : nil)
                 ))
                 perBook += 1
                 try await emitIfNeeded()

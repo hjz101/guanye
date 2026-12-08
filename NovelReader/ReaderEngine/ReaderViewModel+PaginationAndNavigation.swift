@@ -113,6 +113,12 @@ extension ReaderViewModel {
     }
 
     private func scheduleDebouncedProgressSave() {
+        guard renderedChapterIndex == currentChapterIndex, !isChapterLoadInFlight, !isLoading,
+              errorMessage == nil, !hasPaginationError, chapters.indices.contains(currentChapterIndex) else { return }
+        let chapter = chapters[currentChapterIndex]
+        pendingProgressSnapshot = ProgressSnapshot(chapterID: chapter.id, meta: chapter.meta,
+            charOffset: currentCharOffset,
+            finishedChapter: settings.pageTurnMode != .vertical && currentPageIndex == pageSlices.count - 1)
         hasPendingProgressSave = true
         progressSaveTask?.cancel()
         let generation = currentPrivacyGeneration()
@@ -126,9 +132,11 @@ extension ReaderViewModel {
     func flushProgressSave(updateLastReadAt: Bool = true) {
         progressSaveTask?.cancel()
         progressSaveTask = nil
-        guard hasPendingProgressSave else { return }
-        hasPendingProgressSave = false
-        saveProgress(updateLastReadAt: updateLastReadAt)
+        guard hasPendingProgressSave, let snapshot = pendingProgressSnapshot else { return }
+        let ordered = book.sortedChapters
+        guard let position = ordered.firstIndex(where: { $0.id == snapshot.chapterID && $0.meta == snapshot.meta }) else { return }
+        persistLocalProgress(position: position, charOffset: snapshot.charOffset,
+                             finishedChapter: snapshot.finishedChapter, updateLastReadAt: updateLastReadAt)
     }
 
     var aiReadContextText: String {
@@ -236,14 +244,24 @@ extension ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         progressSaveTask?.cancel()
         progressSaveTask = nil
-        hasPendingProgressSave = false
-        book.updateUnreadProgress(position: currentChapterIndex,
-            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1))
-        book.currentChapterIndex = currentChapterIndex
-        book.currentCharOffset = currentCharOffset
+        persistLocalProgress(position: currentChapterIndex, charOffset: currentCharOffset,
+            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1),
+            updateLastReadAt: updateLastReadAt)
+    }
+
+    private func persistLocalProgress(position: Int, charOffset: Int, finishedChapter: Bool, updateLastReadAt: Bool) {
+        book.updateUnreadProgress(position: position, finishedChapter: finishedChapter)
+        book.currentChapterIndex = position
+        book.currentCharOffset = charOffset
         if updateLastReadAt {
             book.lastReadAt = .now
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+            hasPendingProgressSave = false
+            pendingProgressSnapshot = nil
+        } catch {
+            // Keep the confirmed snapshot available for a later local flush.
+        }
     }
 }

@@ -36,6 +36,17 @@ extension MangaReaderView {
         return LegadoProvider(source: src)
     }
 
+    private func resolveImages(for chapter: ChapterMeta) async throws -> [LegadoProvider.ResolvedMangaImage] {
+        try Task.checkCancellation()
+        if book.sourceType == .localCBZ {
+            let urls = LocalCBZProvider().imageURLs(for: book.id, pageList: chapter.url)
+            guard !urls.isEmpty else { throw BookProviderError.parseError("本地漫画图片不存在，请重新导入") }
+            return urls.enumerated().map { LegadoProvider.ResolvedMangaImage(index: $0.offset, url: $0.element, headers: [:]) }
+        }
+        guard let provider = resolveProvider() else { throw BookProviderError.notConfigured("未找到对应的漫画书源") }
+        return try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: chapter)
+    }
+
     func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
         guard canCommit(epoch: section.epoch), loadedSections.contains(where: { $0.id == section.id }) else { return }
         visiblePageIndex = pageIndex
@@ -121,21 +132,15 @@ extension MangaReaderView {
             initialErrorMessage = "当前漫画暂无可用章节"
             return
         }
-        guard let provider = resolveProvider() else {
-            isLoadingInitial = false
-            initialErrorMessage = "未找到对应的漫画书源"
-            return
-        }
-
         currentChapterIndex = index
         visiblePageIndex = 0
         zoomScale = 1.0
         isLoadingInitial = true
 
         let ch = chapters[index]
-        let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
+        let meta = ch.meta
         await loads.load(epoch: epoch, resolve: {
-            try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+            try await resolveImages(for: meta)
         }, success: { resolved in
             commitChapter(resolved, index: index, title: ch.title, epoch: epoch)
         }, failure: { error in
@@ -165,16 +170,18 @@ extension MangaReaderView {
         guard lastLoaded.epoch == epoch, !Task.isCancelled else { return }
         let nextIdx = lastLoaded.chapterIndex + 1
         guard chapters.indices.contains(nextIdx),
-              !loadedSections.contains(where: { $0.chapterIndex == nextIdx }),
-              let provider = resolveProvider() else { return }
+              !loadedSections.contains(where: { $0.chapterIndex == nextIdx }) else { return }
 
         loadingNextChapterIndex = nextIdx
+        defer {
+            if loads.isCurrent(epoch), loadingNextChapterIndex == nextIdx { loadingNextChapterIndex = nil }
+        }
         nextChapterError = nil
 
         let ch = chapters[nextIdx]
-        let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
+        let meta = ch.meta
         await loads.load(epoch: epoch, resolve: {
-            try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+            try await resolveImages(for: meta)
         }, success: { resolved in
             guard canCommit(epoch: epoch),
                   loadedSections.last?.id == lastLoaded.id, loadedSections.last?.chapterIndex == nextIdx - 1 else { return }

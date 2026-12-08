@@ -34,18 +34,11 @@ extension InteractiveReaderPageContainerController {
         // While a selection is active, taps outside it are consumed by ReaderView's dismiss layer;
         // don't also turn the page underneath it.
         if state.hasActiveTextSelection { return }
-        // Fast-reader ergonomics: always snap-finish any in-flight turn cleanly so rapid taps never vanish or stall.
-        if let active = activeTransition {
-            // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
-            pendingPageIndex = nil
-            finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
-        }
-
         let location = gesture.location(in: tapView)
         let width = tapView.bounds.width
         guard width > 0 else { return }
 
-        if let onSelectCommentAnchor = state.onSelectCommentAnchor, let currentVC {
+        if activeTransition == nil, let onSelectCommentAnchor = state.onSelectCommentAnchor, let currentVC {
             let pointInPage = currentVC.view.convert(location, from: tapView)
             if let anchorID = currentVC.commentAnchorID(at: pointInPage) {
                 onSelectCommentAnchor(anchorID)

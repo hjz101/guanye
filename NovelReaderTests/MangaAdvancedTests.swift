@@ -1,9 +1,56 @@
 import Foundation
+import SwiftData
+import SwiftUI
+import UIKit
 import XCTest
 @testable import NovelReader
 
 @MainActor
 final class MangaAdvancedTests: XCTestCase {
+    func testPagedPrefetchPreservesChapterEpochAndAllowsNextChapterAppendAndProgress() async throws {
+        let suite = "manga-prefetch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ReaderSettingsStore(defaults: defaults)
+        settings.mangaReadingMode = .leftToRight
+        let container = try ModelContainer(for: Book.self, BookSourceRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(title: "分页本地漫画", sourceType: .localCBZ, lastReadAt: .distantPast)
+        container.mainContext.insert(book)
+        let root = LocalFileStorage.cbzExtractDirectory(for: book.id)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { LocalFileStorage.deleteBookFiles(for: book.id) }
+        let data = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 3, height: 4)).image { _ in }.pngData())
+        let urls = [root.appendingPathComponent("first.png"), root.appendingPathComponent("next.png")]
+        for url in urls { try data.write(to: url) }
+        let first = LegadoProvider.ResolvedMangaImage(index: 0, url: urls[0], headers: [:])
+        let next = LegadoProvider.ResolvedMangaImage(index: 0, url: urls[1], headers: [:])
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("themes"))
+        let player = TTSPlayer(engineConfig: TTSEngineConfigStore(defaults: defaults))
+        defer { player.stop() }
+        var session: MediaLoadSession?
+        var sectionEpoch: UUID?
+        let reader = MangaReaderView(book: book, initialImages: [first], chapterResolver: { _ in
+            sectionEpoch = session?.epoch
+            return [ChapterMeta(index: 0, title: "第一话", url: "first.png"), ChapterMeta(index: 1, title: "第二话", url: "next.png")]
+        })
+        session = reader.loads
+        let host = UIHostingController(rootView: reader.environment(manager).environment(player).environment(settings).modelContainer(container))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+        for _ in 0..<300 where MangaImageCache.shared.memoryImage(for: next) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(sectionEpoch)
+        XCTAssertEqual(session?.epoch, sectionEpoch, "Image prefetch must keep loaded sections' chapter epoch current")
+        XCTAssertNotNil(MangaImageCache.shared.memoryImage(for: next), "The final tile must still append and prewarm the next chapter")
+        XCTAssertGreaterThan(book.lastReadAt, .distantPast)
+        XCTAssertEqual(book.totalChapters, 2)
+    }
 
     // MARK: - Reading mode
 

@@ -1,0 +1,217 @@
+import SwiftUI
+import UIKit
+
+/// Owns chapter identity for bootstrap and privacy-resume payloads across view reloads.
+@MainActor
+final class ChapterMediaResources<Resource> {
+    private struct Payload {
+        let chapterIndex: Int
+        let resource: Resource
+    }
+
+    private var initial: Payload?
+    private var active: Payload?
+    private var privacyResume: Payload?
+
+    init(initial: Resource?, chapterIndex: Int) {
+        self.initial = initial.map { Payload(chapterIndex: chapterIndex, resource: $0) }
+    }
+
+    func bootstrap(at index: Int, use: (Resource) -> Void, resolve: () async -> Void) async {
+        let initial = self.initial
+        self.initial = nil
+        if let initial, initial.chapterIndex == index {
+            use(initial.resource)
+            return
+        }
+        if let resumed = takePrivacyResume(at: index) {
+            use(resumed)
+            return
+        }
+        await resolve()
+    }
+
+    func beginChapter() {
+        active = nil
+        privacyResume = nil
+    }
+
+    func commit(_ resource: Resource, at index: Int) {
+        active = Payload(chapterIndex: index, resource: resource)
+    }
+
+    func pauseForPrivacy() {
+        if let active { privacyResume = active }
+        active = nil
+    }
+
+    func takePrivacyResume(at index: Int) -> Resource? {
+        guard let saved = privacyResume, saved.chapterIndex == index else { return nil }
+        privacyResume = nil
+        return saved.resource
+    }
+
+    func clear() {
+        initial = nil
+        active = nil
+        privacyResume = nil
+    }
+}
+
+/// Lightweight memory + disk image cache for manga pages with custom Legado anti-hotlink headers.
+final class MangaImageCache: @unchecked Sendable {
+    static let shared = MangaImageCache()
+    private let memory = NSCache<NSString, UIImage>()
+    private let flights = SharedMediaFlights<UIImage>()
+    private let disk: MediaDiskStore
+    private let session: URLSession
+
+    init(directory: URL? = nil, session: URLSession = .shared) {
+        self.session = session
+        memory.countLimit = 60
+        memory.totalCostLimit = 128 * 1024 * 1024
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        disk = MediaDiskStore(directory: directory ?? caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)) { $0.pathExtension == "img" }
+    }
+
+    private func request(for item: LegadoProvider.ResolvedMangaImage) -> URLRequest {
+        var request = URLRequest(url: item.url, timeoutInterval: 25)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
+        for key in item.headers.keys.sorted() { request.setValue(item.headers[key], forHTTPHeaderField: key) }
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+                forHTTPHeaderField: "User-Agent"
+            )
+        }
+        return request
+    }
+
+    func cacheKey(for item: LegadoProvider.ResolvedMangaImage) -> String { mediaRequestKey(request(for: item)) }
+    func memoryImage(for item: LegadoProvider.ResolvedMangaImage) -> UIImage? { memory.object(forKey: cacheKey(for: item) as NSString) }
+
+    func fetchImage(_ item: LegadoProvider.ResolvedMangaImage) async throws -> UIImage {
+        try Task.checkCancellation()
+        let request = request(for: item)
+        let key = mediaRequestKey(request)
+        if let image = memory.object(forKey: key as NSString) { return image }
+        return try await flights.value(for: key) { [self] token in
+            try token.check()
+            if let image = memory.object(forKey: key as NSString) { return image }
+            let file = disk.directory.appendingPathComponent(key + ".img")
+            if let data = disk.read(file) {
+                if let image = Self.decode(data) {
+                    try token.commit { memory.setObject(image, forKey: key as NSString, cost: data.count) }
+                    return image
+                }
+                try token.commit { disk.remove(file) }
+            }
+            let (data, response) = try await session.data(for: request)
+            try token.check()
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NSError(domain: "MangaImageCache", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "图片加载失败（HTTP \(http.statusCode)）"])
+            }
+            guard let image = Self.decode(data) else {
+                throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
+            }
+            try token.commit {
+                _ = try? disk.write(data, to: file)
+                memory.setObject(image, forKey: key as NSString, cost: data.count)
+            }
+            return image
+        }
+    }
+
+    private static func decode(_ data: Data) -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        return image.preparingForDisplay() ?? image
+    }
+
+    func clearCache() {
+        flights.clear { memory.removeAllObjects(); disk.clear() }
+    }
+}
+
+struct MangaPageTileView: View {
+    let item: LegadoProvider.ResolvedMangaImage
+    let palette: AppSkinPalette
+
+    @State private var loadedImage: UIImage?
+    @State private var loadError: String?
+    @State private var loadedKey: String?
+    @State private var loads = MediaLoadSession()
+    @State private var retryTask: Task<Void, Never>?
+
+    private var requestKey: String { MangaImageCache.shared.cacheKey(for: item) }
+
+    var body: some View {
+        Group {
+            if loadedKey == requestKey, let img = loadedImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+            } else if loadedKey == requestKey, let loadError {
+                VStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .font(.title3)
+                        .foregroundStyle(palette.inkMuted)
+                    Text("第 \(item.index + 1) 页加载失败：\(loadError)")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .multilineTextAlignment(.center)
+                    Button("重试") {
+                        retryTask?.cancel()
+                        retryTask = Task { await load() }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.accent)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 220)
+                .background(palette.cardElevated)
+            } else {
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .tint(palette.accent)
+                    Text("第 \(item.index + 1) 页")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 360)
+                .background(palette.cardSurface.opacity(0.6))
+            }
+        }
+        .task(id: requestKey) {
+            await load()
+        }
+        .onDisappear {
+            _ = loads.begin()
+            retryTask?.cancel()
+            retryTask = nil
+        }
+    }
+
+    private func load() async {
+        guard !Task.isCancelled else { return }
+        let epoch = loads.begin()
+        let key = requestKey
+        loadedKey = key
+        loadedImage = nil
+        loadError = nil
+        if let hit = MangaImageCache.shared.memoryImage(for: item) {
+            loadedImage = hit
+            return
+        }
+        await loads.load(epoch: epoch, resolve: {
+            try await MangaImageCache.shared.fetchImage(item)
+        }, success: { image in
+            loadedImage = image
+        }, failure: { error in
+            loadError = error.localizedDescription
+        })
+    }
+}

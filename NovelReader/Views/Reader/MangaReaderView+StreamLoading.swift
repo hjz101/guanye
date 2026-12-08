@@ -1,0 +1,208 @@
+import SwiftData
+import SwiftUI
+
+extension MangaReaderView {
+    // MARK: - Continuous Stream Loading & Progress Tracking
+
+    func pauseForPrivacyLock() {
+        privacyRequiresReload = true
+        resources.pauseForPrivacy()
+        _ = loads.begin()
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        loadingNextChapterIndex = nil
+        isLoadingInitial = false
+    }
+
+    private func beginLoad() -> UUID {
+        loadPrivacyGeneration = ttsPlayer.privacyGeneration
+        return loads.begin()
+    }
+
+    private var hasCurrentPrivacyGeneration: Bool {
+        loadPrivacyGeneration == ttsPlayer.privacyGeneration
+    }
+
+    func canCommit(epoch: UUID) -> Bool {
+        isVisible && !isPrivacyLocked && !privacyRequiresReload && hasCurrentPrivacyGeneration
+            && loads.isCurrent(epoch) && !Task.isCancelled
+    }
+
+    private func resolveProvider() -> LegadoProvider? {
+        guard let rec = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier }),
+              let src = rec.parsedSource else {
+            return nil
+        }
+        return LegadoProvider(source: src)
+    }
+
+    func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
+        guard canCommit(epoch: section.epoch), loadedSections.contains(where: { $0.id == section.id }) else { return }
+        visiblePageIndex = pageIndex
+        visibleChapterTotalPages = section.images.count
+
+        if currentChapterIndex != section.chapterIndex {
+            currentChapterIndex = section.chapterIndex
+            resources.commit(section.images, at: section.chapterIndex)
+            persistProgress(chapterIndex: section.chapterIndex)
+        }
+
+        // Seamless infinite scroll: when reaching the last 3 pages of the final loaded chapter,
+        // automatically append the next chapter directly into `loadedSections`!
+        if section.chapterIndex == loadedSections.last?.chapterIndex,
+           pageIndex >= max(0, section.images.count - 3) {
+            Task { await appendNextChapterIfNeeded() }
+        }
+    }
+
+    private func persistProgress(chapterIndex: Int) {
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, hasCurrentPrivacyGeneration else { return }
+        book.currentChapterIndex = chapterIndex
+        book.lastReadAt = .now
+        if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
+        try? modelContext.save()
+    }
+
+    func bootstrap() async {
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
+        let epoch = beginLoad()
+        chapters = book.sortedChapters
+        currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
+
+        let fetchChapters = chapterResolver ?? resolveProvider().map { provider in
+            { (descriptor: BookDescriptor) in try await provider.fetchChapters(for: descriptor) }
+        }
+        if chapters.isEmpty, let fetchChapters {
+            isLoadingInitial = true
+            var failed = false
+            await loads.load(epoch: epoch, resolve: {
+                try await fetchChapters(BookDescriptor(book: book))
+            }, success: { metas in
+                guard canCommit(epoch: epoch) else { return }
+                for m in metas {
+                    let ch = Chapter(index: m.index, title: m.title, url: m.url, book: book)
+                    modelContext.insert(ch)
+                }
+                book.totalChapters = metas.count
+                try? modelContext.save()
+                chapters = book.sortedChapters
+                currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
+            }, failure: { error in
+                guard canCommit(epoch: epoch) else { return }
+                failed = true
+                initialErrorMessage = "目录加载失败：\(error.localizedDescription)"
+                isLoadingInitial = false
+            })
+            guard !failed, canCommit(epoch: epoch) else { return }
+        }
+
+        guard canCommit(epoch: epoch) else { return }
+        await resources.bootstrap(at: currentChapterIndex, use: { images in
+            let title = chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].title : book.title
+            commitChapter(images, index: currentChapterIndex, title: title, epoch: epoch)
+        }, resolve: {
+            await jumpToChapter(currentChapterIndex)
+        })
+    }
+
+    /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
+    func jumpToChapter(_ index: Int) async {
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
+        resources.beginChapter()
+        let epoch = beginLoad()
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        loadedSections = []
+        loadingNextChapterIndex = nil
+        nextChapterError = nil
+        initialErrorMessage = nil
+        guard chapters.indices.contains(index) else {
+            isLoadingInitial = false
+            initialErrorMessage = "当前漫画暂无可用章节"
+            return
+        }
+        guard let provider = resolveProvider() else {
+            isLoadingInitial = false
+            initialErrorMessage = "未找到对应的漫画书源"
+            return
+        }
+
+        currentChapterIndex = index
+        visiblePageIndex = 0
+        zoomScale = 1.0
+        isLoadingInitial = true
+
+        let ch = chapters[index]
+        let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
+        await loads.load(epoch: epoch, resolve: {
+            try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+        }, success: { resolved in
+            commitChapter(resolved, index: index, title: ch.title, epoch: epoch)
+        }, failure: { error in
+            guard canCommit(epoch: epoch) else { return }
+            initialErrorMessage = error.localizedDescription
+            isLoadingInitial = false
+        })
+    }
+
+    private func commitChapter(_ images: [LegadoProvider.ResolvedMangaImage], index: Int, title: String, epoch: UUID) {
+        guard canCommit(epoch: epoch) else { return }
+        resources.commit(images, at: index)
+        loadedSections = [LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)]
+        currentChapterIndex = index
+        visibleChapterTotalPages = images.count
+        scrollResetToken = UUID()
+        isLoadingInitial = false
+        persistProgress(chapterIndex: index)
+        prewarmImages(Array(images.prefix(4)), epoch: epoch)
+    }
+
+    /// Seamlessly appends the chapter immediately following `loadedSections.last` for uninterrupted vertical scrolling.
+    func appendNextChapterIfNeeded() async {
+        guard isVisible, !isPrivacyLocked, !privacyRequiresReload, hasCurrentPrivacyGeneration, loadingNextChapterIndex == nil,
+              let lastLoaded = loadedSections.last else { return }
+        let epoch = loads.epoch
+        guard lastLoaded.epoch == epoch, !Task.isCancelled else { return }
+        let nextIdx = lastLoaded.chapterIndex + 1
+        guard chapters.indices.contains(nextIdx),
+              !loadedSections.contains(where: { $0.chapterIndex == nextIdx }),
+              let provider = resolveProvider() else { return }
+
+        loadingNextChapterIndex = nextIdx
+        nextChapterError = nil
+
+        let ch = chapters[nextIdx]
+        let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
+        await loads.load(epoch: epoch, resolve: {
+            try await provider.fetchMangaImages(for: BookDescriptor(book: book), chapter: meta)
+        }, success: { resolved in
+            guard canCommit(epoch: epoch),
+                  loadedSections.last?.id == lastLoaded.id, loadedSections.last?.chapterIndex == nextIdx - 1 else { return }
+            if !loadedSections.contains(where: { $0.chapterIndex == nextIdx }) {
+                loadedSections.append(LoadedChapterSection(epoch: epoch, chapterIndex: nextIdx, chapterTitle: ch.title, images: resolved))
+                // Cap memory footprint on ultra-long binges by keeping the latest 8 chapters in view hierarchy
+                if loadedSections.count > 8 {
+                    loadedSections.removeFirst(loadedSections.count - 8)
+                }
+            }
+            loadingNextChapterIndex = nil
+            prewarmImages(Array(resolved.prefix(4)), epoch: epoch)
+        }, failure: { error in
+            guard canCommit(epoch: epoch),
+                  loadedSections.last?.id == lastLoaded.id, loadingNextChapterIndex == nextIdx else { return }
+            loadingNextChapterIndex = nil
+            nextChapterError = (nextIdx, error.localizedDescription)
+        })
+    }
+
+    private func prewarmImages(_ items: [LegadoProvider.ResolvedMangaImage], epoch: UUID) {
+        prefetchTask?.cancel()
+        guard !items.isEmpty, canCommit(epoch: epoch) else { return }
+        prefetchTask = Task(priority: .utility) {
+            for item in items {
+                guard canCommit(epoch: epoch) else { return }
+                _ = try? await MangaImageCache.shared.fetchImage(item)
+            }
+        }
+    }
+}

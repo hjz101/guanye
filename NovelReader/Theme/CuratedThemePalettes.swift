@@ -1,10 +1,10 @@
 import Foundation
 
-// MARK: - Curated Study Color Palettes
-
+/// Curated dual-mode (Light + Dark) iOS 27 Liquid Glass accent & canvas color palettes.
 struct CuratedThemePalette: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
+    let subtitle: String
     let lightAccentHex: String
     let lightCanvasHex: String
     let darkAccentHex: String
@@ -16,100 +16,82 @@ struct CuratedThemePalette: Identifiable, Hashable, Sendable {
 
     static let presets: [CuratedThemePalette] = [
         CuratedThemePalette(
-            id: "cinnabar_linen",
-            name: "朱砂暖麻",
-            lightAccentHex: "#B83D2B",
-            lightCanvasHex: "#F7F2E7",
-            darkAccentHex: "#D9704D",
-            darkCanvasHex: "#1C1917",
-            paperLightBgHex: "#F6EFE2",
-            paperLightTextHex: "#2C241B",
-            paperDarkBgHex: "#181512",
-            paperDarkTextHex: "#CEC5B8"
+            id: "iosBlue",
+            name: "晴空蓝",
+            subtitle: "极净纯白与系统蓝",
+            lightAccentHex: "#007AFF",
+            lightCanvasHex: "#FFFFFF",
+            darkAccentHex: "#0A84FF",
+            darkCanvasHex: "#000000",
+            paperLightBgHex: "#FFFFFF",
+            paperLightTextHex: "#1A1A1D",
+            paperDarkBgHex: "#0D0F12",
+            paperDarkTextHex: "#DCE2EC"
         ),
         CuratedThemePalette(
-            id: "celadon_bamboo",
-            name: "青瓷竹韵",
-            lightAccentHex: "#2D6A56",
-            lightCanvasHex: "#EEF4F0",
-            darkAccentHex: "#5AB090",
-            darkCanvasHex: "#0E1614",
-            paperLightBgHex: "#EBF2EC",
-            paperLightTextHex: "#1F2D26",
-            paperDarkBgHex: "#101815",
-            paperDarkTextHex: "#C0D0C7"
+            id: "mistCeladon",
+            name: "青岚瓷",
+            subtitle: "淡青护眼与翡翠强调",
+            lightAccentHex: "#0D9488",
+            lightCanvasHex: "#F5FAF7",
+            darkAccentHex: "#2DD4BF",
+            darkCanvasHex: "#08120F",
+            paperLightBgHex: "#EFF6F2",
+            paperLightTextHex: "#182822",
+            paperDarkBgHex: "#0A1411",
+            paperDarkTextHex: "#CBE0D8"
         ),
         CuratedThemePalette(
-            id: "dunhuang_ochre",
-            name: "敦煌赭石",
-            lightAccentHex: "#9E4F28",
-            lightCanvasHex: "#F4E9D8",
-            darkAccentHex: "#DC8A58",
-            darkCanvasHex: "#1B140F",
-            paperLightBgHex: "#F2E5CE",
-            paperLightTextHex: "#342416",
-            paperDarkBgHex: "#1C1510",
-            paperDarkTextHex: "#D2C0AA"
+            id: "midnightIndigo",
+            name: "深海靛",
+            subtitle: "冷净微灰与星夜青蓝",
+            lightAccentHex: "#4F46E5",
+            lightCanvasHex: "#F6F8FC",
+            darkAccentHex: "#38BDF8",
+            darkCanvasHex: "#070B13",
+            paperLightBgHex: "#F5F7FB",
+            paperLightTextHex: "#181E2B",
+            paperDarkBgHex: "#090E16",
+            paperDarkTextHex: "#D4E0EE"
         ),
         CuratedThemePalette(
-            id: "pine_indigo",
-            name: "松烟靛青",
-            lightAccentHex: "#35536B",
-            lightCanvasHex: "#EEF1F3",
-            darkAccentHex: "#6FA3C7",
-            darkCanvasHex: "#0D1116",
-            paperLightBgHex: "#ECEFF2",
-            paperLightTextHex: "#1E262E",
-            paperDarkBgHex: "#0E1318",
-            paperDarkTextHex: "#C0CBD4"
+            id: "warmIvory",
+            name: "暖玉砂",
+            subtitle: "柔和象牙纸与陶红点缀",
+            lightAccentHex: "#B4532A",
+            lightCanvasHex: "#FBF8F3",
+            darkAccentHex: "#E8875A",
+            darkCanvasHex: "#110F0D",
+            paperLightBgHex: "#F7F2E7",
+            paperLightTextHex: "#241D15",
+            paperDarkBgHex: "#14110E",
+            paperDarkTextHex: "#D8CEC0"
         ),
         CuratedThemePalette(
-            id: "eye_care_sage",
-            name: "豆沙护眼",
-            lightAccentHex: "#3F704D",
-            lightCanvasHex: "#E3EFE2",
-            darkAccentHex: "#6FB882",
-            darkCanvasHex: "#101912",
-            paperLightBgHex: "#DDECD9",
-            paperLightTextHex: "#203024",
-            paperDarkBgHex: "#121C14",
-            paperDarkTextHex: "#BDD0BF"
+            id: "roseQuartz",
+            name: "暮玫粉",
+            subtitle: "极淡绯白与柔玫强调",
+            lightAccentHex: "#BE185D",
+            lightCanvasHex: "#FDF7F9",
+            darkAccentHex: "#F472B6",
+            darkCanvasHex: "#130B10",
+            paperLightBgHex: "#FAF3F5",
+            paperLightTextHex: "#271820",
+            paperDarkBgHex: "#150E12",
+            paperDarkTextHex: "#DFCFD7"
         ),
         CuratedThemePalette(
-            id: "rosewood_incense",
-            name: "紫檀沉香",
-            lightAccentHex: "#7A3B4E",
-            lightCanvasHex: "#F4ECEF",
-            darkAccentHex: "#CC7892",
-            darkCanvasHex: "#1A1216",
-            paperLightBgHex: "#F3EAEB",
-            paperLightTextHex: "#2D1E23",
-            paperDarkBgHex: "#1A1316",
-            paperDarkTextHex: "#D1C0C6"
-        ),
-        CuratedThemePalette(
-            id: "amber_walnut",
-            name: "胡桃琥珀",
-            lightAccentHex: "#8A5A2B",
-            lightCanvasHex: "#F5EEE2",
-            darkAccentHex: "#D49B59",
-            darkCanvasHex: "#18130E",
-            paperLightBgHex: "#F4EAD9",
-            paperLightTextHex: "#2E2318",
-            paperDarkBgHex: "#19140E",
-            paperDarkTextHex: "#D0C2AF"
-        ),
-        CuratedThemePalette(
-            id: "moss_geek",
-            name: "墨玉松绿",
-            lightAccentHex: "#1E6F4E",
-            lightCanvasHex: "#ECECE6",
-            darkAccentHex: "#8CE04B",
-            darkCanvasHex: "#111311",
-            paperLightBgHex: "#EFEFE9",
-            paperLightTextHex: "#161816",
-            paperDarkBgHex: "#101210",
-            paperDarkTextHex: "#CBD1C9"
+            id: "graphiteInk",
+            name: "石墨极简",
+            subtitle: "中性黑白高对比",
+            lightAccentHex: "#1F2937",
+            lightCanvasHex: "#FFFFFF",
+            darkAccentHex: "#E5E7EB",
+            darkCanvasHex: "#000000",
+            paperLightBgHex: "#FAFAFA",
+            paperLightTextHex: "#141416",
+            paperDarkBgHex: "#0A0A0C",
+            paperDarkTextHex: "#D8DADE"
         )
     ]
 

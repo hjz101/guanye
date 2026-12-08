@@ -142,7 +142,7 @@ struct ThemeEditorView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                // 6-Tab Section Bar
+                // Liquid Glass Pill Section Bar
                 HStack(spacing: 4) {
                     ForEach(EditorSection.allCases) { sec in
                         let selected = (activeSection == sec)
@@ -152,24 +152,20 @@ struct ThemeEditorView: View {
                             }
                         } label: {
                             Text(sec.rawValue)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkMuted)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
+                                .padding(.vertical, 8)
                                 .background(
                                     selected ? editorChromePalette.cardSurface : .clear,
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.cardBorder : .clear, lineWidth: 0.7)
+                                    in: Capsule()
                                 )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(3.5)
-                .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(4)
+                .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)

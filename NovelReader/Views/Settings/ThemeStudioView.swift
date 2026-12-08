@@ -77,12 +77,12 @@ struct ThemeStudioView: View {
                     }
                 }
 
-                // 4. Built-in Curated Themes (2-Column Gallery)
+                // 4. Built-in Official Liquid Glass Themes (2-Column Gallery)
                 VStack(alignment: .leading, spacing: 10) {
                     sectionHeader(
-                        title: "典藏主题",
+                        title: "官方主题",
                         count: ThemePack.builtInPacks.count,
-                        trailingHint: "可随时复制改造"
+                        trailingHint: "原生液态玻璃 · 可复制定制"
                     )
 
                     LazyVGrid(columns: galleryColumns, spacing: 12) {
@@ -102,7 +102,7 @@ struct ThemeStudioView: View {
             .padding(.top, 10)
             .padding(.bottom, 32)
         }
-        .studyCanvas(palette)
+        .groupedStudyCanvas(palette)
         .navigationTitle("主题工坊")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

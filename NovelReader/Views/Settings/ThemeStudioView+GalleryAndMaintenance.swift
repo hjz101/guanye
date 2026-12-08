@@ -8,7 +8,7 @@ extension ThemeStudioView {
         HStack(alignment: .firstTextBaseline) {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(.bookSerif(size: 16, weight: .semibold))
+                    .font(.appTitle(size: 16, weight: .semibold, palette: palette))
                     .foregroundStyle(palette.inkPrimary)
                 if let count {
                     Text("\(count)")
@@ -81,7 +81,7 @@ extension ThemeStudioView {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(pack.name)
-                        .font(.bookSerif(size: 20, weight: .bold))
+                        .font(.appTitle(size: 20, weight: .bold, palette: palette))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                     Text(pack.tagline)

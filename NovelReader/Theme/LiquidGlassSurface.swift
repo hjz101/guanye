@@ -134,21 +134,21 @@ extension View {
         ))
     }
 
-    /// Clean grouped page canvas (`#F2F2F7` light / `#000000` dark in `.liquidGlass`, or wallpaper/skin canvas).
+    /// Clean grouped page canvas (`#F2F2F7` light / `#000000` dark, or custom wallpaper).
     @ViewBuilder
     func groupedStudyCanvas(_ palette: AppSkinPalette) -> some View {
-        if palette.hasCustomWallpaper || palette.skinKind != .liquidGlass {
+        if palette.hasCustomWallpaper {
             self.studyCanvas(palette)
         } else {
             self.background(palette.groupedCanvas.ignoresSafeArea())
         }
     }
 
-    /// Clean InsetGrouped-style container card that stays crisp and borderless in `.liquidGlass`
-    /// while preserving paper borders/opacity in classic skins or wallpaper themes.
+    /// Clean InsetGrouped-style container card that stays crisp and borderless on solid canvas
+    /// while applying contrast-protected glass on wallpaper themes.
     @ViewBuilder
     func groupedStudyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat = 20) -> some View {
-        if palette.skinKind == .liquidGlass && !palette.hasCustomWallpaper {
+        if !palette.hasCustomWallpaper {
             self.background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(palette.cardSurface)

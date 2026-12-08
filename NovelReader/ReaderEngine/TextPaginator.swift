@@ -11,6 +11,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let horizontalMargin: CGFloat
     let verticalInsetTop: CGFloat
     let verticalInsetBottom: CGFloat
+    let letterSpacing: CGFloat
     let firstLineIndentEnabled: Bool
     let textAlignment: ReaderTextAlignment
     let theme: ReaderTheme
@@ -43,6 +44,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         horizontalMargin: CGFloat,
         verticalInsetTop: CGFloat,
         verticalInsetBottom: CGFloat,
+        letterSpacing: CGFloat = 0,
         firstLineIndentEnabled: Bool = true,
         textAlignment: ReaderTextAlignment = .justified,
         theme: ReaderTheme,
@@ -74,6 +76,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.horizontalMargin = horizontalMargin
         self.verticalInsetTop = verticalInsetTop
         self.verticalInsetBottom = verticalInsetBottom
+        self.letterSpacing = letterSpacing
         self.firstLineIndentEnabled = firstLineIndentEnabled
         self.textAlignment = textAlignment
         self.theme = theme
@@ -306,11 +309,14 @@ enum TextPaginator {
         bodyParagraph.alignment = config.textAlignment.nsTextAlignment
         bodyParagraph.lineBreakMode = .byWordWrapping
 
-        let bodyAttrs: [NSAttributedString.Key: Any] = [
+        var bodyAttrs: [NSAttributedString.Key: Any] = [
             .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
             .foregroundColor: config.resolvedTextUIColor,
             .paragraphStyle: bodyParagraph
         ]
+        if abs(config.letterSpacing) > 0.01 {
+            bodyAttrs[.kern] = config.letterSpacing
+        }
 
         let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }
         let dropCapColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
@@ -325,12 +331,15 @@ enum TextPaginator {
             } else {
                 effectiveStyle = style
             }
-            let attrs: [NSAttributedString.Key: Any] = [
+            var attrs: [NSAttributedString.Key: Any] = [
                 .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
                 .foregroundColor: config.resolvedTextUIColor,
                 .paragraphStyle: effectiveStyle,
                 .novelParagraphIndex: index
             ]
+            if abs(config.letterSpacing) > 0.01 {
+                attrs[.kern] = config.letterSpacing
+            }
             let attributed = NSMutableAttributedString(string: text, attributes: attrs)
             if let dialogueColor {
                 applyDialogueHighlight(to: attributed, text: text, color: dialogueColor)
@@ -404,12 +413,15 @@ enum TextPaginator {
                 paraStyle = bodyParagraph
             }
 
-            let paraAttrs: [NSAttributedString.Key: Any] = [
+            var paraAttrs: [NSAttributedString.Key: Any] = [
                 .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
                 .foregroundColor: config.resolvedTextUIColor,
                 .paragraphStyle: paraStyle,
                 .novelParagraphIndex: idx
             ]
+            if abs(config.letterSpacing) > 0.01 {
+                paraAttrs[.kern] = config.letterSpacing
+            }
             result.append(makeStyledBodyParagraph(para, index: idx, style: paraStyle))
 
             if let anchor = paraAnchors[idx], anchor.count >= minHot {

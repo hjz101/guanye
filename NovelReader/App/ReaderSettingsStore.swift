@@ -194,7 +194,7 @@ final class ReaderSettingsStore {
         self.defaults = defaults
         self.themeManager = themeManager
         self.highlightRuleStore = highlightRuleStore
-        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .liquidGlass
+        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .pureGlass
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
         self.customTextHex = defaults.string(forKey: Keys.customTextHex) ?? "#2C241B"
@@ -346,6 +346,10 @@ final class ReaderSettingsStore {
     func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
         let pack = readerActivePack
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
+        let preset = pack.typographyPreset
+        let topInset = CGFloat(min(max(38 + (preset?.verticalMarginTop ?? 14), 38), 100))
+        let bottomInset = CGFloat(min(max(30 + (preset?.verticalMarginBottom ?? 14), 30), 96))
+        let resolvedLetterSpacing = CGFloat(preset?.letterSpacing ?? 0.3)
         return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
@@ -353,8 +357,9 @@ final class ReaderSettingsStore {
             lineSpacing: CGFloat(lineSpacing),
             paragraphSpacing: CGFloat(paragraphSpacing),
             horizontalMargin: CGFloat(horizontalMargin),
-            verticalInsetTop: 52,
-            verticalInsetBottom: 44,
+            verticalInsetTop: topInset,
+            verticalInsetBottom: bottomInset,
+            letterSpacing: resolvedLetterSpacing,
             firstLineIndentEnabled: firstLineIndentEnabled,
             textAlignment: textAlignment,
             theme: theme,
@@ -381,13 +386,18 @@ final class ReaderSettingsStore {
     }
 
     func currentTypographyPreset() -> ThemeTypographyPreset {
-        ThemeTypographyPreset(
+        let active = readerActivePack.typographyPreset
+        return ThemeTypographyPreset(
             fontFamily: fontFamily,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
             paragraphSpacing: paragraphSpacing,
             horizontalMargin: horizontalMargin,
-            firstLineIndentEnabled: firstLineIndentEnabled
+            firstLineIndentEnabled: firstLineIndentEnabled,
+            letterSpacing: active?.letterSpacing ?? 0.3,
+            verticalMarginTop: active?.verticalMarginTop ?? 14,
+            verticalMarginBottom: active?.verticalMarginBottom ?? 14,
+            textAlignment: textAlignment == .left ? .leading : .justified
         )
     }
 
@@ -399,5 +409,6 @@ final class ReaderSettingsStore {
         paragraphSpacing = min(max(preset.paragraphSpacing, 6), 32)
         horizontalMargin = min(max(preset.horizontalMargin, 12), 40)
         firstLineIndentEnabled = preset.firstLineIndentEnabled
+        textAlignment = (preset.textAlignment == .leading) ? .left : .justified
     }
 }

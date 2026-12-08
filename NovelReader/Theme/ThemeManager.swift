@@ -127,14 +127,14 @@ final class ThemeManager {
         self.storageFileURL = dir.appendingPathComponent("packs.json")
 
         let savedID = defaults.string(forKey: Keys.activePackID)
-            ?? ThemePack.builtInID(for: .liquidGlass)
+            ?? ThemePack.builtInID(for: .pureGlass)
         self.activePackID = savedID
         self.appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
         self.autoSwitchDayNightPacks = defaults.object(forKey: Keys.autoSwitchDayNightPacks) as? Bool ?? false
         self.dayPackID = defaults.string(forKey: Keys.dayPackID)
-            ?? ThemePack.builtInID(for: .liquidGlass)
+            ?? ThemePack.builtInID(for: .pureGlass)
         self.nightPackID = defaults.string(forKey: Keys.nightPackID)
-            ?? "builtin.midnightGlass"
+            ?? ThemePack.builtInID(for: .midnightPrism)
         self.useScheduledDayNight = defaults.object(forKey: Keys.useScheduledDayNight) as? Bool ?? false
         self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
         self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
@@ -149,15 +149,13 @@ final class ThemeManager {
         guard !hasUnrecoveredPacks, !storageReadFailed else { return }
         let validIDs = Set(allPacks.map(\.id))
         if !validIDs.contains(activePackID) {
-            activePackID = ThemePack.builtInID(for: .liquidGlass)
+            activePackID = ThemePack.builtInID(for: .pureGlass)
         }
         if !validIDs.contains(dayPackID) {
-            dayPackID = ThemePack.builtInID(for: .liquidGlass)
+            dayPackID = ThemePack.builtInID(for: .pureGlass)
         }
         if !validIDs.contains(nightPackID) {
-            nightPackID = validIDs.contains("builtin.midnightGlass")
-                ? "builtin.midnightGlass"
-                : ThemePack.builtInID(for: .liquidGlass)
+            nightPackID = ThemePack.builtInID(for: .midnightPrism)
         }
         let cleanedBindings = bookThemeBindings.filter { validIDs.contains($0.value) }
         if cleanedBindings.count != bookThemeBindings.count {
@@ -359,10 +357,10 @@ final class ThemeManager {
             activePackID = ThemePack.builtInID(for: removed.baseSkin)
         }
         if dayPackID == id {
-            dayPackID = ThemePack.builtInID(for: .liquidGlass)
+            dayPackID = ThemePack.builtInID(for: .pureGlass)
         }
         if nightPackID == id {
-            nightPackID = "builtin.midnightGlass"
+            nightPackID = ThemePack.builtInID(for: .midnightPrism)
         }
         let remainingBindings = bookThemeBindings.filter { $0.value != id }
         if remainingBindings.count != bookThemeBindings.count {

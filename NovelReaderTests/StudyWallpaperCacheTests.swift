@@ -8,7 +8,7 @@ import UIKit
 struct StudyWallpaperCacheTests {
     @Test func cachedWallpaperRendersLightAndDarkAtZeroAndDistinctRadii() throws {
         let store = ThemeAssetStore.shared
-        let fixturePalette = AppSkinPalette.palette(for: .tactileBookcraft, colorScheme: .light)
+        let fixturePalette = AppSkinPalette.palette(for: .pureGlass, colorScheme: .light)
         let fixture = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 240)).image { context in
             UIColor(fixturePalette.canvasTop).setFill()
             context.fill(CGRect(x: 0, y: 0, width: 160, height: 240))
@@ -28,7 +28,7 @@ struct StudyWallpaperCacheTests {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for (scheme, label) in [(ColorScheme.light, "light"), (.dark, "dark")] {
             for radius in [CGFloat(-1), 0, 12, 24] {
-                var palette = AppSkinPalette.palette(for: .tactileBookcraft, colorScheme: scheme)
+                var palette = AppSkinPalette.palette(for: .pureGlass, colorScheme: scheme)
                 palette.backgroundImageFilename = radius < 0 ? nil : filename
                 palette.backgroundBlur = max(radius, 0)
                 let renderer = ImageRenderer(content:

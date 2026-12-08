@@ -72,7 +72,7 @@ final class ThemeEditorRenderingTests: XCTestCase {
         for scheme in [ColorScheme.light, .dark] {
             let fixture = try Fixture()
             defer { fixture.cleanup() }
-            fixture.settings.appSkin = .eInkGeek
+            fixture.settings.appSkin = .midnightPrism
             let presentation = ThemeEditorPresentation()
             let view = Group {
                 if isReaderSheet {
@@ -89,7 +89,7 @@ final class ThemeEditorRenderingTests: XCTestCase {
             if isReaderSheet { XCTAssertNotNil(host.presentedViewController, "The production editor sheet must be presented") }
             let session = try XCTUnwrap(presentation.session)
             session.draft.name = "保留草稿与新壁纸"
-            session.draft.baseSkin = .songInk
+            session.draft.baseSkin = .mistCeladon
             let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
                 UIColor.brown.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
@@ -119,7 +119,7 @@ final class ThemeEditorRenderingTests: XCTestCase {
             XCTAssertEqual(session.draft.name, "保留草稿与新壁纸")
             XCTAssertNotNil(fixture.manager.assetStore.fileURL(for: filename))
             XCTAssertEqual(fixture.manager.customPacks.first?.name, fixture.pack.name)
-            XCTAssertEqual(fixture.settings.appSkin, .eInkGeek)
+            XCTAssertEqual(fixture.settings.appSkin, .midnightPrism)
             XCTAssertEqual(try Data(contentsOf: saved), original)
             try capture(window, name: "failed-exit-\(isReaderSheet ? "reader" : "studio")-\(scheme)")
 
@@ -133,7 +133,7 @@ final class ThemeEditorRenderingTests: XCTestCase {
             XCTAssertNil(presentation.pack)
             XCTAssertEqual(fixture.manager.customPacks.first?.name, "保留草稿与新壁纸")
             XCTAssertEqual(fixture.manager.customPacks.first?.readerPaper.backgroundImageFilename, filename)
-            XCTAssertEqual(fixture.settings.appSkin, .songInk)
+            XCTAssertEqual(fixture.settings.appSkin, .mistCeladon)
             XCTAssertNotNil(fixture.manager.assetStore.fileURL(for: filename))
             XCTAssertNil(fixture.manager.storageError)
             try capture(window, name: "retried-exit-\(isReaderSheet ? "reader" : "studio")-\(scheme)")

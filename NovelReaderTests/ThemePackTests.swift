@@ -15,7 +15,7 @@ struct ThemePackTests {
         }
 
         let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
-        #expect(manager.allPacks.count == 8)
+        #expect(manager.allPacks.count == 4)
 
         var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "长安夜雨主题")
         custom.chrome.accentHex = "#2A6F5B"
@@ -95,7 +95,7 @@ struct ThemePackTests {
         """
         let pack = try JSONDecoder().decode(ThemePack.self, from: Data(json.utf8))
         #expect(pack.name == "外部主题")
-        #expect(pack.baseSkin == .tactileBookcraft)
+        #expect(pack.baseSkin == .pureGlass)
         #expect(pack.chrome.cardCornerRadius <= 100)
         #expect(pack.chrome.backgroundBlur <= 100)
         #expect(pack.readerPaper.backgroundBlur <= 100)
@@ -187,7 +187,7 @@ struct ThemePackTests {
 
         var pack = ThemePack(
             name: "山河手札包",
-            baseSkin: .songInk
+            baseSkin: .mistCeladon
         )
         pack.chrome.backgroundImageFilename = wallpaperFilename
         pack.readerPaper.backgroundImageFilename = wallpaperFilename
@@ -212,7 +212,7 @@ struct ThemePackTests {
         // Import into a completely clean destination ThemeAssetStore
         let restored = try ThemeArchiveService.importArchive(from: archiveURL, assetStore: dstStore)
         #expect(restored.name == "山河手札包")
-        #expect(restored.baseSkin == .songInk)
+        #expect(restored.baseSkin == .mistCeladon)
         #expect(restored.chrome.backgroundImageFilename != nil)
         #expect(restored.readerPaper.backgroundImageFilename != nil)
         #expect(dstStore.image(named: restored.chrome.backgroundImageFilename) != nil)
@@ -224,7 +224,7 @@ struct ThemePackTests {
     }
 
     @Test func dualModeContrastProtectionPreventsWhiteOnWhiteAndFixesButtonForeground() {
-        var pack = ThemePack(name: "亮色护眼测试", baseSkin: .tactileBookcraft)
+        var pack = ThemePack(name: "亮色护眼测试", baseSkin: .pureGlass)
         pack.chrome.canvasTintHex = "#F8F4EA"
         pack.chrome.accentHex = "#F4E04D" // bright yellow accent
 
@@ -292,11 +292,11 @@ struct ThemePackTests {
         let manager = ThemeManager(defaults: defaults, storageDirectory: packDir)
         manager.appearanceMode = .dark
         manager.autoSwitchDayNightPacks = true
-        manager.dayPackID = "builtin.celadonBamboo"
-        manager.nightPackID = "builtin.pineSmokeNight"
+        manager.dayPackID = "builtin.mistCeladon"
+        manager.nightPackID = "builtin.midnightPrism"
 
-        #expect(manager.effectivePack(for: .light).id == "builtin.celadonBamboo")
-        #expect(manager.effectivePack(for: .dark).id == "builtin.pineSmokeNight")
+        #expect(manager.effectivePack(for: .light).id == "builtin.mistCeladon")
+        #expect(manager.effectivePack(for: .dark).id == "builtin.midnightPrism")
 
         // Share code export -> import round-trip with surrounding chat prose
         var custom = try manager.duplicatePack(ThemePack.builtInPacks[3], name: "竹林听雨")
@@ -410,8 +410,8 @@ struct ThemePackTests {
         let manager = ThemeManager(defaults: defaults, storageDirectory: packDir)
         manager.autoSwitchDayNightPacks = true
         manager.useScheduledDayNight = true
-        manager.dayPackID = "builtin.celadonBamboo"
-        manager.nightPackID = "builtin.pineSmokeNight"
+        manager.dayPackID = "builtin.mistCeladon"
+        manager.nightPackID = "builtin.midnightPrism"
         manager.nightStartMinutes = 22 * 60
         manager.nightEndMinutes = 7 * 60
 
@@ -588,7 +588,7 @@ struct ThemePackTests {
         }
 
         let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
-        #expect(manager.activePack.baseSkin == .liquidGlass)
+        #expect(manager.activePack.baseSkin == .pureGlass)
 
         var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "清朗琉璃定制")
         custom.chrome.glassStyle = .clear
@@ -625,6 +625,6 @@ struct ThemePackTests {
 
         let lightPalette = reloaded.resolvedPalette(colorScheme: .light)
         #expect(lightPalette.glassMaterialStyle == .clear)
-        #expect(lightPalette.skinKind == .liquidGlass)
+        #expect(lightPalette.skinKind == .pureGlass)
     }
 }

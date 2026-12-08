@@ -279,7 +279,7 @@ extension ReaderView {
                         let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
                         let swatchUIColor = UIColor(hexString: ink.hex) ?? UIColor(palette.accent)
                         let swatch = Color(uiColor: swatchUIColor)
-                        let checkInk = AppSkinPalette.palette(for: .tactileBookcraft, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
+                        let checkInk = AppSkinPalette.palette(for: .pureGlass, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
                         Button {
                             vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
                             showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")

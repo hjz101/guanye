@@ -105,6 +105,11 @@ struct ReaderView: View {
                 updateReadingSession()
                 UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
             }
+            .onDisappear {
+                isReaderVisible = false
+                recordReadingSession()
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
             .onChange(of: shouldTrackReading) { _, _ in
                 updateReadingSession()
             }
@@ -216,15 +221,12 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
-            isReaderVisible = false
             viewModel?.flushProgressSave(updateLastReadAt: true)
             ttsPlayer.clearChapterSyncHandler(owner: chapterSyncOwner)
             restoreChapterSyncOnAppear = true
             if themeManager.activeBookOverrideID == book.id {
                 themeManager.activeBookOverrideID = nil
             }
-            recordReadingSession()
-            UIApplication.shared.isIdleTimerDisabled = false
             volumeMonitor.stop()
             stopAutoPaging()
             WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "退出阅读器")

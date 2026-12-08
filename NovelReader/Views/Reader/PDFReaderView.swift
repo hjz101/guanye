@@ -66,7 +66,6 @@ struct PDFReaderView: View {
                 PDFKitView(
                     url: pdfURL,
                     pageIndex: $pageIndex,
-                    pageCount: $pageCount,
                     tint: tintColor,
                     onSingleTap: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
                 )
@@ -219,7 +218,6 @@ struct PDFReaderView: View {
 private struct PDFKitView: UIViewRepresentable {
     let url: URL
     @Binding var pageIndex: Int
-    @Binding var pageCount: Int
     let tint: Color?
     let onSingleTap: () -> Void
 
@@ -229,7 +227,6 @@ private struct PDFKitView: UIViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.document = PDFDocument(url: url)
-        pageCount = view.document?.pageCount ?? 0
         applyTint(view)
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
@@ -237,17 +234,31 @@ private struct PDFKitView: UIViewRepresentable {
         tap.numberOfTapsRequired = 1
         view.addGestureRecognizer(tap)
         context.coordinator.pdfView = view
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.pageDidChange(_:)),
+            name: .PDFViewPageChanged,
+            object: view
+        )
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        context.coordinator.pageIndex = $pageIndex
+        context.coordinator.isApplyingPageIndex = true
+        defer { context.coordinator.isApplyingPageIndex = false }
         applyTint(view)
         guard let document = view.document, document.pageCount > 0 else { return }
         let clamped = min(max(0, pageIndex), document.pageCount - 1)
-        if let current = view.currentPage, let currentIndex = Optional(document.index(for: current)),
-           currentIndex != clamped, let target = document.page(at: clamped) {
+        let currentIndex = view.currentPage.map { document.index(for: $0) }
+        if currentIndex != clamped, let target = document.page(at: clamped) {
             view.go(to: target)
         }
+    }
+
+    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator, name: .PDFViewPageChanged, object: view)
+        coordinator.pdfView = nil
     }
 
     private func applyTint(_ view: PDFView) {
@@ -256,12 +267,29 @@ private struct PDFKitView: UIViewRepresentable {
         view.pageShadowsEnabled = true
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onSingleTap: onSingleTap) }
+    func makeCoordinator() -> Coordinator { Coordinator(pageIndex: $pageIndex, onSingleTap: onSingleTap) }
 
+    @MainActor
     final class Coordinator: NSObject {
+        var pageIndex: Binding<Int>
+        var isApplyingPageIndex = false
         let onSingleTap: () -> Void
         weak var pdfView: PDFView?
-        init(onSingleTap: @escaping () -> Void) { self.onSingleTap = onSingleTap }
+
+        init(pageIndex: Binding<Int>, onSingleTap: @escaping () -> Void) {
+            self.pageIndex = pageIndex
+            self.onSingleTap = onSingleTap
+        }
+
+        deinit { NotificationCenter.default.removeObserver(self) }
+
+        @objc func pageDidChange(_ notification: Notification) {
+            guard !isApplyingPageIndex, let view = pdfView,
+                  let document = view.document, let current = view.currentPage else { return }
+            let index = document.index(for: current)
+            guard (0..<document.pageCount).contains(index), pageIndex.wrappedValue != index else { return }
+            pageIndex.wrappedValue = index
+        }
 
         @objc func handleTap() { onSingleTap() }
     }

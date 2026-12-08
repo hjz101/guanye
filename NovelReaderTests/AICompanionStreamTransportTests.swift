@@ -59,7 +59,7 @@ final class AICompanionStreamTransportTests: XCTestCase {
         let reply = try await task.value
 
         XCTAssertEqual(reply, "缓冲回答")
-        XCTAssertTrue(deltas.isEmpty, "回退路径不应把整段回答当作增量再推一遍")
+        XCTAssertEqual(deltas, ["缓冲回答"], "缓冲回答必须通过发布回调进入气泡，且只发送一次")
         XCTAssertEqual(fixture.requestCount, 2, "先试流式，再回退到缓冲请求")
     }
 
@@ -95,11 +95,19 @@ final class AICompanionStreamTransportTests: XCTestCase {
             )
         }
         await fixture.waitForRequest()
-        fixture.stream([#"data: {"choices":[{"delta":{"content":"半"}}]}"# + "\n\n"])
-        await fixture.waitForStop()
+        // Keep the response open so cancellation happens before a reply can complete.
+        fixture.stream([], finish: false)
         task.cancel()
         let result = await task.result
-        if case .success = result { XCTFail("取消后必须抛错") }
+        switch result {
+        case .success:
+            XCTFail("取消后必须抛错")
+        case .failure(let error):
+            XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled)
+        }
+        await fixture.waitForStop()
+        XCTAssertTrue(deltas.isEmpty, "取消后不能发布回答")
+        XCTAssertEqual(fixture.requestCount, 1, "取消不能触发缓冲回退请求")
     }
 
     func testSecondTurnSendsTheWholeConversationIncludingTheFirstAnswer() async throws {
@@ -241,8 +249,8 @@ private final class StreamTransportFixture: @unchecked Sendable {
         )
     }
 
-    /// Sends SSE-chunked bytes without finishing, so the reader observes them incrementally.
-    func stream(_ chunks: [String]) {
+    /// Delivers an SSE response; cancellation tests can leave it open with no reply bytes.
+    func stream(_ chunks: [String], finish: Bool = true) {
         guard let instance = lock.withLock({ instances.last }), let url = instance.request.url else { return }
         instance.deliver(
             response: HTTPURLResponse(
@@ -250,7 +258,7 @@ private final class StreamTransportFixture: @unchecked Sendable {
                 headerFields: ["Content-Type": "text/event-stream"]
             )!,
             chunks: chunks.map { Data($0.utf8) },
-            finish: true
+            finish: finish
         )
     }
 }

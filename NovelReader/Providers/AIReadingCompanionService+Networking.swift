@@ -353,7 +353,7 @@ extension AIReadingCompanionStore {
         }
 
         try Task.checkCancellation()
-        return try await performSingleProtocolRequest(
+        let text = try await performSingleProtocolRequest(
             profile: profile,
             proto: profile.apiProtocol,
             apiKey: key,
@@ -361,6 +361,9 @@ extension AIReadingCompanionStore {
             messages: messages,
             maxTokens: maxTokens
         )
+        try Task.checkCancellation()
+        onDelta(text)
+        return text
     }
 
     private func performStreamingRequest(

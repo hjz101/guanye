@@ -509,18 +509,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             let width = view.bounds.width
             guard width > 0 else { return }
 
-            if isTransitioning {
-                // Queue at most one tap during an in-flight curl. Custom-grid actions are
-                // resolved from the same point so the queued direction matches the configured cell.
-                if location.x < width * 0.30 {
-                    queuedTapDirection = (parent.tapPagingLayout == .standard) ? .reverse : .forward
-                } else if location.x > width * 0.70 {
-                    queuedTapDirection = (parent.tapPagingLayout == .leftHanded) ? .reverse : .forward
-                }
-                return
-            }
-
-            if let onSelectCommentAnchor = parent.onSelectCommentAnchor,
+            if !isTransitioning, let onSelectCommentAnchor = parent.onSelectCommentAnchor,
                let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController {
                 let pointInPage = currentVC.view.convert(location, from: view)
                 if let anchorID = currentVC.commentAnchorID(at: pointInPage) {
@@ -533,8 +522,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if let cell = TapZoneConfiguration.cell(at: location, in: view.bounds.size) {
                 let action = parent.tapZones[cell.row, cell.column]
                 let actions = TapZoneActions(
-                    nextPage: { [weak self] in self?.goToNextPage() },
-                    previousPage: { [weak self] in self?.goToPreviousPage() },
+                    nextPage: { [weak self] in self?.requestTapPageTurn(.forward) },
+                    previousPage: { [weak self] in self?.requestTapPageTurn(.reverse) },
                     toggleHUD: parent.onToggleHUD,
                     toggleBookmark: { [weak self] in self?.parent.onToggleBookmark?() },
                     toggleTheme: { [weak self] in self?.parent.onToggleTheme?() },
@@ -547,19 +536,32 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if location.x < width * 0.30 {
                 switch parent.tapPagingLayout {
                 case .standard:
-                    goToPreviousPage()
+                    requestTapPageTurn(.reverse)
                 case .oneHandForward, .leftHanded:
-                    goToNextPage()
+                    requestTapPageTurn(.forward)
                 }
             } else if location.x > width * 0.70 {
                 switch parent.tapPagingLayout {
                 case .standard, .oneHandForward:
-                    goToNextPage()
+                    requestTapPageTurn(.forward)
                 case .leftHanded:
-                    goToPreviousPage()
+                    requestTapPageTurn(.reverse)
                 }
             } else {
                 parent.onToggleHUD()
+            }
+        }
+
+        private func requestTapPageTurn(_ direction: UIPageViewController.NavigationDirection) {
+            if isTransitioning {
+                // Resolve the grid action first; only actual page turns occupy the one-tap queue.
+                queuedTapDirection = direction
+                return
+            }
+            switch direction {
+            case .forward: goToNextPage()
+            case .reverse: goToPreviousPage()
+            @unknown default: break
             }
         }
 

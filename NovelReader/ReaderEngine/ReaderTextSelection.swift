@@ -43,11 +43,10 @@ enum ReaderTextSelectionResolver {
         // Map a UTF-16 index to its unicode-scalar index so a supplementary character is never cut.
         var scalarIndex = 0
         var utf16Cursor = 0
-        while scalarIndex < scalars.count, utf16Cursor + scalars[scalarIndex].utf16.count <= clamped + 1 {
+        while scalarIndex < scalars.count, utf16Cursor + scalars[scalarIndex].utf16.count <= clamped {
             utf16Cursor += scalars[scalarIndex].utf16.count
             scalarIndex += 1
         }
-        scalarIndex = min(max(0, scalarIndex - 1), max(0, scalars.count - 1))
 
         var lower = scalarIndex
         while lower > 0, !isBoundary(scalars[lower - 1]) { lower -= 1 }

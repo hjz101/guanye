@@ -314,6 +314,20 @@ extension LegadoJSSandbox {
                 return ["body": bodyFn, "url": urlFn]
             }
             let noopFn: @convention(block) () -> Void = {}
+            let refreshExploreFn: @convention(block) () -> Void = {
+                guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
+                Task { @MainActor in
+                    guard (try? execution.check()) != nil else { return }
+                    LegadoUIBridge.shared.refreshExplore(sourceKey: sourceKey)
+                }
+            }
+            let reLoginViewFn: @convention(block) () -> Void = {
+                guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
+                Task { @MainActor in
+                    guard (try? execution.check()) != nil else { return }
+                    LegadoUIBridge.shared.reLoginView(sourceKey: sourceKey)
+                }
+            }
 
             let javaObj: [String: Any] = [
                 "ajax": ajaxFn,
@@ -348,7 +362,8 @@ extension LegadoJSSandbox {
                 "showReadingBrowser": startBrowserFn,
                 "showBrowser": showBrowserFn,
                 "startBrowserAwait": startBrowserAwaitFn,
-                "refreshExplore": noopFn,
+                "refreshExplore": refreshExploreFn,
+                "reLoginView": reLoginViewFn,
                 "refreshContent": noopFn,
                 "searchBook": noopFn,
                 "open": noopFn

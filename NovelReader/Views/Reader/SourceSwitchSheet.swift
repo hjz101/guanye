@@ -15,6 +15,7 @@ struct SourceSwitchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
@@ -24,6 +25,8 @@ struct SourceSwitchSheet: View {
     let book: Book
     let currentChapterTitle: String
     let onSourceSwitched: () -> Void
+    let preserveAudio: Bool
+    let onSourceSwitching: () -> Void
 
     @State private var candidates: [TimedCandidate] = []
     @State private var isSearching = false
@@ -32,12 +35,28 @@ struct SourceSwitchSheet: View {
     @State private var isSwitching = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var switchTask: Task<Void, Never>?
 
-    init(book: Book, currentChapterTitle: String, initialCandidates: [SearchBookResult] = [], onSourceSwitched: @escaping () -> Void) {
+    init(book: Book, currentChapterTitle: String, initialCandidates: [SearchBookResult] = [], preserveAudio: Bool = false,
+         onSourceSwitching: @escaping () -> Void = {}, onSourceSwitched: @escaping () -> Void) {
         self.book = book
         self.currentChapterTitle = currentChapterTitle
         self.onSourceSwitched = onSourceSwitched
-        _candidates = State(initialValue: initialCandidates.map { TimedCandidate(item: $0, latencyMs: 0) })
+        self.preserveAudio = preserveAudio
+        self.onSourceSwitching = onSourceSwitching
+        let audio = preserveAudio || book.isAudioBook || book.resolvedMediaCategory == .audio
+        _candidates = State(initialValue: initialCandidates.filter {
+            SourceSwitchPolicy.targetType(currentIsAudio: audio, candidate: $0,
+                sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: $0.sourceIdentifier)) != nil
+        }.map { TimedCandidate(item: $0, latencyMs: 0) })
+    }
+
+    private var isPrivacyLocked: Bool { appPrivacyLocked || OfflineDownloadManager.shared.isPrivacyLocked }
+    private var isAudioContext: Bool { preserveAudio || book.isAudioBook || book.resolvedMediaCategory == .audio }
+
+    private func targetType(for candidate: SearchBookResult) -> BookSourceType? {
+        SourceSwitchPolicy.targetType(currentIsAudio: isAudioContext, candidate: candidate,
+                                      sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: candidate.sourceIdentifier))
     }
 
     private var palette: AppSkinPalette {
@@ -115,7 +134,8 @@ struct SourceSwitchSheet: View {
                                 let item = entry.item
                                 let isCurrent = (item.sourceIdentifier == book.sourceIdentifier && item.bookURL == book.bookURL)
                                 Button {
-                                    Task { await switchTo(item) }
+                                    switchTask?.cancel()
+                                    switchTask = Task { await switchTo(item) }
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
                                         HStack(spacing: 8) {
@@ -146,7 +166,7 @@ struct SourceSwitchSheet: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(isSwitching)
+                                .disabled(isSwitching || isPrivacyLocked)
                                 .studyListRow(palette, highlighted: isCurrent)
                             }
                         }
@@ -186,6 +206,11 @@ struct SourceSwitchSheet: View {
             }
             .onDisappear {
                 searchTask?.cancel()
+                switchTask?.cancel()
+            }
+            .onChange(of: OfflineDownloadManager.shared.privacyGeneration) { _, _ in
+                searchTask?.cancel()
+                switchTask?.cancel()
             }
         }
         .presentationDetents([.medium, .large])
@@ -193,6 +218,7 @@ struct SourceSwitchSheet: View {
     }
 
     private func startSearch() {
+        guard !isPrivacyLocked else { return }
         searchTask?.cancel()
         searchTask = Task {
             await searchAlternatives()
@@ -201,8 +227,9 @@ struct SourceSwitchSheet: View {
 
     private func searchAlternatives() async {
         let queryTitle = book.title
-        let sources = enabledSources.compactMap(\.parsedSource)
-        let includeAPI = apiConfig.isEnabled
+        guard !isPrivacyLocked else { return }
+        let sources = enabledSources.compactMap(\.parsedSource).filter { !isAudioContext || $0.isAudioSource || $0.bookSourceType == 0 }
+        let includeAPI = apiConfig.isEnabled && !isAudioContext
         let apiSnapshot = apiConfig.snapshot
 
         isSearching = true
@@ -241,6 +268,7 @@ struct SourceSwitchSheet: View {
                 completedSources += 1
                 var changed = false
                 for entry in batch {
+                    guard targetType(for: entry.item) != nil else { continue }
                     if seenKeys.insert(entry.id).inserted {
                         collected.append(entry)
                         changed = true
@@ -276,6 +304,10 @@ struct SourceSwitchSheet: View {
     }
 
     private func switchTo(_ candidate: SearchBookResult) async {
+        guard !isPrivacyLocked, let nextType = targetType(for: candidate) else { return }
+        let privacyGeneration = OfflineDownloadManager.shared.privacyGeneration
+        let previous = BookDescriptor(book: book)
+        let previousDirectory = book.sortedChapters.map(\.id)
         isSwitching = true
         errorMessage = nil
         defer { isSwitching = false }
@@ -283,7 +315,7 @@ struct SourceSwitchSheet: View {
         let descriptor = BookDescriptor(
             id: book.id,
             title: candidate.title,
-            sourceType: candidate.sourceType,
+            sourceType: nextType,
             sourceIdentifier: candidate.sourceIdentifier,
             bookURL: candidate.bookURL,
             tocURL: candidate.tocURL
@@ -308,42 +340,25 @@ struct SourceSwitchSheet: View {
                 throw BookProviderError.parseError("新书源未解析到目录章节")
             }
 
-            // Replace old chapters cleanly
-            for old in book.chapters {
-                modelContext.delete(old)
+            guard !Task.isCancelled, !isPrivacyLocked, privacyGeneration == OfflineDownloadManager.shared.privacyGeneration,
+                  book.sourceType == previous.sourceType, book.sourceIdentifier == previous.sourceIdentifier,
+                  book.bookURL == previous.bookURL, book.tocURL == previous.tocURL,
+                  book.sortedChapters.map(\.id) == previousDirectory, targetType(for: candidate) == nextType else { return }
+            try SourceSwitchMigration.apply(to: book, candidate: candidate, targetType: nextType,
+                                            chapters: newChapters, currentChapterTitle: currentChapterTitle, context: modelContext) {
+                onSourceSwitching()
+                OfflineDownloadManager.shared.cancelDownloads(for: book.id)
             }
-            book.sourceType = candidate.sourceType
-            book.sourceIdentifier = candidate.sourceIdentifier
-            book.bookURL = candidate.bookURL
-            book.tocURL = candidate.tocURL
-            if let cover = candidate.coverURL, !cover.isEmpty {
-                book.coverRemoteURL = cover
-            }
-            book.totalChapters = newChapters.count
 
-            // Match previous reading position by chapter title or fallback to clamped index
-            let matchedIndex = newChapters.firstIndex(where: {
-                $0.title.trimmingCharacters(in: .whitespaces) == currentChapterTitle.trimmingCharacters(in: .whitespaces)
-            }) ?? min(book.currentChapterIndex, newChapters.count - 1)
-            book.currentChapterIndex = max(0, matchedIndex)
-            book.currentCharOffset = 0
-
-            for meta in newChapters {
-                let ch = Chapter(
-                    index: meta.index,
-                    title: meta.title,
-                    url: meta.url,
-                    byteOffset: meta.byteOffset,
-                    byteLength: meta.byteLength,
-                    book: book
-                )
-                modelContext.insert(ch)
-            }
-            try modelContext.save()
+            // Episode files use book/index identity, so old-source bytes cannot survive a switch.
+            if isAudioContext { AudioEpisodeCache.shared.clearCache(for: book.id) }
 
             onSourceSwitched()
             dismiss()
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled, !isPrivacyLocked else { return }
             errorMessage = "换源失败：\(error.localizedDescription)"
         }
     }

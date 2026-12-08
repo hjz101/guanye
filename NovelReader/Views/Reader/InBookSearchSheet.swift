@@ -62,6 +62,11 @@ struct InBookSearchSheet: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
+                    if book.isOnlineNovel, InBookSearchCacheSupport.cachedCount(chapters) < max(book.totalChapters, chapters.count) {
+                        InBookSearchCacheCard(book: book, chapters: chapters, palette: palette)
+                            .padding(.horizontal, 16)
+                    }
+
                     if isSearching {
                         Spacer()
                         ProgressView("正在检索全书章节...")

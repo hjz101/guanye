@@ -45,6 +45,7 @@ struct MangaReaderView: View {
     @State var nextChapterError: (chapterIndex: Int, message: String)? = nil
     @State private var showHUD = true
     @State private var showTOC = false
+    @State private var showOfflineCache = false
     struct PageTarget: Hashable {
         let sectionID: UUID
         let pageIndex: Int
@@ -209,6 +210,12 @@ struct MangaReaderView: View {
                 showTOC = false
                 Task { await jumpToChapter(idx) }
             }
+        }
+        .sheet(isPresented: $showOfflineCache) {
+            MangaOfflineCacheSheet(book: book, currentPosition: currentChapterIndex,
+                                   currentImages: loadedSections.first(where: { $0.chapterIndex == currentChapterIndex })?.images ?? [])
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .task {
             guard !Task.isCancelled else { return }
@@ -435,6 +442,19 @@ struct MangaReaderView: View {
             }
 
             Spacer()
+
+            Button {
+                showOfflineCache = true
+            } label: {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .disabled(isPrivacyLocked)
+            .accessibilityLabel("离线缓存")
+            .accessibilityIdentifier("manga-offline-cache")
 
             if zoomScale > 1.05 {
                 Button {

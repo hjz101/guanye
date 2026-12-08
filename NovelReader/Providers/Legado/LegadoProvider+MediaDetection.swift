@@ -10,73 +10,7 @@ extension LegadoProvider {
 
     /// Resolves a playable audio stream URL + anti-hotlink headers for Legado `bookSourceType == 1` audio sources.
     func fetchAudioStream(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ResolvedAudioStream {
-        guard !chapter.url.isEmpty else {
-            throw BookProviderError.networkError("音频章节链接为空")
-        }
-
-        let resolvedHeader = try await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
-        let baseHeaders = Self.decodeHeaderJSON(resolvedHeader)
-
-        let contentRule = source.ruleContent?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        // Case 1: chapter URL itself is already a direct audio stream and no ruleContent extraction is configured
-        if contentRule.isEmpty,
-           let direct = Self.parseAudioStreamSpec(chapter.url, baseUrl: source.bookSourceUrl, fallbackHeaders: baseHeaders) {
-            return direct
-        }
-
-        // Case 2: Fetch chapter page & evaluate `ruleContent.content` (or JS rule) to obtain the stream URL
-        let resp = try await LegadoNetwork.fetch(
-            urlSpec: chapter.url,
-            baseUrl: source.bookSourceUrl,
-            sourceHeaderJSON: resolvedHeader,
-            store: store,
-            session: session,
-            sourceKey: source.bookSourceUrl,
-            enabledCookieJar: source.enabledCookieJar
-        )
-
-        let bookSnapshot = LegadoJSBookSnapshot(
-            id: book.id.uuidString,
-            name: book.title,
-            bookUrl: book.bookURL,
-            tocUrl: book.tocURL,
-            durChapterIndex: chapter.index,
-            durChapterTitle: chapter.title
-        )
-
-        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
-            source: source,
-            baseUrl: resp.finalURL,
-            book: bookSnapshot,
-            chapterIndex: chapter.index,
-            resolvedHeaderJSON: resolvedHeader,
-            store: store,
-            session: session
-        ))
-
-        var extracted = contentRule.isEmpty
-            ? resp.body
-            : try await engine.evaluateStringAsync(rule: contentRule, in: resp.body)
-
-        if let replaceRegex = source.ruleContent?.replaceRegex, !replaceRegex.isEmpty {
-            let parts = replaceRegex.components(separatedBy: "##")
-            if parts.count >= 2 {
-                extracted = engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: extracted)
-            }
-        }
-
-        let streamBaseURL = resp.finalURL.lowercased().hasPrefix("http") ? resp.finalURL : source.bookSourceUrl
-        if let stream = Self.parseAudioStreamSpec(extracted, baseUrl: streamBaseURL, fallbackHeaders: baseHeaders) {
-            return stream
-        }
-
-        // Fallback: if chapter.url itself was a direct stream URL (some sources redirect directly to audio)
-        if let direct = Self.parseAudioStreamSpec(resp.finalURL, baseUrl: source.bookSourceUrl, fallbackHeaders: baseHeaders) {
-            return direct
-        }
-
-        throw BookProviderError.parseError("未能从音频书源解析出有效的音频播放地址")
+        try await resolveMediaStream(for: book, chapter: chapter, media: "音频")
     }
 
     /// Parses a Legado audio content output (direct URL, `url,{"headers":{...}}`, `<audio src="...">`,
@@ -153,7 +87,7 @@ extension LegadoProvider {
         return ResolvedAudioStream(url: url, headers: headers)
     }
 
-    private static func decodeHeaderJSON(_ json: String?) -> [String: String] {
+    static func decodeHeaderJSON(_ json: String?) -> [String: String] {
         guard let json = json?.trimmingCharacters(in: .whitespacesAndNewlines), !json.isEmpty,
               let data = json.data(using: .utf8),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -335,7 +269,7 @@ extension LegadoProvider {
 
     // MARK: - Manga Image & Video Stream Detection (Full-Type Aggregate Sources)
 
-    struct ResolvedMangaImage: Hashable, Sendable, Identifiable {
+    struct ResolvedMangaImage: Codable, Hashable, Sendable, Identifiable {
         let index: Int
         let url: URL
         let headers: [String: String]
@@ -697,16 +631,7 @@ extension LegadoProvider {
 
     /// Resolves a playable video stream URL + headers for a Legado video/short-drama episode.
     func fetchVideoStream(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ResolvedVideoStream {
-        let raw = try await fetchContent(for: book, chapter: chapter)
-        let fallbackHeaders = Self.decodeHeaderJSON(source.header)
-        if let stream = Self.detectVideoStreamContent(
-            raw,
-            baseUrl: source.bookSourceUrl,
-            fallbackHeaders: fallbackHeaders,
-            forceVideo: true
-        ) {
-            return stream
-        }
-        throw NSError(domain: "LegadoProvider", code: 404, userInfo: [NSLocalizedDescriptionKey: "本集未解析到可播放的视频地址"])
+        let stream = try await resolveMediaStream(for: book, chapter: chapter, media: "视频")
+        return ResolvedVideoStream(url: stream.url, headers: stream.headers, rawSpec: stream.url.absoluteString)
     }
 }

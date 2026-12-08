@@ -140,7 +140,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         return nil
     }
 
-    private static func decodeLenientBool(_ c: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) -> Bool? {
+    fileprivate static func decodeLenientBool<Key: CodingKey>(_ c: KeyedDecodingContainer<Key>, forKey key: Key) -> Bool? {
         if let v = try? c.decode(Bool.self, forKey: key) { return v }
         if let i = try? c.decode(Int.self, forKey: key) { return i != 0 }
         if let s = try? c.decode(String.self, forKey: key) {
@@ -332,4 +332,33 @@ struct LegadoRuleContent: Codable, Sendable, Hashable {
     var nextContentUrl: String?
     var replaceRegex: String?
     var imageStyle: String?
+    var webView: Bool?
+    var sourceRegex: String?
+    var webJs: String?
+
+    enum CodingKeys: String, CodingKey {
+        case content, nextContentUrl, replaceRegex, imageStyle, webView, sourceRegex, webJs
+    }
+
+    init(content: String? = nil, nextContentUrl: String? = nil, replaceRegex: String? = nil,
+         imageStyle: String? = nil, webView: Bool? = nil, sourceRegex: String? = nil, webJs: String? = nil) {
+        self.content = content
+        self.nextContentUrl = nextContentUrl
+        self.replaceRegex = replaceRegex
+        self.imageStyle = imageStyle
+        self.webView = webView
+        self.sourceRegex = sourceRegex
+        self.webJs = webJs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        content = try? c.decode(String.self, forKey: .content)
+        nextContentUrl = try? c.decode(String.self, forKey: .nextContentUrl)
+        replaceRegex = try? c.decode(String.self, forKey: .replaceRegex)
+        imageStyle = try? c.decode(String.self, forKey: .imageStyle)
+        webView = LegadoBookSource.decodeLenientBool(c, forKey: .webView)
+        sourceRegex = try? c.decode(String.self, forKey: .sourceRegex)
+        webJs = try? c.decode(String.self, forKey: .webJs)
+    }
 }

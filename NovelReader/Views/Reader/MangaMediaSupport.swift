@@ -67,7 +67,9 @@ final class MangaImageCache: @unchecked Sendable {
     private let session: URLSession
     private let ownershipLock = NSLock()
     private var owners: [String: Set<String>] = [:]
+    private var chapterImages: [String: [LegadoProvider.ResolvedMangaImage]] = [:]
     private var ownershipURL: URL { disk.directory.appendingPathComponent(".book-ownership.json") }
+    private var chaptersURL: URL { disk.directory.appendingPathComponent(".book-chapters.json") }
 
     init(directory: URL? = nil, session: URLSession = .shared) {
         self.session = session
@@ -78,6 +80,8 @@ final class MangaImageCache: @unchecked Sendable {
         disk = MediaDiskStore(directory: directory ?? caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)) { $0.pathExtension == "img" }
         if let data = try? Data(contentsOf: ownershipURL),
            let saved = try? JSONDecoder().decode([String: Set<String>].self, from: data) { owners = saved }
+        if let data = try? Data(contentsOf: chaptersURL),
+           let saved = try? JSONDecoder().decode([String: [LegadoProvider.ResolvedMangaImage]].self, from: data) { chapterImages = saved }
     }
 
     private func request(for item: LegadoProvider.ResolvedMangaImage) -> URLRequest {
@@ -158,8 +162,37 @@ final class MangaImageCache: @unchecked Sendable {
     func clearCache() {
         ownershipLock.withLock {
             owners.removeAll()
+            chapterImages.removeAll()
             flights.clear { memory.removeAllObjects(); disk.clear() }
             saveOwnership()
+        }
+    }
+
+    /// Completion is recorded only after every page reaches disk. Raw chapter URL/index
+    /// alone is insufficient: source switches and changed chapter metadata invalidate it.
+    func registerChapter(_ images: [LegadoProvider.ResolvedMangaImage], for book: BookDescriptor, chapter: ChapterMeta) throws {
+        try ownershipLock.withLock {
+            chapterImages[MangaOfflineSupport.chapterKey(book: book, chapter: chapter)] = images
+            let data = try JSONEncoder().encode(chapterImages)
+            try FileManager.default.createDirectory(at: disk.directory, withIntermediateDirectories: true)
+            try data.write(to: chaptersURL, options: .atomic)
+        }
+    }
+
+    func cachedPageCount(_ images: [LegadoProvider.ResolvedMangaImage]) -> Int {
+        images.filter { image in
+            let file = image.url.isFileURL ? image.url : disk.directory.appendingPathComponent(cacheKey(for: image) + ".img")
+            // Query FileManager attributes directly instead of `URL.resourceValues`, which caches stale sizes across deletions.
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+            return size > 0
+        }.count
+    }
+
+    func cachedChapterImages(for book: BookDescriptor, chapter: ChapterMeta) -> [LegadoProvider.ResolvedMangaImage]? {
+        ownershipLock.withLock {
+            guard let images = chapterImages[MangaOfflineSupport.chapterKey(book: book, chapter: chapter)],
+                  !images.isEmpty, cachedPageCount(images) == images.count else { return nil }
+            return images
         }
     }
 
@@ -192,6 +225,7 @@ final class MangaImageCache: @unchecked Sendable {
 
     func clearCache(for bookID: UUID) {
         ownershipLock.withLock {
+            chapterImages = chapterImages.filter { !$0.key.hasPrefix(bookID.uuidString + ":") }
             let removed = owners.removeValue(forKey: bookID.uuidString) ?? []
             let retained = owners.values.reduce(into: Set<String>()) { $0.formUnion($1) }
             let exclusive = removed.subtracting(retained)
@@ -208,6 +242,7 @@ final class MangaImageCache: @unchecked Sendable {
     private func saveOwnership() {
         guard let data = try? JSONEncoder().encode(owners) else { return }
         try? data.write(to: ownershipURL, options: .atomic)
+        if let chapters = try? JSONEncoder().encode(chapterImages) { try? chapters.write(to: chaptersURL, options: .atomic) }
     }
 }
 

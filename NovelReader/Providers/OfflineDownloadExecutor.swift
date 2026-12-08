@@ -25,11 +25,11 @@ struct OfflineChapterTarget: Equatable, Sendable {
 
 extension OfflineDownloadTask {
     @MainActor
-    static func chapterTasks(for book: Book, positions: [Int]) -> [Self] {
+    static func chapterTasks(for book: Book, positions: [Int], kind requestedKind: OfflineDownloadKind? = nil) -> [Self] {
         let chapters = book.sortedChapters
         let directoryIDs = chapters.map(\.id)
         let directoryKey = SHA256.hash(data: Data(directoryIDs.map(\.uuidString).joined().utf8)).description
-        let kind: OfflineDownloadKind = book.isAudioBook ? .audioEpisode : (book.isMangaBook ? .mangaPage : .chapter)
+        let kind: OfflineDownloadKind = requestedKind ?? (book.isAudioBook ? .audioEpisode : (book.isMangaBook ? .mangaPage : .chapter))
         return positions.compactMap { position in
             guard chapters.indices.contains(position) else { return nil }
             let chapter = chapters[position]
@@ -131,7 +131,12 @@ final class OfflineDownloadExecutor {
             return Int64((try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
         case .mangaPage:
             guard let source else { throw BookProviderError.notConfigured("该书不支持漫画下载") }
-            let images = try await LegadoProvider(source: source).fetchMangaImages(for: descriptor, chapter: target.meta)
+            let images: [LegadoProvider.ResolvedMangaImage]
+            if let cached = MangaImageCache.shared.cachedChapterImages(for: descriptor, chapter: target.meta) {
+                images = cached
+            } else {
+                images = try await LegadoProvider(source: source).fetchMangaImages(for: descriptor, chapter: target.meta)
+            }
             try validate()
             guard !images.isEmpty else { throw BookProviderError.parseError("漫画章节没有图片") }
             for image in images {
@@ -140,6 +145,8 @@ final class OfflineDownloadExecutor {
                 try validate()
                 MangaImageCache.shared.register([image], for: id)
             }
+            try validate()
+            try MangaImageCache.shared.registerChapter(images, for: descriptor, chapter: target.meta)
             return MangaImageCache.shared.diskCacheSizeBytes(for: images)
         }
     }

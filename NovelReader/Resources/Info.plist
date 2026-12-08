@@ -14,6 +14,8 @@
 				<string>public.plain-text</string>
 				<string>public.text</string>
 				<string>org.idpf.epub-container</string>
+				<string>com.adobe.pdf</string>
+				<string>com.comicbook.cbz</string>
 				<string>public.audio</string>
 				<string>public.mp3</string>
 				<string>public.mpeg-4-audio</string>
@@ -29,6 +31,31 @@
 				<string>public.json</string>
 				<string>public.data</string>
 			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.comicbook.cbz</string>
+			<key>UTTypeDescription</key>
+			<string>CBZ 漫画包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cbz</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.comicbook+zip</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 	<key>CFBundleURLTypes</key>

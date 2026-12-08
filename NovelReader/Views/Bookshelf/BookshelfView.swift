@@ -1,7 +1,6 @@
 import PhotosUI
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct BookshelfView: View {
     @Environment(\.modelContext) private var modelContext
@@ -115,14 +114,6 @@ struct BookshelfView: View {
     private func mediaCount(for category: BookMediaCategory?) -> Int {
         guard let category else { return baseFilteredBooks.count }
         return baseFilteredBooks.filter { $0.resolvedMediaCategory == category }.count
-    }
-
-    private var supportedImportTypes: [UTType] {
-        var types: [UTType] = [.plainText]
-        if let epub = UTType(filenameExtension: "epub") {
-            types.append(epub)
-        }
-        return types
     }
 
     var body: some View {
@@ -1231,20 +1222,16 @@ struct BookshelfView: View {
                 }
 
                 for url in docURLs {
-                    let ext = url.pathExtension.lowercased()
-                    if ext == "json" {
+                    if url.pathExtension.lowercased() == "json" {
                         errorMessage = "「\(url.lastPathComponent)」是 JSON 文件，导入书源请前往「设置 → 书源 3.0 管理」。"
                         continue
                     }
                     do {
-                        let imported = try await Task.detached(priority: .userInitiated) {
-                            if ext == "epub" {
-                                return try LocalEPUBProvider().importFile(from: url)
-                            } else {
-                                return try LocalTXTProvider().importFile(from: url)
-                            }
-                        }.value
-                        persistImportedLocalBook(imported, fileName: url.lastPathComponent)
+                        guard let imported = try await AppFileImport.prepare(url) else {
+                            errorMessage = "\(url.lastPathComponent)：暂不支持的格式"
+                            continue
+                        }
+                        try AppFileImport.commitBook(imported, originalURL: url, modelContext: modelContext, fileName: url.lastPathComponent)
                     } catch {
                         errorMessage = "\(url.lastPathComponent)：\(error.localizedDescription)"
                     }

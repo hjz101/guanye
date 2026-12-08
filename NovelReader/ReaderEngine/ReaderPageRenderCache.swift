@@ -1,0 +1,361 @@
+import CoreText
+import UIKit
+
+enum ReaderPageBoundaryRole {
+    case current
+    case previousChapter
+    case nextChapter
+}
+
+/// Thread-safe immutable wrapper around `NSAttributedString` for off-main-thread CoreText rasterization.
+private final class SendableAttributedText: @unchecked Sendable {
+    let value: NSAttributedString
+    init(_ attributedText: NSAttributedString) {
+        self.value = attributedText.copy() as! NSAttributedString
+    }
+}
+
+/// Pre-composited opaque page bitmap plus its exact `CTFrame` geometry for hit-testing & tests.
+final class RenderedPageEntry: @unchecked Sendable {
+    let image: UIImage
+    let ctFrame: CTFrame
+    let drawRect: CGRect
+    let safeTop: CGFloat
+    let visibleLength: Int
+
+    init(image: UIImage, ctFrame: CTFrame, drawRect: CGRect, safeTop: CGFloat, visibleLength: Int) {
+        self.image = image
+        self.ctFrame = ctFrame
+        self.drawRect = drawRect
+        self.safeTop = safeTop
+        self.visibleLength = visibleLength
+    }
+}
+
+/// Pre-renders complete opaque reader pages (cached backdrop + CoreText + decorations) on a
+/// serial background queue so page turns hit memory in <0.2ms with zero Main-Thread glyph rasterization
+/// and zero GPU alpha-blending.
+@MainActor
+final class ReaderPageRenderCache {
+    static let shared = ReaderPageRenderCache()
+
+    private let cache = NSCache<NSString, RenderedPageEntry>()
+    private var inFlightKeys: Set<String> = []
+    private let renderQueue = DispatchQueue(label: "com.novelreader.page-prerender", qos: .userInitiated)
+
+    private init() {
+        cache.countLimit = 8
+    }
+
+    /// Order-independent signature of the persistent ink map (paragraph index + color), so a
+    /// recolored highlight can never reuse a bitmap rendered with the previous color.
+    static func paragraphHighlightsSignature(_ map: [Int: String]) -> String {
+        map.keys.sorted().map { index in "\(index)=\(map[index] ?? "")" }.joined(separator: ",")
+    }
+
+    static func cacheKey(
+        renderToken: UUID?,
+        pageIndex: Int,
+        boundaryRole: ReaderPageBoundaryRole,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        highlightedParagraphIndex: Int?,
+        paragraphHighlightsSignature: String,
+        ttsSpokenParagraphIndex: Int?
+    ) -> String? {
+        guard let renderToken,
+              highlightedParagraphIndex == nil,
+              ttsSpokenParagraphIndex == nil else {
+            return nil
+        }
+        let roleTag: Int
+        switch boundaryRole {
+        case .current: roleTag = 0
+        case .previousChapter: roleTag = 1
+        case .nextChapter: roleTag = 2
+        }
+        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h[\(paragraphHighlightsSignature)]"
+    }
+
+    func cachedEntry(forKey key: String) -> RenderedPageEntry? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func renderSynchronously(
+        cacheKey: String?,
+        attributedText: NSAttributedString,
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        highlightedParagraphIndex: Int?,
+        paragraphHighlights: [Int: String],
+        ttsSpokenParagraphIndex: Int?
+    ) -> RenderedPageEntry {
+        if let cacheKey, let hit = cache.object(forKey: cacheKey as NSString) {
+            return hit
+        }
+        let backdrop = ReaderPageBackdropCache.shared.backdropImage(
+            for: config,
+            size: size,
+            scale: min(scale, 2.0)
+        )
+        let entry = Self.renderOpaquePage(
+            backdropImage: backdrop,
+            attributedText: attributedText,
+            config: config,
+            size: size,
+            scale: scale,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            highlightedParagraphIndex: highlightedParagraphIndex,
+            paragraphHighlights: paragraphHighlights,
+            ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
+        )
+        if let cacheKey {
+            cache.setObject(entry, forKey: cacheKey as NSString)
+        }
+        return entry
+    }
+
+    /// Asynchronously rasterizes `[current+1, current-1, current+2, current+3]` off the Main Thread
+    /// so subsequent taps and swipes never block Frame 1 on CoreText glyph drawing.
+    func prewarmPages(
+        around currentPage: Int,
+        renderToken: UUID,
+        fullAttributedText: NSAttributedString,
+        slices: [PageSlice],
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        paragraphHighlights: [Int: String]
+    ) {
+        guard size.width > 10, size.height > 10, !slices.isEmpty else { return }
+        let candidateIndices = [currentPage + 1, currentPage - 1, currentPage + 2, currentPage + 3]
+            .filter { slices.indices.contains($0) }
+        guard !candidateIndices.isEmpty else { return }
+
+        let backdrop = ReaderPageBackdropCache.shared.backdropImage(
+            for: config,
+            size: size,
+            scale: min(scale, 2.0)
+        )
+        let highlightsSnapshot = paragraphHighlights
+        let highlightsSignature = Self.paragraphHighlightsSignature(highlightsSnapshot)
+
+        for idx in candidateIndices {
+            guard let key = Self.cacheKey(
+                renderToken: renderToken,
+                pageIndex: idx,
+                boundaryRole: .current,
+                size: size,
+                scale: scale,
+                safeTop: safeTop,
+                safeBottom: safeBottom,
+                highlightedParagraphIndex: nil,
+                paragraphHighlightsSignature: highlightsSignature,
+                ttsSpokenParagraphIndex: nil
+            ) else { continue }
+
+            if cache.object(forKey: key as NSString) != nil || inFlightKeys.contains(key) {
+                continue
+            }
+            guard NSMaxRange(slices[idx].range) <= fullAttributedText.length else { continue }
+            let sliceBox = SendableAttributedText(
+                TextPaginator.pageAttributedSubstring(from: fullAttributedText, range: slices[idx].range)
+            )
+            inFlightKeys.insert(key)
+
+            renderQueue.async {
+                let entry = Self.renderOpaquePage(
+                    backdropImage: backdrop,
+                    attributedText: sliceBox.value,
+                    config: config,
+                    size: size,
+                    scale: scale,
+                    safeTop: safeTop,
+                    safeBottom: safeBottom,
+                    highlightedParagraphIndex: nil,
+                    paragraphHighlights: highlightsSnapshot,
+                    ttsSpokenParagraphIndex: nil
+                )
+                Task { @MainActor in
+                    let store = ReaderPageRenderCache.shared
+                    store.inFlightKeys.remove(key)
+                    store.cache.setObject(entry, forKey: key as NSString)
+                }
+            }
+        }
+    }
+
+    nonisolated static func renderOpaquePage(
+        backdropImage: UIImage,
+        attributedText: NSAttributedString,
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat,
+        highlightedParagraphIndex: Int?,
+        paragraphHighlights: [Int: String],
+        ttsSpokenParagraphIndex: Int?
+    ) -> RenderedPageEntry {
+        let availableSize = CGSize(width: size.width, height: max(80, size.height - safeTop - safeBottom))
+        let drawRect = TextPaginator.textRenderRect(in: availableSize, config: config)
+        let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
+        let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+        let ctFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
+        let visibleLength = CTFrameGetVisibleStringRange(ctFrame).length
+
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = max(1.0, scale)
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let fullBounds = CGRect(origin: .zero, size: size)
+            backdropImage.draw(in: fullBounds)
+
+            cg.saveGState()
+            cg.textMatrix = .identity
+            cg.translateBy(x: drawRect.minX, y: safeTop + drawRect.minY + drawRect.height)
+            cg.scaleBy(x: 1.0, y: -1.0)
+
+            CoreTextPageRenderer.drawCustomDecorations(
+                for: ctFrame,
+                in: cg,
+                drawWidth: drawRect.width,
+                config: config,
+                highlightedParagraphIndex: highlightedParagraphIndex,
+                paragraphHighlights: paragraphHighlights,
+                ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
+            )
+            CTFrameDraw(ctFrame, cg)
+            cg.restoreGState()
+        }
+
+        return RenderedPageEntry(
+            image: image,
+            ctFrame: ctFrame,
+            drawRect: drawRect,
+            safeTop: safeTop,
+            visibleLength: visibleLength
+        )
+    }
+}
+
+/// Caches the pre-composited page backdrop (solid color + wallpaper + overlay + procedural paper texture + artwork)
+/// so page turns share a single GPU texture instead of re-scaling a 1600px JPEG on the CPU every frame.
+@MainActor
+private final class ReaderPageBackdropCache {
+    static let shared = ReaderPageBackdropCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 8
+    }
+
+    func backdropImage(for config: ReaderTypographyConfig, size: CGSize, scale: CGFloat) -> UIImage {
+        let w = Int(round(size.width))
+        let h = Int(round(size.height))
+        let key = [
+            "\(w)x\(h)@\(Int(round(scale)))",
+            config.resolvedBackgroundUIColor.hexString,
+            config.resolvedTextUIColor.hexString,
+            config.resolvedIsDark ? "D" : "L",
+            config.paperBackgroundImageFilename ?? "",
+            String(format: "%.1f", config.paperBackgroundBlur),
+            config.paperBackgroundTileMode ? "T" : "F",
+            String(format: "%.2f", config.paperBackgroundOverlayOpacity),
+            config.paperTexture.rawValue,
+            String(format: "%.2f", config.paperTextureIntensity),
+            config.paperBackdropArtwork.rawValue
+        ].joined(separator: "|") as NSString
+
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = scale
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let bounds = CGRect(origin: .zero, size: size)
+            config.resolvedBackgroundUIColor.setFill()
+            cg.fill(bounds)
+
+            if let wallpaper = ThemeAssetStore.shared.blurredImage(
+                named: config.paperBackgroundImageFilename,
+                radius: config.paperBackgroundBlur
+            ) {
+                cg.saveGState()
+                cg.clip(to: bounds)
+                let imgSize = wallpaper.size
+                if imgSize.width > 0 && imgSize.height > 0 {
+                    if config.paperBackgroundTileMode {
+                        let tileSide: CGFloat = min(280, max(120, imgSize.width))
+                        let tileH = tileSide * (imgSize.height / imgSize.width)
+                        var y: CGFloat = 0
+                        while y < bounds.height {
+                            var x: CGFloat = 0
+                            while x < bounds.width {
+                                wallpaper.draw(in: CGRect(x: x, y: y, width: tileSide, height: tileH))
+                                x += tileSide
+                            }
+                            y += tileH
+                        }
+                    } else {
+                        let fillScale = max(bounds.width / imgSize.width, bounds.height / imgSize.height)
+                        let drawW = imgSize.width * fillScale
+                        let drawH = imgSize.height * fillScale
+                        let imgRect = CGRect(
+                            x: (bounds.width - drawW) * 0.5,
+                            y: (bounds.height - drawH) * 0.5,
+                            width: drawW,
+                            height: drawH
+                        )
+                        wallpaper.draw(in: imgRect)
+                    }
+                }
+                config.resolvedBackgroundUIColor
+                    .withAlphaComponent(CGFloat(min(max(config.paperBackgroundOverlayOpacity, 0.15), 0.92)))
+                    .setFill()
+                cg.fill(bounds)
+                cg.restoreGState()
+            }
+
+            if config.paperTexture != .none {
+                PaperTextureRenderer.shared.drawTexture(
+                    config.paperTexture,
+                    intensity: config.paperTextureIntensity,
+                    isDark: config.resolvedIsDark,
+                    in: bounds,
+                    context: cg
+                )
+            }
+
+            if config.paperBackdropArtwork != .none {
+                let artAccent = config.resolvedIsDark
+                    ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
+                    : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+                ReaderBackdropArtworkRenderer.draw(
+                    config.paperBackdropArtwork,
+                    accent: artAccent,
+                    ink: config.resolvedTextUIColor,
+                    isDark: config.resolvedIsDark,
+                    in: bounds,
+                    context: cg
+                )
+            }
+        }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}

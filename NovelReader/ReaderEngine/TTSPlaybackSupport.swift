@@ -121,7 +121,7 @@ struct TTSAudioSession: Sendable {
             queue.async {
                 do {
                     let session = AVAudioSession.sharedInstance()
-                    try session.setCategory(.playback, mode: .spokenAudio, options: [.allowBluetoothA2DP])
+                    try session.setCategory(.playback, mode: .spokenAudio)
                     try session.setActive(true)
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }

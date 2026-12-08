@@ -6,14 +6,14 @@ struct ReaderView: View {
         case body, hud, toc, settings, search
     }
 
-    private struct SelectedParagraph: Equatable, Identifiable {
+    struct SelectedParagraph: Equatable, Identifiable {
         let index: Int
         let text: String
         var id: Int { index }
     }
 
     /// A word/phrase selected by double-tap in the CoreText page, with its page-relative range.
-    private struct SelectedText: Equatable, Identifiable {
+    struct SelectedText: Equatable, Identifiable {
         let text: String
         let pageText: String
         let range: ReaderTextSelection
@@ -21,14 +21,14 @@ struct ReaderView: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     @Environment(\.appPrivacyLocked) private var appPrivacyLocked
-    @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ReaderSettingsStore.self) var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(TTSPlayer.self) private var ttsPlayer
+    @Environment(TTSPlayer.self) var ttsPlayer
 
     let book: Book
     private let initialPresentation: InitialPresentation
@@ -41,28 +41,28 @@ struct ReaderView: View {
     @State private var volumeMonitor = VolumeKeyMonitor()
     @State private var chapterSyncOwner = UUID()
     @State private var restoreChapterSyncOnAppear = false
-    @State private var showHUD = false
-    @State private var showTOC = false
-    @State private var showSettings = false
-    @State private var showSourceSwitch = false
+    @State var showHUD = false
+    @State var showTOC = false
+    @State var showSettings = false
+    @State var showSourceSwitch = false
     @State private var showInBookSearch = false
-    @State private var showAudioPlayer = false
+    @State var showAudioPlayer = false
     @State private var showMangaReader = false
     @State private var showVideoPlayer = false
-    @State private var showAICompanion = false
-    @State private var showIllustrationGallery = false
-    @State private var illustrationURLs: [URL] = []
-    @State private var showHighlightRules = false
-    @State private var aiCompanionInitialQuery: String = ""
-    @State private var activeCommentSelection: ReaderViewModel.CommentSelection?
-    @State private var selectedParagraph: SelectedParagraph? = nil
-    @State private var selectedText: SelectedText? = nil
-    @State private var dictionaryTerm: String? = nil
-    @State private var quoteCardParagraph: SelectedParagraph? = nil
+    @State var showAICompanion = false
+    @State var showIllustrationGallery = false
+    @State var illustrationURLs: [URL] = []
+    @State var showHighlightRules = false
+    @State var aiCompanionInitialQuery: String = ""
+    @State var activeCommentSelection: ReaderViewModel.CommentSelection?
+    @State var selectedParagraph: SelectedParagraph? = nil
+    @State var selectedText: SelectedText? = nil
+    @State var dictionaryTerm: String? = nil
+    @State var quoteCardParagraph: SelectedParagraph? = nil
     @State private var quickToast: String? = nil
     @State private var toastTask: Task<Void, Never>? = nil
 
-    @State private var isAutoPaging = false
+    @State var isAutoPaging = false
     @State private var autoPageTask: Task<Void, Never>?
     @State private var brightnessHUDValue: CGFloat? = nil
     @State private var dragStartBrightness: CGFloat? = nil
@@ -70,7 +70,7 @@ struct ReaderView: View {
     @State private var readingRecorder = ReadingIntervalRecorder()
     @State private var isReaderVisible = false
 
-    private var palette: AppSkinPalette {
+    var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
@@ -841,971 +841,7 @@ struct ReaderView: View {
         }
     }
 
-    private func verticalScrollReader(vm: ReaderViewModel) -> some View {
-        let cfg = settings.typographyConfig(forBookTitle: book.title)
-        let titleStyle = cfg.chapterTitleStyle
-        let cStyle = cfg.commentStyle
-        let bodyFont = Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular))
-        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
-        let titleUIFont: UIFont = titleStyle.fontFamily?.uiFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
-            ?? cfg.resolvedUIFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
-        let titleFont = Font(titleUIFont)
-        let defaultAccent = palette.accent
-        let bubbleAlpha = min(max(cStyle.bubbleOpacity, 0.35), 1.0)
-        let accentColor = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent)
-            .opacity(bubbleAlpha)
-        let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? settings.effectiveTextColor
-        let ttsAccent = cfg.ttsHighlightHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
-        let bubbleFill = (cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.12))
-            .opacity(bubbleAlpha)
-        let bubbleBorder = (cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.55))
-            .opacity(bubbleAlpha)
-        let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
-        let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
-        let splitHeading = titleStyle.splitChapterNumber
-            ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
-            : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
-        let renderToken = vm.renderToken
-
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
-                    Color.clear.frame(height: 1).id("vertical-chapter-top")
-
-                    // Custom Chapter Title Header
-                    VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 6) {
-                        if let kicker = splitHeading.kicker {
-                            Text(kicker)
-                                .font(.system(size: max(11, cfg.fontSize * 0.76), weight: .medium, design: .monospaced))
-                                .foregroundStyle(titleColor.opacity(0.66))
-                        }
-
-                        HStack(spacing: 6) {
-                            if titleStyle.decoration == .cinnabarStamp {
-                                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .fill(defaultAccent)
-                                    .frame(width: 4, height: cfg.fontSize + CGFloat(titleStyle.sizeDelta))
-                            }
-                            Text(splitHeading.mainTitle)
-                                .font(titleFont)
-                                .foregroundStyle(titleColor)
-                                .multilineTextAlignment(titleStyle.alignment == .center ? .center : .leading)
-                        }
-
-                        if titleStyle.decoration == .thinLine {
-                            Rectangle()
-                                .fill(defaultAccent.opacity(0.55))
-                                .frame(width: 110, height: 1.2)
-                        } else if titleStyle.decoration == .doubleBookLine {
-                            VStack(spacing: 3) {
-                                Rectangle().fill(defaultAccent.opacity(0.55)).frame(height: 1.2)
-                                Rectangle().fill(defaultAccent.opacity(0.28)).frame(height: 0.7)
-                            }
-                        } else if titleStyle.decoration == .diamondOrnament {
-                            HStack(spacing: 8) {
-                                Rectangle().fill(defaultAccent.opacity(0.42)).frame(width: 48, height: 0.9)
-                                Rectangle()
-                                    .fill(defaultAccent.opacity(0.78))
-                                    .frame(width: 5.5, height: 5.5)
-                                    .rotationEffect(.degrees(45))
-                                Rectangle().fill(defaultAccent.opacity(0.42)).frame(width: 48, height: 0.9)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: titleStyle.alignment == .center ? .center : .leading)
-                    .padding(.horizontal, titleStyle.decoration == .bannerTint ? 12 : 0)
-                    .padding(.vertical, titleStyle.decoration == .bannerTint ? 10 : 0)
-                    .background(
-                        titleStyle.decoration == .bannerTint
-                            ? defaultAccent.opacity(settings.effectiveIsDark ? 0.16 : 0.09)
-                            : .clear,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .padding(.top, max(12, 16 + CGFloat(titleStyle.topSpacing)))
-                    .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - settings.paragraphSpacing))
-
-                ForEach(vm.verticalStyling.paragraphs) { paragraph in
-                    verticalParagraphRow(
-                        paragraph: paragraph,
-                        vm: vm,
-                        cfg: cfg,
-                        bodyFont: bodyFont,
-                        accentColor: accentColor,
-                        ttsAccent: ttsAccent,
-                        bubbleFill: bubbleFill,
-                        bubbleBorder: bubbleBorder,
-                        cStyle: cStyle,
-                        anchor: paraAnchors[paragraph.id],
-                        gods: godAnchors[paragraph.id] ?? []
-                    )
-                    .id("para-\(paragraph.id)")
-                }
-
-                // Completion is visibility of the actual body end, not paragraph creation
-                // or chapter loading. The captured render identity rejects stale callbacks.
-                Color.clear.frame(height: 1)
-                    .id(renderToken)
-                    .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
-                    }
-
-                // Chapter-level 本章说 card
-                Button {
-                    activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
-                } label: {
-                    let chapterAnchor = vm.chapterCommentAnchor()
-                    HStack(spacing: 8) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .foregroundStyle(accentColor)
-                        Text(chapterAnchor.count > 0 ? "本章说 · \(chapterAnchor.count) 条热评与书评" : "本章说 · 写下你的本章书评")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(settings.effectiveTextColor)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(settings.effectiveTextColor.opacity(0.5))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(settings.effectiveTextColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 12)
-
-                HStack(spacing: 14) {
-                    Button {
-                        Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
-                    } label: {
-                        Text("上一章")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .studyCard(palette, cornerRadius: 14)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(vm.currentChapterIndex == 0)
-
-                    Button {
-                        Task { await vm.goToNextChapter() }
-                    } label: {
-                        Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至最新章")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.inkMuted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(
-                                vm.hasNextChapter ? palette.accent : palette.cardElevated,
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!vm.hasNextChapter)
-                }
-                .padding(.vertical, 20)
-            }
-            .padding(.horizontal, settings.horizontalMargin)
-        }
-        .id(vm.currentChapterIndex)
-        .onChange(of: vm.renderToken) { _, _ in
-            // 换章、搜索与书签锚点都要重新驱动滚动视口；换章时偏移为 0，等价于回顶。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                scrollVerticalToAnchor(proxy, vm: vm)
-            }
-        }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                scrollVerticalToAnchor(proxy, vm: vm)
-            }
-        }
-        .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
-            if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
-                }
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            toggleOrDismissHUD()
-        }
-    }
-    }
-
-    /// 让滚动视口跟随模型里的字符锚点（恢复、书签与搜索定位都只改偏移）。
-    /// 锚点段落尚未注册 id 时 `scrollTo` 是空操作，因此无需额外判空。
-    private func scrollVerticalToAnchor(_ proxy: ScrollViewProxy, vm: ReaderViewModel) {
-        guard let paragraphIndex = verticalAnchorParagraphIndex(for: vm), paragraphIndex > 0 else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                proxy.scrollTo("vertical-chapter-top", anchor: .top)
-            }
-            return
-        }
-        proxy.scrollTo("para-\(paragraphIndex)", anchor: .top)
-    }
-
-    /// 由字符偏移向前找到所属段落的 `.novelParagraphIndex`（标题行与评论行没有该属性，会自动跳过）。
-    private func verticalAnchorParagraphIndex(for vm: ReaderViewModel) -> Int? {
-        let text = vm.fullAttributedText
-        guard text.length > 0 else { return nil }
-        var cursor = min(max(0, vm.currentCharOffset), text.length - 1)
-        while cursor < text.length {
-            var effective = NSRange(location: cursor, length: 0)
-            let attrs = text.attributes(at: cursor, effectiveRange: &effective)
-            if let index = attrs[.novelParagraphIndex] as? Int { return index }
-            cursor = max(NSMaxRange(effective), cursor + 1)
-        }
-        return nil
-    }
-
-    @ViewBuilder
-    private func verticalParagraphRow(
-        paragraph: ReaderParagraphStyler.Paragraph,
-        vm: ReaderViewModel,
-        cfg: ReaderTypographyConfig,
-        bodyFont: Font,
-        accentColor: Color,
-        ttsAccent: Color,
-        bubbleFill: Color,
-        bubbleBorder: Color,
-        cStyle: CommentStyleThemeConfig,
-        anchor: CommentAnchor?,
-        gods: [CommentAnchor]
-    ) -> some View {
-        let idx = paragraph.id
-        let para = paragraph.rawText
-        let isTTSSpoken = (activeTTSSpokenParagraphIndex(for: vm) == idx)
-        let userHiColor: Color? = vm.paragraphHighlights[idx]
-            .flatMap { UIColor(hexString: $0) }
-            .map { Color(uiColor: $0) }
-        let showTTSPill = isTTSSpoken && cfg.ttsHighlightStyle == .tintPill
-        let showTTSUnderline = isTTSSpoken && cfg.ttsHighlightStyle == .underline
-        let showTTSLeftBar = isTTSSpoken && cfg.ttsHighlightStyle == .leftBar
-        let hasTint = showTTSPill || userHiColor != nil
-        let bgFill: Color = {
-            if showTTSPill {
-                return ttsAccent.opacity(settings.effectiveIsDark ? 0.28 : 0.16)
-            }
-            if let userHiColor {
-                return userHiColor.opacity(settings.effectiveIsDark ? 0.22 : 0.14)
-            }
-            return .clear
-        }()
-
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 6) {
-                Text(paragraph.styledText)
-                    .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible {
-                            vm.markAIParagraphVisible(idx, text: para)
-                            // 滚动模式没有翻页事件，用刚完整可见的段落反推所在页，走 handlePageChanged 的延迟保存。
-                            // 页号未变即同一位置，因此天然节流。
-                            // shortcut: 仅认「整段可见」的段落，比视口还高的超长段落不会触发写回，
-                            // 需要时改成按滚动偏移采样。
-                            if let page = vm.pageIndex(containingParagraph: idx), page != vm.currentPageIndex {
-                                vm.handlePageChanged(to: page)
-                            }
-                        }
-                    }
-                    .font(bodyFont)
-                    .lineSpacing(settings.lineSpacing)
-                    .foregroundStyle(settings.effectiveTextColor)
-                    .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
-                    .padding(.trailing, hasTint ? 6 : 0)
-                    .padding(.vertical, hasTint ? 3 : 0)
-                    .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(alignment: .leading) {
-                        if showTTSLeftBar {
-                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                .fill(ttsAccent.opacity(0.88))
-                                .frame(width: 3)
-                                .padding(.vertical, 2)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if showTTSUnderline {
-                            Rectangle()
-                                .fill(ttsAccent.opacity(0.82))
-                                .frame(height: 1.8)
-                                .padding(.horizontal, 2)
-                        } else if let userHiColor {
-                            Rectangle()
-                                .fill(userHiColor.opacity(0.68))
-                                .frame(height: 1.4)
-                                .padding(.horizontal, 4)
-                        }
-                    }
-                    .contextMenu {
-                        Button {
-                            startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                            showQuickToast("已开始本页高亮跟读")
-                        } label: {
-                            Label("本页高亮跟读", systemImage: "waveform")
-                        }
-                        Button {
-                            startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                            showAudioPlayer = true
-                        } label: {
-                            Label("打开听书播放器", systemImage: "headphones")
-                        }
-                        Menu("多色划线高亮") {
-                            ForEach(HighlightInkColor.allCases) { ink in
-                                Button(ink.displayName) {
-                                    vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
-                                    showQuickToast("已更新「\(ink.displayName)」划线")
-                                }
-                            }
-                        }
-                        Button {
-                            quoteCardParagraph = SelectedParagraph(index: idx, text: para)
-                        } label: {
-                            Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
-                        }
-                        Button {
-                            activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
-                        } label: {
-                            Label("写段评 / 查看批注", systemImage: "text.bubble")
-                        }
-                        Button {
-                            UIPasteboard.general.string = para
-                            showQuickToast("已复制该段正文")
-                        } label: {
-                            Label("复制本段", systemImage: "doc.on.doc")
-                        }
-                        Button {
-                            vm.addQuickReplaceRule(for: para)
-                            showQuickToast("已加入正文净化规则")
-                        } label: {
-                            Label("一键净化此句", systemImage: "wand.and.stars")
-                        }
-                    }
-
-                if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                    Button {
-                        activeCommentSelection = vm.commentSelection(for: anchor)
-                    } label: {
-                        verticalCommentBubble(
-                            count: anchor.count,
-                            baseFontSize: cfg.fontSize,
-                            style: cStyle,
-                            textColor: accentColor,
-                            fillColor: bubbleFill,
-                            borderColor: bubbleBorder
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if !gods.isEmpty {
-                ForEach(gods) { god in
-                    Button {
-                        activeCommentSelection = vm.commentSelection(for: god)
-                    } label: {
-                        verticalGodCommentCard(
-                            text: god.previewText,
-                            style: cStyle.godCommentStyle,
-                            accentColor: accentColor
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func verticalCommentBubble(
-        count: Int,
-        baseFontSize: CGFloat,
-        style: CommentStyleThemeConfig,
-        textColor: Color,
-        fillColor: Color,
-        borderColor: Color
-    ) -> some View {
-        let radius = CGFloat(min(max(style.bubbleCornerRadius, 3), 12))
-        let bubbleFontSize = max(10, baseFontSize * CGFloat(min(max(style.bubbleFontScale, 0.58), 0.92)))
-        let countLabel = style.bubbleShowIcon ? "✦\(count)" : "\(count)"
-        switch style.bubbleStyle {
-        case .brackets:
-            Text("〔\(countLabel)〕")
-                .font(.system(size: bubbleFontSize, weight: .semibold, design: .monospaced))
-                .foregroundStyle(textColor)
-        case .capsule:
-            Text(countLabel)
-                .font(.system(size: bubbleFontSize, weight: .semibold, design: .monospaced))
-                .foregroundStyle(textColor)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(fillColor, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 0.8)
-                )
-        case .stamp:
-            Text(countLabel)
-                .font(.system(size: bubbleFontSize, weight: .bold, design: .monospaced))
-                .foregroundStyle(textColor)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 2)
-                .background(fillColor.opacity(0.45), in: RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 1.1)
-                )
-        case .minimal:
-            Text(countLabel)
-                .font(.system(size: bubbleFontSize, weight: .medium, design: .monospaced))
-                .foregroundStyle(textColor.opacity(0.85))
-        }
-    }
-
-    @ViewBuilder
-    private func verticalGodCommentCard(
-        text: String,
-        style: GodCommentCardStyle,
-        accentColor: Color
-    ) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            if style == .accentBar {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(accentColor)
-                    .frame(width: 2.8)
-            }
-            Text("神评")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(accentColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(accentColor.opacity(0.12), in: Capsule())
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(settings.effectiveTextColor.opacity(0.76))
-                .multilineTextAlignment(.leading)
-                .lineSpacing(3)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, style == .accentBar ? 6 : 10)
-        .padding(.vertical, style == .accentBar ? 4 : 8)
-        .background {
-            switch style {
-            case .accentBar:
-                Color.clear
-            case .tintedCard:
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(accentColor.opacity(0.08))
-            case .classicBox:
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(accentColor.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.8)
-                    )
-            }
-        }
-    }
-
-    // MARK: - Minimalist Floating Bookcraft HUD
-
-    private func hudOverlay(vm: ReaderViewModel) -> some View {
-        let isListeningThisBook = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
-
-        return VStack(spacing: 0) {
-            // Clean Floating Top Capsule: Back + Wide Title/Chapter + Overflow Menu
-            HStack(spacing: 10) {
-                Button {
-                    dismiss()
-                } label: {
-                    ThemeSlotIconView(slot: .readerBack, size: 15, weight: .semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(palette.cardElevated.opacity(0.75), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(book.title)
-                        .font(.bookSerif(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                    Text(vm.currentChapterTitle)
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                if isAutoPaging {
-                    Button {
-                        stopAutoPaging()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "pause.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("自动中")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button {
-                    showHUD = false
-                    showHighlightRules = true
-                } label: {
-                    Image(systemName: "highlighter")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(palette.cardElevated.opacity(0.82), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("正文高亮规则")
-
-                if book.sourceType == .localEPUB {
-                    Button {
-                        let chapter = book.sortedChapters.first(where: { $0.index == vm.currentChapterIndex })
-                        illustrationURLs = chapter.map {
-                            LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
-                        } ?? []
-                        if !illustrationURLs.isEmpty {
-                            showHUD = false
-                            showIllustrationGallery = true
-                        }
-                    } label: {
-                        Image(systemName: "photo.on.rectangle")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 34, height: 34)
-                            .background(palette.accent.opacity(0.12), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("本章插图")
-                }
-
-                Button {
-                    aiCompanionInitialQuery = ""
-                    showHUD = false
-                    showAICompanion = true
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 34, height: 34)
-                        .background(palette.accent.opacity(0.12), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("AI 伴读助手")
-
-                Button {
-                    showSourceSwitch = true
-                } label: {
-                    HStack(spacing: 4) {
-                        ThemeSlotIconView(slot: .readerSourceSwitch, size: 14, weight: .semibold)
-                        Text("换源")
-                            .font(.caption.weight(.medium))
-                    }
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(palette.cardElevated.opacity(0.82), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换书源")
-            }
-            .padding(.leading, 8)
-            .padding(.trailing, 10)
-            .padding(.vertical, 7)
-            .background {
-                Capsule()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Capsule().fill(palette.cardSurface.opacity(0.72)))
-            }
-            .overlay(
-                Capsule()
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.85), radius: 14, y: 6)
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    dismissAllReaderOverlays()
-                }
-
-            // Slim 2-Tier Floating Bottom Dock (Chapter Progress + 5 Core Actions)
-            VStack(spacing: 12) {
-                if vm.chapters.count > 1 {
-                    HStack(spacing: 10) {
-                        Button {
-                            Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
-                        } label: {
-                            Text("上一章")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                                .padding(.vertical, 6)
-                                .padding(.horizontal, 4)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(vm.currentChapterIndex == 0)
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(vm.currentChapterIndex) },
-                                set: { newVal in
-                                    let idx = Int(newVal.rounded())
-                                    if idx != vm.currentChapterIndex {
-                                        Task { await vm.loadChapter(at: idx) }
-                                    }
-                                }
-                            ),
-                            in: 0...Double(max(1, vm.chapters.count - 1)),
-                            step: 1
-                        )
-                        .tint(palette.accent)
-
-                        Button {
-                            Task { await vm.goToNextChapter() }
-                        } label: {
-                            Text("下一章")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
-                                .padding(.vertical, 6)
-                                .padding(.horizontal, 4)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
-                    }
-
-                    Divider().opacity(0.32)
-                }
-
-                HStack(spacing: 0) {
-                    hudActionButton(title: "目录", slot: .readerTOC) {
-                        showTOC = true
-                    }
-                    Spacer()
-                    hudActionButton(
-                        title: "章评",
-                        slot: .readerComments,
-                        badgeCount: vm.totalChapterCommentCount
-                    ) {
-                        showHUD = false
-                        activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
-                    }
-                    Spacer()
-                    hudActionButton(
-                        title: isListeningThisBook ? "听书页" : "听书",
-                        slot: .readerTTS,
-                        fallbackSymbol: isListeningThisBook ? "waveform" : "headphones",
-                        isHighlighted: isListeningThisBook
-                    ) {
-                        showHUD = false
-                        if isListeningThisBook {
-                            showAudioPlayer = true
-                        } else {
-                            startTTSForCurrentChapter(vm: vm)
-                            showAudioPlayer = true
-                        }
-                    }
-                    Spacer()
-                    hudActionButton(
-                        title: settings.effectiveIsDark ? "日间" : "夜间",
-                        slot: .readerNight,
-                        fallbackSymbol: settings.effectiveIsDark ? "sun.max.fill" : "moon.fill"
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            settings.theme = settings.effectiveIsDark ? .paper : .dark
-                        }
-                        vm.applyTypographyChange()
-                    }
-                    Spacer()
-                    hudActionButton(
-                        title: "设置",
-                        slot: .readerTypography,
-                        fallbackSymbol: "gearshape"
-                    ) {
-                        showHUD = false
-                        showSettings = true
-                    }
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background {
-                if palette.dockStyle == .solidPaper {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(palette.cardSurface)
-                } else {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                .fill(palette.cardSurface.opacity(0.76))
-                        )
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 2)
-        }
-    }
-
-    private func paragraphActionDock(para: SelectedParagraph, vm: ReaderViewModel) -> some View {
-        VStack(spacing: 0) {
-            Spacer()
-
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(para.text)
-                        .font(.bookSerif(size: 13, weight: .regular))
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            selectedParagraph = nil
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(palette.inkMuted)
-                            .frame(width: 26, height: 26)
-                            .background(palette.cardElevated, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Divider().opacity(0.32)
-
-                // 4-Color Quick Highlight Bar + Quote Card Entry
-                HStack(spacing: 10) {
-                    Text("划线")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.inkMuted)
-
-                    ForEach(HighlightInkColor.allCases) { ink in
-                        let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
-                        let swatchUIColor = UIColor(hexString: ink.hex) ?? UIColor(palette.accent)
-                        let swatch = Color(uiColor: swatchUIColor)
-                        let checkInk = AppSkinPalette.palette(for: .tactileBookcraft, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
-                        Button {
-                            vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
-                            showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")
-                        } label: {
-                            Circle()
-                                .fill(swatch)
-                                .frame(width: 22, height: 22)
-                                .overlay {
-                                    if isActive {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(checkInk)
-                                    }
-                                }
-                                .overlay(
-                                    Circle().strokeBorder(palette.cardBorder, lineWidth: isActive ? 1.5 : 0.6)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(ink.displayName)划线")
-                    }
-
-                    Spacer()
-
-                    Button {
-                        let target = para
-                        selectedParagraph = nil
-                        quoteCardParagraph = target
-                    } label: {
-                        Label("金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(palette.accent.opacity(0.11), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                HStack(spacing: 8) {
-                    paragraphActionPill(title: "高亮跟读", icon: "waveform", accent: true) {
-                        selectedParagraph = nil
-                        let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                        startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
-                        showQuickToast("已开始本页高亮跟读")
-                    }
-
-                    paragraphActionPill(title: "听书面板", icon: "headphones") {
-                        selectedParagraph = nil
-                        let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                        startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
-                        showAudioPlayer = true
-                    }
-
-                    paragraphActionPill(title: "写段评", icon: "text.bubble") {
-                        selectedParagraph = nil
-                        activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))
-                    }
-
-                    paragraphActionPill(title: "复制", icon: "doc.on.doc") {
-                        UIPasteboard.general.string = para.text
-                        selectedParagraph = nil
-                        showQuickToast("已复制该段正文")
-                    }
-
-                    paragraphActionPill(title: "净化", icon: "wand.and.stars") {
-                        vm.addQuickReplaceRule(for: para.text)
-                        selectedParagraph = nil
-                        showQuickToast("已加入正文净化规则")
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(palette.cardSurface.opacity(0.84))
-                    )
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
-        }
-    }
-
-    /// Action bar for a double-tapped word/phrase. Reuses the frosted study-card dock style so it
-    /// never introduces a new visual language into the reading area.
-    private func textSelectionDock(selection: SelectedText) -> some View {
-        VStack(spacing: 0) {
-            Spacer()
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(selection.text)
-                        .font(.bookSerif(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) { selectedText = nil }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(palette.inkMuted)
-                            .frame(width: 26, height: 26)
-                            .background(palette.cardElevated, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Divider().opacity(0.32)
-
-                HStack(spacing: 8) {
-                    paragraphActionPill(title: "词典", icon: "book", accent: true) {
-                        dictionaryTerm = selection.text
-                    }
-                    paragraphActionPill(title: "AI 解释", icon: "sparkles") {
-                        aiCompanionInitialQuery = ReaderTextSelectionResolver.context(
-                            in: selection.pageText, around: selection.range
-                        )
-                        selectedText = nil
-                        showAICompanion = true
-                    }
-                    paragraphActionPill(title: "写摘录", icon: "square.and.pencil") {
-                        quoteCardParagraph = SelectedParagraph(index: 0, text: selection.text)
-                        selectedText = nil
-                    }
-                    paragraphActionPill(title: "复制", icon: "doc.on.doc") {
-                        UIPasteboard.general.string = selection.text
-                        selectedText = nil
-                        showQuickToast("已复制选中文字")
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(palette.cardSurface.opacity(0.84)))
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-            )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
-        }
-        .sheet(item: Binding(
-            get: { dictionaryTerm.map { DictionaryTerm(value: $0) } },
-            set: { if $0 == nil { dictionaryTerm = nil } }
-        )) { term in
-            SystemDictionarySheet(term: term.value)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-    }
-
-    private struct DictionaryTerm: Identifiable {
-        let value: String
-        var id: String { value }
-    }
-
-    private func paragraphActionPill(
-        title: String,
-        icon: String,
-        accent: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(accent ? palette.accent : palette.inkPrimary)
-                Text(title)
-                    .font(.caption2.weight(accent ? .semibold : .medium))
-                    .foregroundStyle(accent ? palette.accent : palette.inkSecondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
-            .background(
-                accent ? palette.accent.opacity(0.11) : palette.cardElevated.opacity(0.72),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func showQuickToast(_ text: String) {
+    func showQuickToast(_ text: String) {
         toastTask?.cancel()
         withAnimation(.easeInOut(duration: 0.2)) {
             quickToast = text
@@ -1820,7 +856,7 @@ struct ReaderView: View {
         }
     }
 
-    private func dismissAllReaderOverlays() {
+    func dismissAllReaderOverlays() {
         withAnimation(.easeInOut(duration: 0.2)) {
             showSettings = false
             showHUD = false
@@ -1829,7 +865,7 @@ struct ReaderView: View {
         }
     }
 
-    private func toggleOrDismissHUD() {
+    func toggleOrDismissHUD() {
         withAnimation(.easeInOut(duration: 0.22)) {
             if showSettings || showHUD || selectedParagraph != nil || selectedText != nil {
                 showSettings = false
@@ -1842,41 +878,7 @@ struct ReaderView: View {
         }
     }
 
-    private func hudActionButton(
-        title: String,
-        slot: ThemeIconSlot,
-        fallbackSymbol: String? = nil,
-        badgeCount: Int = 0,
-        isHighlighted: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4.5) {
-                ThemeSlotIconView(slot: slot, size: 18, weight: .medium, fallbackSymbol: fallbackSymbol)
-                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
-                    .overlay(alignment: .topTrailing) {
-                        if badgeCount > 0 {
-                            Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
-                                .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                                .foregroundStyle(palette.primaryButtonFg)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(palette.accent, in: Capsule())
-                                .offset(x: 11, y: -6)
-                        }
-                    }
-                Text(title)
-                    .font(.caption2.weight(isHighlighted ? .semibold : .regular))
-                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
-                    .lineLimit(1)
-            }
-            .frame(minWidth: 52, minHeight: 42)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func activeTTSSpokenParagraphIndex(for vm: ReaderViewModel) -> Int? {
+    func activeTTSSpokenParagraphIndex(for vm: ReaderViewModel) -> Int? {
         guard ttsPlayer.isActive,
               !ttsPlayer.isAudioStreamMode,
               ttsPlayer.activeBook?.id == book.id,
@@ -1916,7 +918,7 @@ struct ReaderView: View {
         showAudioPlayer = true
     }
 
-    private func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
+    func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
         recordReadingSession()
         bindTTSChapterSync(vm: vm)
         ttsPlayer.startBookPlayback(
@@ -1971,7 +973,7 @@ struct ReaderView: View {
         }
     }
 
-    private func stopAutoPaging() {
+    func stopAutoPaging() {
         autoPageTask?.cancel()
         autoPageTask = nil
         isAutoPaging = false
@@ -2043,16 +1045,4 @@ struct ReaderView: View {
         }
         try? modelContext.save()
     }
-}
-
-/// Thin SwiftUI bridge to Apple's built-in offline dictionary / translation view.
-/// `UIReferenceLibraryViewController` is zero-dependency and works without network.
-private struct SystemDictionarySheet: UIViewControllerRepresentable {
-    let term: String
-
-    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
-        UIReferenceLibraryViewController(term: term)
-    }
-
-    func updateUIViewController(_ uiViewController: UIReferenceLibraryViewController, context: Context) {}
 }

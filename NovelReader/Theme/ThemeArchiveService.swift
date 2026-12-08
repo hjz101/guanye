@@ -33,6 +33,7 @@ enum ThemeArchiveService {
         }
 
         exportPack.chrome.backgroundImageFilename = copyAssetIfPresent(pack.chrome.backgroundImageFilename)
+        exportPack.chrome.darkBackgroundImageFilename = copyAssetIfPresent(pack.chrome.darkBackgroundImageFilename)
         exportPack.readerPaper.backgroundImageFilename = copyAssetIfPresent(pack.readerPaper.backgroundImageFilename)
         exportPack.readerPaper.darkBackgroundImageFilename = copyAssetIfPresent(pack.readerPaper.darkBackgroundImageFilename)
 
@@ -142,6 +143,7 @@ enum ThemeArchiveService {
     private static func sanitizeImportedPack(_ decoded: ThemePack, remapAsset: (String?) -> String?) -> ThemePack {
         var chrome = decoded.chrome
         chrome.backgroundImageFilename = remapAsset(chrome.backgroundImageFilename)
+        chrome.darkBackgroundImageFilename = remapAsset(chrome.darkBackgroundImageFilename)
 
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename)

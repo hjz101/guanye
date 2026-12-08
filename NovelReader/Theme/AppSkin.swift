@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Multi-skin theme registry decoupled from business logic.
 enum AppSkinKind: String, CaseIterable, Identifiable, Codable, Sendable {
+    case liquidGlass
     case tactileBookcraft
     case songInk
     case eInkGeek
@@ -10,6 +11,7 @@ enum AppSkinKind: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var displayName: String {
         switch self {
+        case .liquidGlass: return "原生清朗"
         case .tactileBookcraft: return "实体书房"
         case .songInk: return "宋韵宣纸"
         case .eInkGeek: return "墨水极客"
@@ -18,6 +20,7 @@ enum AppSkinKind: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var tagline: String {
         switch self {
+        case .liquidGlass: return "极净画布与 iOS 27 液态玻璃"
         case .tactileBookcraft: return "暖亚麻与木质书架"
         case .songInk: return "宣纸留白与朱砂印"
         case .eInkGeek: return "电子纸高对比硬卡"
@@ -122,12 +125,53 @@ struct AppSkinPalette {
     var cardCornerRadius: CGFloat = 18
     var cardOpacity: Double = 1.0
     var backgroundImageFilename: String? = nil
+    var darkBackgroundImageFilename: String? = nil
     var backgroundBlur: CGFloat = 0
     var backgroundOverlayOpacity: Double = 0.65
     var shelfPlankStyle: ShelfPlankStyle = .warmWood
-    var dockStyle: DockChromeStyle = .frostedCapsule
+    var dockStyle: DockChromeStyle = .liquidGlass
     var coverlessBookStyle: CoverlessBookStyle = .clothHardcover
     var audiobookStageStyle: AudiobookStageStyle = .ambientGlow
+    var glassMaterialStyle: LiquidGlassMaterialStyle = .regular
+    var glassTintColor: Color? = nil
+    var glassTintOpacity: Double = 0.0
+    var titleFontStyle: ThemeTitleFontStyle = .bookSerif
+    var listDensity: ThemeListDensity = .standard
+    var isDarkAppearance: Bool = false
+    var skinKind: AppSkinKind = .tactileBookcraft
+
+    var resolvedBackgroundImageFilename: String? {
+        if isDarkAppearance, let dark = darkBackgroundImageFilename, !dark.isEmpty {
+            return dark
+        }
+        if let light = backgroundImageFilename, !light.isEmpty {
+            return light
+        }
+        return nil
+    }
+
+    var hasCustomWallpaper: Bool {
+        resolvedBackgroundImageFilename != nil
+    }
+
+    var groupedCanvas: Color {
+        if skinKind == .liquidGlass {
+            return isDarkAppearance
+                ? Color.black
+                : Color(red: 0.949, green: 0.949, blue: 0.969)
+        }
+        return canvasTop
+    }
+
+    var destructiveInk: Color {
+        isDarkAppearance
+            ? Color(red: 1.0, green: 0.41, blue: 0.43)
+            : Color(red: 0.85, green: 0.17, blue: 0.20)
+    }
+
+    var usesLiquidGlassChrome: Bool {
+        skinKind == .liquidGlass || dockStyle == .liquidGlass
+    }
 
     static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
@@ -149,7 +193,6 @@ struct AppSkinPalette {
         }()
 
         // Resolve canvas with dual-mode override + automatic dark-mode contrast protection
-        // (prevents a bright custom light canvas from rendering behind near-white ink in Dark Mode)
         let resolvedCanvasUI: UIColor? = {
             if isDark {
                 if let darkHex = pack.chrome.darkCanvasTintHex, let ui = UIColor(hexString: darkHex) {
@@ -164,6 +207,18 @@ struct AppSkinPalette {
             }
         }()
 
+        let resolvedGlassTintUI: UIColor? = {
+            if isDark {
+                if let hex = pack.chrome.darkGlassTintHex, let ui = UIColor(hexString: hex) { return ui }
+                if let hex = pack.chrome.glassTintHex, let ui = UIColor(hexString: hex) {
+                    return ThemeColorExtractor.harmonizeAccentForDarkMode(ui)
+                }
+                return nil
+            } else {
+                return pack.chrome.glassTintHex.flatMap { UIColor(hexString: $0) }
+            }
+        }()
+
         let resolvedAccent = resolvedAccentUI.map { Color(uiColor: $0) }
         let resolvedCanvasTop = resolvedCanvasUI.map { Color(uiColor: $0) }
         let resolvedCanvasBottom: Color? = resolvedCanvasUI.map { ui in
@@ -174,7 +229,7 @@ struct AppSkinPalette {
         // Harmonize card surfaces subtly toward custom canvas so cards never clash
         let resolvedCardSurface: Color = {
             guard let canvasUI = resolvedCanvasUI else { return base.cardSurface }
-            let target = isDark ? UIColor.white : UIColor.white
+            let target = UIColor.white
             let blended = ThemeColorExtractor.blend(canvasUI, with: target, ratio: isDark ? 0.06 : 0.58)
             return Color(uiColor: blended)
         }()
@@ -189,9 +244,18 @@ struct AppSkinPalette {
         let resolvedButtonFg: Color = {
             guard let accentUI = resolvedAccentUI else { return base.primaryButtonFg }
             return accentUI.isPerceivedDark
-                ? Color(red: 0.98, green: 0.97, blue: 0.94)
-                : Color(red: 0.11, green: 0.09, blue: 0.08)
+                ? Color(red: 0.98, green: 0.97, blue: 0.96)
+                : Color(red: 0.09, green: 0.09, blue: 0.10)
         }()
+
+        // Guard secondary/muted ink readability when a wallpaper is active so dark logs never wash out
+        let hasWallpaper = pack.chrome.resolvedBackgroundImageFilename(isDark: isDark) != nil
+        let resolvedInkSecondary = hasWallpaper && isDark
+            ? Color.white.opacity(0.84)
+            : base.inkSecondary
+        let resolvedInkMuted = hasWallpaper && isDark
+            ? Color.white.opacity(0.68)
+            : base.inkMuted
 
         return AppSkinPalette(
             canvasTop: resolvedCanvasTop ?? base.canvasTop,
@@ -202,8 +266,8 @@ struct AppSkinPalette {
             cardBorderWidth: base.cardBorderWidth,
             usesHardShadow: base.usesHardShadow,
             inkPrimary: base.inkPrimary,
-            inkSecondary: base.inkSecondary,
-            inkMuted: base.inkMuted,
+            inkSecondary: resolvedInkSecondary,
+            inkMuted: resolvedInkMuted,
             accent: resolvedAccent ?? base.accent,
             primaryButtonBg: resolvedAccent ?? base.primaryButtonBg,
             primaryButtonFg: resolvedButtonFg,
@@ -213,17 +277,87 @@ struct AppSkinPalette {
             cardCornerRadius: CGFloat(min(max(pack.chrome.cardCornerRadius, 8), 28)),
             cardOpacity: min(max(pack.chrome.cardOpacity, 0.55), 1.0),
             backgroundImageFilename: pack.chrome.backgroundImageFilename,
+            darkBackgroundImageFilename: pack.chrome.darkBackgroundImageFilename,
             backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
             backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92),
             shelfPlankStyle: pack.chrome.shelfPlankStyle,
             dockStyle: pack.chrome.dockStyle,
             coverlessBookStyle: pack.chrome.coverlessBookStyle,
-            audiobookStageStyle: pack.chrome.audiobookStageStyle
+            audiobookStageStyle: pack.chrome.audiobookStageStyle,
+            glassMaterialStyle: pack.chrome.glassStyle,
+            glassTintColor: resolvedGlassTintUI.map { Color(uiColor: $0) },
+            glassTintOpacity: min(max(pack.chrome.glassTintOpacity, 0.0), 0.45),
+            titleFontStyle: pack.chrome.titleFontStyle,
+            listDensity: pack.chrome.listDensity,
+            isDarkAppearance: isDark,
+            skinKind: pack.baseSkin
         )
     }
 
-    static func palette(for skin: AppSkinKind = .tactileBookcraft, colorScheme: ColorScheme) -> AppSkinPalette {
+    static func palette(for skin: AppSkinKind = .liquidGlass, colorScheme: ColorScheme) -> AppSkinPalette {
+        let isDark = (colorScheme == .dark)
         switch skin {
+        case .liquidGlass:
+            if isDark {
+                return AppSkinPalette(
+                    canvasTop: Color.black,
+                    canvasBottom: Color.black,
+                    cardSurface: Color(red: 0.11, green: 0.11, blue: 0.118),
+                    cardElevated: Color(red: 0.173, green: 0.173, blue: 0.18),
+                    cardBorder: Color.white.opacity(0.11),
+                    cardBorderWidth: 0.5,
+                    usesHardShadow: false,
+                    inkPrimary: Color(red: 0.96, green: 0.96, blue: 0.97),
+                    inkSecondary: Color(red: 0.68, green: 0.68, blue: 0.70),
+                    inkMuted: Color(red: 0.56, green: 0.56, blue: 0.58),
+                    accent: Color(red: 0.04, green: 0.52, blue: 1.0),
+                    primaryButtonBg: Color(red: 0.04, green: 0.52, blue: 1.0),
+                    primaryButtonFg: Color.white,
+                    shelfTop: Color(red: 0.14, green: 0.14, blue: 0.15),
+                    shelfBottom: Color(red: 0.10, green: 0.10, blue: 0.11),
+                    shelfShadow: Color.black.opacity(0.45),
+                    cardCornerRadius: 20,
+                    cardOpacity: 1.0,
+                    shelfPlankStyle: .none,
+                    dockStyle: .liquidGlass,
+                    coverlessBookStyle: .modernMinimal,
+                    glassMaterialStyle: .clear,
+                    titleFontStyle: .systemModern,
+                    listDensity: .standard,
+                    isDarkAppearance: true,
+                    skinKind: .liquidGlass
+                )
+            } else {
+                return AppSkinPalette(
+                    canvasTop: Color.white,
+                    canvasBottom: Color.white,
+                    cardSurface: Color.white,
+                    cardElevated: Color(red: 0.949, green: 0.949, blue: 0.969),
+                    cardBorder: Color.black.opacity(0.07),
+                    cardBorderWidth: 0.5,
+                    usesHardShadow: false,
+                    inkPrimary: Color(red: 0.07, green: 0.07, blue: 0.08),
+                    inkSecondary: Color(red: 0.36, green: 0.36, blue: 0.39),
+                    inkMuted: Color(red: 0.55, green: 0.55, blue: 0.58),
+                    accent: Color(red: 0.0, green: 0.478, blue: 1.0),
+                    primaryButtonBg: Color(red: 0.0, green: 0.478, blue: 1.0),
+                    primaryButtonFg: Color.white,
+                    shelfTop: Color(red: 0.95, green: 0.95, blue: 0.96),
+                    shelfBottom: Color(red: 0.91, green: 0.91, blue: 0.93),
+                    shelfShadow: Color.black.opacity(0.10),
+                    cardCornerRadius: 20,
+                    cardOpacity: 1.0,
+                    shelfPlankStyle: .none,
+                    dockStyle: .liquidGlass,
+                    coverlessBookStyle: .modernMinimal,
+                    glassMaterialStyle: .clear,
+                    titleFontStyle: .systemModern,
+                    listDensity: .standard,
+                    isDarkAppearance: false,
+                    skinKind: .liquidGlass
+                )
+            }
+
         case .tactileBookcraft:
             if colorScheme == .dark {
                 return AppSkinPalette(
@@ -368,5 +502,17 @@ extension Font {
             return .custom(uiName, size: size)
         }
         return .system(size: size, weight: weight, design: .serif)
+    }
+
+    /// Theme-aware title font honoring the active pack's `ThemeTitleFontStyle`.
+    static func appTitle(size: CGFloat, weight: Font.Weight = .bold, palette: AppSkinPalette) -> Font {
+        switch palette.titleFontStyle {
+        case .systemModern:
+            return .system(size: size, weight: weight, design: .default)
+        case .rounded:
+            return .system(size: size, weight: weight, design: .rounded)
+        case .bookSerif:
+            return .bookSerif(size: size, weight: weight)
+        }
     }
 }

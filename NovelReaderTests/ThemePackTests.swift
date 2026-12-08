@@ -15,7 +15,7 @@ struct ThemePackTests {
         }
 
         let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
-        #expect(manager.allPacks.count == 6)
+        #expect(manager.allPacks.count == 8)
 
         var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "长安夜雨主题")
         custom.chrome.accentHex = "#2A6F5B"
@@ -576,5 +576,55 @@ struct ThemePackTests {
         // Deleting bound theme must automatically clear stale per-book binding
         managerB.deletePack(custom.id)
         #expect(managerB.boundThemePackID(for: bookID) == nil)
+    }
+
+    @Test @MainActor func themePackV3LiquidGlassAndDualChromeWallpaperRoundTrip() throws {
+        let suiteName = "test.theme.v3.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemePackV3-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        #expect(manager.activePack.baseSkin == .liquidGlass)
+
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "清朗琉璃定制")
+        custom.chrome.glassStyle = .clear
+        custom.chrome.glassTintHex = "#0EA5E9"
+        custom.chrome.glassTintOpacity = 0.22
+        custom.chrome.titleFontStyle = .systemModern
+        custom.chrome.listDensity = .airy
+        custom.headerFooter.chromeStyle = .glassCapsule
+        custom.headerFooter.progressBarStyle = .chapterTicks
+        custom.headerFooter.hudStyle = .liquidOrbs
+        custom.typographyPreset = ThemeTypographyPreset(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 11,
+            paragraphSpacing: 14,
+            horizontalMargin: 26,
+            firstLineIndentEnabled: true,
+            letterSpacing: 0.8,
+            verticalMarginTop: 18,
+            verticalMarginBottom: 18,
+            textAlignment: .leading
+        )
+        manager.updatePack(custom)
+
+        let reloaded = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        let saved = try #require(reloaded.customPacks.first(where: { $0.id == custom.id }))
+        #expect(saved.chrome.glassStyle == .clear)
+        #expect(saved.chrome.titleFontStyle == .systemModern)
+        #expect(saved.chrome.listDensity == .airy)
+        #expect(saved.headerFooter.chromeStyle == .glassCapsule)
+        #expect(saved.headerFooter.progressBarStyle == .chapterTicks)
+        #expect(saved.typographyPreset?.letterSpacing == 0.8)
+        #expect(saved.typographyPreset?.textAlignment == .leading)
+
+        let lightPalette = reloaded.resolvedPalette(colorScheme: .light)
+        #expect(lightPalette.glassMaterialStyle == .clear)
+        #expect(lightPalette.skinKind == .liquidGlass)
     }
 }

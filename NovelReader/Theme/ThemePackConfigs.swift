@@ -181,6 +181,7 @@ enum ShelfPlankStyle: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 enum DockChromeStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case liquidGlass
     case frostedCapsule
     case solidPaper
     case compactIcons
@@ -189,10 +190,131 @@ enum DockChromeStyle: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var displayName: String {
         switch self {
+        case .liquidGlass: return "iOS 27 液态玻璃"
         case .frostedCapsule: return "磨砂胶囊"
         case .solidPaper: return "纸卡实色"
         case .compactIcons: return "极简纯图标"
         }
+    }
+}
+
+enum LiquidGlassMaterialStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case clear
+    case regular
+    case frosted
+    case solid
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .clear: return "清透无底玻璃"
+        case .regular: return "标准液态玻璃"
+        case .frosted: return "柔雾磨砂"
+        case .solid: return "实体高对比"
+        }
+    }
+}
+
+enum ThemeTitleFontStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case systemModern
+    case bookSerif
+    case rounded
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .systemModern: return "现代无衬线"
+        case .bookSerif: return "书房宋体"
+        case .rounded: return "圆润柔和"
+        }
+    }
+}
+
+enum ThemeListDensity: String, CaseIterable, Identifiable, Codable, Sendable {
+    case compact
+    case standard
+    case airy
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .compact: return "紧凑"
+        case .standard: return "标准"
+        case .airy: return "舒展"
+        }
+    }
+
+    var rowVerticalPadding: CGFloat {
+        switch self {
+        case .compact: return 9
+        case .standard: return 13
+        case .airy: return 16
+        }
+    }
+}
+
+enum ReaderHeaderFooterStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case minimal
+    case glassCapsule
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .minimal: return "极简无框"
+        case .glassCapsule: return "液态微胶囊"
+        }
+    }
+}
+
+enum ReaderProgressBarStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case hairline
+    case chapterTicks
+    case hidden
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .hairline: return "发丝细线"
+        case .chapterTicks: return "章节刻度"
+        case .hidden: return "隐藏"
+        }
+    }
+}
+
+enum ReaderHUDStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case liquidOrbs
+    case compactBar
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .liquidOrbs: return "独立液态浮球"
+        case .compactBar: return "贴边极简条"
+        }
+    }
+}
+
+enum ReaderTextAlignmentMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case justified
+    case leading
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .justified: return "两端对齐"
+        case .leading: return "左对齐"
+        }
+    }
+
+    var nsTextAlignment: NSTextAlignment {
+        self == .leading ? .left : .justified
     }
 }
 
@@ -286,6 +408,9 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     var fontSize: Double
     var opacity: Double
     var showHeaderDivider: Bool
+    var chromeStyle: ReaderHeaderFooterStyle
+    var progressBarStyle: ReaderProgressBarStyle
+    var hudStyle: ReaderHUDStyle
 
     init(
         headerLeft: ReaderMarginSlot = .chapterTitle,
@@ -296,7 +421,10 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         footerRight: ReaderMarginSlot = .pageNumber,
         fontSize: Double = 11.5,
         opacity: Double = 0.55,
-        showHeaderDivider: Bool = false
+        showHeaderDivider: Bool = false,
+        chromeStyle: ReaderHeaderFooterStyle = .minimal,
+        progressBarStyle: ReaderProgressBarStyle = .hairline,
+        hudStyle: ReaderHUDStyle = .liquidOrbs
     ) {
         self.headerLeft = headerLeft
         self.headerCenter = headerCenter
@@ -307,6 +435,9 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         self.fontSize = fontSize
         self.opacity = opacity
         self.showHeaderDivider = showHeaderDivider
+        self.chromeStyle = chromeStyle
+        self.progressBarStyle = progressBarStyle
+        self.hudStyle = hudStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -320,6 +451,9 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 11.5, min: 6, max: 24)
         opacity = clampedThemePercentage(c, key: .opacity, fallback: 0.55)
         showHeaderDivider = try c.decodeIfPresent(Bool.self, forKey: .showHeaderDivider) ?? false
+        chromeStyle = decodeLenientEnum(ReaderHeaderFooterStyle.self, c, key: .chromeStyle, fallback: .minimal)
+        progressBarStyle = decodeLenientEnum(ReaderProgressBarStyle.self, c, key: .progressBarStyle, fallback: .hairline)
+        hudStyle = decodeLenientEnum(ReaderHUDStyle.self, c, key: .hudStyle, fallback: .liquidOrbs)
     }
 
     static let `default` = ReaderHeaderFooterConfig()
@@ -334,6 +468,10 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
     var paragraphSpacing: Double
     var horizontalMargin: Double
     var firstLineIndentEnabled: Bool
+    var letterSpacing: Double
+    var verticalMarginTop: Double
+    var verticalMarginBottom: Double
+    var textAlignment: ReaderTextAlignmentMode
 
     init(
         fontFamily: ReaderFontFamily = .songti,
@@ -341,7 +479,11 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         lineSpacing: Double = 10,
         paragraphSpacing: Double = 14,
         horizontalMargin: Double = 22,
-        firstLineIndentEnabled: Bool = true
+        firstLineIndentEnabled: Bool = true,
+        letterSpacing: Double = 0.4,
+        verticalMarginTop: Double = 14,
+        verticalMarginBottom: Double = 14,
+        textAlignment: ReaderTextAlignmentMode = .justified
     ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
@@ -349,6 +491,10 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         self.paragraphSpacing = paragraphSpacing
         self.horizontalMargin = horizontalMargin
         self.firstLineIndentEnabled = firstLineIndentEnabled
+        self.letterSpacing = letterSpacing
+        self.verticalMarginTop = verticalMarginTop
+        self.verticalMarginBottom = verticalMarginBottom
+        self.textAlignment = textAlignment
     }
 
     init(from decoder: Decoder) throws {
@@ -359,6 +505,10 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         paragraphSpacing = clampedThemeDouble(c, key: .paragraphSpacing, fallback: 14, max: 60)
         horizontalMargin = clampedThemeDouble(c, key: .horizontalMargin, fallback: 22, max: 100)
         firstLineIndentEnabled = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndentEnabled) ?? true
+        letterSpacing = clampedThemeDouble(c, key: .letterSpacing, fallback: 0.4, min: -1, max: 8)
+        verticalMarginTop = clampedThemeDouble(c, key: .verticalMarginTop, fallback: 14, min: 0, max: 64)
+        verticalMarginBottom = clampedThemeDouble(c, key: .verticalMarginBottom, fallback: 14, min: 0, max: 64)
+        textAlignment = decodeLenientEnum(ReaderTextAlignmentMode.self, c, key: .textAlignment, fallback: .justified)
     }
 }
 
@@ -402,6 +552,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var darkAccentHex: String?
     var darkCanvasTintHex: String?
     var backgroundImageFilename: String?
+    var darkBackgroundImageFilename: String?
     var backgroundBlur: Double
     var backgroundOverlayOpacity: Double
     var cardCornerRadius: Double
@@ -410,6 +561,12 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var dockStyle: DockChromeStyle
     var coverlessBookStyle: CoverlessBookStyle
     var audiobookStageStyle: AudiobookStageStyle
+    var glassStyle: LiquidGlassMaterialStyle
+    var glassTintHex: String?
+    var darkGlassTintHex: String?
+    var glassTintOpacity: Double
+    var titleFontStyle: ThemeTitleFontStyle
+    var listDensity: ThemeListDensity
 
     init(
         accentHex: String? = nil,
@@ -417,20 +574,28 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkAccentHex: String? = nil,
         darkCanvasTintHex: String? = nil,
         backgroundImageFilename: String? = nil,
+        darkBackgroundImageFilename: String? = nil,
         backgroundBlur: Double = 0,
         backgroundOverlayOpacity: Double = 0.65,
         cardCornerRadius: Double = 18,
         cardOpacity: Double = 1.0,
         shelfPlankStyle: ShelfPlankStyle = .warmWood,
-        dockStyle: DockChromeStyle = .frostedCapsule,
+        dockStyle: DockChromeStyle = .liquidGlass,
         coverlessBookStyle: CoverlessBookStyle = .clothHardcover,
-        audiobookStageStyle: AudiobookStageStyle = .ambientGlow
+        audiobookStageStyle: AudiobookStageStyle = .ambientGlow,
+        glassStyle: LiquidGlassMaterialStyle = .regular,
+        glassTintHex: String? = nil,
+        darkGlassTintHex: String? = nil,
+        glassTintOpacity: Double = 0.0,
+        titleFontStyle: ThemeTitleFontStyle = .bookSerif,
+        listDensity: ThemeListDensity = .standard
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
         self.darkAccentHex = darkAccentHex
         self.darkCanvasTintHex = darkCanvasTintHex
         self.backgroundImageFilename = backgroundImageFilename
+        self.darkBackgroundImageFilename = darkBackgroundImageFilename
         self.backgroundBlur = backgroundBlur
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.cardCornerRadius = cardCornerRadius
@@ -439,6 +604,12 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.dockStyle = dockStyle
         self.coverlessBookStyle = coverlessBookStyle
         self.audiobookStageStyle = audiobookStageStyle
+        self.glassStyle = glassStyle
+        self.glassTintHex = glassTintHex
+        self.darkGlassTintHex = darkGlassTintHex
+        self.glassTintOpacity = glassTintOpacity
+        self.titleFontStyle = titleFontStyle
+        self.listDensity = listDensity
     }
 
     init(from decoder: Decoder) throws {
@@ -448,6 +619,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkAccentHex = try c.decodeIfPresent(String.self, forKey: .darkAccentHex)
         darkCanvasTintHex = try c.decodeIfPresent(String.self, forKey: .darkCanvasTintHex)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
+        darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
         backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)
         backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
         cardCornerRadius = clampedThemeDouble(c, key: .cardCornerRadius, fallback: 18, max: 100)
@@ -456,6 +628,22 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         dockStyle = decodeLenientEnum(DockChromeStyle.self, c, key: .dockStyle, fallback: .frostedCapsule)
         coverlessBookStyle = decodeLenientEnum(CoverlessBookStyle.self, c, key: .coverlessBookStyle, fallback: .clothHardcover)
         audiobookStageStyle = decodeLenientEnum(AudiobookStageStyle.self, c, key: .audiobookStageStyle, fallback: .ambientGlow)
+        glassStyle = decodeLenientEnum(LiquidGlassMaterialStyle.self, c, key: .glassStyle, fallback: .regular)
+        glassTintHex = try c.decodeIfPresent(String.self, forKey: .glassTintHex)
+        darkGlassTintHex = try c.decodeIfPresent(String.self, forKey: .darkGlassTintHex)
+        glassTintOpacity = clampedThemePercentage(c, key: .glassTintOpacity, fallback: 0.0)
+        titleFontStyle = decodeLenientEnum(ThemeTitleFontStyle.self, c, key: .titleFontStyle, fallback: .bookSerif)
+        listDensity = decodeLenientEnum(ThemeListDensity.self, c, key: .listDensity, fallback: .standard)
+    }
+
+    func resolvedBackgroundImageFilename(isDark: Bool) -> String? {
+        if isDark, let darkImg = darkBackgroundImageFilename, !darkImg.isEmpty {
+            return darkImg
+        }
+        if let lightImg = backgroundImageFilename, !lightImg.isEmpty {
+            return lightImg
+        }
+        return nil
     }
 
     static let `default` = ChromeThemeConfig()

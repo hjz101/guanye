@@ -5,7 +5,7 @@ import Foundation
 /// Unified theme package shared by built-in skins and user-created custom themes.
 /// Supports JSON export/import and future `.qtheme` archive sharing.
 struct ThemePack: Identifiable, Codable, Hashable, Sendable {
-    static let schemaVersion = 2
+    static let schemaVersion = 3
 
     let id: String
     var version: Int
@@ -72,6 +72,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     var referencedAssetFilenames: Set<String> {
         var names: Set<String> = []
         if let bg = chrome.backgroundImageFilename, !bg.isEmpty { names.insert(bg) }
+        if let dbg = chrome.darkBackgroundImageFilename, !dbg.isEmpty { names.insert(dbg) }
         if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty { names.insert(pbg) }
         if let dpbg = readerPaper.darkBackgroundImageFilename, !dpbg.isEmpty { names.insert(dpbg) }
         for ov in iconOverrides.values {
@@ -85,6 +86,119 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     }
 
     static let builtInPacks: [ThemePack] = [
+        ThemePack(
+            id: builtInID(for: .liquidGlass),
+            name: AppSkinKind.liquidGlass.displayName,
+            tagline: AppSkinKind.liquidGlass.tagline,
+            isBuiltIn: true,
+            baseSkin: .liquidGlass,
+            chrome: ChromeThemeConfig(
+                cardCornerRadius: 20,
+                cardOpacity: 1.0,
+                shelfPlankStyle: .none,
+                dockStyle: .liquidGlass,
+                coverlessBookStyle: .modernMinimal,
+                glassStyle: .clear,
+                titleFontStyle: .systemModern,
+                listDensity: .standard
+            ),
+            readerPaper: ReaderPaperThemeConfig(
+                texture: .none,
+                textureIntensity: 0.0,
+                linkPaperColors: true,
+                lightBackgroundHex: "#FFFFFF",
+                lightTextHex: "#1A1A1D",
+                darkBackgroundHex: "#0D0F12",
+                darkTextHex: "#DCE2EC"
+            ),
+            chapterTitle: ChapterTitleThemeConfig(
+                alignment: .left,
+                sizeDelta: 5,
+                colorHex: nil,
+                decoration: .none,
+                topSpacing: 8,
+                bottomSpacing: 20,
+                splitChapterNumber: true
+            ),
+            commentStyle: CommentStyleThemeConfig(
+                bubbleStyle: .capsule,
+                bubbleCornerRadius: 8,
+                godCommentStyle: .tintedCard
+            ),
+            headerFooter: ReaderHeaderFooterConfig(
+                headerLeft: .chapterTitle,
+                headerCenter: .none,
+                headerRight: .progressPercent,
+                footerLeft: .progressPercent,
+                footerCenter: .none,
+                footerRight: .timeAndBattery,
+                fontSize: 11,
+                opacity: 0.45,
+                showHeaderDivider: false,
+                chromeStyle: .minimal,
+                progressBarStyle: .hairline,
+                hudStyle: .liquidOrbs
+            )
+        ),
+        ThemePack(
+            id: "builtin.midnightGlass",
+            name: "深海琉璃",
+            tagline: "靛青液态玻璃与深海护眼纸",
+            isBuiltIn: true,
+            baseSkin: .liquidGlass,
+            chrome: ChromeThemeConfig(
+                accentHex: "#0D9488",
+                darkAccentHex: "#38BDF8",
+                cardCornerRadius: 22,
+                cardOpacity: 1.0,
+                shelfPlankStyle: .none,
+                dockStyle: .liquidGlass,
+                coverlessBookStyle: .modernMinimal,
+                glassStyle: .regular,
+                glassTintHex: "#0D9488",
+                darkGlassTintHex: "#38BDF8",
+                glassTintOpacity: 0.14,
+                titleFontStyle: .systemModern,
+                listDensity: .standard
+            ),
+            readerPaper: ReaderPaperThemeConfig(
+                texture: .none,
+                textureIntensity: 0.0,
+                linkPaperColors: true,
+                lightBackgroundHex: "#F2F7F5",
+                lightTextHex: "#172721",
+                darkBackgroundHex: "#0B111A",
+                darkTextHex: "#D6E2EE"
+            ),
+            chapterTitle: ChapterTitleThemeConfig(
+                alignment: .left,
+                sizeDelta: 5,
+                colorHex: nil,
+                decoration: .none,
+                topSpacing: 8,
+                bottomSpacing: 20,
+                splitChapterNumber: true
+            ),
+            commentStyle: CommentStyleThemeConfig(
+                bubbleStyle: .capsule,
+                bubbleCornerRadius: 8,
+                godCommentStyle: .tintedCard
+            ),
+            headerFooter: ReaderHeaderFooterConfig(
+                headerLeft: .chapterTitle,
+                headerCenter: .none,
+                headerRight: .progressPercent,
+                footerLeft: .progressPercent,
+                footerCenter: .none,
+                footerRight: .timeAndBattery,
+                fontSize: 11,
+                opacity: 0.48,
+                showHeaderDivider: false,
+                chromeStyle: .glassCapsule,
+                progressBarStyle: .hairline,
+                hudStyle: .liquidOrbs
+            )
+        ),
         ThemePack(
             id: builtInID(for: .tactileBookcraft),
             name: AppSkinKind.tactileBookcraft.displayName,

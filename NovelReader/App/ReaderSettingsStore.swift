@@ -194,7 +194,7 @@ final class ReaderSettingsStore {
         self.defaults = defaults
         self.themeManager = themeManager
         self.highlightRuleStore = highlightRuleStore
-        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .tactileBookcraft
+        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .liquidGlass
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
         self.customTextHex = defaults.string(forKey: Keys.customTextHex) ?? "#2C241B"

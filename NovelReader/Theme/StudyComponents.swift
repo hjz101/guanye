@@ -9,11 +9,13 @@ struct StudyPageHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(palette.inkMuted)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+            }
             Text(title)
-                .font(.bookSerif(size: 32, weight: .bold))
+                .font(.appTitle(size: 32, weight: .bold, palette: palette))
                 .foregroundStyle(palette.inkPrimary)
         }
     }
@@ -58,7 +60,7 @@ struct StudyCanvasBackgroundView: View {
         ZStack {
             palette.canvasGradient
 
-            if let uiImage = ThemeAssetStore.shared.blurredImage(named: palette.backgroundImageFilename, radius: Double(palette.backgroundBlur)) {
+            if let uiImage = ThemeAssetStore.shared.blurredImage(named: palette.resolvedBackgroundImageFilename, radius: Double(palette.backgroundBlur)) {
                 GeometryReader { geo in
                     Image(uiImage: uiImage)
                         .resizable()

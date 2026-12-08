@@ -127,14 +127,14 @@ final class ThemeManager {
         self.storageFileURL = dir.appendingPathComponent("packs.json")
 
         let savedID = defaults.string(forKey: Keys.activePackID)
-            ?? ThemePack.builtInID(for: .tactileBookcraft)
+            ?? ThemePack.builtInID(for: .liquidGlass)
         self.activePackID = savedID
         self.appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
         self.autoSwitchDayNightPacks = defaults.object(forKey: Keys.autoSwitchDayNightPacks) as? Bool ?? false
         self.dayPackID = defaults.string(forKey: Keys.dayPackID)
-            ?? ThemePack.builtInID(for: .tactileBookcraft)
+            ?? ThemePack.builtInID(for: .liquidGlass)
         self.nightPackID = defaults.string(forKey: Keys.nightPackID)
-            ?? "builtin.pineSmokeNight"
+            ?? "builtin.midnightGlass"
         self.useScheduledDayNight = defaults.object(forKey: Keys.useScheduledDayNight) as? Bool ?? false
         self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
         self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
@@ -149,15 +149,15 @@ final class ThemeManager {
         guard !hasUnrecoveredPacks, !storageReadFailed else { return }
         let validIDs = Set(allPacks.map(\.id))
         if !validIDs.contains(activePackID) {
-            activePackID = ThemePack.builtInID(for: .tactileBookcraft)
+            activePackID = ThemePack.builtInID(for: .liquidGlass)
         }
         if !validIDs.contains(dayPackID) {
-            dayPackID = ThemePack.builtInID(for: .tactileBookcraft)
+            dayPackID = ThemePack.builtInID(for: .liquidGlass)
         }
         if !validIDs.contains(nightPackID) {
-            nightPackID = validIDs.contains("builtin.pineSmokeNight")
-                ? "builtin.pineSmokeNight"
-                : ThemePack.builtInID(for: .tactileBookcraft)
+            nightPackID = validIDs.contains("builtin.midnightGlass")
+                ? "builtin.midnightGlass"
+                : ThemePack.builtInID(for: .liquidGlass)
         }
         let cleanedBindings = bookThemeBindings.filter { validIDs.contains($0.value) }
         if cleanedBindings.count != bookThemeBindings.count {
@@ -296,6 +296,7 @@ final class ThemeManager {
 
         var chromeCopy = source.chrome
         chromeCopy.backgroundImageFilename = cloneAsset(source.chrome.backgroundImageFilename)
+        chromeCopy.darkBackgroundImageFilename = cloneAsset(source.chrome.darkBackgroundImageFilename)
 
         var paperCopy = source.readerPaper
         paperCopy.backgroundImageFilename = cloneAsset(source.readerPaper.backgroundImageFilename)
@@ -358,10 +359,10 @@ final class ThemeManager {
             activePackID = ThemePack.builtInID(for: removed.baseSkin)
         }
         if dayPackID == id {
-            dayPackID = ThemePack.builtInID(for: .tactileBookcraft)
+            dayPackID = ThemePack.builtInID(for: .liquidGlass)
         }
         if nightPackID == id {
-            nightPackID = "builtin.pineSmokeNight"
+            nightPackID = "builtin.midnightGlass"
         }
         let remainingBindings = bookThemeBindings.filter { $0.value != id }
         if remainingBindings.count != bookThemeBindings.count {
@@ -393,6 +394,7 @@ final class ThemeManager {
         var stripped = pack
         stripped.isBuiltIn = false
         stripped.chrome.backgroundImageFilename = nil
+        stripped.chrome.darkBackgroundImageFilename = nil
         stripped.readerPaper.backgroundImageFilename = nil
         stripped.readerPaper.darkBackgroundImageFilename = nil
         var strippedIcons: [String: ThemeIconOverride] = [:]
@@ -435,6 +437,7 @@ final class ThemeManager {
         let decoded = try JSONDecoder().decode(ThemePack.self, from: jsonData)
         var sanitizedChrome = decoded.chrome
         sanitizedChrome.backgroundImageFilename = nil
+        sanitizedChrome.darkBackgroundImageFilename = nil
         var sanitizedPaper = decoded.readerPaper
         sanitizedPaper.backgroundImageFilename = nil
         sanitizedPaper.darkBackgroundImageFilename = nil
@@ -480,6 +483,7 @@ final class ThemeManager {
         let decoded = try decoder.decode(ThemePack.self, from: data)
         var chrome = decoded.chrome
         chrome.backgroundImageFilename = nil
+        chrome.darkBackgroundImageFilename = nil
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = nil
         paper.darkBackgroundImageFilename = nil

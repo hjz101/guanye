@@ -1,0 +1,319 @@
+import SwiftUI
+
+extension AudiobookPlayerView {
+    // MARK: - Bottom Control Console
+
+    var bottomConsole: some View {
+        VStack(spacing: 16) {
+            // Progress Slider (Real Time Scrubber for Audio Streams vs Paragraph Scrubber for TTS)
+            VStack(spacing: 6) {
+                if player.isAudioStreamMode {
+                    let maxDur = max(1, player.audioDuration)
+                    Slider(
+                        value: Binding(
+                            get: {
+                                let raw = isScrubbing ? scrubbingValue : player.audioCurrentTime
+                                return raw.isFinite ? min(max(0, raw), maxDur) : 0
+                            },
+                            set: { newVal in
+                                scrubbingValue = newVal
+                            }
+                        ),
+                        in: 0...maxDur,
+                        onEditingChanged: { editing in
+                            if editing {
+                                scrubbingValue = player.audioCurrentTime
+                                isScrubbing = true
+                            } else {
+                                let target = scrubbingValue
+                                isScrubbing = false
+                                player.seekAudio(to: target)
+                            }
+                        }
+                    )
+                    .tint(palette.accent)
+                    .disabled(player.audioDuration <= 0 || player.isLoadingChapter)
+
+                    HStack {
+                        Text(LocalAudioProvider.formatDuration(isScrubbing ? scrubbingValue : player.audioCurrentTime))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Text(player.audioDuration > 0 ? player.formattedAudioDuration : "--:--")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                } else {
+                    let maxPara = Double(max(1, paragraphCount - 1))
+                    Slider(
+                        value: Binding(
+                            get: {
+                                let raw = isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
+                                return raw.isFinite ? min(max(0, raw), maxPara) : 0
+                            },
+                            set: { newVal in
+                                scrubbingValue = newVal
+                            }
+                        ),
+                        in: 0...maxPara,
+                        step: 1,
+                        onEditingChanged: { editing in
+                            if editing {
+                                scrubbingValue = Double(player.currentParagraphIndex)
+                                isScrubbing = true
+                            } else {
+                                let target = min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
+                                isScrubbing = false
+                                if target != player.currentParagraphIndex {
+                                    player.jumpToParagraph(target)
+                                }
+                            }
+                        }
+                    )
+                    .tint(palette.accent)
+                    .disabled(player.paragraphs.count <= 1 || player.isLoadingChapter)
+
+                    HStack {
+                        Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Text("\(displayedPercent)% · \(player.selectedVoiceDisplayName)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+            }
+
+            // 5-Key Primary Transport
+            HStack(spacing: 0) {
+                Button {
+                    player.previousChapter()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "backward.end.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(player.isAudioStreamMode ? "上集" : "上章")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(player.canGoPreviousChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
+                    .frame(width: 48, height: 48)
+                }
+                .buttonStyle(.plain)
+                .disabled(!player.canGoPreviousChapter || player.isLoadingChapter)
+
+                Spacer()
+
+                Button {
+                    if player.isAudioStreamMode {
+                        player.skipAudio(by: -15)
+                    } else {
+                        player.previousParagraph()
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: player.isAudioStreamMode ? "gobackward.15" : "gobackward")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(player.isAudioStreamMode ? "后退15秒" : "上一段")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 56, height: 48)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(player.isLoadingChapter)
+
+                Spacer()
+
+                Button {
+                    player.togglePlayPause()
+                } label: {
+                    Group {
+                        if player.isLoadingChapter || player.isSynthesizingAudio {
+                            ProgressView()
+                                .tint(palette.primaryButtonFg)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .offset(x: player.isPlaying ? 0 : 2)
+                        }
+                    }
+                    .frame(width: 66, height: 66)
+                    .background(palette.accent, in: Circle())
+                    .shadow(color: palette.accent.opacity(0.32), radius: 14, y: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "暂停播放" : "开始播放")
+
+                Spacer()
+
+                Button {
+                    if player.isAudioStreamMode {
+                        player.skipAudio(by: 15)
+                    } else {
+                        player.nextParagraph()
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: player.isAudioStreamMode ? "goforward.15" : "goforward")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(player.isAudioStreamMode ? "快进15秒" : "下一段")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 56, height: 48)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(player.isLoadingChapter)
+
+                Spacer()
+
+                Button {
+                    player.nextChapter()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "forward.end.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(player.isAudioStreamMode ? "下集" : "下章")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(player.canGoNextChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
+                    .frame(width: 48, height: 48)
+                }
+                .buttonStyle(.plain)
+                .disabled(!player.canGoNextChapter || player.isLoadingChapter)
+            }
+
+            // Utility Action Cards
+            HStack(spacing: 10) {
+                utilityCardButton(
+                    topText: player.formattedRate,
+                    icon: nil,
+                    label: "倍速",
+                    isHighlighted: abs(player.rateMultiplier - 1.0) > 0.05
+                ) {
+                    showSpeedSheet = true
+                }
+
+                if player.isAudioStreamMode {
+                    let hasEnhancement = player.currentBookSkipIntro > 0
+                        || player.currentBookSkipOutro > 0
+                        || player.voiceBoostEnabled
+                        || player.isCachingEpisodes
+                    utilityCardButton(
+                        topText: player.isCachingEpisodes ? "\(player.episodeCacheCompleted)/\(player.episodeCacheTotal)" : nil,
+                        icon: player.isCachingEpisodes ? nil : "slider.horizontal.3",
+                        label: "跳过·增强",
+                        isHighlighted: hasEnhancement
+                    ) {
+                        showAudioEnhancementsSheet = true
+                    }
+                } else {
+                    utilityCardButton(
+                        topText: nil,
+                        icon: "person.wave.2",
+                        label: player.selectedVoiceDisplayName,
+                        isHighlighted: player.engineConfig.activeEngine != .system || !player.selectedVoiceIdentifier.isEmpty
+                    ) {
+                        showVoiceSheet = true
+                    }
+                }
+
+                Menu {
+                    Button {
+                        player.cancelSleepTimer()
+                    } label: {
+                        Label("关闭定时", systemImage: player.sleepTimerMode == .off ? "checkmark" : "xmark")
+                    }
+                    Button {
+                        player.setSleepAfterCurrentChapter()
+                    } label: {
+                        Label("播完本章停止", systemImage: player.sleepTimerMode == .endOfChapter ? "checkmark" : "book.closed")
+                    }
+                    Divider()
+                    ForEach([15, 30, 45, 60], id: \.self) { mins in
+                        Button("\(mins) 分钟后停止") {
+                            player.setSleepTimer(minutes: mins)
+                        }
+                    }
+                } label: {
+                    utilityCardLabel(
+                        topText: player.formattedSleepRemaining,
+                        icon: player.formattedSleepRemaining == nil ? "moon.zzz" : nil,
+                        label: "定时",
+                        isHighlighted: player.sleepTimerMode != .off
+                    )
+                }
+                .buttonStyle(.plain)
+
+                utilityCardButton(
+                    topText: nil,
+                    icon: "list.bullet",
+                    label: player.isAudioStreamMode ? "剧集" : "目录",
+                    isHighlighted: false
+                ) {
+                    showTOCSheet = true
+                }
+                .disabled(player.chapters.isEmpty)
+                .opacity(player.chapters.isEmpty ? 0.45 : 1)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 18)
+    }
+
+    private func utilityCardButton(
+        topText: String?,
+        icon: String?,
+        label: String,
+        isHighlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            utilityCardLabel(topText: topText, icon: icon, label: label, isHighlighted: isHighlighted)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func utilityCardLabel(
+        topText: String?,
+        icon: String?,
+        label: String,
+        isHighlighted: Bool
+    ) -> some View {
+        VStack(spacing: 4) {
+            if let topText {
+                Text(topText)
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            } else if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+            }
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 52)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(isHighlighted ? palette.accent.opacity(0.11) : palette.cardSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isHighlighted ? palette.accent.opacity(0.35) : palette.cardBorder,
+                    lineWidth: palette.cardBorderWidth
+                )
+        )
+    }
+}

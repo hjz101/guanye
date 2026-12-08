@@ -1,0 +1,327 @@
+import SwiftUI
+
+extension AudiobookPlayerView {
+    // MARK: - Speed Picker Sheet
+
+    var speedPickerSheet: some View {
+        let presets: [Double] = [0.7, 0.9, 1.0, 1.2, 1.5, 1.8]
+        return VStack(spacing: 18) {
+            HStack {
+                Text("朗读语速")
+                    .font(.bookSerif(size: 18, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text(player.formattedRate)
+                    .font(.title3.monospacedDigit().weight(.bold))
+                    .foregroundStyle(palette.accent)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { player.rateMultiplier },
+                    set: { player.rateMultiplier = ($0 * 10).rounded() / 10 }
+                ),
+                in: 0.5...2.0,
+                step: 0.1
+            )
+            .tint(palette.accent)
+
+            HStack(spacing: 8) {
+                ForEach(presets, id: \.self) { val in
+                    let selected = abs(player.rateMultiplier - val) < 0.05
+                    Button {
+                        player.rateMultiplier = val
+                    } label: {
+                        Text(String(format: "%.1fx", val))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected ? palette.accent : palette.cardElevated)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .studyCanvas(palette)
+    }
+
+    // MARK: - Audio Enhancements Sheet (Skip Intro/Outro + Vocal Boost + Offline Cache)
+
+    var audioEnhancementsSheet: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("有声播放增强")
+                    .font(.bookSerif(size: 19, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+
+                // Skip Intro / Outro Card (per book)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("自动跳过片头")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Text(player.currentBookSkipIntro == 0 ? "关闭" : "\(player.currentBookSkipIntro) 秒")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(player.currentBookSkipIntro > 0 ? palette.accent : palette.inkMuted)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(player.currentBookSkipIntro) },
+                            set: { player.currentBookSkipIntro = Int($0.rounded()) }
+                        ),
+                        in: 0...90,
+                        step: 5
+                    )
+                    .tint(palette.accent)
+
+                    Divider().opacity(0.35)
+
+                    HStack {
+                        Text("自动跳过片尾")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Text(player.currentBookSkipOutro == 0 ? "关闭" : "\(player.currentBookSkipOutro) 秒")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(player.currentBookSkipOutro > 0 ? palette.accent : palette.inkMuted)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(player.currentBookSkipOutro) },
+                            set: { player.currentBookSkipOutro = Int($0.rounded()) }
+                        ),
+                        in: 0...90,
+                        step: 5
+                    )
+                    .tint(palette.accent)
+
+                    Text("按每本书独立记忆，切集时自动生效。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                // Voice Clarity Boost Toggle
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: Binding(
+                        get: { player.voiceBoostEnabled },
+                        set: { player.voiceBoostEnabled = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("人声增强与音量放大")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("滤除低频沉闷并柔限提升人声响度，适合声音偏小的评书/旧录音")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                // Online Episode Offline Cache (only for .legadoAudio)
+                if player.activeBook?.sourceType == .legadoAudio {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("在线剧集离线缓存")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            Text("已缓存 \(player.cachedEpisodeIndices.count) / \(player.chapters.count) 集")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(palette.inkMuted)
+                        }
+
+                        if player.isCachingEpisodes {
+                            HStack(spacing: 10) {
+                                ProgressView(
+                                    value: Double(player.episodeCacheCompleted),
+                                    total: Double(max(1, player.episodeCacheTotal))
+                                )
+                                .tint(palette.accent)
+                                Text("\(player.episodeCacheCompleted)/\(player.episodeCacheTotal)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(palette.inkSecondary)
+                                Button("取消") {
+                                    player.cancelBatchCacheEpisodes()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .buttonStyle(.plain)
+                            }
+                        } else {
+                            HStack(spacing: 10) {
+                                Button {
+                                    player.startBatchCacheEpisodes(limit: 10)
+                                } label: {
+                                    Text("缓存后 10 集")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.primaryButtonFg)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(palette.primaryButtonBg, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    player.startBatchCacheEpisodes(limit: nil)
+                                } label: {
+                                    Text("缓存全部剩余")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        Text("播当前集时会自动静默预缓存下一集，缓存可在「设置 → 缓存与存储空间」统一清理。")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(14)
+                    .studyCard(palette, cornerRadius: 16)
+                }
+            }
+            .padding(20)
+        }
+        .studyCanvas(palette)
+    }
+
+    // MARK: - Timestamped Audio Notes Sheet
+
+    var audioNotesSheet: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("声音时间点笔记")
+                    .font(.bookSerif(size: 19, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("\(player.currentBookAudioNotes.count) 条")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+
+            // Quick Capture Card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                    Text("\(player.currentChapterTitle) · \(player.formattedAudioCurrentTime)")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("写一句此刻的想法（留空则仅打点）", text: $draftNoteText)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    Button {
+                        player.addAudioNote(noteText: draftNoteText)
+                        draftNoteText = ""
+                    } label: {
+                        Text("标记")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(palette.primaryButtonBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 16)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+
+            if player.currentBookAudioNotes.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "bookmark.slash")
+                        .font(.title2)
+                        .foregroundStyle(palette.inkMuted)
+                    Text("尚未记录声音笔记")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("点击上方「标记」即可收藏当前集的时间点，随时一点回听。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(28)
+            } else {
+                List {
+                    ForEach(player.currentBookAudioNotes) { note in
+                        Button {
+                            showAudioNotesSheet = false
+                            player.jumpToAudioNote(note)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(note.chapterTitle)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(note.positionKind == .ttsParagraph ? "朗读第 \(note.charOffset + 1) 段"
+                                         : (note.positionKind == nil && player.activeBook?.sourceType == .localTXT ? "待确认位置"
+                                            : LocalAudioProvider.formatDuration(TimeInterval(max(0, note.charOffset)))))
+                                        .font(.caption2.monospacedDigit().weight(.bold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2.5)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                }
+                                Text(note.excerpt)
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(3)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 16)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 18, bottom: 5, trailing: 18))
+                        .listRowSeparator(.hidden)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                player.deleteAudioNote(note)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .studyCanvas(palette)
+    }
+}

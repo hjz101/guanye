@@ -8,7 +8,6 @@ extension ThemeEditorView {
     var chromeControls: some View {
         let lightBase = AppSkinPalette.palette(for: session.draft.baseSkin, colorScheme: .light)
         let darkBase = AppSkinPalette.palette(for: session.draft.baseSkin, colorScheme: .dark)
-        let globalPhotoTitle = session.draft.chrome.backgroundImageFilename == nil ? "从相册选择全局背景图" : "更换全局背景图"
         let pickerPalette = editorChromePalette
 
         return VStack(spacing: 12) {
@@ -138,29 +137,44 @@ extension ThemeEditorView {
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("全局背景壁纸")
+                    Text("全局背景壁纸（支持浅/深独立）")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    if session.draft.chrome.backgroundImageFilename != nil {
-                        Button("清除") {
+                    if session.draft.chrome.backgroundImageFilename != nil || session.draft.chrome.darkBackgroundImageFilename != nil {
+                        Button("清除全部") {
                             session.clearPhoto(.global)
+                            session.clearPhoto(.globalDark)
                         }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(editorChromePalette.accent)
                     }
                 }
 
-                PhotosPicker(selection: $globalPhotoItem, matching: .images) {
-                    Label(
-                        globalPhotoTitle,
-                        systemImage: "photo.on.rectangle.angled"
-                    )
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(pickerPalette.accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(pickerPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                HStack(spacing: 8) {
+                    PhotosPicker(selection: $globalPhotoItem, matching: .images) {
+                        Label(
+                            session.draft.chrome.backgroundImageFilename == nil ? "浅色全局壁纸" : "更换浅色壁纸",
+                            systemImage: "sun.max"
+                        )
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(pickerPalette.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(pickerPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    PhotosPicker(selection: $globalDarkPhotoItem, matching: .images) {
+                        Label(
+                            session.draft.chrome.darkBackgroundImageFilename == nil ? "深色全局壁纸" : "更换深色壁纸",
+                            systemImage: "moon.stars"
+                        )
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(pickerPalette.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(pickerPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
                 }
 
                 if let filename = session.draft.chrome.backgroundImageFilename,
@@ -197,6 +211,74 @@ extension ThemeEditorView {
                 labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(session.draft.chrome.cardOpacity * 100))%") {
                     Slider(value: $session.draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
                         .tint(editorChromePalette.accent)
+                }
+            }
+            .padding(14)
+            .studyCard(editorChromePalette)
+
+            // Liquid Glass Material, Typography & Density (ThemePack v3)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("液态玻璃材质与界面质感")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(LiquidGlassMaterialStyle.allCases) { style in
+                        let selected = (session.draft.chrome.glassStyle == style)
+                        Button {
+                            session.draft.chrome.glassStyle = style
+                        } label: {
+                            Text(style.displayName)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                labeledSlider("玻璃染色强度", valueText: "\(themeSafeInt(session.draft.chrome.glassTintOpacity * 100))%") {
+                    Slider(value: $session.draft.chrome.glassTintOpacity, in: 0...0.45, step: 0.05)
+                        .tint(editorChromePalette.accent)
+                }
+
+                Divider().opacity(0.35)
+
+                HStack {
+                    Text("页面标题字体")
+                        .font(.subheadline)
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    Picker("标题字体", selection: $session.draft.chrome.titleFontStyle) {
+                        ForEach(ThemeTitleFontStyle.allCases) { fontStyle in
+                            Text(fontStyle.displayName).tag(fontStyle)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 200)
+                }
+
+                HStack {
+                    Text("列表呼吸密度")
+                        .font(.subheadline)
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    Picker("密度", selection: $session.draft.chrome.listDensity) {
+                        ForEach(ThemeListDensity.allCases) { density in
+                            Text(density.displayName).tag(density)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 170)
                 }
             }
             .padding(14)

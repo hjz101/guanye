@@ -13,6 +13,7 @@ struct ThemeEditorView: View {
     @State private var previewAppearance: ColorScheme?
     @State private var activeSection: EditorSection
     @State var globalPhotoItem: PhotosPickerItem?
+    @State var globalDarkPhotoItem: PhotosPickerItem?
     @State var readerPhotoItem: PhotosPickerItem?
     @State var readerDarkPhotoItem: PhotosPickerItem?
     @State var editingIconSlot: ThemeIconSlot?
@@ -252,6 +253,9 @@ struct ThemeEditorView: View {
         .hidesMainDock()
         .onChange(of: globalPhotoItem) { _, item in
             importPhoto(item, target: .global)
+        }
+        .onChange(of: globalDarkPhotoItem) { _, item in
+            importPhoto(item, target: .globalDark)
         }
         .onChange(of: readerPhotoItem) { _, item in
             importPhoto(item, target: .readerLight)

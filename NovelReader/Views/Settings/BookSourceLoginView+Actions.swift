@@ -69,7 +69,19 @@ extension BookSourceLoginView {
         .studyCard(palette, cornerRadius: 16)
     }
 
-    // MARK: - Collapsible Run Logs
+    // MARK: - Collapsible High-Contrast Run Logs
+
+    private var compactedRecentLogs: [(text: String, count: Int)] {
+        var result: [(text: String, count: Int)] = []
+        for entry in uiBridge.recentLogs.suffix(30) {
+            if let lastIdx = result.indices.last, result[lastIdx].text == entry {
+                result[lastIdx].count += 1
+            } else {
+                result.append((entry, 1))
+            }
+        }
+        return Array(result.suffix(14))
+    }
 
     var logsDisclosureCard: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -79,17 +91,21 @@ extension BookSourceLoginView {
                         showLogs.toggle()
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "terminal")
-                            .font(.caption)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                        Text("运行日志")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("\(uiBridge.recentLogs.count)")
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(palette.inkMuted)
-                        Text("运行日志（\(uiBridge.recentLogs.count)）")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkSecondary)
                         Image(systemName: showLogs ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(palette.inkMuted)
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -98,34 +114,48 @@ extension BookSourceLoginView {
                 Button("清空") {
                     uiBridge.clearLogs()
                 }
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.accent)
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
 
             if showLogs {
-                Divider().opacity(0.32).padding(.horizontal, 14)
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(uiBridge.recentLogs.suffix(12).enumerated()), id: \.offset) { _, log in
-                        Text(log)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.inkMuted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                Divider().opacity(0.3).padding(.horizontal, 16)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(compactedRecentLogs.enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(item.text)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(Color(red: 0.90, green: 0.93, blue: 0.97))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if item.count > 1 {
+                                Text("×\(item.count)")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(Color(red: 0.98, green: 0.78, blue: 0.36))
+                            }
+                        }
                     }
                 }
-                .padding(14)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(red: 0.07, green: 0.09, blue: 0.12))
+                )
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
             }
         }
-        .studyCard(palette, cornerRadius: 16)
+        .groupedStudyCard(palette)
     }
 
     func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(.bookSerif(size: 15.5, weight: .semibold))
-            .foregroundStyle(palette.inkSecondary)
-            .padding(.horizontal, 4)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(palette.inkMuted)
+            .padding(.horizontal, 6)
     }
 
     // MARK: - Form State & JS Execution
@@ -138,9 +168,15 @@ extension BookSourceLoginView {
             || n.contains("颜色")
     }
 
+    static func isDestructiveButton(_ item: LegadoLoginUIItem) -> Bool {
+        let n = item.name
+        return n.contains("退出") || n.contains("清空") || n.contains("清除") || n.contains("注销") || n.contains("删除")
+    }
+
     static func isPrimaryAuthButton(_ item: LegadoLoginUIItem) -> Bool {
         let n = item.name
-        return n.contains("登录") || n.contains("登陆") || n.contains("切换服务器")
+        guard !isDestructiveButton(item) else { return false }
+        return n.contains("登录") || n.contains("登陆") || n.contains("更新书源")
     }
 
     func binding(for key: String) -> Binding<String> {

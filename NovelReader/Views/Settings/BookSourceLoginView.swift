@@ -18,6 +18,7 @@ struct BookSourceLoginView: View {
     @State var showSourceVariableEditor = false
     @State private var revealedPasswords: Set<String> = []
     @State private var showAdvancedInputs = false
+    @State private var showUtilityButtons = false
     @State var showLogs = false
     @State var isRunningAction = false
     @State var activeActionLabel: String?
@@ -110,12 +111,16 @@ struct BookSourceLoginView: View {
                 if !uiBridge.recentLogs.isEmpty {
                     logsDisclosureCard
                 }
+
+                if !destructiveButtonItems.isEmpty {
+                    destructiveActionsSection
+                }
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
             .padding(.bottom, 34)
         }
-        .studyCanvas(palette)
+        .groupedStudyCanvas(palette)
         .navigationTitle("书源登录与配置")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
@@ -376,69 +381,48 @@ struct BookSourceLoginView: View {
 
     // MARK: - Action Panel (Respecting Flex-Basis Full-Width vs 2-Column Layout)
 
+    private var primaryActionButtons: [LegadoLoginUIItem] {
+        buttonItems.filter { Self.isPrimaryAuthButton($0) && !Self.isDestructiveButton($0) }
+    }
+
+    private var destructiveButtonItems: [LegadoLoginUIItem] {
+        buttonItems.filter { Self.isDestructiveButton($0) }
+    }
+
+    private var utilityButtonItems: [LegadoLoginUIItem] {
+        buttonItems.filter { !Self.isPrimaryAuthButton($0) && !Self.isDestructiveButton($0) }
+    }
+
     private var actionPanelSection: some View {
-        let fullWidthButtons = buttonItems.filter { ($0.style?.layout_flexBasisPercent ?? 0.4) >= 0.8 }
-        let gridButtons = buttonItems.filter { ($0.style?.layout_flexBasisPercent ?? 0.4) < 0.8 }
-
-        return VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("快捷操作与设置")
-
-            ForEach(fullWidthButtons) { item in
-                Button {
-                    triggerButtonAction(item)
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(item.name.trimmingCharacters(in: .whitespacesAndNewlines))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .lineLimit(1)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent.opacity(0.8))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                    .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(palette.accent.opacity(0.30), lineWidth: 0.8)
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(isRunningAction)
-            }
-
-            if !gridButtons.isEmpty {
-                let compactCount = gridButtons.filter { ($0.style?.layout_flexBasisPercent ?? 0.4) <= 0.31 }.count
-                let columnCount = compactCount >= 4 ? 3 : 2
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: columnCount)
-
+        VStack(alignment: .leading, spacing: 14) {
+            if !primaryActionButtons.isEmpty {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: min(2, primaryActionButtons.count))
                 LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(gridButtons) { item in
-                        let isHighlighted = Self.isPrimaryAuthButton(item)
+                    ForEach(Array(primaryActionButtons.enumerated()), id: \.element.id) { index, item in
+                        let isHero = (index == 0)
                         Button {
                             triggerButtonAction(item)
                         } label: {
                             Text(item.name.trimmingCharacters(in: .whitespacesAndNewlines))
-                                .font(.caption.weight(isHighlighted ? .semibold : .medium))
-                                .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(isHero ? palette.primaryButtonFg : palette.inkPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                                 .frame(maxWidth: .infinity)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 12)
-                                .background(
-                                    isHighlighted ? palette.accent.opacity(0.10) : palette.cardSurface,
-                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .strokeBorder(
-                                            isHighlighted ? palette.accent.opacity(0.35) : palette.cardBorder,
-                                            lineWidth: palette.cardBorderWidth
-                                        )
-                                )
+                                .frame(minHeight: 46)
+                                .padding(.horizontal, 14)
+                                .background {
+                                    if isHero {
+                                        Capsule().fill(palette.primaryButtonBg)
+                                    } else {
+                                        Capsule().fill(palette.cardSurface)
+                                    }
+                                }
+                                .overlay {
+                                    if !isHero {
+                                        Capsule().strokeBorder(palette.cardBorder, lineWidth: max(0.7, palette.cardBorderWidth))
+                                    }
+                                }
                         }
                         .buttonStyle(.plain)
                         .disabled(isRunningAction)
@@ -446,7 +430,101 @@ struct BookSourceLoginView: View {
                     }
                 }
             }
+
+            if !utilityButtonItems.isEmpty {
+                if utilityButtonItems.count <= 4 {
+                    utilityButtonsGrid(utilityButtonItems)
+                        .padding(14)
+                        .groupedStudyCard(palette)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showUtilityButtons.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "square.grid.2x2")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(palette.accent)
+                                Text("服务器与扩展工具")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Spacer()
+                                Text("\(utilityButtonItems.count) 项")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(palette.inkMuted)
+                                Image(systemName: showUtilityButtons ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if showUtilityButtons {
+                            Divider().opacity(0.3).padding(.horizontal, 16)
+                            utilityButtonsGrid(utilityButtonItems)
+                                .padding(14)
+                        }
+                    }
+                    .groupedStudyCard(palette)
+                }
+            }
         }
+    }
+
+    private func utilityButtonsGrid(_ items: [LegadoLoginUIItem]) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(items) { item in
+                Button {
+                    triggerButtonAction(item)
+                } label: {
+                    Text(item.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 42)
+                        .padding(.horizontal, 10)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isRunningAction)
+                .opacity(isRunningAction ? 0.6 : 1)
+            }
+        }
+    }
+
+    private var destructiveActionsSection: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(destructiveButtonItems.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    Divider()
+                        .frame(height: 22)
+                        .opacity(0.3)
+                }
+                Button {
+                    triggerButtonAction(item)
+                } label: {
+                    Text(item.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.destructiveInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 46)
+                        .padding(.horizontal, 8)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRunningAction)
+                .opacity(isRunningAction ? 0.6 : 1)
+            }
+        }
+        .groupedStudyCard(palette)
     }
 
     private func webLoginCard(url: String) -> some View {

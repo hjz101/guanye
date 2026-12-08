@@ -326,6 +326,50 @@ extension ThemeEditorView {
                     .font(.subheadline)
                     .foregroundStyle(editorChromePalette.inkPrimary)
                     .tint(editorChromePalette.accent)
+
+                Divider().opacity(0.3)
+
+                HStack {
+                    Text("页眉页脚形态")
+                        .font(.subheadline)
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    Picker("页眉形态", selection: $session.draft.headerFooter.chromeStyle) {
+                        ForEach(ReaderHeaderFooterStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 176)
+                }
+
+                HStack {
+                    Text("底部阅读进度条")
+                        .font(.subheadline)
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    Picker("进度条", selection: $session.draft.headerFooter.progressBarStyle) {
+                        ForEach(ReaderProgressBarStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 196)
+                }
+
+                HStack {
+                    Text("阅读器悬浮 HUD")
+                        .font(.subheadline)
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    Picker("HUD", selection: $session.draft.headerFooter.hudStyle) {
+                        ForEach(ReaderHUDStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 176)
+                }
             }
             .padding(14)
             .studyCard(editorChromePalette)

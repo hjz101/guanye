@@ -1,0 +1,115 @@
+import SwiftData
+import SwiftUI
+import UIKit
+import XCTest
+@testable import NovelReader
+
+@MainActor
+final class ReaderTOCAndCacheTests: XCTestCase {
+    func testIntegratedRecordsAndPlainDirectoryRenderInBothAppearances() async throws {
+        let suite = "toc-appearance.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: storage)
+        }
+        let manager = ThemeManager(defaults: defaults, storageDirectory: storage)
+        let chapters = [Chapter(index: 9, title: "第一章 · 雨夜"), Chapter(index: 42, title: "第二章 · 归舟")]
+        let bookmark = Bookmark(chapterIndex: 1, chapterTitle: chapters[1].title, charOffset: 20,
+            excerpt: "灯火落在书页上，故事仍在继续。", note: "重读这一页", positionKind: .textUTF16)
+        let note = LocalReaderNote(bookID: UUID(), chapterIndex: 0, paragraphIndex: 2,
+            paragraphExcerpt: "窗外风声与纸页相伴。", content: "记下这一段温柔。", chapterTitle: chapters[0].title)
+        for scheme in [ColorScheme.light, .dark] {
+            for integrated in [false, true] {
+                let root = ReaderTOCView(chapters: chapters, currentChapterIndex: 1,
+                    bookmarks: integrated ? [bookmark] : nil, notes: integrated ? [note] : nil,
+                    onSelectBookmark: { _ in }, onDeleteBookmark: { _ in },
+                    onSelectNote: { _ in }, onDeleteNote: { _ in }, onSelectChapter: { _ in })
+                    .environment(manager).preferredColorScheme(scheme)
+                let host = UIHostingController(rootView: root)
+                let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+                let window = UIWindow(windowScene: scene)
+                window.frame = scene.coordinateSpace.bounds
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                defer { window.isHidden = true; window.rootViewController = nil }
+                try await Task.sleep(for: .milliseconds(250))
+                host.view.layoutIfNeeded()
+                let segmented = descendants(of: host.view).compactMap { $0 as? UISegmentedControl }.first
+                XCTAssertEqual(segmented != nil, integrated, "Manga and audiobook callers retain their plain directory")
+                let sections = integrated ? [0, 1, 2] : [0]
+                for section in sections {
+                    segmented?.selectedSegmentIndex = section
+                    segmented?.sendActions(for: .valueChanged)
+                    try await Task.sleep(for: .milliseconds(150))
+                    host.view.layoutIfNeeded()
+                    let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                        window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                    }
+                    let attachment = XCTAttachment(image: image)
+                    attachment.name = "toc-\(scheme)-\(integrated ? "integrated" : "plain")-\(section)"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+            }
+        }
+    }
+
+    func testFilteredAndReversedDirectoryRetainsOriginalArrayPositions() {
+        let chapters = [
+            Chapter(index: 9, title: "雨夜"),
+            Chapter(index: 9, title: "归舟"),
+            Chapter(index: 42, title: "雨后")
+        ]
+        let rows = ReaderTOCView.chapterRows(chapters: chapters, query: " 雨 ", isReversed: true)
+        XCTAssertEqual(rows.map(\.position), [2, 0])
+        XCTAssertEqual(rows.map { $0.chapter.id }, [chapters[2].id, chapters[0].id])
+        XCTAssertEqual(Set(rows.map(\.id)).count, 2, "Repeated imported Chapter.index values must not collide")
+        XCTAssertTrue(rows[0].isCached(overrideIndices: [2]))
+        XCTAssertFalse(rows[1].isCached(overrideIndices: [9]), "Cache overrides use array positions")
+    }
+
+    func testIntegratedNotesAreBookScopedAndJumpToTheirChapterAndParagraph() async throws {
+        let suite = "toc-notes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try ModelContainer(for: Book.self, LocalReaderNote.self, ReplaceRule.self, BookSourceRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let book = Book(title: "目录笔记", sourceType: .localTXT, totalChapters: 2)
+        context.insert(book)
+        book.chapters = (0..<2).map { Chapter(index: $0, title: "第\($0)章",
+            cachedContent: String(repeating: "长夜灯火照见书页。\n", count: 80), book: book) }
+        let note = LocalReaderNote(bookID: book.id, chapterIndex: 1, paragraphIndex: 60, content: "远处的笔记")
+        let highlight = LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 0, content: "", highlightColorHex: "#B83D2B")
+        let other = LocalReaderNote(bookID: UUID(), chapterIndex: 0, paragraphIndex: 0, content: "别的书")
+        context.insert(note); context.insert(highlight); context.insert(other)
+        try context.save()
+        let settings = ReaderSettingsStore(defaults: defaults)
+        settings.pageTurnMode = .vertical
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: settings)
+        defer { vm.setPrivacyLocked(true) }
+        await vm.loadInitialChapter()
+        XCTAssertEqual(vm.tocNotes.map(\.id), [note.id], "Only this book's written notes belong in the note list")
+        await vm.jumpToLocalNote(note)
+        XCTAssertEqual(vm.currentChapterIndex, 1)
+        XCTAssertGreaterThan(vm.currentCharOffset, 0)
+        var paragraphOffset: Int?
+        vm.fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: NSRange(location: 0, length: vm.fullAttributedText.length)) { value, range, stop in
+            if value as? Int == 60 { paragraphOffset = range.location; stop.pointee = true }
+        }
+        XCTAssertEqual(vm.scrollAnchor?.charOffset, paragraphOffset)
+        vm.deleteLocalNote(note)
+        XCTAssertTrue(vm.tocNotes.isEmpty)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LocalReaderNote>()), 2)
+        vm.setPrivacyLocked(true)
+        XCTAssertTrue(vm.tocNotes.isEmpty)
+        await vm.jumpToLocalNote(other)
+        XCTAssertEqual(vm.currentChapterIndex, 1)
+    }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+}

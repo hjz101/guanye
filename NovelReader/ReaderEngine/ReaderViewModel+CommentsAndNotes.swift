@@ -99,6 +99,29 @@ extension ReaderViewModel {
         currentChapterLocalNotes.filter { $0.paragraphIndex == paragraphIndex }
     }
 
+    var tocNotes: [LocalReaderNote] {
+        _ = localNotesRevision
+        guard !isPrivacyLocked else { return [] }
+        let targetBookID = book.id
+        let descriptor = FetchDescriptor<LocalReaderNote>(
+            predicate: #Predicate { $0.bookID == targetBookID && $0.content != "" },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    func jumpToLocalNote(_ note: LocalReaderNote) async {
+        let privacyGeneration = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: privacyGeneration), note.bookID == book.id,
+              tocNotes.contains(where: { $0.id == note.id }), chapters.indices.contains(note.chapterIndex) else { return }
+        let chapterIndex = note.chapterIndex
+        let paragraphIndex = note.paragraphIndex
+        guard let generation = await loadChapter(at: chapterIndex, targetCharOffset: 0),
+              generation == chapterLoadGeneration, currentChapterIndex == chapterIndex,
+              canContinue(privacyGeneration: privacyGeneration) else { return }
+        if paragraphIndex >= 0 { jumpToParagraph(paragraphIndex) }
+    }
+
     func addLocalNote(paragraphIndex: Int, excerpt: String, content: String) {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -189,6 +212,7 @@ extension ReaderViewModel {
     }
 
     func deleteLocalNote(_ note: LocalReaderNote) {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), note.bookID == book.id else { return }
         modelContext.delete(note)
         try? modelContext.save()
         reloadLocalNotesAndMergeComments()
@@ -222,6 +246,7 @@ extension ReaderViewModel {
         currentChapterLocalNotes = state.notes
         paragraphHighlights = state.highlights
         chapterComments = state.comments
+        localNotesRevision &+= 1
     }
 
     func localNotesAndComments(

@@ -219,7 +219,7 @@ final class ReaderSourceAndHighlightRegressionTests: XCTestCase {
 }
 
 // A real local HTTP listener keeps the production CustomAPIProvider and URLSession.shared path intact.
-private final class AuditReaderHTTPFixture: @unchecked Sendable {
+final class AuditReaderHTTPFixture: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "AuditReaderHTTPFixture")
     private var connections: [ObjectIdentifier: NWConnection] = [:]

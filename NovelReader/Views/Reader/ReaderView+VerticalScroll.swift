@@ -268,14 +268,17 @@ extension ReaderView {
             HStack(alignment: .bottom, spacing: 6) {
                 Text(paragraph.styledText)
                     .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible {
+                        if visible, vm.renderToken == renderToken, !vm.isPrivacyLocked {
                             vm.markAIParagraphVisible(idx, text: para)
-                            // 滚动模式没有翻页事件，用刚完整可见的段落反推所在页，走 handlePageChanged 的延迟保存。
-                            // 页号未变即同一位置，因此天然节流。
-                            // shortcut: 仅认「整段可见」的段落，比视口还高的超长段落不会触发写回，
-                            // 需要时改成按滚动偏移采样。
-                            vm.updateVerticalReadingPosition(paragraphIndex: idx, renderToken: renderToken)
                         }
+                    }
+                    .onScrollVisibilityChange(threshold: 0.01) { visible in
+                        guard !vm.isPrivacyLocked,
+                              let firstVisible = verticalParagraphVisibility.update(
+                                paragraphIndex: idx, isVisible: visible,
+                                renderToken: renderToken, currentRenderToken: vm.renderToken
+                              ), vm.pendingVerticalScrollAnchor == nil else { return }
+                        vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
                     }
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)

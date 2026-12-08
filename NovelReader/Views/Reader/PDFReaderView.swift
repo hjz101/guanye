@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Full-screen local PDF reader built on `PDFKit` (zero third-party dependency).
 ///
-/// Supports outline jump, page memory, an eye-friendly paper tint for night reading, and bookmarks.
+/// Supports outline/bookmark navigation, asynchronous search, and content-only night inversion.
 struct PDFReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -21,24 +21,29 @@ struct PDFReaderView: View {
     @State private var pageCount: Int = 0
     @State private var outline: [(title: String, pageIndex: Int)] = []
     @State private var showTOC = false
+    @State private var showSearch = false
     @State private var showHUD = true
-    @State private var tintMode: TintMode = .paper
+    @State private var tintMode: PDFContentAppearance = .paper
+    @State private var readingMode: PDFReadingMode = .verticalContinuous
+    @State private var document: PDFDocument?
+    @State private var searchController: PDFSearchController?
+    @State private var searchQuery = ""
+    @State private var selectedSearchResult: PDFSearchResult?
+    @State private var navigationTab = NavigationTab.outline
+    @State private var bookmarkError: String?
     @State private var loadError: String?
 
-    private enum TintMode: String, CaseIterable, Identifiable {
-        case paper, night, plain
+    private enum NavigationTab: String, CaseIterable, Identifiable {
+        case outline = "目录", bookmarks = "书签"
         var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .paper: return "纸色"
-            case .night: return "夜间"
-            case .plain: return "原色"
-            }
-        }
     }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var paperPalette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: .light)
     }
 
     private var pdfURL: URL {
@@ -47,7 +52,7 @@ struct PDFReaderView: View {
 
     var body: some View {
         ZStack {
-            (tintMode == .plain ? Color.black : palette.canvasTop).ignoresSafeArea()
+            palette.canvasTop.ignoresSafeArea()
 
             if let loadError {
                 VStack(spacing: 12) {
@@ -62,14 +67,20 @@ struct PDFReaderView: View {
                         .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
                 .padding(28)
-            } else {
+            } else if let document {
                 PDFKitView(
-                    url: pdfURL,
+                    document: document,
                     pageIndex: $pageIndex,
-                    tint: tintColor,
+                    mode: readingMode,
+                    background: tintMode == .night ? paperPalette.canvasTop : palette.canvasTop,
+                    selectionColor: palette.accent,
+                    searchResult: selectedSearchResult,
                     onSingleTap: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
                 )
+                .modifier(PDFContentStyle(appearance: tintMode, palette: paperPalette))
                 .ignoresSafeArea()
+            } else {
+                ProgressView().tint(palette.accent)
             }
 
             if showHUD, loadError == nil {
@@ -79,15 +90,13 @@ struct PDFReaderView: View {
         .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
         .task { load() }
-        .onDisappear { persistProgress() }
+        .onDisappear { persistProgress(); searchController?.cancel() }
         .sheet(isPresented: $showTOC) { tocSheet }
-    }
-
-    private var tintColor: Color? {
-        switch tintMode {
-        case .paper: return Color(red: 0.96, green: 0.94, blue: 0.89)
-        case .night: return Color(red: 0.09, green: 0.09, blue: 0.10)
-        case .plain: return nil
+        .sheet(isPresented: $showSearch, onDismiss: { searchController?.cancel() }) { searchSheet }
+        .alert("书签未能保存", isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
+            Button("好", role: .cancel) { bookmarkError = nil }
+        } message: {
+            Text(bookmarkError ?? "")
         }
     }
 
@@ -113,32 +122,48 @@ struct PDFReaderView: View {
                         .foregroundStyle(palette.inkMuted)
                 }
                 Spacer()
-                if !outline.isEmpty {
-                    Button { showTOC = true } label: {
-                        Image(systemName: "list.bullet")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                            .frame(width: 36, height: 36)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .buttonStyle(.plain)
+                hudButton("list.bullet", label: "PDF 目录与书签") { showTOC = true }
+                hudButton(PDFPageBookmarks.contains(book: book, pageIndex: pageIndex) ? "bookmark.fill" : "bookmark", label: PDFPageBookmarks.contains(book: book, pageIndex: pageIndex) ? "取消当前页书签" : "添加当前页书签") { toggleBookmark() }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+
+            Spacer()
+
+            HStack(spacing: 18) {
+                hudButton("magnifyingglass", label: "搜索 PDF 正文") {
+                    showSearch = true
+                    searchController?.search(searchQuery)
                 }
-                Button {
-                    withAnimation { tintMode = TintMode.allCases[(TintMode.allCases.firstIndex(of: tintMode)! + 1) % TintMode.allCases.count] }
+                Menu {
+                    Picker("翻页方式", selection: $readingMode) {
+                        ForEach(PDFReadingMode.allCases) { mode in Text(mode.label).tag(mode) }
+                    }
+                } label: {
+                    Image(systemName: readingMode == .verticalContinuous ? "scroll" : "book.pages")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 36, height: 36)
+                }
+                .accessibilityLabel("翻页方式：\(readingMode.label)")
+                Menu {
+                    Picker("纸色", selection: $tintMode) {
+                        ForEach(PDFContentAppearance.allCases) { mode in Text(mode.label).tag(mode) }
+                    }
                 } label: {
                     Image(systemName: tintMode == .night ? "moon.fill" : "sun.max")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.accent)
                         .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换纸色（\(tintMode.label)）")
+                .accessibilityLabel("纸色：\(tintMode.label)")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
-
-            Spacer()
+            .padding(.horizontal, 12)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(.bottom, 8)
 
             if pageCount > 1 {
                 Slider(
@@ -150,6 +175,9 @@ struct PDFReaderView: View {
                     step: 1
                 )
                 .tint(palette.accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
             }
@@ -158,28 +186,40 @@ struct PDFReaderView: View {
 
     private var tocSheet: some View {
         NavigationStack {
-            List(outline, id: \.pageIndex) { entry in
-                Button {
-                    pageIndex = entry.pageIndex
-                    showTOC = false
-                } label: {
-                    HStack {
-                        Text(entry.title)
-                            .font(.subheadline)
-                            .foregroundStyle(palette.inkPrimary)
-                        Spacer()
-                        Text("\(entry.pageIndex + 1)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                    .studyListRow(palette, highlighted: entry.pageIndex == pageIndex)
+            VStack(spacing: 12) {
+                StudyPageHeader(subtitle: book.title, title: "PDF 导航", palette: palette)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+                Picker("导航内容", selection: $navigationTab) {
+                    ForEach(NavigationTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
                 }
-                .buttonStyle(.plain)
+                .pickerStyle(.segmented).padding(.horizontal, 20)
+                List {
+                    if navigationTab == .outline {
+                        if outline.isEmpty {
+                            emptyRow("此 PDF 没有内嵌目录", detail: "仍可通过书签、搜索或底部进度条跳页")
+                        }
+                        ForEach(Array(outline.enumerated()), id: \.offset) { _, entry in
+                            navigationRow(title: entry.title, page: entry.pageIndex) {
+                                selectedSearchResult = nil
+                                pageIndex = entry.pageIndex
+                                showTOC = false
+                            }
+                        }
+                    } else {
+                        if pageBookmarks.isEmpty { emptyRow("还没有书签", detail: "在阅读页顶部标记当前页") }
+                        ForEach(pageBookmarks) { bookmark in
+                            navigationRow(title: bookmark.chapterTitle, page: bookmark.chapterIndex) {
+                                selectedSearchResult = nil
+                                pageIndex = bookmark.chapterIndex
+                                showTOC = false
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .studyCanvas(palette)
-            .navigationTitle("PDF 目录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -189,12 +229,105 @@ struct PDFReaderView: View {
         }
     }
 
+    private var searchSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                StudyPageHeader(subtitle: book.title, title: "搜索 PDF", palette: palette)
+                    .padding(.horizontal, 20)
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(palette.inkMuted)
+                    TextField("搜索正文", text: $searchQuery)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("pdf.search.query")
+                }
+                .padding(14).studyCard(palette).padding(.horizontal, 20)
+                if searchController?.isSearching == true {
+                    ProgressView("正在搜索…").tint(palette.accent)
+                        .foregroundStyle(palette.inkSecondary).padding(.horizontal, 20)
+                }
+                List {
+                    if let searchController {
+                        if searchController.results.isEmpty && !searchController.isSearching {
+                            emptyRow(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "输入关键词搜索" : "未找到匹配文字", detail: "扫描图片型 PDF 可能没有可搜索的文本层")
+                        }
+                        ForEach(searchController.results) { result in
+                            Button {
+                                selectedSearchResult = result
+                                pageIndex = result.pageIndex
+                                showSearch = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("第\(result.pageIndex + 1)页")
+                                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.accent)
+                                    Text(result.excerpt).font(.subheadline).lineLimit(3).foregroundStyle(palette.inkPrimary)
+                                }
+                                .studyListRow(palette)
+                            }.buttonStyle(.plain)
+                        }
+                        if searchController.reachedLimit {
+                            emptyRow("已显示前 \(searchController.results.count) 个命中页", detail: "每页展示首个匹配；请细化关键词以缩小范围")
+                        }
+                    }
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+            }
+            .studyCanvas(palette)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { showSearch = false }.foregroundStyle(palette.accent)
+                }
+            }
+            .onChange(of: searchQuery) { _, query in searchController?.search(query) }
+        }
+    }
+
+    private var pageBookmarks: [Bookmark] {
+        book.bookmarks.filter { (0..<pageCount).contains($0.chapterIndex) && $0.positionKind != .audioSeconds && $0.positionKind != .ttsParagraph }
+            .sorted { $0.chapterIndex < $1.chapterIndex }
+    }
+
+    private func toggleBookmark() {
+        do {
+            try PDFPageBookmarks.toggle(book: book, pageIndex: pageIndex, pageCount: pageCount, excerpt: document?.page(at: pageIndex)?.string ?? "", context: modelContext)
+        } catch { bookmarkError = error.localizedDescription }
+    }
+
+    private func hudButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.inkPrimary).frame(width: 36, height: 36)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    private func navigationRow(title: String, page: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.bookSerif(size: 16)).foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("\(page + 1)").font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.inkMuted)
+            }
+            .studyListRow(palette, highlighted: page == pageIndex)
+        }.buttonStyle(.plain)
+    }
+
+    private func emptyRow(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.bookSerif(size: 17)).foregroundStyle(palette.inkPrimary)
+            Text(detail).font(.footnote).foregroundStyle(palette.inkSecondary)
+        }.studyListRow(palette)
+    }
+
     private func load() {
         guard let document = PDFDocument(url: pdfURL), document.pageCount > 0 else {
             loadError = "PDF 无法打开，文件可能已损坏或被移动"
             return
         }
         pageCount = document.pageCount
+        self.document = document
+        searchController = PDFSearchController(document: document)
         outline = LocalPDFProvider.flattenOutline(document)
         // Restore the saved position, unless an explicit jump was requested.
         let saved = min(max(0, book.currentChapterIndex), document.pageCount - 1)
@@ -216,18 +349,22 @@ struct PDFReaderView: View {
 
 /// Thin `PDFKit` bridge: renders a page, forwards single taps, and reports page changes back.
 private struct PDFKitView: UIViewRepresentable {
-    let url: URL
+    let document: PDFDocument
     @Binding var pageIndex: Int
-    let tint: Color?
+    let mode: PDFReadingMode
+    let background: Color
+    let selectionColor: Color
+    let searchResult: PDFSearchResult?
     let onSingleTap: () -> Void
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
-        view.document = PDFDocument(url: url)
-        applyTint(view)
+        view.document = document
+        view.backgroundColor = UIColor(background)
+        view.pageShadowsEnabled = true
+        mode.apply(to: view, pageIndex: pageIndex)
+        context.coordinator.appliedMode = mode
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
         // Only single taps toggle the HUD; PDF selection/link interactions keep their own recognizers.
@@ -247,12 +384,25 @@ private struct PDFKitView: UIViewRepresentable {
         context.coordinator.pageIndex = $pageIndex
         context.coordinator.isApplyingPageIndex = true
         defer { context.coordinator.isApplyingPageIndex = false }
-        applyTint(view)
+        view.backgroundColor = UIColor(background)
         guard let document = view.document, document.pageCount > 0 else { return }
         let clamped = min(max(0, pageIndex), document.pageCount - 1)
+        if context.coordinator.appliedMode != mode {
+            mode.apply(to: view, pageIndex: clamped)
+            context.coordinator.appliedMode = mode
+        }
         let currentIndex = view.currentPage.map { document.index(for: $0) }
         if currentIndex != clamped, let target = document.page(at: clamped) {
             view.go(to: target)
+        }
+        if let searchResult, context.coordinator.appliedSelection !== searchResult.selection {
+            searchResult.selection.color = UIColor(selectionColor)
+            view.setCurrentSelection(searchResult.selection, animate: false)
+            view.go(to: searchResult.selection)
+            context.coordinator.appliedSelection = searchResult.selection
+        } else if searchResult == nil, context.coordinator.appliedSelection != nil {
+            view.clearSelection()
+            context.coordinator.appliedSelection = nil
         }
     }
 
@@ -261,18 +411,14 @@ private struct PDFKitView: UIViewRepresentable {
         coordinator.pdfView = nil
     }
 
-    private func applyTint(_ view: PDFView) {
-        view.backgroundColor = tint.map(UIColor.init) ?? .black
-        // `pageShadowsEnabled` keeps pages legible over a dark tint.
-        view.pageShadowsEnabled = true
-    }
-
     func makeCoordinator() -> Coordinator { Coordinator(pageIndex: $pageIndex, onSingleTap: onSingleTap) }
 
     @MainActor
     final class Coordinator: NSObject {
         var pageIndex: Binding<Int>
         var isApplyingPageIndex = false
+        var appliedMode: PDFReadingMode?
+        var appliedSelection: PDFSelection?
         let onSingleTap: () -> Void
         weak var pdfView: PDFView?
 

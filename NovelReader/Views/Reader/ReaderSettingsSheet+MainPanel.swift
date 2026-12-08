@@ -527,9 +527,10 @@ extension ReaderSettingsSheet {
                                 .accessibilityLabel("停止离线下载")
                             } else {
                                 Menu {
-                                    Button("下载后 50 章") { onBatchCache?(50) }
-                                    Button("下载后 100 章") { onBatchCache?(100) }
-                                    Button("下载全本剩余章节") { onBatchCache?(nil) }
+                                    Button("加入队列：后 50 章") { onBatchCache?(50) }
+                                    Button("加入队列：后 100 章") { onBatchCache?(100) }
+                                    Button("加入队列：全本剩余章节") { onBatchCache?(nil) }
+                                    NavigationLink("查看离线下载中心") { OfflineDownloadCenterView() }
                                 } label: {
                                     HStack(spacing: 4) {
                                         Image(systemName: "arrow.down.circle")

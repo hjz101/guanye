@@ -65,6 +65,9 @@ final class MangaImageCache: @unchecked Sendable {
     private let flights = SharedMediaFlights<UIImage>()
     private let disk: MediaDiskStore
     private let session: URLSession
+    private let ownershipLock = NSLock()
+    private var owners: [String: Set<String>] = [:]
+    private var ownershipURL: URL { disk.directory.appendingPathComponent(".book-ownership.json") }
 
     init(directory: URL? = nil, session: URLSession = .shared) {
         self.session = session
@@ -73,6 +76,8 @@ final class MangaImageCache: @unchecked Sendable {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         disk = MediaDiskStore(directory: directory ?? caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)) { $0.pathExtension == "img" }
+        if let data = try? Data(contentsOf: ownershipURL),
+           let saved = try? JSONDecoder().decode([String: Set<String>].self, from: data) { owners = saved }
     }
 
     private func request(for item: LegadoProvider.ResolvedMangaImage) -> URLRequest {
@@ -92,12 +97,14 @@ final class MangaImageCache: @unchecked Sendable {
     func cacheKey(for item: LegadoProvider.ResolvedMangaImage) -> String { mediaRequestKey(request(for: item)) }
     func memoryImage(for item: LegadoProvider.ResolvedMangaImage) -> UIImage? { memory.object(forKey: cacheKey(for: item) as NSString) }
 
-    func fetchImage(_ item: LegadoProvider.ResolvedMangaImage) async throws -> UIImage {
+    func fetchImage(_ item: LegadoProvider.ResolvedMangaImage,
+                    beforeCommit: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> UIImage {
         try Task.checkCancellation()
         let request = request(for: item)
         let key = mediaRequestKey(request)
         if let image = memory.object(forKey: key as NSString) { return image }
-        return try await flights.value(for: key) { [self] token in
+        let flightKey = key + (beforeCommit == nil ? "" : "|\(UUID())")
+        return try await flights.value(for: flightKey) { [self] token in
             try token.check()
             if let image = memory.object(forKey: key as NSString) { return image }
             if item.url.isFileURL {
@@ -125,9 +132,19 @@ final class MangaImageCache: @unchecked Sendable {
             guard let image = Self.decode(data) else {
                 throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
             }
-            try token.commit {
-                _ = try? disk.write(data, to: file)
-                memory.setObject(image, forKey: key as NSString, cost: data.count)
+            if let beforeCommit {
+                try await MainActor.run {
+                    try beforeCommit()
+                    try token.commit {
+                        _ = try disk.write(data, to: file)
+                        memory.setObject(image, forKey: key as NSString, cost: data.count)
+                    }
+                }
+            } else {
+                try token.commit {
+                    _ = try? disk.write(data, to: file)
+                    memory.setObject(image, forKey: key as NSString, cost: data.count)
+                }
             }
             return image
         }
@@ -139,7 +156,58 @@ final class MangaImageCache: @unchecked Sendable {
     }
 
     func clearCache() {
-        flights.clear { memory.removeAllObjects(); disk.clear() }
+        ownershipLock.withLock {
+            owners.removeAll()
+            flights.clear { memory.removeAllObjects(); disk.clear() }
+            saveOwnership()
+        }
+    }
+
+    /// One header-aware image can be shared by several books; ownership is persisted separately.
+    func register(_ images: [LegadoProvider.ResolvedMangaImage], for bookID: UUID) {
+        let keys = Set(images.filter { !$0.url.isFileURL }.map { cacheKey(for: $0) })
+        guard !keys.isEmpty else { return }
+        ownershipLock.withLock {
+            owners[bookID.uuidString, default: []].formUnion(keys)
+            saveOwnership()
+        }
+    }
+
+    func diskCacheSizeBytes(for bookID: UUID) -> Int64 {
+        ownershipLock.withLock {
+            let keys = owners[bookID.uuidString] ?? []
+            return disk.allFiles().filter { keys.contains($0.deletingPathExtension().lastPathComponent) }.reduce(0) {
+                $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+        }
+    }
+
+    /// Counts a chapter's unique remote pages, rather than the entire book on each job.
+    func diskCacheSizeBytes(for images: [LegadoProvider.ResolvedMangaImage]) -> Int64 {
+        let keys = Set(images.filter { !$0.url.isFileURL }.map { cacheKey(for: $0) })
+        return disk.allFiles().filter { keys.contains($0.deletingPathExtension().lastPathComponent) }.reduce(0) {
+            $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+
+    func clearCache(for bookID: UUID) {
+        ownershipLock.withLock {
+            let removed = owners.removeValue(forKey: bookID.uuidString) ?? []
+            let retained = owners.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+            let exclusive = removed.subtracting(retained)
+            flights.clear(where: { exclusive.contains(String($0.prefix(64))) }) {
+                for key in exclusive {
+                    memory.removeObject(forKey: key as NSString)
+                    disk.remove(disk.directory.appendingPathComponent(key + ".img"))
+                }
+            }
+            saveOwnership()
+        }
+    }
+
+    private func saveOwnership() {
+        guard let data = try? JSONEncoder().encode(owners) else { return }
+        try? data.write(to: ownershipURL, options: .atomic)
     }
 }
 

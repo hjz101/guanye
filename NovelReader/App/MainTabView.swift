@@ -174,6 +174,8 @@ struct MainTabView: View {
         .onAppear {
             themeManager.refreshScheduleTick()
             configurePrivacy(authenticate: true)
+            OfflineDownloadManager.shared.configureProduction(modelContext: modelContext, apiSnapshot: { apiConfig.snapshot })
+            syncOfflinePlaybackProtection()
         }
         .background {
             StudyPrivacyShield(locked: privacyLocked) { studyLockOverlay }
@@ -181,6 +183,9 @@ struct MainTabView: View {
         .environment(\.appPrivacyLocked, privacyLocked)
         .onChange(of: lockManager.isLocked) { _, _ in configurePrivacy() }
         .onChange(of: settings.appLockEnabled) { _, _ in configurePrivacy(authenticate: true) }
+        .onChange(of: ttsPlayer.activeBook?.id) { _, _ in syncOfflinePlaybackProtection() }
+        .onChange(of: ttsPlayer.isActive) { _, _ in syncOfflinePlaybackProtection() }
+        .onChange(of: ttsPlayer.isAudioStreamMode) { _, _ in syncOfflinePlaybackProtection() }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
                 CredentialVault.shared.flush()
@@ -254,6 +259,7 @@ struct MainTabView: View {
         lockManager.initialize(enabled: settings.appLockEnabled)
         let locked = privacyLocked
         ttsPlayer.setPrivacyLocked(locked)
+        OfflineDownloadManager.shared.setPrivacyLocked(locked)
         ingress.setLocked(locked)
         if !locked {
             if let pending = pendingAudioReaderBook {
@@ -273,6 +279,12 @@ struct MainTabView: View {
         } else if authenticate, lockManager.isLocked, scenePhase == .active {
             Task { await lockManager.authenticate() }
         }
+    }
+
+    private func syncOfflinePlaybackProtection() {
+        OfflineDownloadManager.shared.activePlaybackBookID =
+            ttsPlayer.isActive && (ttsPlayer.isAudioStreamMode || ttsPlayer.activeBook?.isAudioBook == true)
+            ? ttsPlayer.activeBook?.id : nil
     }
 
     /// Handles `guanye://audio` and `guanye://open?bookId=<uuid>` deep links from WidgetKit & Live Activities.

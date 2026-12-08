@@ -207,7 +207,7 @@ extension LegadoJSSandbox {
                 LegadoNetwork.defaultUserAgent
             }
             let javaGetCookieFn: @convention(block) (String, JSValue?) -> String = { url, keyVal in
-                guard config.source?.enabledCookieJar == true else { return "" }
+                // Explicit script-side cookie access stays source-scoped and non-HttpOnly regardless of HTTP cookie jar auto-capture.
                 let key = LegadoJSSandbox.jsValueToString(keyVal)
                 if !key.isEmpty {
                     return config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)
@@ -420,21 +420,21 @@ extension LegadoJSSandbox {
             ]
             context.setObject(sourceObj, forKeyedSubscript: "source" as NSString)
 
-            // 4. Bind `cookie` bridge
+            // 4. Bind `cookie` bridge (explicit JS cookie.* always works per-source; enabledCookieJar only gates automatic HTTP jar traffic)
             let cookieGetFn: @convention(block) (String) -> String = { url in
-                config.source?.enabledCookieJar == true ? config.store.getCookie(for: url, sourceKey: sourceKey) : ""
+                config.store.getCookie(for: url, sourceKey: sourceKey)
             }
             let cookieSetFn: @convention(block) (String, String) -> Void = { url, c in
-                if config.source?.enabledCookieJar == true { config.store.setCookie(c, for: url, sourceKey: sourceKey) }
+                config.store.setCookie(c, for: url, sourceKey: sourceKey)
             }
             let cookieReplaceFn: @convention(block) (String, String) -> Void = { url, c in
-                if config.source?.enabledCookieJar == true { config.store.replaceCookie(c, for: url, sourceKey: sourceKey) }
+                config.store.replaceCookie(c, for: url, sourceKey: sourceKey)
             }
             let cookieRemoveFn: @convention(block) (String) -> Void = { url in
-                if config.source?.enabledCookieJar == true { config.store.removeCookie(for: url, sourceKey: sourceKey) }
+                config.store.removeCookie(for: url, sourceKey: sourceKey)
             }
             let cookieGetKeyFn: @convention(block) (String, String) -> String = { url, key in
-                config.source?.enabledCookieJar == true ? config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey) : ""
+                config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)
             }
             let cookieObj: [String: Any] = [
                 "getCookie": cookieGetFn,

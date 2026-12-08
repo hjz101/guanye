@@ -66,7 +66,8 @@ extension LegadoProvider {
             }
         }
 
-        if let stream = Self.parseAudioStreamSpec(extracted, baseUrl: resp.finalURL, fallbackHeaders: baseHeaders) {
+        let streamBaseURL = resp.finalURL.lowercased().hasPrefix("http") ? resp.finalURL : source.bookSourceUrl
+        if let stream = Self.parseAudioStreamSpec(extracted, baseUrl: streamBaseURL, fallbackHeaders: baseHeaders) {
             return stream
         }
 
@@ -108,6 +109,7 @@ extension LegadoProvider {
 
         // 2. If candidate contains HTML `<audio src="...">` or `<source src="...">` or embedded URL, extract URL
         if !(candidate.hasPrefix("http://") || candidate.hasPrefix("https://") || candidate.hasPrefix("//")) {
+            let unescapedCandidate = candidate.replacingOccurrences(of: "\\/", with: "/")
             let patterns = [
                 #"(?i)(?:<audio|<source)[^>]+src\s*=\s*["']([^"']+)["']"#,
                 #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus|mp4)(?:\?[^\s"'<>\\]*)?)"#,
@@ -115,10 +117,10 @@ extension LegadoProvider {
             ]
             for pattern in patterns {
                 if let regex = try? NSRegularExpression(pattern: pattern),
-                   let match = regex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
+                   let match = regex.firstMatch(in: unescapedCandidate, range: NSRange(unescapedCandidate.startIndex..., in: unescapedCandidate)),
                    match.numberOfRanges >= 2,
-                   let range = Range(match.range(at: 1), in: candidate) {
-                    candidate = String(candidate[range]).replacingOccurrences(of: "&amp;", with: "&")
+                   let range = Range(match.range(at: 1), in: unescapedCandidate) {
+                    candidate = String(unescapedCandidate[range]).replacingOccurrences(of: "&amp;", with: "&")
                     break
                 }
             }

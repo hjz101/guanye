@@ -187,8 +187,31 @@ extension BookSourceLoginView {
         formValues = merged
     }
 
+    /// Merges editable UI fields into persisted loginInfo without clobbering script-managed keys (e.g. `密钥` / tokens).
+    static func mergedLoginInfoForPersist(
+        existing: [String: String],
+        formValues: [String: String],
+        uiItems: [LegadoLoginUIItem]
+    ) -> [String: String] {
+        let editableKeys = Set(
+            uiItems
+                .filter { $0.type == "text" || $0.type == "password" || $0.isSelect }
+                .map(\.name)
+        )
+        var merged = existing
+        let keysToWrite = editableKeys.isEmpty ? Set(formValues.keys) : editableKeys
+        for key in keysToWrite {
+            if let value = formValues[key] {
+                merged[key] = value
+            }
+        }
+        return merged
+    }
+
     private func persistFormValues() -> Bool {
-        guard let data = try? JSONSerialization.data(withJSONObject: formValues),
+        let existing = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        let merged = Self.mergedLoginInfoForPersist(existing: existing, formValues: formValues, uiItems: uiItems)
+        guard let data = try? JSONSerialization.data(withJSONObject: merged),
               let json = String(data: data, encoding: .utf8) else { return false }
         let result = LegadoRuntimeStore.shared.putLoginInfo(json, sourceKey: source.bookSourceUrl)
         credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
@@ -197,7 +220,13 @@ extension BookSourceLoginView {
             lastActionOutput = error.localizedDescription
             return false
         }
+        formValues = merged
         return true
+    }
+
+    private func refreshPersistedStateAfterAction() {
+        loadSavedFormValues(for: uiItems)
+        sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: source.bookSourceUrl)
     }
 
     func applySelectOption(item: LegadoLoginUIItem, value: String) async {
@@ -225,6 +254,7 @@ extension BookSourceLoginView {
             lastActionFailed = true
             lastActionOutput = "切换「\(item.name)」失败：\(error.localizedDescription)"
         }
+        refreshPersistedStateAfterAction()
     }
 
     func triggerButtonAction(_ item: LegadoLoginUIItem) {
@@ -255,6 +285,7 @@ extension BookSourceLoginView {
                 lastActionFailed = true
                 lastActionOutput = "配置已保存（login() 提示：\(error.localizedDescription)）"
             }
+            refreshPersistedStateAfterAction()
         } else {
             lastActionOutput = "配置已保存"
         }
@@ -289,7 +320,7 @@ extension BookSourceLoginView {
             lastActionFailed = true
             lastActionOutput = "「\(label)」执行失败：\(error.localizedDescription)"
         }
-        credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
+        refreshPersistedStateAfterAction()
         if case .failure(let error) = credentialState {
             lastActionFailed = true
             lastActionOutput = error.localizedDescription

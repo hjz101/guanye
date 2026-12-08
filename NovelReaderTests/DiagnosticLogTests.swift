@@ -99,4 +99,12 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertEqual(log.totalLogBytes(), 0)
         XCTAssertTrue(log.readStoredLines().isEmpty)
     }
+
+    func testSanitizerBoundsOversizedPayloadsBeforeRegexPasses() {
+        let huge = String(repeating: "https://example.test/page?qttoken=secret123&k=v ", count: 3000)
+        let cleaned = AppDiagnosticLog.sanitize(huge)
+        XCTAssertLessThanOrEqual(cleaned.count, 600)
+        XCTAssertFalse(cleaned.contains("secret123"))
+        XCTAssertTrue(cleaned.contains("https://example.test/page?<redacted>"))
+    }
 }

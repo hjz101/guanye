@@ -153,7 +153,12 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopDisplayLink()
+        // Stop CADisplayLink and settle any active transition so re-appearing never strands `isTransitioning`.
+        if let active = activeTransition {
+            finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
+        } else {
+            stopDisplayLink()
+        }
     }
 
     private func reportAvailableSizeIfNeeded() {

@@ -12,6 +12,18 @@ struct AdjacentPagePreview: @unchecked Sendable {
     let pageAttributedText: NSAttributedString
 }
 
+private struct PreparedChapterLayout: @unchecked Sendable {
+    let cleanedText: String
+    let displayTitle: String
+    let displayText: String
+    let baseComments: ChapterCommentsBundle
+    let mergedComments: ChapterCommentsBundle
+    let attributedText: NSAttributedString
+    let slices: [PageSlice]
+    let pageIndex: Int
+    let scrollCharOffset: Int
+}
+
 @Observable
 @MainActor
 final class ReaderViewModel {
@@ -335,10 +347,15 @@ final class ReaderViewModel {
         let directoryConfiguration = book.txtChapterConfigurationData
         let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
+        let startUptime = ProcessInfo.processInfo.systemUptime
         isLoading = !isInstantAvailable
         isChapterLoadInFlight = true
         errorMessage = nil
         hasPaginationError = false
+        AppDiagnosticLog.shared.debug(
+            .reader,
+            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.pageTurnMode.rawValue) cached=\(isInstantAvailable)"
+        )
 
         do {
             let structured: ParsedStructuredChapter
@@ -398,57 +415,110 @@ final class ReaderViewModel {
                 return generation
             }
 
-            let stripped = TextPaginator.stripDuplicateLeadingTitle(
-                chapterTitle: chapter.title, content: structured.plainText, comments: structured.comments
-            )
-            let prepared = ChapterBodyText.prepare(
-                stripped.text, rules: activeReplaceRules(), bookTitle: book.title,
-                scriptMode: settings.chineseScriptMode, searchMatch: searchMatch
-            )
-            let cleaned = prepared.cleanedText
-            let title = settings.chineseScriptMode.convert(chapter.title)
-            let text = prepared.displayText
-            let comments = stripped.comments ?? .empty
-            let localState = localNotesAndComments(chapterIndex: index, baseComments: comments)
+            let rawTitle = chapter.title
+            let rawContent = structured.plainText
+            let rawComments = structured.comments
+            let rules = activeReplaceRules()
+            let bookTitle = book.title
+            let scriptMode = settings.chineseScriptMode
             let config = settings.typographyConfig(forBookTitle: book.title)
-            let attributed = TextPaginator.buildAttributedChapter(
-                title: title, content: text, config: config,
-                comments: localState.comments, showComments: settings.showInlineComments
+            let strippedForLocal = TextPaginator.stripDuplicateLeadingTitle(
+                chapterTitle: rawTitle, content: rawContent, comments: rawComments
             )
+            let strippedComments = strippedForLocal.comments ?? .empty
+            let localState = localNotesAndComments(chapterIndex: index, baseComments: strippedComments)
+            let showComments = settings.showInlineComments
             let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
-            let slices = TextPaginator.paginate(attributedText: attributed, pageSize: effectiveSize, config: config)
-            guard !slices.isEmpty else { throw BookProviderError.parseError(Self.paginationErrorMessage) }
+            let mergedComments = localState.comments
+            let paginationErrorMsg = Self.paginationErrorMessage
+
+            @Sendable func buildLayout() throws -> PreparedChapterLayout {
+                try Task.checkCancellation()
+                let prepared = ChapterBodyText.prepare(
+                    strippedForLocal.text, rules: rules, bookTitle: bookTitle,
+                    scriptMode: scriptMode, searchMatch: searchMatch
+                )
+                try Task.checkCancellation()
+                let cleaned = prepared.cleanedText
+                let title = scriptMode.convert(rawTitle)
+                let text = prepared.displayText
+                let attributed = TextPaginator.buildAttributedChapter(
+                    title: title, content: text, config: config,
+                    comments: mergedComments, showComments: showComments
+                )
+                try Task.checkCancellation()
+                let slices = TextPaginator.paginate(attributedText: attributed, pageSize: effectiveSize, config: config)
+                guard !slices.isEmpty else { throw BookProviderError.parseError(paginationErrorMsg) }
+                let searchOffset = prepared.searchPosition.flatMap { ChapterBodyText.renderedOffset(for: $0, in: attributed) }
+                let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
+                let scrollOffset = jumpToLastPage ? slices[page].range.location : (searchOffset ?? targetCharOffset)
+                return PreparedChapterLayout(
+                    cleanedText: cleaned,
+                    displayTitle: title,
+                    displayText: text,
+                    baseComments: strippedComments,
+                    mergedComments: mergedComments,
+                    attributedText: attributed,
+                    slices: slices,
+                    pageIndex: page,
+                    scrollCharOffset: scrollOffset
+                )
+            }
+
+            // Offload heavy regex replacement, Chinese conversion, and CoreText pagination off MainActor for substantial chapters.
+            let layout: PreparedChapterLayout
+            if strippedForLocal.text.count >= 4000 {
+                layout = try await Task.detached(priority: .userInitiated) {
+                    try buildLayout()
+                }.value
+            } else {
+                layout = try buildLayout()
+            }
+
+            guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData,
+                  isCurrentChapterRequest(chapterID: chapterID, meta: chapterMeta, sourceGeneration: sourceEpoch,
+                                          directoryGeneration: directoryEpoch) else { throw CancellationError() }
+            try checkPrivacyGeneration(privacyEpoch)
             try Task.checkCancellation()
-            let searchOffset = prepared.searchPosition.flatMap { ChapterBodyText.renderedOffset(for: $0, in: attributed) }
-            let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
 
             // The entire candidate is ready. No suspension occurs while committing its visible state.
+            let cleaned = layout.cleanedText
+            let title = layout.displayTitle
+            let text = layout.displayText
+            let attributed = layout.attributedText
+            let slices = layout.slices
+            let page = layout.pageIndex
             activeTypographyConfig = config
             verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
             let startsNewViewport = renderedChapterIndex != index
             currentChapterIndex = index
-            rawChapterTitle = chapter.title
+            rawChapterTitle = rawTitle
             currentChapterTitle = title
             rawChapterText = cleaned
             currentChapterText = text
-            baseChapterComments = comments
+            baseChapterComments = layout.baseComments
             currentChapterLocalNotes = localState.notes
             paragraphHighlights = localState.highlights
-            chapterComments = localState.comments
+            chapterComments = layout.mergedComments
             activeTypographyConfig = config
-        fullAttributedText = attributed
+            fullAttributedText = attributed
             pageSlices = slices
             currentPageIndex = page
             currentCharOffset = slices[page].range.location
             renderedChapterIndex = index
             visibleAIParagraphs.removeAll()
             renderToken = UUID()
-            publishScrollAnchor(charOffset: jumpToLastPage ? currentCharOffset : searchOffset ?? targetCharOffset,
+            publishScrollAnchor(charOffset: layout.scrollCharOffset,
                                 startsNewViewport: startsNewViewport)
             isChapterLoadInFlight = false
             isLoading = false
             errorMessage = nil
             hasPaginationError = false
+            let elapsedMs = Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000)
+            AppDiagnosticLog.shared.debug(
+                .reader,
+                "章节就绪 idx=\(index) chars=\(text.count) pages=\(slices.count) page=\(page) \(elapsedMs)ms"
+            )
             saveProgress()
             schedulePreloadAndAdjacentPages(around: index)
             return generation
@@ -459,6 +529,7 @@ final class ReaderViewModel {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 errorMessage = nil
             } else {
+                AppDiagnosticLog.shared.error(.reader, "章节加载失败 idx=\(index): \(error.localizedDescription)")
                 errorMessage = error.localizedDescription
             }
             return nil

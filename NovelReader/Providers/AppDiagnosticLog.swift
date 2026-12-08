@@ -207,7 +207,9 @@ final class AppDiagnosticLog: @unchecked Sendable {
     )
 
     static func sanitize(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Bound oversized strings (e.g. raw HTML logged by scripts) before regex passes on caller's thread.
+        let bounded = raw.count > 2400 ? String(raw.prefix(2400)) : raw
+        var text = bounded.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\n", with: " ↵ ")
         guard !text.isEmpty else { return "" }

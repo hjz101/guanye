@@ -115,8 +115,10 @@ final class WebDAVAutoSyncCoordinator {
                 _ = try await service.uploadCurrentSnapshot(from: modelContext)
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
+                AppDiagnosticLog.shared.info(.sync, store.lastAutoSyncStatus)
             } catch {
                 store.lastAutoSyncStatus = "静默同步失败（\(trigger)）：\(error.localizedDescription)"
+                AppDiagnosticLog.shared.error(.sync, store.lastAutoSyncStatus)
             }
         }
     }

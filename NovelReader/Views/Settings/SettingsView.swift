@@ -13,6 +13,7 @@ struct SettingsView: View {
 
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
+    @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
     @State private var aiCompanion = AIReadingCompanionStore.shared
     @State private var highlightRuleStore = HighlightRuleStore.shared
 
@@ -548,6 +549,48 @@ struct SettingsView: View {
 
                             Divider().opacity(0.35).padding(.leading, 44)
 
+                            NavigationLink {
+                                DiagnosticLogsView()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "stethoscope")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("诊断与运行日志")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text("查看、导出日志，或开关持续保存详细日志")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    Text(detailedLoggingEnabled ? "详细" : "标准")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(detailedLoggingEnabled ? palette.accent : palette.inkSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            detailedLoggingEnabled ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            in: Capsule()
+                                        )
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                                .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.35).padding(.leading, 44)
+
                             HStack(spacing: 12) {
                                 ThemeSlotIconView(slot: .settingsPrivacy, size: 15, weight: .semibold)
                                     .foregroundStyle(palette.accent)
@@ -600,6 +643,7 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
+                detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
             }
             .sheet(isPresented: $showTypographySheet) {
                 ReaderSettingsSheet(showHeaderPreview: true) {}

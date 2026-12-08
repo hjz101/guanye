@@ -260,6 +260,7 @@ struct MainTabView: View {
         let locked = privacyLocked
         ttsPlayer.setPrivacyLocked(locked)
         OfflineDownloadManager.shared.setPrivacyLocked(locked)
+        AppDiagnosticLog.shared.setPrivacyLocked(locked)
         ingress.setLocked(locked)
         if !locked {
             if let pending = pendingAudioReaderBook {

@@ -234,6 +234,7 @@ extension TTSPlayer {
                         }
                         let resolved = try await LegadoProvider(source: source).fetchAudioStream(for: descriptor, chapter: meta)
                         guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
+                        AppDiagnosticLog.shared.debug(.audio, "音频流解析成功 ep=\(meta.index) host=\(resolved.url.host ?? "unknown")")
                         asset = AVURLAsset(
                             url: resolved.url,
                             options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers]

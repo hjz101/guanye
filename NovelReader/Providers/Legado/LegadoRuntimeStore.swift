@@ -509,6 +509,17 @@ final class LegadoUIBridge {
         if recentLogs.count > 120 {
             recentLogs.removeFirst(recentLogs.count - 120)
         }
+        let lower = trimmed.lowercased()
+        let level: AppDiagnosticLog.Level = {
+            if lower.contains("error") || trimmed.contains("失败") || trimmed.contains("异常") || trimmed.contains("无法") {
+                return .error
+            }
+            if lower.contains("warning") || trimmed.hasPrefix("[Toast]") {
+                return .warn
+            }
+            return .debug
+        }()
+        AppDiagnosticLog.shared.log(level: level, category: .legado, trimmed)
     }
 
     func clearLogs() {

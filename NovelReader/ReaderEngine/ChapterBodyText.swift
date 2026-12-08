@@ -1,6 +1,6 @@
 import Foundation
 
-struct InBookSearchMatch: Identifiable, Sendable {
+struct InBookSearchMatch: Identifiable, Equatable, Sendable {
     let id = UUID()
     let chapterIndex: Int
     let chapterTitle: String
@@ -58,7 +58,7 @@ enum ChapterBodyText {
             var start = 0
             var occurrence = 0
             while start < text.length, result.count < limit {
-                let hit = text.range(of: needle, options: .caseInsensitive, range: NSRange(location: start, length: text.length - start))
+                let hit = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: start, length: text.length - start))
                 guard hit.location != NSNotFound, hit.length > 0 else { break }
                 let snippetStart = max(0, hit.location - 20)
                 let snippetEnd = min(text.length, NSMaxRange(hit) + 45)
@@ -91,7 +91,7 @@ enum ChapterBodyText {
         if selected.text == match.paragraphText,
            match.localHitRange.location >= 0, match.localHitRange.location <= selectedText.length,
            match.localHitRange.length > 0, match.localHitRange.length <= selectedText.length - match.localHitRange.location,
-           selectedText.compare(match.needle, options: .caseInsensitive, range: match.localHitRange) == .orderedSame {
+           selectedText.compare(match.needle, options: [.caseInsensitive, .diacriticInsensitive], range: match.localHitRange) == .orderedSame {
             tracked.append(NSRange(location: selected.range.location + match.localHitRange.location, length: match.localHitRange.length))
         }
         let replaced = ReplaceRuleEngine.apply(rules: rules, to: body, bookTitle: bookTitle, tracking: tracked)

@@ -87,20 +87,16 @@ extension BookshelfView {
                 }
 
                 for url in docURLs {
-                    let ext = url.pathExtension.lowercased()
-                    if ext == "json" {
+                    if url.pathExtension.lowercased() == "json" {
                         errorMessage = "「\(url.lastPathComponent)」是 JSON 文件，导入书源请前往「设置 → 书源 3.0 管理」。"
                         continue
                     }
                     do {
-                        let imported = try await Task.detached(priority: .userInitiated) {
-                            if ext == "epub" {
-                                return try LocalEPUBProvider().importFile(from: url)
-                            } else {
-                                return try LocalTXTProvider().importFile(from: url)
-                            }
-                        }.value
-                        persistImportedLocalBook(imported, fileName: url.lastPathComponent)
+                        guard let imported = try await AppFileImport.prepare(url) else {
+                            errorMessage = "\(url.lastPathComponent)：暂不支持的格式"
+                            continue
+                        }
+                        try AppFileImport.commitBook(imported, originalURL: url, modelContext: modelContext, fileName: url.lastPathComponent)
                     } catch {
                         errorMessage = "\(url.lastPathComponent)：\(error.localizedDescription)"
                     }

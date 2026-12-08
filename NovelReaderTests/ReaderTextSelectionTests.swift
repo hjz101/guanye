@@ -39,6 +39,24 @@ final class ReaderTextSelectionTests: XCTestCase {
 
     // MARK: - UTF-16 safety
 
+    func testEitherUTF16UnitOfSupplementaryHanSelectsItsOwnWord() {
+        let text = "A 𠮷野家"
+        for index in [2, 3] {
+            let range = ReaderTextSelectionResolver.wordRange(at: index, in: text)
+            XCTAssertEqual(range, ReaderTextSelection(start: 2, end: 6))
+            XCTAssertEqual(ReaderTextSelectionResolver.selectedText(in: text, range: range), "𠮷野家")
+        }
+    }
+
+    func testSupplementaryScalarsBeforeTheTappedWordKeepUTF16Offsets() {
+        let text = "𠮷 😀 𠀀林"
+        for index in [6, 7, 8] {
+            let range = ReaderTextSelectionResolver.wordRange(at: index, in: text)
+            XCTAssertEqual(range, ReaderTextSelection(start: 6, end: 9))
+            XCTAssertEqual(ReaderTextSelectionResolver.selectedText(in: text, range: range), "𠀀林")
+        }
+    }
+
     func testSupplementaryCharacterIsNeverCutInHalf() {
         // 😀 is 2 UTF-16 units. An index landing inside it must still produce a whole character.
         let text = "A😀B"

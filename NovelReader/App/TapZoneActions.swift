@@ -11,7 +11,7 @@ struct TapZoneActions {
     let showAICompanion: () -> Void
     let changeBrightness: (Double) -> Void
 
-    /// Returns false for `.none`, so callers can tell whether the tap was consumed.
+    /// A configured cell always consumes its tap, including an explicit `.none`.
     @discardableResult
     func perform(_ action: TapZoneAction) -> Bool {
         switch action {
@@ -23,7 +23,7 @@ struct TapZoneActions {
         case .showAICompanion: showAICompanion()
         case .brightnessUp: changeBrightness(+0.05)
         case .brightnessDown: changeBrightness(-0.05)
-        case .none: return false
+        case .none: break
         }
         return true
     }

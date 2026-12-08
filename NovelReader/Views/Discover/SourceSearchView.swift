@@ -26,7 +26,7 @@ struct SourceSearchView: View {
     @Binding var searchText: String
     let submitToken: UUID
     /// Opens a local book at a chapter/paragraph when the user taps a local hit.
-    var onOpenLocalBook: ((Book, Int, Int) -> Void)? = nil
+    var onOpenLocalBook: ((Book, LocalLibraryReadingTarget) -> Void)? = nil
 
     @State private var scope: SearchScope = .all
     @State private var rawResults: [SearchBookResult] = []
@@ -209,7 +209,7 @@ struct SourceSearchView: View {
             guard let book = try? modelContext.fetch(
                 FetchDescriptor<Book>(predicate: #Predicate { $0.id == targetID })
             ).first else { return }
-            onOpenLocalBook?(book, hit.chapterIndex, hit.paragraphIndex)
+            onOpenLocalBook?(book, hit.readingTarget)
         } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {

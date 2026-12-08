@@ -72,23 +72,26 @@ final class LocalLibrarySearchService {
         for book in books {
             try Task.checkCancellation()
             var perBook = 0
+            let chapters = book.sortedChapters
 
             // Body text: one chapter at a time, never holding a whole book's text in memory.
-            for chapter in book.sortedChapters {
+            for (chapterPosition, chapter) in chapters.enumerated() {
                 guard let text = chapter.cachedContent, !text.isEmpty else { continue }
                 let title = chapter.title
-                let ranges = LocalLibraryMatcher.ranges(
-                    of: keyword, in: text,
+                let matches = ChapterBodyText.searchMatches(
+                    chapterIndex: chapterPosition, chapterTitle: title, content: text, needle: keyword,
                     limit: min(LocalLibraryMatcher.maximumHitsPerChapter,
                                LocalLibraryMatcher.maximumHitsPerBook - perBook)
                 )
-                for range in ranges {
-                    let snippet = LocalLibraryMatcher.snippet(in: text, around: range)
+                for match in matches {
+                    let range = match.localHitRange.location..<NSMaxRange(match.localHitRange)
+                    let snippet = LocalLibraryMatcher.snippet(in: match.paragraphText, around: range)
                     pending.append(LocalLibraryHit(
                         kind: .content, bookID: book.id, bookTitle: book.title,
                         chapterIndex: chapter.index, chapterTitle: title,
                         snippet: snippet.text, highlightRange: snippet.highlight,
-                        paragraphIndex: 0
+                        paragraphIndex: match.bodyParagraphIndex,
+                        readingTarget: LocalLibraryReadingTarget(chapterID: chapter.id, chapterIndex: chapterPosition, position: .searchMatch(match))
                     ))
                     perBook += 1
                 }
@@ -106,7 +109,10 @@ final class LocalLibrarySearchService {
                     chapterIndex: note.chapterIndex, chapterTitle: note.chapterTitle,
                     snippet: snippet.text, highlightRange: snippet.highlight,
                     paragraphIndex: max(0, note.paragraphIndex),
-                    id: "note-\(note.id.uuidString)"
+                    id: "note-\(note.id.uuidString)",
+                    readingTarget: LocalLibraryReadingTarget(
+                        chapterID: chapters.indices.contains(note.chapterIndex) ? chapters[note.chapterIndex].id : nil,
+                        chapterIndex: note.chapterIndex, position: .paragraph(max(0, note.paragraphIndex)))
                 ))
                 perBook += 1
                 try await emitIfNeeded()
@@ -122,7 +128,10 @@ final class LocalLibrarySearchService {
                     chapterIndex: mark.chapterIndex, chapterTitle: mark.chapterTitle,
                     snippet: snippet.text, highlightRange: snippet.highlight,
                     paragraphIndex: 0,
-                    id: "bookmark-\(mark.id.uuidString)"
+                    id: "bookmark-\(mark.id.uuidString)",
+                    readingTarget: LocalLibraryReadingTarget(
+                        chapterID: chapters.indices.contains(mark.chapterIndex) ? chapters[mark.chapterIndex].id : nil,
+                        chapterIndex: mark.chapterIndex, position: .bookmark(mark.id))
                 ))
                 perBook += 1
                 try await emitIfNeeded()

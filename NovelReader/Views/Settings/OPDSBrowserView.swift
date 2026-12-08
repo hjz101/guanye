@@ -10,9 +10,9 @@ struct OPDSBrowserView: View {
     let catalog: OPDSCatalog
     var onImported: ((String) -> Void)? = nil
 
-    @State private var store = OPDSCatalogStore()
     @State private var stack: [URL] = []
     @State private var feed: OPDSFeed?
+    @State private var loadedFeedURL: URL?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var searchText = ""
@@ -23,6 +23,7 @@ struct OPDSBrowserView: View {
     }
 
     private var currentURL: URL { stack.last ?? catalog.url }
+    private var feedURL: URL { loadedFeedURL ?? currentURL }
 
     var body: some View {
         StudyCanvasBackgroundView(palette: palette)
@@ -94,7 +95,7 @@ struct OPDSBrowserView: View {
                 .padding(.vertical, 8)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             Button {
-                guard let url = OPDSCatalogRules.searchURL(template: template, terms: searchText, relativeTo: currentURL) else {
+                guard let url = OPDSCatalogRules.searchURL(template: template, terms: searchText, relativeTo: feedURL) else {
                     errorMessage = "此目录没有提供可用的搜索模板"
                     return
                 }
@@ -131,7 +132,7 @@ struct OPDSBrowserView: View {
     @ViewBuilder
     private func entryRow(_ entry: OPDSEntry) -> some View {
         let canNavigate = !entry.navigationLinks.isEmpty
-        let canDownload = !entry.acquisitionLinks.isEmpty
+        let downloadLink = OPDSCatalogRules.supportedAcquisitionLink(in: entry, relativeTo: feedURL)
         VStack(alignment: .leading, spacing: 6) {
             Text(entry.title)
                 .font(.bookSerif(size: 14, weight: .semibold))
@@ -144,7 +145,7 @@ struct OPDSBrowserView: View {
             }
             HStack(spacing: 8) {
                 if canNavigate, let link = entry.navigationLinks.first,
-                   let url = link.absolute(relativeTo: currentURL) {
+                   let url = link.absolute(relativeTo: feedURL) {
                     Button("进入分类") {
                         stack.append(url)
                         Task { await load(url: url) }
@@ -152,10 +153,10 @@ struct OPDSBrowserView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.accent)
                 }
-                if canDownload, let link = entry.acquisitionLinks.first,
-                   let url = link.absolute(relativeTo: currentURL) {
+                if let link = downloadLink,
+                   let url = link.absolute(relativeTo: feedURL) {
                     Button("下载入架") {
-                        Task { await download(entry: entry, url: url) }
+                        Task { await download(entry: entry, url: url, mediaType: link.mediaType) }
                     }
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.primaryButtonFg)
@@ -176,18 +177,22 @@ struct OPDSBrowserView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let result = try await OPDSClient.fetchFeed(url: url)
+            let credentials = try OPDSCredentials.read(for: catalog)
+            let result = try await OPDSClient.fetchFeed(url: url, username: credentials?.username, password: credentials?.password, credentialOrigin: catalog.url)
             feed = result
+            loadedFeedURL = result.sourceURL ?? url
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func download(entry: OPDSEntry, url: URL) async {
+    private func download(entry: OPDSEntry, url: URL, mediaType: String?) async {
         importMessage = "正在下载《\(entry.title)》…"
         do {
+            let credentials = try OPDSCredentials.read(for: catalog)
             let result = try await OPDSClient.download(
-                url: url, expectedExtensions: ["epub", "pdf", "txt", "cbz"]
+                url: url, username: credentials?.username, password: credentials?.password, credentialOrigin: catalog.url,
+                mediaType: mediaType, expectedExtensions: OPDSCatalogRules.supportedExtensions
             )
             let temp = FileManager.default.temporaryDirectory
                 .appendingPathComponent(UUID().uuidString).appendingPathExtension(result.extension)
@@ -210,8 +215,12 @@ struct OPDSBrowserView: View {
 struct OPDSCatalogListView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
-    @State private var store = OPDSCatalogStore()
+    @StateObject private var store: OPDSCatalogStore
     @State private var showEditor = false
+
+    init(store: OPDSCatalogStore = OPDSCatalogStore()) {
+        _store = StateObject(wrappedValue: store)
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -282,7 +291,7 @@ struct OPDSCatalogListView: View {
             .navigationTitle("私有书库")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showEditor) {
-                OPDSCatalogEditor(existing: nil) { }
+                OPDSCatalogEditor(store: store, existing: nil)
             }
     }
 }
@@ -292,7 +301,7 @@ struct OPDSCatalogEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
-    @State private var store = OPDSCatalogStore()
+    @ObservedObject var store: OPDSCatalogStore
 
     let existing: OPDSCatalog?
     var onSave: (() -> Void)? = nil
@@ -347,6 +356,12 @@ struct OPDSCatalogEditor: View {
                 guard let existing else { return }
                 name = existing.name
                 urlString = existing.url.absoluteString
+                do {
+                    if let credentials = try OPDSCredentials.read(for: existing) {
+                        username = credentials.username
+                        password = credentials.password
+                    }
+                } catch { message = error.localizedDescription }
             }
         }
     }
@@ -374,23 +389,19 @@ struct OPDSCatalogEditor: View {
             message = "账号密码只能通过 HTTPS 发送"
             return
         }
-        if !username.isEmpty || !password.isEmpty {
-            let result = KeychainHelper.save(password, account: existing?.keychainAccount ?? "opds.catalog.\(UUID().uuidString)")
-            if case .failure(let error) = result {
-                message = error.localizedDescription
-                return
-            }
+        let catalog = OPDSCatalog(id: existing?.id ?? UUID(), name: name.isEmpty ? (url.host ?? "OPDS") : name, url: url, hasCredentials: hasCredentials)
+        guard !store.catalogs.contains(where: { $0.id != catalog.id && $0.url == catalog.url }) else {
+            message = "此书库地址已经添加"
+            return
         }
-        if let existing {
-            var updated = existing
-            updated.name = name.isEmpty ? url.host ?? "OPDS" : name
-            updated.url = url
-            updated.hasCredentials = hasCredentials
-            store.remove(id: existing.id)
-            store.add(updated)
-        } else {
-            store.add(OPDSCatalog(name: name.isEmpty ? (url.host ?? "OPDS") : name, url: url, hasCredentials: hasCredentials))
+        do {
+            if hasCredentials { try OPDSCredentials(username: username, password: password).save(for: catalog) }
+            else if case .failure(let error) = KeychainHelper.save("", account: catalog.keychainAccount) { throw error }
+        } catch {
+            message = error.localizedDescription
+            return
         }
+        store.add(catalog)
         onSave?()
         dismiss()
     }

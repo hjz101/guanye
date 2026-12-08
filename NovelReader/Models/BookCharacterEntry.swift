@@ -3,8 +3,8 @@ import SwiftData
 
 /// One character/sect in a book's "人物志", remembered from what the reader has actually read.
 ///
-/// Spoiler safety is structural: `firstSeenChapterIndex` gates every query, so an entry that comes
-/// from a later chapter can never leak into an earlier reading position.
+/// Queries project chapter-scoped history so later summaries and aliases stay behind the reader's
+/// current chapter ceiling. The top-level fields retain the latest version for persistence.
 @Model
 final class BookCharacterEntry {
     @Attribute(.unique) var id: UUID
@@ -20,6 +20,8 @@ final class BookCharacterEntry {
     /// Aliases separated by `、`, so one entry can absorb 本名/外号/道号.
     var aliases: String
     var updatedAt: Date
+    /// Optional for lightweight migration from archives that only kept the latest information.
+    var historyJSON: String? = nil
 
     init(
         id: UUID = UUID(),

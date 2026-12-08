@@ -39,8 +39,12 @@ struct OPDSFeed: Equatable, Sendable {
     let title: String
     let entries: [OPDSEntry]
     /// OpenSearch URL template (`{searchTerms}` placeholder), if advertised.
-    let searchTemplate: String?
+    var searchTemplate: String?
     let nextPage: String?
+    /// An OpenSearch description document must be fetched before it can supply a template.
+    var searchDescription: String? = nil
+    /// The final response URL is the base for links after an HTTP redirect.
+    var sourceURL: URL? = nil
 }
 
 /// Parses an OPDS 1.2 Atom feed with Foundation's `XMLParser`.
@@ -51,6 +55,7 @@ final class OPDSFeedParser: NSObject, XMLParserDelegate, @unchecked Sendable {
     private var feedTitle = ""
     private var entries: [OPDSEntry] = []
     private var searchTemplate: String?
+    private var searchDescription: String?
     private var nextPage: String?
 
     private var currentEntry: [String: Any]?
@@ -64,12 +69,14 @@ final class OPDSFeedParser: NSObject, XMLParserDelegate, @unchecked Sendable {
         let xml = XMLParser(data: data)
         xml.delegate = parser
         guard xml.parse(), parser.sawFeed else { return nil }
-        return OPDSFeed(
+        var feed = OPDSFeed(
             title: parser.feedTitle,
             entries: parser.entries,
             searchTemplate: parser.searchTemplate,
             nextPage: parser.nextPage
         )
+        feed.searchDescription = parser.searchDescription
+        return feed
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String,
@@ -108,7 +115,8 @@ final class OPDSFeedParser: NSObject, XMLParserDelegate, @unchecked Sendable {
                 // Feed-level link: OpenSearch description or pagination.
                 let rel = link["rel"] ?? ""
                 let type = link["type"] ?? ""
-                if type.contains("opensearchdescription") { searchTemplate = link["href"] }
+                if rel == "search", type.contains("opensearchdescription") { searchDescription = link["href"] }
+                else if rel == "search", link["href"]?.contains("{searchTerms") == true { searchTemplate = link["href"] }
                 else if rel == "next" { nextPage = link["href"] }
             }
             currentLink = nil
@@ -160,17 +168,100 @@ final class OPDSFeedParser: NSObject, XMLParserDelegate, @unchecked Sendable {
     }
 }
 
+/// Selects OPDS search results rather than an HTML or navigation search endpoint.
+final class OPDSOpenSearchParser: NSObject, XMLParserDelegate {
+    private var sawDescription = false
+    private var template: String?
+    private var priority = 0
+
+    static func template(data: Data, relativeTo descriptionURL: URL) -> String? {
+        let delegate = OPDSOpenSearchParser()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        guard parser.parse(), delegate.sawDescription, let template = delegate.template,
+              let absolute = URL(string: template, relativeTo: descriptionURL)?.absoluteURL else { return nil }
+        return absolute.absoluteString
+            .replacingOccurrences(of: "%7B", with: "{")
+            .replacingOccurrences(of: "%7D", with: "}")
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String] = [:]) {
+        let local = elementName.components(separatedBy: ":").last ?? elementName
+        if local == "OpenSearchDescription" { sawDescription = true }
+        guard sawDescription, local == "Url",
+              (attributes["method"] ?? "GET").uppercased() == "GET",
+              (attributes["rel"] ?? "results").split(separator: " ").contains("results"),
+              let type = attributes["type"]?.lowercased(),
+              type.split(separator: ";").first?.trimmingCharacters(in: .whitespaces) == "application/atom+xml",
+              let candidate = attributes["template"], candidate.contains("{searchTerms") else { return }
+        let parameters = type.split(separator: ";").dropFirst().reduce(into: [String: String]()) { result, item in
+            let pair = item.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+            if pair.count == 2 { result[pair[0]] = pair[1] }
+        }
+        guard parameters["profile"] == nil || parameters["profile"] == "opds-catalog", parameters["kind"] != "navigation" else { return }
+        let candidatePriority = parameters["kind"] == "acquisition" ? 3 : (parameters["profile"] == "opds-catalog" ? 2 : 1)
+        if candidatePriority > priority {
+            template = candidate
+            priority = candidatePriority
+        }
+    }
+}
+
 enum OPDSCatalogRules {
     /// Basic Auth credentials may only travel over HTTPS (mirrors the WebDAV policy).
     static func isSafe(credentialsURL url: URL, hasCredentials: Bool) -> Bool {
         !hasCredentials || url.scheme?.lowercased() == "https"
     }
 
-    /// Builds an OpenSearch query URL. Returns nil when the template has no `{searchTerms}`.
+    static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+        func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
+        return lhs.scheme?.lowercased() == rhs.scheme?.lowercased()
+            && lhs.host?.lowercased() == rhs.host?.lowercased() && port(lhs) == port(rhs)
+    }
+
+    static func fileExtension(mediaType: String?) -> String? {
+        switch mediaType?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "application/epub+zip": return "epub"
+        case "application/pdf": return "pdf"
+        case "text/plain": return "txt"
+        case "application/vnd.comicbook+zip", "application/x-cbz": return "cbz"
+        default: return nil
+        }
+    }
+
+    static let supportedExtensions: Set<String> = ["epub", "pdf", "txt", "cbz"]
+
+    static func supportedAcquisitionLink(in entry: OPDSEntry, relativeTo feedURL: URL) -> OPDSLink? {
+        var responseIdentifiedLink: OPDSLink?
+        for link in entry.acquisitionLinks {
+            guard let url = link.absolute(relativeTo: feedURL) else { continue }
+            if fileExtension(mediaType: link.mediaType) != nil { return link }
+            guard isGenericMediaType(link.mediaType) else { continue }
+            if supportedExtensions.contains(url.pathExtension.lowercased()) { return link }
+            // A generic, extensionless link can be identified from the download response.
+            // Prefer a later link with a known supported format before using this fallback.
+            if responseIdentifiedLink == nil { responseIdentifiedLink = link }
+        }
+        return responseIdentifiedLink
+    }
+
+    static func isGenericMediaType(_ type: String?) -> Bool {
+        guard let type = type?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() else { return true }
+        return ["application/octet-stream", "binary/octet-stream", "application/zip"].contains(type)
+    }
+
+    /// Expands OpenSearch parameters without allowing a search term to alter the URL structure.
     static func searchURL(template: String, terms: String, relativeTo feedURL: URL) -> URL? {
-        guard template.contains("{searchTerms}") else { return nil }
-        let encoded = terms.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? terms
-        let filled = template.replacingOccurrences(of: "{searchTerms}", with: encoded)
+        guard template.contains("{searchTerms}") || template.contains("{searchTerms?}") else { return nil }
+        let encoded = terms.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? terms
+        var filled = template.replacingOccurrences(of: "{searchTerms}", with: encoded).replacingOccurrences(of: "{searchTerms?}", with: encoded)
+        let defaults = ["startIndex": "1", "startPage": "1", "count": "20", "language": "*", "inputEncoding": "UTF-8", "outputEncoding": "UTF-8"]
+        for (key, value) in defaults {
+            filled = filled.replacingOccurrences(of: "{\(key)}", with: value).replacingOccurrences(of: "{\(key)?}", with: value)
+        }
+        filled = filled.replacingOccurrences(of: #"\{[^{}]+\?\}"#, with: "", options: .regularExpression)
+        guard !filled.contains("{"), !filled.contains("}") else { return nil }
         return URL(string: filled, relativeTo: feedURL)?.absoluteURL
     }
 }

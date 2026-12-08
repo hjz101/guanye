@@ -29,6 +29,7 @@ extension ReaderView {
             ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
             : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
         let renderToken = vm.renderToken
+        let scrollAnchor = vm.scrollAnchor
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -170,16 +171,11 @@ extension ReaderView {
             .padding(.horizontal, settings.horizontalMargin)
         }
         .id(vm.currentChapterIndex)
-        .onChange(of: vm.renderToken) { _, _ in
-            // 换章、搜索与书签锚点都要重新驱动滚动视口；换章时偏移为 0，等价于回顶。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                scrollVerticalToAnchor(proxy, vm: vm)
-            }
+        .onChange(of: scrollAnchor) { _, anchor in
+            scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
         }
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                scrollVerticalToAnchor(proxy, vm: vm)
-            }
+            scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
         }
         .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
             if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
@@ -197,21 +193,33 @@ extension ReaderView {
 
     /// 让滚动视口跟随模型里的字符锚点（恢复、书签与搜索定位都只改偏移）。
     /// 锚点段落尚未注册 id 时 `scrollTo` 是空操作，因此无需额外判空。
-    private func scrollVerticalToAnchor(_ proxy: ScrollViewProxy, vm: ReaderViewModel) {
-        guard let paragraphIndex = verticalAnchorParagraphIndex(for: vm), paragraphIndex > 0 else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                proxy.scrollTo("vertical-chapter-top", anchor: .top)
-            }
+    private func scrollVerticalToAnchor(_ proxy: ScrollViewProxy, vm: ReaderViewModel, anchor: ReaderViewModel.ScrollAnchor?) {
+        guard let anchor, !vm.isPrivacyLocked, vm.scrollAnchor == anchor,
+              vm.renderToken == anchor.renderToken, vm.currentChapterIndex == anchor.chapterIndex else { return }
+        // The request owns its offset until applied; top-of-viewport visibility cannot replace it.
+        let paragraphIndex = verticalAnchorParagraphIndex(for: vm, charOffset: anchor.charOffset)
+        guard let paragraphIndex, paragraphIndex > 0 else {
+            guard vm.beginApplyingVerticalScrollAnchor(anchor) else { return }
+            // A new ScrollView already starts at the top; an extra scrollTo can replay after the first manual scroll.
+            if !anchor.startsNewViewport { proxy.scrollTo("vertical-chapter-top", anchor: .top) }
+            vm.didApplyVerticalScrollAnchor(anchor)
             return
         }
-        proxy.scrollTo("para-\(paragraphIndex)", anchor: .top)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard isReaderVisible, settings.pageTurnMode == .vertical, !vm.isPrivacyLocked,
+                  vm.scrollAnchor == anchor, vm.renderToken == anchor.renderToken,
+                  vm.currentChapterIndex == anchor.chapterIndex,
+                  vm.beginApplyingVerticalScrollAnchor(anchor) else { return }
+            proxy.scrollTo("para-\(paragraphIndex)", anchor: .top)
+            DispatchQueue.main.async { vm.didApplyVerticalScrollAnchor(anchor) }
+        }
     }
 
     /// 由字符偏移向前找到所属段落的 `.novelParagraphIndex`（标题行与评论行没有该属性，会自动跳过）。
-    private func verticalAnchorParagraphIndex(for vm: ReaderViewModel) -> Int? {
+    private func verticalAnchorParagraphIndex(for vm: ReaderViewModel, charOffset: Int) -> Int? {
         let text = vm.fullAttributedText
         guard text.length > 0 else { return nil }
-        var cursor = min(max(0, vm.currentCharOffset), text.length - 1)
+        var cursor = min(max(0, charOffset), text.length - 1)
         while cursor < text.length {
             var effective = NSRange(location: cursor, length: 0)
             let attrs = text.attributes(at: cursor, effectiveRange: &effective)
@@ -236,6 +244,7 @@ extension ReaderView {
         gods: [CommentAnchor]
     ) -> some View {
         let idx = paragraph.id
+        let renderToken = vm.renderToken
         let para = paragraph.rawText
         let isTTSSpoken = (activeTTSSpokenParagraphIndex(for: vm) == idx)
         let userHiColor: Color? = vm.paragraphHighlights[idx]
@@ -265,9 +274,7 @@ extension ReaderView {
                             // 页号未变即同一位置，因此天然节流。
                             // shortcut: 仅认「整段可见」的段落，比视口还高的超长段落不会触发写回，
                             // 需要时改成按滚动偏移采样。
-                            if let page = vm.pageIndex(containingParagraph: idx), page != vm.currentPageIndex {
-                                vm.handlePageChanged(to: page)
-                            }
+                            vm.updateVerticalReadingPosition(paragraphIndex: idx, renderToken: renderToken)
                         }
                     }
                     .font(bodyFont)

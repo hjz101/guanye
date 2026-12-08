@@ -30,6 +30,18 @@ final class BookshelfUpdateCoordinator {
     struct Job {
         let book: Book
         let provider: any BookContentProvider
+        let descriptor: BookDescriptor
+
+        @MainActor
+        init(book: Book, provider: any BookContentProvider) {
+            self.book = book
+            self.provider = provider
+            self.descriptor = BookDescriptor(book: book)
+        }
+    }
+    private struct CacheTarget {
+        let chapterID: UUID
+        let meta: ChapterMeta
     }
     typealias TimeoutScheduler = (@escaping @MainActor () -> Void) -> Task<Void, Never>
 
@@ -153,7 +165,7 @@ final class BookshelfUpdateCoordinator {
         while active.count < maxConcurrent, !pending.isEmpty {
             guard valid(batch) else { return }
             let job = pending.removeFirst()
-            let descriptor = BookDescriptor(book: job.book)
+            let descriptor = job.descriptor
             let provider = job.provider
             let request = UUID()
             requestByBook[descriptor.id] = request
@@ -167,7 +179,7 @@ final class BookshelfUpdateCoordinator {
                 }
                 defer { lifetime.finish() }
                 guard let self, self.valid(batch), !Task.isCancelled else {
-                    self?.complete(request: request, bookID: descriptor.id, batch: batch, result: .failure(CancellationError()))
+                    self?.complete(request: request, descriptor: descriptor, batch: batch, result: .failure(CancellationError()))
                     return
                 }
                 let result: Result<[ChapterMeta], Error>
@@ -176,19 +188,19 @@ final class BookshelfUpdateCoordinator {
                         try await provider.fetchChapters(for: descriptor)
                     })
                 } catch { result = .failure(error) }
-                if let latest = self.complete(request: request, bookID: descriptor.id, batch: batch, result: result) {
+                if let latest = self.complete(request: request, descriptor: descriptor, batch: batch, result: result) {
                     let content: Result<ParsedStructuredChapter, Error>
                     do {
                         content = .success(try await ProviderRequestLifetime.$current.withValue(lifetime) {
                             try Task.checkCancellation()
                             if let legado = provider as? LegadoProvider {
-                                return try await legado.fetchStructuredContent(for: descriptor, chapter: latest)
+                                return try await legado.fetchStructuredContent(for: descriptor, chapter: latest.meta)
                             }
-                            let text = try await provider.fetchContent(for: descriptor, chapter: latest)
+                            let text = try await provider.fetchContent(for: descriptor, chapter: latest.meta)
                             return ParsedStructuredChapter(plainText: text, comments: .empty)
                         })
                     } catch { content = .failure(error) }
-                    self.completeCache(request: request, bookID: descriptor.id, chapterIndex: latest.index,
+                    self.completeCache(request: request, descriptor: descriptor, target: latest,
                                        batch: batch, result: content)
                 }
             }
@@ -201,7 +213,8 @@ final class BookshelfUpdateCoordinator {
     }
 
     @discardableResult
-    private func complete(request: UUID, bookID: UUID, batch: UUID, result: Result<[ChapterMeta], Error>) -> ChapterMeta? {
+    private func complete(request: UUID, descriptor: BookDescriptor, batch: UUID, result: Result<[ChapterMeta], Error>) -> CacheTarget? {
+        let bookID = descriptor.id
         guard valid(batch), requestByBook[bookID] == request,
               let index = entries.firstIndex(where: { $0.id == bookID }), let context else {
             return nil // Logical return alone cannot release a detached worker/transport lease.
@@ -216,12 +229,15 @@ final class BookshelfUpdateCoordinator {
             let id = bookID
             let query = FetchDescriptor<Book>(predicate: #Predicate { $0.id == id })
             if let book = try context.fetch(query).first, book.isOnlineNovel {
+                guard matchesSource(book, descriptor: descriptor) else {
+                    throw BookProviderError.parseError("书源已变化，已忽略旧目录")
+                }
                 let added = book.mergeOnlineDirectory(fetched, in: context, discoveredAt: now())
                 try context.save()
-                if precacheLatestChapter, added > 0, let latest = fetched.max(by: { $0.index < $1.index }),
-                   book.chapters.first(where: { $0.index == latest.index })?.cachedContent?.isEmpty != false {
+                if precacheLatestChapter, added > 0, let latest = book.sortedChapters.last,
+                   latest.cachedContent?.isEmpty != false {
                     entries[index].state = .caching(added)
-                    return latest // Reuse this book's slot, deadline, provider and physical lifetime.
+                    return CacheTarget(chapterID: latest.id, meta: latest.meta)
                 }
                 entries[index].state = .success(added)
             } else {
@@ -234,8 +250,9 @@ final class BookshelfUpdateCoordinator {
         return nil
     }
 
-    private func completeCache(request: UUID, bookID: UUID, chapterIndex: Int, batch: UUID,
+    private func completeCache(request: UUID, descriptor: BookDescriptor, target: CacheTarget, batch: UUID,
                                result: Result<ParsedStructuredChapter, Error>) {
+        let bookID = descriptor.id
         guard valid(batch), requestByBook[bookID] == request,
               let index = entries.firstIndex(where: { $0.id == bookID }),
               case .caching(let added) = entries[index].state, let context else { return }
@@ -251,8 +268,8 @@ final class BookshelfUpdateCoordinator {
             }
             let id = bookID
             let book = try context.fetch(FetchDescriptor<Book>(predicate: #Predicate { $0.id == id })).first
-            if let book, book.isOnlineNovel,
-               let chapter = book.chapters.first(where: { $0.index == chapterIndex }) {
+            if let book, book.isOnlineNovel, matchesSource(book, descriptor: descriptor),
+               let chapter = book.chapters.first(where: { $0.id == target.chapterID && $0.meta == target.meta }) {
                 chapter.cachedContent = parsed.plainText
                 if !parsed.comments.anchors.isEmpty {
                     chapter.cachedCommentsJSON = String(data: try JSONEncoder().encode(parsed.comments), encoding: .utf8)
@@ -260,13 +277,19 @@ final class BookshelfUpdateCoordinator {
                 try context.save()
                 entries[index].cacheMessage = "最新章已缓存"
             } else {
-                entries[index].cacheMessage = "预缓存未保存：书籍或章节已移除"
+                entries[index].cacheMessage = "预缓存未保存：书源或章节已变化"
             }
         } catch {
             entries[index].cacheMessage = "预缓存失败：\(error.localizedDescription)"
         }
         entries[index].state = .success(added) // A body failure never hides a successful directory check.
         finishRequest(bookID: bookID)
+    }
+
+    private func matchesSource(_ book: Book, descriptor: BookDescriptor) -> Bool {
+        book.id == descriptor.id && book.sourceType == descriptor.sourceType
+            && book.sourceIdentifier == descriptor.sourceIdentifier
+            && book.bookURL == descriptor.bookURL && book.tocURL == descriptor.tocURL
     }
 
     private func finishRequest(bookID: UUID) {

@@ -103,6 +103,102 @@ final class ReaderRenderingTests: XCTestCase {
         await expectEventually { host.presentedViewController == nil }
     }
 
+    func testLocalLibraryHitOpensItsExactRenderedPageInBothAppearances() async throws {
+        for scenario in [Scenario.lightAppDarkPaper, .darkAppLightPaper] {
+            for mode in [PageTurnMode.vertical, .none] {
+                let fixture = try Fixture()
+                defer { fixture.cleanup() }
+                try fixture.configure(scenario)
+                fixture.settings.pageTurnMode = mode
+                fixture.settings.chineseScriptMode = .simplified
+                let chapter = fixture.first.sortedChapters[1]
+                chapter.index = 7
+                chapter.title = "第八章"
+                chapter.cachedContent = "第八章\n删除前段\n" + String(repeating: "长夜的灯火映着书页，继续翻过前面的正文。\n", count: 80) + "😀臺灣目標 TARGET"
+                fixture.context.insert(ReplaceRule(name: "移除前段", pattern: "^删除前段\\n", replacement: "", isRegex: true))
+                try fixture.context.save()
+                var hits: [LocalLibraryHit] = []
+                let service = LocalLibrarySearchService()
+                await service.search(keyword: "目標", in: fixture.context, onBatch: { hits += $0 }, onFinish: {}).value
+                let hit = try XCTUnwrap(hits.first)
+                XCTAssertEqual(hit.readingTarget.chapterID, chapter.id)
+                XCTAssertEqual(hit.chapterIndex, 7)
+                let vm = ReaderViewModel(book: fixture.first, modelContext: fixture.context, settings: fixture.settings)
+                defer { vm.setPrivacyLocked(true) }
+                let state = Presentation()
+                let (window, host) = try hostReader(state, fixture: fixture, scenario: scenario, initial: .body,
+                    viewModels: [fixture.first.id: vm], localSearchTarget: hit.readingTarget)
+                defer { window.isHidden = true }
+                state.book = fixture.first
+                await expectEventually { state.readyBookID == fixture.first.id && vm.currentChapterIndex == 1 }
+                await settle()
+                let reader = try XCTUnwrap(host.presentedViewController?.view)
+                if mode == .vertical {
+                    let scroll = try XCTUnwrap(descendants(of: reader).compactMap { $0 as? UIScrollView }
+                        .max { $0.contentSize.height < $1.contentSize.height })
+                    XCTAssertGreaterThan(scroll.contentOffset.y, scroll.bounds.height, "实际滚动视口也必须到达远处命中")
+                    XCTAssertTrue(vm.aiReadContextText.contains("目标 TARGET"), "目标段落必须在生产视口完整可见，而非只改变模型页码")
+                }
+                XCTAssertFalse(vm.currentChapterText.contains("删除前段"))
+                let offset = (vm.fullAttributedText.string as NSString).range(of: "目标 TARGET").location
+                XCTAssertNotEqual(offset, NSNotFound)
+                if offset != NSNotFound {
+                    let page = TextPaginator.pageIndex(forCharOffset: offset, in: vm.pageSlices)
+                    XCTAssertGreaterThan(page, 0)
+                    if mode != .vertical {
+                        XCTAssertEqual(vm.currentPageIndex, page, "实际 ReaderView 必须使用原始命中，经替换和繁简转换后落到正确页")
+                    }
+                }
+                try capture(window, name: "reader-local-search-\(scenario.rawValue)-\(mode.rawValue)")
+                state.book = nil
+                await expectEventually { host.presentedViewController == nil }
+            }
+        }
+    }
+
+    func testLocalNoteAndBookmarkTargetsMoveTheActualScrollView() async throws {
+        for kind in ["note", "speech", "text"] {
+            let fixture = try Fixture()
+            defer { fixture.cleanup() }
+            try fixture.configure(.darkAppLightPaper)
+            let chapter = fixture.first.sortedChapters[1]
+            chapter.cachedContent = String(repeating: "长章前文占据许多书页。\n", count: 80) + "命中的尾段。"
+            let vm = ReaderViewModel(book: fixture.first, modelContext: fixture.context, settings: fixture.settings)
+            defer { vm.setPrivacyLocked(true) }
+            await vm.loadChapter(at: 1)
+            let offset = (vm.fullAttributedText.string as NSString).range(of: "命中的尾段").location
+            fixture.context.insert(LocalReaderNote(bookID: fixture.first.id, chapterIndex: 1, paragraphIndex: 80, content: "位置笔记"))
+            let textMark = Bookmark(chapterIndex: 1, chapterTitle: chapter.title, charOffset: offset,
+                excerpt: "位置文字书签", book: fixture.first, positionKind: .textUTF16)
+            let speechMark = Bookmark(chapterIndex: 1, chapterTitle: chapter.title, charOffset: 81,
+                excerpt: "位置朗读书签", book: fixture.first, positionKind: .ttsParagraph)
+            fixture.context.insert(textMark)
+            fixture.context.insert(speechMark)
+            try fixture.context.save()
+            var hits: [LocalLibraryHit] = []
+            let service = LocalLibrarySearchService()
+            await service.search(keyword: "位置", in: fixture.context, onBatch: { hits += $0 }, onFinish: {}).value
+            let hit = try XCTUnwrap(hits.first {
+                kind == "note" ? $0.kind == .note : $0.id == "bookmark-\((kind == "speech" ? speechMark : textMark).id.uuidString)"
+            })
+            await vm.loadChapter(at: 0)
+            let state = Presentation()
+            let (window, host) = try hostReader(state, fixture: fixture, scenario: .darkAppLightPaper, initial: .body,
+                viewModels: [fixture.first.id: vm], localSearchTarget: hit.readingTarget)
+            defer { window.isHidden = true }
+            state.book = fixture.first
+            await expectEventually { state.readyBookID == fixture.first.id && vm.currentChapterIndex == 1 }
+            await settle()
+            let reader = try XCTUnwrap(host.presentedViewController?.view)
+            let scroll = try XCTUnwrap(descendants(of: reader).compactMap { $0 as? UIScrollView }
+                .max { $0.contentSize.height < $1.contentSize.height })
+            XCTAssertGreaterThan(scroll.contentOffset.y, scroll.bounds.height, kind)
+            XCTAssertGreaterThan(vm.currentPageIndex, 0, kind)
+            state.book = nil
+            await expectEventually { host.presentedViewController == nil }
+        }
+    }
+
     func testLatePreviousPresentationCannotRebindTTSAfterTheNewBookLoads() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -183,7 +279,7 @@ final class ReaderRenderingTests: XCTestCase {
         }
     }
 
-    private func hostReader(_ state: Presentation, fixture: Fixture, scenario: Scenario, initial: ReaderView.InitialPresentation, viewModels: [UUID: ReaderViewModel] = [:]) throws -> (UIWindow, UIViewController) {
+    private func hostReader(_ state: Presentation, fixture: Fixture, scenario: Scenario, initial: ReaderView.InitialPresentation, viewModels: [UUID: ReaderViewModel] = [:], localSearchTarget: LocalLibraryReadingTarget? = nil) throws -> (UIWindow, UIViewController) {
         @Bindable var state = state
         let root = Color.clear
             .fullScreenCover(item: $state.book) { book in
@@ -191,7 +287,7 @@ final class ReaderRenderingTests: XCTestCase {
                     state.readyCounts[book.id, default: 0] += 1
                     if state.firstReadyReadAt[book.id] == nil { state.firstReadyReadAt[book.id] = book.lastReadAt }
                     state.readyBookID = book.id
-                })
+                }, localSearchTarget: localSearchTarget)
                     .id(book.id)
                     .background(SchemeProbe { state.scheme = $0 })
                     .environment(\.appPrivacyLocked, state.privacyLocked)
@@ -239,6 +335,10 @@ final class ReaderRenderingTests: XCTestCase {
         return predicate()
     }
     private func settle() async { try? await Task.sleep(nanoseconds: 500_000_000) }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
 
     private func capture(_ window: UIWindow, name: String) throws {
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in

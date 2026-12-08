@@ -61,8 +61,9 @@ extension ReaderViewModel {
         verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
         pageSlices = slices
 
+        let anchorOffset = preservingOffset ? pendingVerticalScrollAnchor?.charOffset ?? currentCharOffset : 0
         if preservingOffset {
-            currentPageIndex = TextPaginator.pageIndex(forCharOffset: currentCharOffset, in: pageSlices)
+            currentPageIndex = TextPaginator.pageIndex(forCharOffset: anchorOffset, in: pageSlices)
         } else {
             currentPageIndex = 0
         }
@@ -71,6 +72,32 @@ extension ReaderViewModel {
             currentCharOffset = pageSlices[currentPageIndex].range.location
         }
         renderToken = UUID()
+        publishScrollAnchor(charOffset: anchorOffset)
+    }
+
+    func beginApplyingVerticalScrollAnchor(_ anchor: ScrollAnchor) -> Bool {
+        guard pendingVerticalScrollAnchor == anchor, applyingVerticalScrollAnchor != anchor else { return false }
+        applyingVerticalScrollAnchor = anchor
+        return true
+    }
+
+    func didApplyVerticalScrollAnchor(_ anchor: ScrollAnchor) {
+        if pendingVerticalScrollAnchor == anchor { pendingVerticalScrollAnchor = nil }
+        if applyingVerticalScrollAnchor == anchor { applyingVerticalScrollAnchor = nil }
+    }
+
+    func prepareVerticalScrollAnchor() -> ScrollAnchor? {
+        guard renderedChapterIndex != nil, canContinue(privacyGeneration: currentPrivacyGeneration()) else { return nil }
+        if let pendingVerticalScrollAnchor { return pendingVerticalScrollAnchor }
+        publishScrollAnchor(startsNewViewport: true)
+        return scrollAnchor
+    }
+
+    func updateVerticalReadingPosition(paragraphIndex: Int, renderToken: UUID) {
+        guard renderToken == self.renderToken, pendingVerticalScrollAnchor == nil else { return }
+        if let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
+            handlePageChanged(to: page)
+        }
     }
 
     func handlePageChanged(to pageIndex: Int) {
@@ -187,19 +214,22 @@ extension ReaderViewModel {
         try? modelContext.save()
     }
 
-    func jumpToBookmark(_ bookmark: Bookmark) async {
+    func jumpToBookmark(_ bookmark: Bookmark, chapterIndex: Int? = nil) async {
+        let index = chapterIndex ?? bookmark.chapterIndex
         if bookmark.positionKind == .audioSeconds || (book.sourceType == .localTXT && bookmark.positionKind == nil) {
             errorMessage = "请先在修复目录中确认这条旧标记的正文位置或朗读段落。"
             return
         }
         if bookmark.positionKind == .ttsParagraph {
-            await loadChapter(at: bookmark.chapterIndex, targetCharOffset: 0)
-            guard currentChapterIndex == bookmark.chapterIndex else { return }
+            let privacyGeneration = currentPrivacyGeneration()
+            guard let generation = await loadChapter(at: index, targetCharOffset: 0),
+                  generation == chapterLoadGeneration, currentChapterIndex == index,
+                  canContinue(privacyGeneration: privacyGeneration) else { return }
             let paragraph = bookmark.charOffset - (currentChapterTitle.isEmpty ? 0 : 1)
-            if let page = pageIndex(containingParagraph: paragraph) { jumpToPage(page) }
+            jumpToParagraph(paragraph)
             return
         }
-        await loadChapter(at: bookmark.chapterIndex, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
+        await loadChapter(at: index, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
     }
 
     func saveProgress(updateLastReadAt: Bool = true, finishedChapter: Bool? = nil) {

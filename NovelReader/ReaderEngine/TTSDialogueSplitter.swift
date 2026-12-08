@@ -18,8 +18,8 @@ struct TTSDialogueSegment: Equatable, Sendable {
 enum TTSDialogueSplitter {
     /// Segments for `text`, or `nil` when the paragraph would not gain anything from two voices.
     ///
-    /// Returning nil for a single-voice paragraph keeps the caller on the original path, so enabling the
-    /// feature never changes how a paragraph without dialogue is spoken or cached.
+    /// Narration-only paragraphs keep the original path. A single dialogue segment still needs its
+    /// configured dialogue voice, even when there is no surrounding narration.
     static func segments(in text: String) -> [TTSDialogueSegment]? {
         let ranges = TextPaginator.dialogueRanges(in: text)
         guard !ranges.isEmpty else { return nil }
@@ -37,7 +37,6 @@ enum TTSDialogueSplitter {
         append(.narration, String(text[cursor...]), into: &segments)
 
         guard segments.contains(where: { $0.role == .dialogue }) else { return nil }
-        guard segments.count > 1 else { return nil }
         return segments
     }
 

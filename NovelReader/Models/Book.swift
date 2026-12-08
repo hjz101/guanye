@@ -287,22 +287,42 @@ final class Book {
 
     @discardableResult
     func mergeOnlineDirectory(_ fetched: [ChapterMeta], in context: ModelContext, discoveredAt: Date) -> Int {
-        // Group by index so a previously duplicated index (inserted twice by an older merge) collapses
-        // to one row instead of double-counting `chapters` forever.
-        var existing: [Int: Chapter] = [:]
-        var duplicates: [Chapter] = []
-        for chapter in chapters {
-            if existing[chapter.index] == nil { existing[chapter.index] = chapter }
-            else { duplicates.append(chapter) }
+        let previous = chapters
+        let byIndex = Dictionary(grouping: previous, by: \.index)
+        let byURL = Dictionary(grouping: previous.filter { !$0.url.isEmpty }, by: \.url)
+        var seen = Set<Int>()
+        let directory = fetched.filter { seen.insert($0.index).inserted }
+        let fetchedByURL = Dictionary(grouping: directory.filter { !$0.url.isEmpty }, by: \.url)
+
+        // Reserve stable URL matches before reusing any index. An inserted chapter must not
+        // consume an old row whose cached body belongs to a later, renumbered directory item.
+        var stableMatches: [Int: Chapter] = [:]
+        for meta in directory where fetchedByURL[meta.url]?.count == 1 {
+            if let candidates = byURL[meta.url], candidates.count == 1 {
+                stableMatches[meta.index] = candidates[0]
+            }
         }
+        let reservedIDs = Set(stableMatches.values.map(\.id))
+        var retainedIDs = Set<UUID>()
 
         var added = 0
-        var seen = Set<Int>()
-        for meta in fetched {
-            guard seen.insert(meta.index).inserted else { continue }
-            if let chapter = existing[meta.index] {
+        for meta in directory {
+            let stable = stableMatches[meta.index]
+            let fallback = byIndex[meta.index]?.first { !reservedIDs.contains($0.id) && !retainedIDs.contains($0.id) }
+            if let chapter = stable ?? fallback {
+                let identicalWithoutURL = meta.url.isEmpty && chapter.url.isEmpty
+                    && byIndex[meta.index]?.count == 1 && chapter.title == meta.title
+                    && chapter.byteOffset == meta.byteOffset && chapter.byteLength == meta.byteLength
+                if stable == nil && !identicalWithoutURL {
+                    chapter.cachedContent = nil
+                    chapter.cachedCommentsJSON = nil
+                }
+                chapter.index = meta.index
                 chapter.title = meta.title
                 chapter.url = meta.url
+                chapter.byteOffset = meta.byteOffset
+                chapter.byteLength = meta.byteLength
+                retainedIDs.insert(chapter.id)
             } else {
                 context.insert(Chapter(index: meta.index, title: meta.title, url: meta.url,
                     byteOffset: meta.byteOffset, byteLength: meta.byteLength, book: self))
@@ -313,9 +333,7 @@ final class Book {
         // The source directory is authoritative: a renumbered source (inserted 公告 chapter, split or
         // merged chapters, corrected TOC) must not leave orphan rows behind. Orphans inflate
         // `totalChapters` and make the unread badge impossible to clear.
-        var removed: [Chapter] = []
-        for (index, chapter) in existing where !seen.contains(index) { removed.append(chapter) }
-        removed.append(contentsOf: duplicates)
+        let removed = previous.filter { !retainedIDs.contains($0.id) }
         if !removed.isEmpty {
             let removedIDs = Set(removed.map(\.persistentModelID))
             for chapter in removed { context.delete(chapter) }

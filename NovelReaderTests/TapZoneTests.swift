@@ -154,7 +154,7 @@ final class TapZoneTests: XCTestCase {
             XCTAssertTrue(actions.perform(action))
         }
         XCTAssertEqual(calls, ["next", "previous", "menu", "bookmark", "theme", "ai", "brightness:0.05", "brightness:-0.05"])
-        XCTAssertFalse(actions.perform(.none), "无动作格子不应吞掉点击")
+        XCTAssertTrue(actions.perform(.none), "无动作格子应消费点击，避免触发旧版翻页或菜单回退")
         XCTAssertEqual(calls.count, 8)
     }
 }

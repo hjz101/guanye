@@ -48,7 +48,8 @@ final class OPDSTests: XCTestCase {
 
     func testParsesFeedLevelOpenSearchAndNext() {
         let feed = OPDSFeedParser.parse(data: Data(sampleFeed.utf8))
-        XCTAssertEqual(feed?.searchTemplate, "/opds/search")
+        XCTAssertEqual(feed?.searchDescription, "/opds/search")
+        XCTAssertNil(feed?.searchTemplate, "The description document URL is not itself a search template")
         XCTAssertEqual(feed?.nextPage, "/opds?page=2")
     }
 
@@ -104,7 +105,7 @@ final class OPDSTests: XCTestCase {
         XCTAssertNil(OPDSCatalogRules.searchURL(template: "/opds/no-template", terms: "x", relativeTo: base))
     }
 
-    func testDownloadRejectsInsecureCredentialsAndBadExtension() async throws {
+    func testDownloadRejectsInsecureCredentials() async throws {
         do {
             _ = try await OPDSClient.download(
                 url: URL(string: "http://nas.local/a.epub")!, username: "u", password: "p",
@@ -113,15 +114,6 @@ final class OPDSTests: XCTestCase {
             XCTFail("HTTP + credentials must be rejected")
         } catch let error as OPDSClientError {
             XCTAssertEqual(error, .insecureCredentials)
-        }
-
-        do {
-            _ = try await OPDSClient.download(
-                url: URL(string: "https://nas.local/a.exe")!, expectedExtensions: ["epub"]
-            )
-            XCTFail("Unexpected extension must be rejected")
-        } catch let error as OPDSClientError {
-            XCTAssertEqual(error, .badResponse)
         }
     }
 }

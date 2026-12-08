@@ -6,6 +6,35 @@ import XCTest
 @MainActor
 final class LocalLibrarySearchTests: XCTestCase {
 
+    func testRepeatedBodyMatchesHaveDistinctHitIDs() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let book = Book(title: "同章搜索", sourceType: .customAPI)
+        context.insert(book)
+        let text = String(repeating: "甲", count: 70) + "目标"
+            + String(repeating: "乙", count: 70) + "目标"
+            + String(repeating: "丙", count: 70) + "目标" + String(repeating: "丁", count: 70)
+        context.insert(Chapter(index: 0, title: "第一章", cachedContent: text, book: book))
+        try context.save()
+        let service = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        let task = service.search(keyword: "目标", in: context, onBatch: { hits += $0 }, onFinish: {})
+        await task.value
+        XCTAssertEqual(hits.count, 3, "前置：同章三处匹配均已返回")
+        XCTAssertEqual(Set(hits.map(\.snippet)).count, 3, "前置：确实是三段不同位置")
+        XCTAssertEqual(Set(hits.map(\.id)).count, hits.count, "ForEach 使用的 ID 不得因 snippet 相对位置相同而重复")
+    }
+
+    func testDiacriticInsensitiveSearchReturnsOriginalStringOffsets() throws {
+        let text = "Cafe\u{301} 后面目标。"
+        let matches = LocalLibraryMatcher.ranges(of: "目标", in: text, limit: 1)
+        let match = try XCTUnwrap(matches.first)
+        let actual = (text as NSString).substring(with: NSRange(location: match.lowerBound, length: match.count))
+        XCTAssertEqual(actual, "目标", "前文存在组合音标时，命中范围也必须映射回原文")
+        let snippet = LocalLibraryMatcher.snippet(in: text, around: match)
+        XCTAssertEqual((snippet.text as NSString).substring(with: NSRange(location: snippet.highlight.lowerBound, length: snippet.highlight.count)), "目标")
+    }
+
     // MARK: - Matching
 
     func testFindsAllOccurrencesCaseInsensitively() {
@@ -73,6 +102,31 @@ final class LocalLibrarySearchTests: XCTestCase {
 
     // MARK: - Coordinator
 
+    func testBodySearchRetainsTheMatchedBodyParagraph() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let book = Book(title: "定位书", sourceType: .localTXT)
+        let chapter = Chapter(index: 7, title: "第八章", cachedContent: "第八章\n第一段正文。\n第二段包含定位关键词。")
+        context.insert(book)
+        context.insert(chapter)
+        chapter.book = book
+        try context.save()
+        let service = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        await service.search(keyword: "定位关键词", in: context, onBatch: { hits += $0 }, onFinish: {}).value
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertEqual(hits.first?.chapterIndex, 7)
+        XCTAssertEqual(hits.first?.paragraphIndex, 1, "正文定位必须使用去除重复章标题后的段落坐标")
+    }
+
+    func testSnippetHighlightStaysAlignedWhenTheLeftBoundarySplitsASurrogatePair() {
+        let text = "😀" + String(repeating: "甲", count: 35) + "目标" + String(repeating: "乙", count: 50)
+        let match = LocalLibraryMatcher.ranges(of: "目标", in: text, limit: 1)[0]
+        let snippet = LocalLibraryMatcher.snippet(in: text, around: match)
+        let selected = (snippet.text as NSString).substring(with: NSRange(snippet.highlight))
+        XCTAssertEqual(selected, "目标")
+    }
+
     func testCoordinatorFindsBodyNotesAndBookmarks() async throws {
         let container = try makeContainer()
         let context = container.mainContext
@@ -101,6 +155,88 @@ final class LocalLibrarySearchTests: XCTestCase {
         XCTAssertTrue(hits.allSatisfy { $0.bookID == book.id })
         XCTAssertEqual(hits.first(where: { $0.kind == .note })?.chapterIndex, 1)
         XCTAssertEqual(hits.first(where: { $0.kind == .bookmark })?.chapterIndex, 2)
+    }
+
+    func testNoteAndBookmarkHitsKeepTheirOriginalPositionKinds() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let suite = "LocalLibrarySearchTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let book = Book(title: "位置坐标", sourceType: .localTXT)
+        context.insert(book)
+        book.chapters = [
+            Chapter(index: 7, title: "开篇", cachedContent: "开篇正文。", book: book),
+            Chapter(index: 42, title: "长章", cachedContent: String(repeating: "很长的前文铺满书页。\n", count: 80) + "目标正文。", book: book)
+        ]
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults))
+        defer { vm.setPrivacyLocked(true) }
+        vm.viewportSize = CGSize(width: 320, height: 480)
+        await vm.loadChapter(at: 1)
+        let bodyOffset = (vm.fullAttributedText.string as NSString).range(of: "目标正文").location
+        let expectedPage = TextPaginator.pageIndex(forCharOffset: bodyOffset, in: vm.pageSlices)
+        XCTAssertGreaterThan(expectedPage, 0)
+        context.insert(LocalReaderNote(bookID: book.id, chapterIndex: 1, paragraphIndex: 80, content: "坐标笔记"))
+        let textMark = Bookmark(chapterIndex: 1, chapterTitle: "长章", charOffset: bodyOffset,
+            excerpt: "坐标文字书签", book: book, positionKind: .textUTF16)
+        let speechMark = Bookmark(chapterIndex: 1, chapterTitle: "长章", charOffset: 81,
+            excerpt: "坐标朗读书签", book: book, positionKind: .ttsParagraph)
+        context.insert(textMark)
+        context.insert(speechMark)
+        let legacyMark = Bookmark(chapterIndex: 1, chapterTitle: "长章", charOffset: 81,
+            excerpt: "坐标旧书签", book: book)
+        context.insert(legacyMark)
+        try context.save()
+        let service = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        await service.search(keyword: "坐标", in: context, onBatch: { hits += $0 }, onFinish: {}).value
+        let note = try XCTUnwrap(hits.first(where: { $0.kind == .note }))
+        let text = try XCTUnwrap(hits.first(where: { $0.id == "bookmark-\(textMark.id.uuidString)" }))
+        let speech = try XCTUnwrap(hits.first(where: { $0.id == "bookmark-\(speechMark.id.uuidString)" }))
+        for hit in [note, text, speech] {
+            await vm.loadChapter(at: 0)
+            await vm.loadLocalLibraryTarget(hit.readingTarget)
+            XCTAssertEqual(vm.currentChapterIndex, 1)
+            XCTAssertEqual(vm.currentPageIndex, expectedPage, hit.id)
+            XCTAssertNil(vm.errorMessage)
+        }
+        let legacy = try XCTUnwrap(hits.first(where: { $0.id == "bookmark-\(legacyMark.id.uuidString)" }))
+        await vm.loadChapter(at: 0)
+        await vm.loadLocalLibraryTarget(legacy.readingTarget)
+        XCTAssertEqual(vm.currentChapterIndex, 0, "未确认坐标种类的旧 TXT 书签仍需修复确认")
+        XCTAssertNotNil(vm.errorMessage)
+    }
+
+    func testBodyTargetResolvesStableChapterIdentityAfterReorderingAndRejectsRemoval() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let suite = "LocalLibrarySearchTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let book = Book(title: "章节身份", sourceType: .localTXT)
+        context.insert(book)
+        let first = Chapter(index: 7, title: "开篇", cachedContent: "开篇正文", book: book)
+        let target = Chapter(index: 42, title: "尾章", cachedContent: "只有此章有定位目标", book: book)
+        book.chapters = [first, target]
+        try context.save()
+        let service = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        await service.search(keyword: "定位目标", in: context, onBatch: { hits += $0 }, onFinish: {}).value
+        let hit = try XCTUnwrap(hits.first)
+        let added = Chapter(index: 0, title: "新增前言", cachedContent: "前言", book: book)
+        context.insert(added)
+        try context.save()
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults))
+        defer { vm.setPrivacyLocked(true) }
+        await vm.loadLocalLibraryTarget(hit.readingTarget)
+        XCTAssertEqual(vm.currentChapterIndex, 2, "稳定章节身份优先于搜索时的数组下标")
+        XCTAssertTrue(vm.currentChapterText.contains("定位目标"))
+        vm.chapters = [first]
+        await vm.loadChapter(at: 0)
+        let rendered = vm.renderToken
+        await vm.loadLocalLibraryTarget(hit.readingTarget)
+        XCTAssertEqual(vm.renderToken, rendered, "目标章节已删除时不可回退到同下标的其他章节")
+        XCTAssertEqual(vm.currentChapterText, "开篇正文")
     }
 
     func testPerBookLimitIsEnforced() async throws {

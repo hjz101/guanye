@@ -168,11 +168,24 @@ extension ReaderViewModel {
         return nil
     }
 
-    func jumpToPage(_ targetPageIndex: Int) {
+    func jumpToPage(_ targetPageIndex: Int, scrollCharOffset: Int? = nil) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(targetPageIndex) else { return }
         currentPageIndex = targetPageIndex
         currentCharOffset = pageSlices[targetPageIndex].range.location
+        publishScrollAnchor(charOffset: scrollCharOffset)
         saveProgress()
+    }
+
+    func jumpToParagraph(_ index: Int) {
+        var offset: Int?
+        fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: NSRange(location: 0, length: fullAttributedText.length)) { value, range, stop in
+            if value as? Int == index {
+                offset = range.location
+                stop.pointee = true
+            }
+        }
+        guard let offset, let page = pageIndex(containingParagraph: index) else { return }
+        jumpToPage(page, scrollCharOffset: offset)
     }
 
     func deleteLocalNote(_ note: LocalReaderNote) {

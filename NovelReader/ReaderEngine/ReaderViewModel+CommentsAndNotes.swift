@@ -1,0 +1,297 @@
+import Foundation
+import SwiftData
+import UIKit
+
+extension ReaderViewModel {
+    // MARK: - Paragraph / God / Chapter Comments & Local Notes
+
+    struct CommentSelection: Identifiable {
+        let anchor: CommentAnchor
+        let chapterID: UUID?
+        let chapterGeneration: UInt64
+        var id: String { anchor.id }
+    }
+
+    func commentSelection(for anchor: CommentAnchor) -> CommentSelection {
+        CommentSelection(
+            anchor: anchor,
+            chapterID: chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].id : nil,
+            chapterGeneration: chapterLoadGeneration
+        )
+    }
+
+    func commentAnchor(for selection: CommentSelection) -> CommentAnchor? {
+        guard selection.chapterGeneration == chapterLoadGeneration,
+              chapters.indices.contains(currentChapterIndex),
+              selection.chapterID == chapters[currentChapterIndex].id,
+              !isPrivacyLocked else { return nil }
+        if let anchor = chapterComments.anchors.first(where: { $0.id == selection.anchor.id }) {
+            return anchor
+        }
+        let anchor = selection.anchor
+        guard anchor.remoteURL == nil else { return nil }
+        if anchor.kind == .chapter, anchor.paragraphIndex == -1,
+           anchor.id == "local-chapter-\(currentChapterIndex)" {
+            return chapterCommentAnchor()
+        }
+        if anchor.kind == .paragraph, cleanedParagraphs.indices.contains(anchor.paragraphIndex),
+           anchor.id == "local-para-\(anchor.paragraphIndex)" {
+            return paragraphCommentAnchor(for: anchor.paragraphIndex, paragraphText: cleanedParagraphs[anchor.paragraphIndex])
+        }
+        return nil
+    }
+
+    func submitLocalNote(_ content: String, for selection: CommentSelection) {
+        guard let anchor = commentAnchor(for: selection) else { return }
+        addLocalNote(paragraphIndex: anchor.paragraphIndex, excerpt: anchor.previewText, content: content)
+    }
+
+    var cleanedParagraphs: [String] {
+        currentChapterText
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    var chapterGodHighlights: [CommentAnchor] {
+        chapterComments.anchors.filter { $0.kind == .godComment }
+    }
+
+    var totalChapterCommentCount: Int {
+        let chapterCount = chapterComments.chapterAnchor?.count ?? 0
+        if chapterCount > 0 { return chapterCount }
+        return chapterComments.anchors.reduce(0) { $0 + $1.count }
+    }
+
+    func chapterCommentAnchor() -> CommentAnchor {
+        if let existing = chapterComments.chapterAnchor {
+            return existing
+        }
+        let localCount = localNotes(for: -1).count
+        return CommentAnchor(
+            id: "local-chapter-\(currentChapterIndex)",
+            paragraphIndex: -1,
+            kind: .chapter,
+            count: localCount,
+            previewText: "",
+            remoteURL: nil,
+            title: "本章说"
+        )
+    }
+
+    func paragraphCommentAnchor(for paragraphIndex: Int, paragraphText: String) -> CommentAnchor {
+        if let existing = chapterComments.paragraphAnchorsByIndex[paragraphIndex] {
+            return existing
+        }
+        return CommentAnchor(
+            id: "local-para-\(paragraphIndex)",
+            paragraphIndex: paragraphIndex,
+            kind: .paragraph,
+            count: localNotes(for: paragraphIndex).count,
+            previewText: String(paragraphText.prefix(60)),
+            remoteURL: nil,
+            title: "段评批注"
+        )
+    }
+
+    func localNotes(for paragraphIndex: Int) -> [LocalReaderNote] {
+        currentChapterLocalNotes.filter { $0.paragraphIndex == paragraphIndex }
+    }
+
+    func addLocalNote(paragraphIndex: Int, excerpt: String, content: String) {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let note = LocalReaderNote(
+            bookID: book.id,
+            chapterIndex: currentChapterIndex,
+            paragraphIndex: paragraphIndex,
+            paragraphExcerpt: excerpt,
+            content: trimmed,
+            bookTitle: book.title,
+            chapterTitle: currentChapterTitle
+        )
+        modelContext.insert(note)
+        try? modelContext.save()
+        reloadLocalNotesAndMergeComments()
+        repaginate(preservingOffset: true)
+    }
+
+    /// Adds, recolors, or clears a multi-color highlight underline on a paragraph.
+    func toggleHighlight(paragraphIndex: Int, paragraphText: String, color: HighlightInkColor) {
+        let existing = currentChapterLocalNotes.first {
+            $0.paragraphIndex == paragraphIndex && !$0.highlightColorHex.isEmpty
+        }
+        if let existing {
+            if existing.highlightColorHex == color.hex {
+                if existing.content.isEmpty {
+                    modelContext.delete(existing)
+                } else {
+                    existing.highlightColorHex = ""
+                }
+            } else {
+                existing.highlightColorHex = color.hex
+            }
+        } else {
+            let note = LocalReaderNote(
+                bookID: book.id,
+                chapterIndex: currentChapterIndex,
+                paragraphIndex: paragraphIndex,
+                paragraphExcerpt: paragraphText.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: "",
+                highlightColorHex: color.hex,
+                bookTitle: book.title,
+                chapterTitle: currentChapterTitle
+            )
+            modelContext.insert(note)
+        }
+        try? modelContext.save()
+        reloadLocalNotesAndMergeComments()
+    }
+
+    /// Finds which 0-based paginated page contains the given 0-based body paragraph index (for TTS auto-follow).
+    func pageIndex(containingParagraph targetParagraphIndex: Int) -> Int? {
+        guard targetParagraphIndex >= 0, !pageSlices.isEmpty else { return nil }
+        let fullLen = fullAttributedText.length
+        for (idx, slice) in pageSlices.enumerated() {
+            let clamped = NSIntersectionRange(slice.range, NSRange(location: 0, length: fullLen))
+            guard clamped.length > 0 else { continue }
+            var found = false
+            fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: clamped) { value, _, stop in
+                if let pIdx = value as? Int, pIdx == targetParagraphIndex {
+                    found = true
+                    stop.pointee = true
+                }
+            }
+            if found { return idx }
+        }
+        return nil
+    }
+
+    func jumpToPage(_ targetPageIndex: Int) {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(targetPageIndex) else { return }
+        currentPageIndex = targetPageIndex
+        currentCharOffset = pageSlices[targetPageIndex].range.location
+        saveProgress()
+    }
+
+    func deleteLocalNote(_ note: LocalReaderNote) {
+        modelContext.delete(note)
+        try? modelContext.save()
+        reloadLocalNotesAndMergeComments()
+        repaginate(preservingOffset: true)
+    }
+
+    /// Adds a one-tap plain-text purification rule scoped to this book and immediately refreshes the chapter.
+    func addQuickReplaceRule(for targetText: String) {
+        let trimmed = targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let shortLabel = String(trimmed.prefix(16))
+        let rule = ReplaceRule(
+            name: "快捷净化：\(shortLabel)",
+            pattern: trimmed,
+            replacement: "",
+            isRegex: false,
+            isEnabled: true,
+            scope: book.title
+        )
+        modelContext.insert(rule)
+        try? modelContext.save()
+
+        let cleaned = applyActiveReplaceRules(to: rawChapterText)
+        rawChapterText = cleaned
+        currentChapterText = settings.chineseScriptMode.convert(cleaned)
+        repaginate(preservingOffset: true)
+    }
+
+    private func reloadLocalNotesAndMergeComments() {
+        let state = localNotesAndComments(chapterIndex: currentChapterIndex, baseComments: baseChapterComments)
+        currentChapterLocalNotes = state.notes
+        paragraphHighlights = state.highlights
+        chapterComments = state.comments
+    }
+
+    func localNotesAndComments(
+        chapterIndex targetChapterIndex: Int,
+        baseComments: ChapterCommentsBundle
+    ) -> (notes: [LocalReaderNote], highlights: [Int: String], comments: ChapterCommentsBundle) {
+        let targetBookID = book.id
+        let descriptor = FetchDescriptor<LocalReaderNote>(
+            predicate: #Predicate { $0.bookID == targetBookID && $0.chapterIndex == targetChapterIndex },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        let notes = (try? modelContext.fetch(descriptor)) ?? []
+        var hiMap: [Int: String] = [:]
+        for n in notes where n.paragraphIndex >= 0 && !n.highlightColorHex.isEmpty {
+            if hiMap[n.paragraphIndex] == nil {
+                hiMap[n.paragraphIndex] = n.highlightColorHex
+            }
+        }
+        var mergedAnchors = baseComments.anchors
+        let notesByPara = Dictionary(grouping: notes, by: \.paragraphIndex)
+
+        for (paraIdx, paraNotes) in notesByPara {
+            guard !paraNotes.isEmpty else { continue }
+            if paraIdx < 0 {
+                if let existingIdx = mergedAnchors.firstIndex(where: { $0.kind == .chapter }) {
+                    let old = mergedAnchors[existingIdx]
+                    mergedAnchors[existingIdx] = CommentAnchor(
+                        id: old.id,
+                        paragraphIndex: -1,
+                        kind: .chapter,
+                        count: old.count + paraNotes.count,
+                        previewText: old.previewText,
+                        remoteURL: old.remoteURL,
+                        title: old.title,
+                        nativeComments: old.nativeComments
+                    )
+                } else {
+                    mergedAnchors.append(CommentAnchor(
+                        id: "local-chapter-\(targetChapterIndex)",
+                        paragraphIndex: -1,
+                        kind: .chapter,
+                        count: paraNotes.count,
+                        previewText: "",
+                        remoteURL: nil,
+                        title: "本章说"
+                    ))
+                }
+            } else {
+                if let existingIdx = mergedAnchors.firstIndex(where: { $0.kind == .paragraph && $0.paragraphIndex == paraIdx }) {
+                    let old = mergedAnchors[existingIdx]
+                    mergedAnchors[existingIdx] = CommentAnchor(
+                        id: old.id,
+                        paragraphIndex: paraIdx,
+                        kind: .paragraph,
+                        count: old.count + paraNotes.count,
+                        previewText: old.previewText,
+                        remoteURL: old.remoteURL,
+                        title: old.title,
+                        nativeComments: old.nativeComments
+                    )
+                } else {
+                    mergedAnchors.append(CommentAnchor(
+                        id: "local-para-\(paraIdx)",
+                        paragraphIndex: paraIdx,
+                        kind: .paragraph,
+                        count: paraNotes.count,
+                        previewText: paraNotes.first?.paragraphExcerpt ?? "",
+                        remoteURL: nil,
+                        title: "段评批注"
+                    ))
+                }
+            }
+        }
+
+        return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
+    }
+
+    private func applyActiveReplaceRules(to raw: String) -> String {
+        ReplaceRuleEngine.apply(rules: activeReplaceRules(), to: raw, bookTitle: book.title)
+    }
+
+    func activeReplaceRules() -> [ReplaceRuleSnapshot] {
+        let descriptor = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
+        return ((try? modelContext.fetch(descriptor)) ?? []).map(\.snapshot)
+    }
+}

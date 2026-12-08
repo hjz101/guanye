@@ -1,0 +1,219 @@
+import Foundation
+import SwiftData
+import UIKit
+
+extension ReaderViewModel {
+    func updateViewportSize(_ size: CGSize) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 40, size.height > 80 else { return }
+        if abs(size.width - viewportSize.width) > 0.5 || abs(size.height - viewportSize.height) > 0.5 {
+            viewportSize = size
+            repaginate(preservingOffset: true)
+        }
+    }
+
+    func applyTypographyChange() {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
+        // Debounce continuous slider changes: converting text is cheap, CoreText pagination is not.
+        if !rawChapterTitle.isEmpty {
+            currentChapterTitle = settings.chineseScriptMode.convert(rawChapterTitle)
+        }
+        if !rawChapterText.isEmpty {
+            currentChapterText = settings.chineseScriptMode.convert(rawChapterText)
+        }
+        typographyTask?.cancel()
+        let generation = chapterLoadGeneration
+        typographyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, generation == self.chapterLoadGeneration else { return }
+                self.repaginate(preservingOffset: true)
+            }
+        }
+    }
+
+    func repaginate(preservingOffset: Bool) {
+        // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
+        let config = settings.typographyConfig(forBookTitle: book.title)
+        let attr = TextPaginator.buildAttributedChapter(
+            title: currentChapterTitle,
+            content: currentChapterText,
+            config: config,
+            comments: chapterComments,
+            showComments: settings.showInlineComments
+        )
+        let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        guard !slices.isEmpty else {
+            if errorMessage == nil || hasPaginationError {
+                errorMessage = Self.paginationErrorMessage
+                hasPaginationError = true
+            }
+            return
+        }
+        if hasPaginationError, errorMessage == Self.paginationErrorMessage {
+            errorMessage = nil
+            hasPaginationError = false
+        }
+        activeTypographyConfig = config
+        fullAttributedText = attr
+        verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
+        pageSlices = slices
+
+        if preservingOffset {
+            currentPageIndex = TextPaginator.pageIndex(forCharOffset: currentCharOffset, in: pageSlices)
+        } else {
+            currentPageIndex = 0
+        }
+
+        if pageSlices.indices.contains(currentPageIndex) {
+            currentCharOffset = pageSlices[currentPageIndex].range.location
+        }
+        renderToken = UUID()
+    }
+
+    func handlePageChanged(to pageIndex: Int) {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(pageIndex) else { return }
+        currentPageIndex = pageIndex
+        currentCharOffset = pageSlices[pageIndex].range.location
+        if deferIntraChapterPersistence {
+            scheduleDebouncedProgressSave()
+        } else {
+            let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+            saveProgress(updateLastReadAt: shouldTouchTimestamp)
+        }
+    }
+
+    private func scheduleDebouncedProgressSave() {
+        hasPendingProgressSave = true
+        progressSaveTask?.cancel()
+        let generation = currentPrivacyGeneration()
+        progressSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard let self, !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
+            self.flushProgressSave(updateLastReadAt: Date().timeIntervalSince(self.book.lastReadAt) >= 30)
+        }
+    }
+
+    func flushProgressSave(updateLastReadAt: Bool = true) {
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        guard hasPendingProgressSave else { return }
+        hasPendingProgressSave = false
+        saveProgress(updateLastReadAt: updateLastReadAt)
+    }
+
+    var aiReadContextText: String {
+        guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
+        if settings.pageTurnMode == .vertical {
+            let paragraphs = cleanedParagraphs
+            return visibleAIParagraphs.keys.sorted().compactMap { index in
+                guard paragraphs.indices.contains(index),
+                      visibleAIParagraphs[index] == paragraphs[index] else { return nil }
+                return paragraphs[index]
+            }.joined(separator: "\n")
+        }
+        guard pageSlices.indices.contains(currentPageIndex) else { return "" }
+        return AIReadingContext.readText(from: fullAttributedText, throughUTF16Offset: NSMaxRange(pageSlices[currentPageIndex].range))
+    }
+
+    func markVerticalChapterEndVisible(renderToken: UUID) {
+        guard settings.pageTurnMode == .vertical, self.renderToken == renderToken,
+              renderedChapterIndex == currentChapterIndex else { return }
+        saveProgress(finishedChapter: true)
+    }
+
+    func markAIParagraphVisible(_ index: Int, text: String) {
+        let paragraphs = cleanedParagraphs
+        guard renderedChapterIndex == currentChapterIndex, paragraphs.indices.contains(index),
+              paragraphs[index] == text else { return }
+        visibleAIParagraphs[index] = text
+    }
+
+    func turnPageForward() async {
+        if currentPageIndex + 1 < pageSlices.count {
+            handlePageChanged(to: currentPageIndex + 1)
+        } else {
+            await goToNextChapter()
+        }
+    }
+
+    func turnPageBackward() async {
+        if currentPageIndex > 0 {
+            handlePageChanged(to: currentPageIndex - 1)
+        } else {
+            await goToPreviousChapter(jumpToLastPage: true)
+        }
+    }
+
+    func goToNextChapter() async {
+        guard currentChapterIndex + 1 < chapters.count else { return }
+        await loadChapter(at: currentChapterIndex + 1, targetCharOffset: 0, jumpToLastPage: false)
+    }
+
+    func goToPreviousChapter(jumpToLastPage: Bool = true) async {
+        guard currentChapterIndex > 0 else { return }
+        await loadChapter(at: currentChapterIndex - 1, targetCharOffset: 0, jumpToLastPage: jumpToLastPage)
+    }
+
+    func toggleBookmark() {
+        if let existing = book.bookmarks.first(where: {
+            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+        }) {
+            modelContext.delete(existing)
+        } else {
+            let excerpt: String
+            if pageSlices.indices.contains(currentPageIndex), !pageSlices[currentPageIndex].plainTextPreview.isEmpty {
+                excerpt = pageSlices[currentPageIndex].plainTextPreview
+            } else {
+                excerpt = String(currentChapterText.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+            }
+            let bookmark = Bookmark(
+                chapterIndex: currentChapterIndex,
+                chapterTitle: currentChapterTitle,
+                charOffset: currentCharOffset,
+                excerpt: excerpt,
+                book: book,
+                positionKind: .textUTF16
+            )
+            modelContext.insert(bookmark)
+        }
+        try? modelContext.save()
+    }
+
+    func deleteBookmark(_ bookmark: Bookmark) {
+        modelContext.delete(bookmark)
+        try? modelContext.save()
+    }
+
+    func jumpToBookmark(_ bookmark: Bookmark) async {
+        if bookmark.positionKind == .audioSeconds || (book.sourceType == .localTXT && bookmark.positionKind == nil) {
+            errorMessage = "请先在修复目录中确认这条旧标记的正文位置或朗读段落。"
+            return
+        }
+        if bookmark.positionKind == .ttsParagraph {
+            await loadChapter(at: bookmark.chapterIndex, targetCharOffset: 0)
+            guard currentChapterIndex == bookmark.chapterIndex else { return }
+            let paragraph = bookmark.charOffset - (currentChapterTitle.isEmpty ? 0 : 1)
+            if let page = pageIndex(containingParagraph: paragraph) { jumpToPage(page) }
+            return
+        }
+        await loadChapter(at: bookmark.chapterIndex, targetCharOffset: bookmark.charOffset, jumpToLastPage: false)
+    }
+
+    func saveProgress(updateLastReadAt: Bool = true, finishedChapter: Bool? = nil) {
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        hasPendingProgressSave = false
+        book.updateUnreadProgress(position: currentChapterIndex,
+            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1))
+        book.currentChapterIndex = currentChapterIndex
+        book.currentCharOffset = currentCharOffset
+        if updateLastReadAt {
+            book.lastReadAt = .now
+        }
+        try? modelContext.save()
+    }
+}

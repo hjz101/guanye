@@ -147,6 +147,8 @@ final class ReaderPageContentViewController: UIViewController {
     private var footerLeftView: UIView?
     private var footerCenterView: UIView?
     private var footerRightView: UIView?
+    private var footerProgressTrackView: UIView?
+    private var footerProgressFillView: UIView?
     private var timeLabels: [UILabel] = []
     private var batteryIcons: [ReaderBatteryIconView] = []
     private var registeredWithTicker = false
@@ -226,6 +228,21 @@ final class ReaderPageContentViewController: UIViewController {
             divider.isUserInteractionEnabled = false
             view.addSubview(divider)
             self.headerDividerView = divider
+        }
+
+        if hf.progressBarStyle != .hidden {
+            let track = UIView()
+            track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.10)
+            track.layer.cornerRadius = 1
+            track.isUserInteractionEnabled = false
+            let fill = UIView()
+            fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
+            fill.layer.cornerRadius = 1
+            fill.isUserInteractionEnabled = false
+            track.addSubview(fill)
+            view.addSubview(track)
+            self.footerProgressTrackView = track
+            self.footerProgressFillView = fill
         }
 
         if !timeLabels.isEmpty || !batteryIcons.isEmpty {
@@ -369,6 +386,13 @@ final class ReaderPageContentViewController: UIViewController {
             let s = v.bounds.size
             let w = min(s.width, contentW * 0.45)
             v.frame = CGRect(x: bounds.width - margin - w, y: footerBottom - s.height, width: w, height: s.height)
+        }
+        if let track = footerProgressTrackView, let fill = footerProgressFillView {
+            let trackH: CGFloat = config.headerFooterStyle.progressBarStyle == .chapterTicks ? 2.0 : 1.5
+            let trackY = min(bounds.height - max(4, safeBottom * 0.45), footerBottom + 4)
+            track.frame = CGRect(x: margin, y: trackY, width: contentW, height: trackH)
+            let progressFraction = CGFloat(pageIndex + 1) / CGFloat(max(1, pageCount))
+            fill.frame = CGRect(x: 0, y: 0, width: max(4, contentW * min(1, max(0, progressFraction))), height: trackH)
         }
     }
 

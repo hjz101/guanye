@@ -549,10 +549,14 @@ extension LegadoJSSandbox {
                 let decrypted = LegadoJSSandbox.aesGcmDecryptBytes(key: keyData, iv: ivData, combinedCipherAndTag: combinedData, tagBitLength: tagBits)
                 return decrypted.map { Int($0) }
             }
+            let topPrivateDomainFn: @convention(block) (String) -> String = { urlString in
+                LegadoJSSandbox.topPrivateDomain(for: urlString)
+            }
             context.setObject(sleepFn, forKeyedSubscript: "__legadoSleep" as NSString)
             context.setObject(strToUtf8BytesFn, forKeyedSubscript: "__legadoStrToUtf8" as NSString)
             context.setObject(utf8BytesToStrFn, forKeyedSubscript: "__legadoUtf8ToStr" as NSString)
             context.setObject(aesGcmOpenFn, forKeyedSubscript: "__legadoAesGcmOpen" as NSString)
+            context.setObject(topPrivateDomainFn, forKeyedSubscript: "__legadoTopPrivateDomain" as NSString)
             context.evaluateScript(LegadoJSSandbox.rhinoCompatibilityShim)
 
             // 8. Inject `jsLib` ONCE

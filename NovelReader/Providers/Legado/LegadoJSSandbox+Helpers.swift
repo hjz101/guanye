@@ -1,0 +1,317 @@
+import CommonCrypto
+import CryptoKit
+import Foundation
+import JavaScriptCore
+
+extension LegadoJSSandbox {
+    // MARK: - Rhino Compatibility Shim
+
+    static let rhinoCompatibilityShim = """
+    function __legadoAttachMapGet(obj) {
+      if (obj && typeof obj === 'object' && !Array.isArray(obj) && typeof obj.get !== 'function') {
+        try {
+          Object.defineProperty(obj, 'get', {
+            enumerable: false,
+            configurable: true,
+            value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k) ? obj[k] : null; }
+          });
+          Object.defineProperty(obj, 'containsKey', {
+            enumerable: false,
+            configurable: true,
+            value: function(k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+          });
+        } catch (e) {}
+      }
+      return obj;
+    }
+    (function() {
+      if (typeof source !== 'undefined' && typeof source.getLoginInfoMap === 'function') {
+        var __origGetLoginInfoMap = source.getLoginInfoMap;
+        source.getLoginInfoMap = function() {
+          return __legadoAttachMapGet(__origGetLoginInfoMap() || {});
+        };
+      }
+    })();
+    var Packages = {
+      android: {
+        util: {
+          Base64: {
+            encodeToString: function(input, flags) {
+              if (typeof input === 'string') return input;
+              return String(input || '');
+            }
+          }
+        }
+      },
+      java: {
+        lang: {
+          Thread: {
+            sleep: function(ms) { __legadoSleep(Number(ms) || 0); }
+          },
+          System: {
+            arraycopy: function(src, srcPos, dest, destPos, length) {
+              for (var i = 0; i < length; i++) {
+                dest[destPos + i] = src[srcPos + i];
+              }
+            }
+          },
+          String: function(v, charset) {
+            var str = Array.isArray(v) ? __legadoUtf8ToStr(v) : String(v == null ? '' : v);
+            if (!(this instanceof Packages.java.lang.String)) return str;
+            this._str = str;
+            this.getBytes = function(cs) { return __legadoStrToUtf8(this._str); };
+            this.toString = function() { return this._str; };
+            this.valueOf = function() { return this._str; };
+          }
+        },
+        util: {
+          Arrays: {
+            copyOf: function(arr, newLen) {
+              var out = new Array(newLen);
+              for (var i = 0; i < newLen; i++) {
+                out[i] = (i < arr.length) ? arr[i] : 0;
+              }
+              return out;
+            }
+          }
+        },
+        net: {
+          URL: function(u) {
+            var s = String(u || '');
+            var m = s.match(/^(https?:)\\/\\/([^\\/?#]+)([^?#]*)/i);
+            this._raw = s;
+            this._protocol = m ? m[1].replace(':', '') : 'https';
+            this._host = m ? m[2] : '';
+            this._path = m ? (m[3] || '/') : '/';
+            this.getHost = function() { return this._host.split(':')[0]; };
+            this.getProtocol = function() { return this._protocol; };
+            this.getPath = function() { return this._path; };
+            this.toString = function() { return this._raw; };
+          }
+        }
+      },
+      javax: {
+        crypto: {
+          spec: {
+            SecretKeySpec: function(keyBytes, algo) {
+              this.keyBytes = keyBytes;
+              this.algo = algo;
+            },
+            GCMParameterSpec: function(tLen, ivBytes) {
+              this.tLen = tLen;
+              this.ivBytes = ivBytes;
+            }
+          },
+          Cipher: {
+            ENCRYPT_MODE: 1,
+            DECRYPT_MODE: 2,
+            getInstance: function(transformation) {
+              return {
+                _transformation: String(transformation || ''),
+                _mode: 2,
+                _keySpec: null,
+                _paramSpec: null,
+                init: function(mode, keySpec, paramSpec) {
+                  this._mode = mode;
+                  this._keySpec = keySpec;
+                  this._paramSpec = paramSpec;
+                },
+                doFinal: function(inputBytes) {
+                  if (this._transformation.toUpperCase().indexOf('GCM') >= 0 && this._mode === 2) {
+                    var res = __legadoAesGcmOpen(
+                      this._keySpec.keyBytes,
+                      this._paramSpec.ivBytes,
+                      inputBytes,
+                      this._paramSpec.tLen || 128
+                    );
+                    if (!res || res.length === 0) throw new Error('AES-GCM decrypt failed');
+                    return res;
+                  }
+                  throw new Error('Unsupported Cipher: ' + this._transformation);
+                }
+              };
+            }
+          }
+        }
+      }
+    };
+    var javaImporter = function() { return {}; };
+    var JavaImporter = javaImporter;
+    """
+
+    // MARK: - Binary / Crypto Helpers
+
+    static func convertChineseScript(_ text: String, toTraditional: Bool) -> String {
+        guard !text.isEmpty else { return text }
+        let mutable = NSMutableString(string: text)
+        let transform = (toTraditional ? "Hans-Hant" : "Hant-Hans") as CFString
+        CFStringTransform(mutable, nil, transform, false)
+        return mutable as String
+    }
+
+    static func aesGcmDecryptBytes(key: Data, iv: Data, combinedCipherAndTag: Data, tagBitLength: Int = 128) -> Data {
+        let tagLen = max(12, tagBitLength / 8)
+        guard combinedCipherAndTag.count >= tagLen else { return Data() }
+        let cipherCount = combinedCipherAndTag.count - tagLen
+        let ciphertext = combinedCipherAndTag.prefix(cipherCount)
+        let tag = combinedCipherAndTag.suffix(tagLen)
+        do {
+            let symKey = SymmetricKey(data: key)
+            let nonce = try AES.GCM.Nonce(data: iv)
+            let sealedBox = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+            return try AES.GCM.open(sealedBox, using: symKey)
+        } catch {
+            return Data()
+        }
+    }
+
+    static func hexDecodeToString(_ hex: String) -> String {
+        let clean = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 2, clean.count % 2 == 0 else { return "" }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(clean.count / 2)
+        var idx = clean.startIndex
+        while idx < clean.endIndex {
+            let next = clean.index(idx, offsetBy: 2)
+            guard let byte = UInt8(clean[idx..<next], radix: 16) else { return "" }
+            bytes.append(byte)
+            idx = next
+        }
+        return String(data: Data(bytes), encoding: .utf8) ?? ""
+    }
+
+    static func decodeDataHTMLURL(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("data:text/html"),
+              let commaIdx = trimmed.firstIndex(of: ",") else {
+            return nil
+        }
+        let meta = trimmed[..<commaIdx].lowercased()
+        let payload = String(trimmed[trimmed.index(after: commaIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if meta.contains(";base64") {
+            let cleaned = payload
+                .replacingOccurrences(of: "\n", with: "")
+                .replacingOccurrences(of: "\r", with: "")
+                .replacingOccurrences(of: " ", with: "")
+            guard let data = Data(base64Encoded: cleaned),
+                  let html = String(data: data, encoding: .utf8) else {
+                return nil
+            }
+            return html
+        }
+        return payload.removingPercentEncoding ?? payload
+    }
+
+    static func aesCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        symmetricCryptBase64(input: input, key: key, iv: iv, transformation: transformation, decrypt: decrypt)
+    }
+
+    /// Supports both AES and 3DES/DESede (`DESede/CBC/PKCS5Padding`, `AES/CBC/PKCS7Padding`, `ECB`, `NoPadding`).
+    static func symmetricCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        let upper = transformation.uppercased()
+        let is3DES = upper.contains("DESEDE") || upper.contains("3DES") || upper.contains("TRIPLEDES")
+
+        let algorithm: CCAlgorithm
+        let keySize: Int
+        let blockSize: Int
+
+        let rawKey = Data(key.utf8)
+        var paddedKey = rawKey
+
+        if is3DES {
+            algorithm = CCAlgorithm(kCCAlgorithm3DES)
+            keySize = kCCKeySize3DES
+            blockSize = kCCBlockSize3DES
+            if paddedKey.count < keySize {
+                paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
+            } else if paddedKey.count > keySize {
+                paddedKey = paddedKey.prefix(keySize)
+            }
+        } else {
+            algorithm = CCAlgorithm(kCCAlgorithmAES)
+            blockSize = kCCBlockSizeAES128
+            if rawKey.count <= kCCKeySizeAES128 {
+                keySize = kCCKeySizeAES128
+            } else if rawKey.count <= kCCKeySizeAES192 {
+                keySize = kCCKeySizeAES192
+            } else {
+                keySize = kCCKeySizeAES256
+            }
+            if paddedKey.count < keySize {
+                paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
+            } else if paddedKey.count > keySize {
+                paddedKey = paddedKey.prefix(keySize)
+            }
+        }
+
+        let inputData: Data
+        if decrypt {
+            guard let decoded = Data(base64Encoded: input) else { return "" }
+            inputData = decoded
+        } else {
+            inputData = Data(input.utf8)
+        }
+
+        let isECB = upper.contains("ECB")
+        let isCBC = upper.contains("CBC") || (!isECB && !iv.isEmpty)
+        let noPadding = upper.contains("NOPADDING")
+        var options: CCOptions = noPadding ? 0 : CCOptions(kCCOptionPKCS7Padding)
+        if !isCBC {
+            options |= CCOptions(kCCOptionECBMode)
+        }
+
+        var ivData = Data(iv.utf8)
+        if isCBC {
+            if ivData.count < blockSize {
+                ivData.append(Data(repeating: 0, count: blockSize - ivData.count))
+            } else if ivData.count > blockSize {
+                ivData = ivData.prefix(blockSize)
+            }
+        }
+
+        let outCapacity = inputData.count + blockSize
+        var outBytes = [UInt8](repeating: 0, count: outCapacity)
+        var outLength: size_t = 0
+
+        let status = paddedKey.withUnsafeBytes { keyPtr in
+            inputData.withUnsafeBytes { dataPtr in
+                ivData.withUnsafeBytes { ivPtr in
+                    CCCrypt(
+                        CCOperation(decrypt ? kCCDecrypt : kCCEncrypt),
+                        algorithm,
+                        options,
+                        keyPtr.baseAddress,
+                        keySize,
+                        isCBC ? ivPtr.baseAddress : nil,
+                        dataPtr.baseAddress,
+                        inputData.count,
+                        &outBytes,
+                        outCapacity,
+                        &outLength
+                    )
+                }
+            }
+        }
+
+        guard status == kCCSuccess else { return "" }
+        let outData = Data(bytes: outBytes, count: outLength)
+        if decrypt {
+            return String(data: outData, encoding: .utf8) ?? ""
+        } else {
+            return outData.base64EncodedString()
+        }
+    }
+
+    static func jsValueToString(_ value: JSValue?) -> String {
+        guard let value, !value.isUndefined, !value.isNull else { return "" }
+        if value.isString { return value.toString() ?? "" }
+        if value.isObject,
+           let obj = value.toObject(),
+           JSONSerialization.isValidJSONObject(obj),
+           let data = try? JSONSerialization.data(withJSONObject: obj),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return value.toString() ?? ""
+    }
+}

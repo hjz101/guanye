@@ -314,6 +314,7 @@ enum TextPaginator {
 
         let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }
         let dropCapColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
+        let compiledHighlightRules = compileHighlightRules(config.highlightRules)
 
         func makeStyledBodyParagraph(_ text: String, index: Int, style: NSMutableParagraphStyle) -> NSAttributedString {
             let useDropCap = (index == 0 && titleStyle.dropCapEnabled && !text.isEmpty)
@@ -334,8 +335,8 @@ enum TextPaginator {
             if let dialogueColor {
                 applyDialogueHighlight(to: attributed, text: text, color: dialogueColor)
             }
-            if !config.highlightRules.isEmpty {
-                applyHighlightRules(config.highlightRules, to: attributed, text: text)
+            if !compiledHighlightRules.isEmpty {
+                applyCompiledHighlightRules(compiledHighlightRules, to: attributed, text: text)
             }
             if useDropCap, let firstChar = text.first,
                !CharacterSet.punctuationCharacters.contains(firstChar.unicodeScalars.first!) {
@@ -616,22 +617,40 @@ enum TextPaginator {
         }
     }
 
-    static func applyHighlightRules(_ rules: [HighlightRule], to attributed: NSMutableAttributedString, text: String) {
-        for rule in rules where rule.isEnabled {
-            guard let color = UIColor(hexString: rule.colorHex) else { continue }
-            for range in rule.matchRanges(in: text) {
+    private static func compileHighlightRules(_ rules: [HighlightRule]) -> [(HighlightRule, UIColor, NSRegularExpression)] {
+        rules.compactMap { rule in
+            guard rule.isEnabled,
+                  let color = UIColor(hexString: rule.colorHex),
+                  let regex = rule.compiledExpression() else { return nil }
+            return (rule, color, regex)
+        }
+    }
+
+    private static func applyCompiledHighlightRules(
+        _ compiled: [(HighlightRule, UIColor, NSRegularExpression)],
+        to attributed: NSMutableAttributedString,
+        text: String
+    ) {
+        let fullRange = NSRange(location: 0, length: text.utf16.count)
+        guard fullRange.length > 0 else { return }
+        for (rule, color, regex) in compiled {
+            for hit in regex.matches(in: text, options: [], range: fullRange) where hit.range.length > 0 {
                 switch rule.style {
                 case .textColor:
-                    attributed.addAttribute(.foregroundColor, value: color, range: range)
+                    attributed.addAttribute(.foregroundColor, value: color, range: hit.range)
                 case .backgroundTint:
-                    attributed.addAttribute(.novelRuleHighlightBackgroundColor, value: color, range: range)
+                    attributed.addAttribute(.novelRuleHighlightBackgroundColor, value: color, range: hit.range)
                 case .underline:
                     attributed.addAttributes([
                         .underlineStyle: NSUnderlineStyle.single.rawValue,
                         .underlineColor: color
-                    ], range: range)
+                    ], range: hit.range)
                 }
             }
         }
+    }
+
+    static func applyHighlightRules(_ rules: [HighlightRule], to attributed: NSMutableAttributedString, text: String) {
+        applyCompiledHighlightRules(compileHighlightRules(rules), to: attributed, text: text)
     }
 }

@@ -108,11 +108,13 @@ struct ReaderView: View {
                 RecentBookBridge.remember(book.id)
                 updateReadingSession()
                 UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
+                AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.pageTurnMode.rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
             }
             .onDisappear {
                 isReaderVisible = false
                 recordReadingSession()
                 UIApplication.shared.isIdleTimerDisabled = false
+                AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.pageTurnMode.rawValue)")
             }
             .onChange(of: shouldTrackReading) { _, _ in
                 updateReadingSession()

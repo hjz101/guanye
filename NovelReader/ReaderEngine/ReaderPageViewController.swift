@@ -148,6 +148,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         private var pendingNavigation: (page: Int, token: UUID)?
         private var emittedPagesQueue: [Int] = []
         private var queuedTapDirection: UIPageViewController.NavigationDirection?
+        private var requestedBoundaryRenderToken: UUID?
 
         func recordDesiredNavigation(page: Int, token: UUID) {
             pendingNavigation = (page, token)
@@ -159,6 +160,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if token != lastRenderToken {
                 emittedPagesQueue.removeAll()
                 queuedTapDirection = nil
+                requestedBoundaryRenderToken = nil
                 lastObservedSwiftUIPage = page
                 recordDesiredNavigation(page: page, token: token)
                 applyPendingNavigationIfNeeded()
@@ -455,6 +457,37 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         ) {
             isTransitioning = true
             transitionGeneration &+= 1
+            let gen = transitionGeneration
+            scheduleGestureWatchdog(generation: gen)
+        }
+
+        private func hasActiveDragGesture() -> Bool {
+            guard let recognizers = pageViewController?.gestureRecognizers else { return false }
+            return recognizers.contains { recognizer in
+                guard recognizer is UIPanGestureRecognizer else { return false }
+                return recognizer.state == .began || recognizer.state == .changed
+            }
+        }
+
+        private func scheduleGestureWatchdog(generation: UInt64) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(900))
+                guard let self, self.isTransitioning, self.transitionGeneration == generation else { return }
+                // Never abort while the user is still holding a curl/pan drag gesture.
+                if self.hasActiveDragGesture() {
+                    self.scheduleGestureWatchdog(generation: generation)
+                    return
+                }
+                AppDiagnosticLog.shared.warn(.reader, "UIPageViewController 手势过渡超时未回调，已自动恢复交互状态")
+                self.isTransitioning = false
+                if let currentVC = self.pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
+                   currentVC.boundaryRole == .current,
+                   currentVC.pageIndex != self.lastDisplayedPage {
+                    self.lastDisplayedPage = currentVC.pageIndex
+                    self.emitPageChanged(currentVC.pageIndex)
+                }
+                self.applyPendingNavigationIfNeeded()
+            }
         }
 
         func pageViewController(
@@ -464,6 +497,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             transitionCompleted completed: Bool
         ) {
             isTransitioning = false
+            transitionGeneration &+= 1
             if completed,
                let currentVC = pageViewController.viewControllers?.first as? ReaderPageContentViewController {
                 switch currentVC.boundaryRole {
@@ -477,14 +511,25 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 case .nextChapter:
                     pendingNavigation = nil
                     queuedTapDirection = nil
-                    parent.onRequestNextChapter()
+                    requestChapterBoundaryOnce(forward: true)
                 case .previousChapter:
                     pendingNavigation = nil
                     queuedTapDirection = nil
-                    parent.onRequestPreviousChapter()
+                    requestChapterBoundaryOnce(forward: false)
                 }
             }
             applyPendingNavigationIfNeeded()
+        }
+
+        private func requestChapterBoundaryOnce(forward: Bool) {
+            guard requestedBoundaryRenderToken != parent.renderToken else { return }
+            requestedBoundaryRenderToken = parent.renderToken
+            AppDiagnosticLog.shared.debug(.reader, "触发边界切章 direction=\(forward ? "next" : "prev") page=\(lastDisplayedPage)")
+            if forward {
+                parent.onRequestNextChapter()
+            } else {
+                parent.onRequestPreviousChapter()
+            }
         }
 
         @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
@@ -637,6 +682,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(550))
                     guard let self, self.isTransitioning, self.transitionGeneration == gen else { return }
+                    AppDiagnosticLog.shared.warn(.reader, "UIPageViewController 编程翻页动画回调丢失，已强制解锁")
                     self.isTransitioning = false
                     completion?()
                     self.prewarmAdjacentPages(around: self.lastDisplayedPage)
@@ -662,15 +708,15 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
                currentPage.boundaryRole == .previousChapter {
                 // Already sitting on the boundary page: request once, never curl a second time.
-                parent.onRequestPreviousChapter()
+                requestChapterBoundaryOnce(forward: false)
                 return
             }
             guard let previousChapterPage = makeAdjacentBoundaryVC(role: .previousChapter) else {
-                parent.onRequestPreviousChapter()
+                requestChapterBoundaryOnce(forward: false)
                 return
             }
             transition(to: previousChapterPage, direction: .reverse, animated: true) { [weak self] in
-                self?.parent.onRequestPreviousChapter()
+                self?.requestChapterBoundaryOnce(forward: false)
             }
         }
 
@@ -687,15 +733,15 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
                currentPage.boundaryRole == .nextChapter {
                 // Already sitting on the boundary page: request once, never curl a second time.
-                parent.onRequestNextChapter()
+                requestChapterBoundaryOnce(forward: true)
                 return
             }
             guard let nextChapterPage = makeAdjacentBoundaryVC(role: .nextChapter) else {
-                parent.onRequestNextChapter()
+                requestChapterBoundaryOnce(forward: true)
                 return
             }
             transition(to: nextChapterPage, direction: .forward, animated: true) { [weak self] in
-                self?.parent.onRequestNextChapter()
+                self?.requestChapterBoundaryOnce(forward: true)
             }
         }
     }

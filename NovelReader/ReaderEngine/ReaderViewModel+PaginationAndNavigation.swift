@@ -73,6 +73,10 @@ extension ReaderViewModel {
         }
         renderToken = UUID()
         publishScrollAnchor(charOffset: anchorOffset)
+        AppDiagnosticLog.shared.debug(
+            .reader,
+            "重排完成 mode=\(settings.pageTurnMode.rawValue) size=\(Int(effectiveSize.width))x\(Int(effectiveSize.height)) pages=\(slices.count) page=\(currentPageIndex)"
+        )
     }
 
     func beginApplyingVerticalScrollAnchor(_ anchor: ScrollAnchor) -> Bool {

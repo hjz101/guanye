@@ -120,6 +120,9 @@ extension InteractiveReaderPageContainerController {
             }
 
         case .changed:
+            if let active = activeTransition, active.isAnimatingToEnd, displayLink == nil {
+                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
+            }
             if activeTransition == nil {
                 guard abs(axisDelta) > 4 else { return }
                 let dir: TurnDirection = axisDelta < 0 ? .forward : .reverse
@@ -135,6 +138,10 @@ extension InteractiveReaderPageContainerController {
             applyVisualProgress(clamped, for: transition)
 
         case .ended, .cancelled, .failed:
+            if let active = activeTransition, active.isAnimatingToEnd, displayLink == nil {
+                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
+                return
+            }
             guard let transition = activeTransition, !transition.isAnimatingToEnd else { return }
             let forwardVelocity = transition.direction == .forward ? -axisVelocity : axisVelocity
             let shouldComplete: Bool

@@ -427,4 +427,112 @@ final class ReaderPageViewControllerTests: XCTestCase {
         XCTAssertEqual(cached.image.size.width, 390, accuracy: 1.0)
         XCTAssertEqual(cached.image.size.height, 844, accuracy: 1.0)
     }
+
+    func testWillTransitionWatchdogRecoversWhenDidFinishAnimatingIsDropped() async throws {
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .paper
+        )
+        let body = Array(repeating: "手势翻页超时看门狗恢复测试，确认丢回调后不会永久锁死页面。", count: 40).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 2)
+
+        let token = UUID()
+        let representable = ReaderPageViewControllerRepresentable(
+            transitionStyle: .pageCurl,
+            chapterTitle: "第一章",
+            chapterProgressText: "10.0%",
+            fullAttributedText: attr,
+            slices: slices,
+            currentPageIndex: 0,
+            config: config,
+            renderToken: token,
+            onPageChanged: { _ in },
+            onRequestNextChapter: {},
+            onRequestPreviousChapter: {},
+            onToggleHUD: {}
+        )
+        let coord = representable.makeCoordinator()
+        coord.lastRenderToken = token
+        let pvc = UIPageViewController(
+            transitionStyle: .pageCurl,
+            navigationOrientation: .horizontal,
+            options: [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
+        )
+        pvc.dataSource = coord
+        pvc.delegate = coord
+        pvc.isDoubleSided = true
+        pvc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        coord.pageViewController = pvc
+        pvc.setViewControllers([coord.makePageVC(at: 0)], direction: .forward, animated: false)
+
+        // Simulate UIKit starting a swipe/curl transition without ever firing `didFinishAnimating`.
+        let page1 = coord.makePageVC(at: 1)
+        coord.pageViewController(pvc, willTransitionTo: [page1])
+        XCTAssertTrue(coord.isTransitioning)
+        coord.recordDesiredNavigation(page: 2, token: token)
+
+        for _ in 0..<80 where coord.isTransitioning {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertFalse(coord.isTransitioning, "Watchdog must clear stuck gesture transitioning state")
+        XCTAssertEqual(coord.lastDisplayedPage, 2, "Pending navigation must apply once watchdog unlocks")
+    }
+
+    func testInteractiveContainerViewWillDisappearFinalizesActiveTransition() throws {
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 58,
+            verticalInsetBottom: 46,
+            theme: .paper
+        )
+        let body = Array(repeating: "自定义翻页容器在页面消失时应当结算过渡动画，避免回页后手势永久失效。", count: 40).joined(separator: "\n")
+        let attr = TextPaginator.buildAttributedChapter(title: "第一章", content: body, config: config)
+        let slices = TextPaginator.paginate(attributedText: attr, pageSize: CGSize(width: 390, height: 740), config: config)
+        XCTAssertGreaterThan(slices.count, 2)
+
+        let token = UUID()
+        let state = InteractiveReaderPageRepresentable(
+            pageTurnMode: .cover,
+            chapterTitle: "第一章",
+            chapterProgressText: "10%",
+            fullAttributedText: attr,
+            slices: slices,
+            currentPageIndex: 0,
+            config: config,
+            renderToken: token,
+            onPageChanged: { _ in },
+            onRequestNextChapter: {},
+            onRequestPreviousChapter: {},
+            onToggleHUD: {}
+        )
+        let controller = InteractiveReaderPageContainerController()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.apply(state: state, animatedIfSameChapter: false)
+        controller.triggerProgrammaticTurn(direction: .forward)
+        XCTAssertTrue(controller.isTransitioning)
+
+        controller.viewWillDisappear(false)
+        XCTAssertFalse(controller.isTransitioning, "viewWillDisappear must settle activeTransition instead of leaving it stranded")
+        XCTAssertEqual(controller.lastDisplayedPage, 1)
+    }
 }

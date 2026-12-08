@@ -1,0 +1,464 @@
+import AVFoundation
+import Foundation
+import SwiftData
+
+extension TTSPlayer {
+    /// Uses its own synthesizer and waits for preview completion so cancellation owns
+    /// the entire preview lifetime, including already-buffered remote audio.
+    func previewActiveEngine(sampleText: String = "你好，这是观页书房的语音试听效果，祝你阅读愉快。") async throws -> String {
+        guard !isPrivacyLocked else { throw CancellationError() }
+        finishPreview(result: .failure(CancellationError()), restorePlayback: false)
+        let token = UUID()
+        previewToken = token
+        suspendMainOutput()
+        let startTime = environment.now()
+        let snapshot = engineConfig.snapshot
+        do {
+            return try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await environment.audioSession.activate()
+                try checkPreview(token)
+                let message: String
+                if snapshot.activeEngine == .system {
+                    let utterance = makeSystemUtterance(text: sampleText)
+                    message = "已使用系统离线语音试听（\(selectedSystemVoiceName)）"
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                        previewContinuation = continuation
+                        environment.previewSpeech.speak(utterance, onStart: {}, onFinish: { [weak self] success in
+                            self?.finishPreview(token: token, result: success ? .success(()) : .failure(CancellationError()))
+                        })
+                    }
+                } else {
+                    let data = try await environment.synthesize(sampleText, rateMultiplier, snapshot)
+                    try checkPreview(token)
+                    let player = try environment.makeClip(data)
+                    previewAudioPlayer = player
+                    message = String(format: "试听成功 · %d KB · %.2fs", max(1, data.count / 1024), environment.now().timeIntervalSince(startTime))
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                        previewContinuation = continuation
+                        player.onFinish = { [weak self] success in
+                            self?.finishPreview(token: token, result: success ? .success(()) : .failure(TTSSynthesisError.protocolError("试听音频播放失败")))
+                        }
+                        if !player.play() {
+                            finishPreview(token: token, result: .failure(TTSSynthesisError.protocolError("试听音频无法开始播放")))
+                        }
+                    }
+                }
+                try Task.checkCancellation()
+                return message
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.finishPreview(token: token, result: .failure(CancellationError()))
+                }
+            }
+        } catch {
+            finishPreview(token: token, result: .failure(error))
+            // A cancelled activation may finish after the cancellation handler has
+            // already cleared this preview's token. Release that late activation too.
+            releaseAudioSessionIfIdle()
+            throw error
+        }
+    }
+
+    private func checkPreview(_ token: UUID) throws {
+        try Task.checkCancellation()
+        guard previewToken == token, !isPrivacyLocked else { throw CancellationError() }
+    }
+
+    func finishPreview(token: UUID? = nil, result: Result<Void, any Error>, restorePlayback: Bool = true) {
+        guard let current = previewToken, token == nil || token == current else { return }
+        previewToken = nil
+        environment.previewSpeech.stop()
+        previewAudioPlayer?.stop()
+        previewAudioPlayer = nil
+        let continuation = previewContinuation
+        previewContinuation = nil
+        continuation?.resume(with: result)
+        if restorePlayback && wantsPlayback && isActive {
+            resumeMainPlayback()
+        } else if restorePlayback {
+            releaseAudioSessionIfIdle()
+        }
+    }
+
+    // MARK: - Text Chunking & Rate Mapping
+
+    static func splitSpeakableChunks(title: String, text: String) -> [String] {
+        var chunks: [String] = []
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty {
+            chunks.append(cleanTitle)
+        }
+        let lines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        chunks.append(contentsOf: lines)
+        return chunks
+    }
+
+    static func utteranceRate(forMultiplier multiplier: Double) -> Double {
+        let m = min(max(multiplier, 0.5), 2.0)
+        let defaultRate = Double(AVSpeechUtteranceDefaultSpeechRate)
+        let mapped: Double
+        if m <= 1.0 {
+            mapped = defaultRate * (0.5 + 0.5 * m)
+        } else {
+            mapped = defaultRate + (m - 1.0) * 0.16
+        }
+        return min(
+            max(mapped, Double(AVSpeechUtteranceMinimumSpeechRate)),
+            Double(AVSpeechUtteranceMaximumSpeechRate)
+        )
+    }
+
+    // MARK: - Internal Multi-Engine Speech Pipeline
+
+    func cancelActiveSpeechOutputs() {
+        listeningRecorder.suspend(at: environment.now())
+        playbackEpoch &+= 1
+        resumeTask?.cancel()
+        resumeTask = nil
+        synthesisTask?.cancel()
+        synthesisTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        synthesizer.stop()
+        audioPlayer?.stop()
+        audioPlayer = nil
+        isPlaying = false
+        isSynthesizingAudio = false
+    }
+
+    func speakParagraph(at index: Int) {
+        guard paragraphs.indices.contains(index) else { return }
+        currentParagraphIndex = index
+        let text = paragraphs[index]
+        currentExcerpt = text
+        // Re-splitting on every paragraph is what keeps a voice change mid-chapter consistent.
+        let snapshot = engineConfig.snapshot
+        if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) {
+            currentSegments = segments
+        } else {
+            currentSegments = [TTSDialogueSegment(role: .narration, text: text)]
+        }
+        currentSegmentIndex = 0
+        speakCurrentSegment()
+    }
+
+    /// Speaks `currentSegments[currentSegmentIndex]`. Paragraph progress moved in `speakParagraph`,
+    /// so nothing here touches `currentParagraphIndex`/progress.
+    func speakCurrentSegment() {
+        guard currentSegments.indices.contains(currentSegmentIndex) else { return }
+        cancelActiveSpeechOutputs()
+        let epoch = playbackEpoch
+        let segment = currentSegments[currentSegmentIndex]
+        let text = segment.text
+        errorMessage = nil
+        isPaused = !wantsPlayback || previewToken != nil
+        guard wantsPlayback, previewToken == nil else { updateNowPlayingInfo(); return }
+
+        let base = engineConfig.snapshot
+        let snapshot = base.voice(for: segment.role)
+        let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
+        let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
+        isSynthesizingAudio = snapshot.activeEngine != .system
+        updateNowPlayingInfo()
+        synthesisTask = Task { [weak self] in
+            guard let self, await self.activateMainAudioSession(epoch: epoch) else { return }
+            if snapshot.activeEngine == .system {
+                self.speakWithSystemVoice(text: text, role: segment.role, rate: segmentRate)
+                return
+            }
+            do {
+                let data: Data
+                if let cached = self.audioCache[key] { data = cached }
+                else { data = try await self.environment.synthesize(text, segmentRate, snapshot) }
+                guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                self.storeInAudioCache(key: key, data: data)
+                self.isSynthesizingAudio = false
+                self.statusNotice = nil
+                self.playSynthesizedAudio(data, at: self.currentSegmentIndex, snapshot: snapshot)
+            } catch {
+                guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                self.isSynthesizingAudio = false
+                if Self.isCancellation(error) {
+                    self.wantsPlayback = false
+                    self.suspendMainOutput()
+                    self.flushListeningSession()
+                } else if snapshot.autoFallbackToSystem {
+                    self.statusNotice = "\(snapshot.activeEngine.shortName) 合成失败（\(error.localizedDescription)），已临时回退系统离线语音"
+                    self.speakWithSystemVoice(text: text, role: segment.role, rate: segmentRate)
+                } else {
+                    self.failPlayback(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private static func isCancellation(_ error: any Error) -> Bool {
+        let native = error as NSError
+        return error is CancellationError || (native.domain == NSURLErrorDomain && native.code == NSURLErrorCancelled)
+    }
+
+    func makeSystemUtterance(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) -> AVSpeechUtterance {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = Float(Self.utteranceRate(forMultiplier: rate ?? rateMultiplier))
+        utterance.pitchMultiplier = 1
+        utterance.postUtteranceDelay = 0.12
+        let identifier = role == .dialogue ? systemDialogueVoiceIdentifier : selectedVoiceIdentifier
+        utterance.voice = identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier)
+        if utterance.voice == nil { utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN") }
+        return utterance
+    }
+
+    /// The system voice a dialogue segment speaks with; empty falls back to the narration voice.
+    private var systemDialogueVoiceIdentifier: String {
+        let snapshot = engineConfig.snapshot
+        guard snapshot.canSplitVoices else { return selectedVoiceIdentifier }
+        return snapshot.systemDialogueVoiceID.isEmpty ? selectedVoiceIdentifier : snapshot.systemDialogueVoiceID
+    }
+
+    private func speakWithSystemVoice(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) {
+        let epoch = playbackEpoch
+        guard canOutput(epoch: epoch) else { return }
+        isSynthesizingAudio = false
+        synthesizer.speak(makeSystemUtterance(text: text, role: role, rate: rate), onStart: { [weak self] in
+            self?.markOutputStarted(epoch: epoch)
+        }, onFinish: { [weak self] success in
+            guard let self, self.canOutput(epoch: epoch) else { return }
+            self.listeningRecorder.suspend(at: self.environment.now())
+            self.isPlaying = false
+            if success { self.handleCurrentSegmentFinished() }
+            else { self.failPlayback("系统语音播放中断") }
+        })
+    }
+
+    private func playSynthesizedAudio(_ data: Data, at segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
+        do {
+            let player = try environment.makeClip(data)
+            if snapshot.activeEngine == .customHTTP {
+                let usesSpeed = snapshot.customHTTP.urlTemplate.contains("Speed")
+                    || snapshot.customHTTP.urlTemplate.contains("ratePercent")
+                    || snapshot.customHTTP.bodyTemplate.contains("Speed")
+                    || snapshot.customHTTP.bodyTemplate.contains("ratePercent")
+                if !usesSpeed { player.rate = Float(min(max(rateMultiplier, 0.5), 2.0)) }
+            }
+            let epoch = playbackEpoch
+            let clipID = ObjectIdentifier(player)
+            player.onFinish = { [weak self] success in
+                guard let self, self.canOutput(epoch: epoch), let current = self.audioPlayer,
+                      ObjectIdentifier(current) == clipID else { return }
+                self.listeningRecorder.suspend(at: self.environment.now())
+                self.isPlaying = false
+                if success { self.handleCurrentSegmentFinished() }
+                else { self.failPlayback("音频播放失败") }
+            }
+            audioPlayer = player
+            guard player.play() else { throw TTSSynthesisError.protocolError("音频无法开始播放") }
+            markOutputStarted(epoch: epoch)
+            scheduleNextParagraphPrefetch(after: segmentIndex, snapshot: snapshot)
+        } catch {
+            audioPlayer?.stop()
+            audioPlayer = nil
+            if snapshot.autoFallbackToSystem {
+                statusNotice = "音频解码失败，已临时回退系统离线语音"
+                let fallbackText = currentSegments.indices.contains(segmentIndex)
+                    ? currentSegments[segmentIndex].text
+                    : (paragraphs.indices.contains(currentParagraphIndex) ? paragraphs[currentParagraphIndex] : "")
+                let fallbackRole = currentSegments.indices.contains(segmentIndex) ? currentSegments[segmentIndex].role : .narration
+                speakWithSystemVoice(text: fallbackText, role: fallbackRole)
+            } else {
+                failPlayback("音频解码失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Prefetches the next segment of this paragraph, or the first one of the next paragraph, so the
+    /// voice switch never waits on a round trip it could have avoided.
+    private func scheduleNextParagraphPrefetch(after segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
+        let base = engineConfig.snapshot
+        let next: (text: String, role: TTSDialogueRole, rate: Double, config: TTSEngineConfigSnapshot)?
+        let nextSegment = segmentIndex + 1
+        if currentSegments.indices.contains(nextSegment) {
+            let segment = currentSegments[nextSegment]
+            let voice = base.voice(for: segment.role)
+            next = (segment.text, segment.role, base.rate(for: segment.role, base: rateMultiplier), voice)
+        } else {
+            let nextParagraph = currentParagraphIndex + 1
+            guard paragraphs.indices.contains(nextParagraph),
+                  let segments = segments(ofParagraphAt: nextParagraph, snapshot: base),
+                  let first = segments.first else { return }
+            let voice = base.voice(for: first.role)
+            next = (first.text, first.role, base.rate(for: first.role, base: rateMultiplier), voice)
+        }
+        guard let next, next.config.activeEngine != .system else { return }
+
+        let rate = next.rate
+        let key = cacheKey(for: next.text, rate: rate, config: next.config)
+        guard audioCache[key] == nil else { return }
+
+        let epoch = playbackEpoch
+        prefetchTask?.cancel()
+        prefetchTask = Task { [weak self] in
+            guard let self else { return }
+            if let data = try? await self.environment.synthesize(next.text, rate, next.config), !Task.isCancelled, self.playbackEpoch == epoch {
+                self.storeInAudioCache(key: key, data: data)
+            }
+        }
+    }
+
+    private func segments(ofParagraphAt index: Int, snapshot: TTSEngineConfigSnapshot) -> [TTSDialogueSegment]? {
+        guard paragraphs.indices.contains(index) else { return nil }
+        let text = paragraphs[index]
+        if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) { return segments }
+        return [TTSDialogueSegment(role: .narration, text: text)]
+    }
+
+    private func cacheKey(for text: String, rate: Double, config: TTSEngineConfigSnapshot) -> String {
+        let voiceSig: String
+        switch config.activeEngine {
+        case .system: voiceSig = selectedVoiceIdentifier
+        case .edgeTTS: voiceSig = config.edgeVoiceID
+        case .openAICompat: voiceSig = "\(config.openAIBaseURL)|\(config.openAIModel)|\(config.openAIVoice)"
+        case .customHTTP: voiceSig = "\(config.customHTTP.urlTemplate)|\(config.customHTTP.voiceName)"
+        }
+        return "\(config.activeEngine.rawValue)|\(voiceSig)|\(String(format: "%.1f", rate))|\(text)"
+    }
+
+    private func storeInAudioCache(key: String, data: Data) {
+        if audioCache[key] == nil {
+            audioCacheOrder.append(key)
+        }
+        audioCache[key] = data
+        while audioCacheOrder.count > maxCachedClips {
+            let evicted = audioCacheOrder.removeFirst()
+            audioCache.removeValue(forKey: evicted)
+        }
+    }
+
+    func restartCurrentParagraph() {
+        guard isActive, paragraphs.indices.contains(currentParagraphIndex) else { return }
+        speakParagraph(at: currentParagraphIndex)
+    }
+    private func handleCurrentSegmentFinished() {
+        let nextSegment = currentSegmentIndex + 1
+        if currentSegments.indices.contains(nextSegment) {
+            currentSegmentIndex = nextSegment
+            speakCurrentSegment()
+        } else {
+            handleCurrentParagraphFinished()
+        }
+    }
+
+    private func handleCurrentParagraphFinished() {
+        guard isActive, wantsPlayback, previewToken == nil else { return }
+        let nextIndex = currentParagraphIndex + 1
+        if paragraphs.indices.contains(nextIndex) {
+            speakParagraph(at: nextIndex)
+        } else {
+            if sleepTimerMode == .endOfChapter {
+                stop()
+                return
+            }
+            if !chapters.isEmpty && activeBook != nil {
+                if currentChapterIndex + 1 < chapters.count {
+                    jumpToChapter(at: currentChapterIndex + 1)
+                } else {
+                    wantsPlayback = false
+                    isPlaying = false
+                    isPaused = false
+                    flushListeningSession()
+                    updateNowPlayingInfo()
+                }
+            } else {
+                wantsPlayback = false
+                isPlaying = false
+                flushListeningSession()
+                updateNowPlayingInfo()
+                onChapterCompleted?()
+            }
+        }
+    }
+
+    // MARK: - Chapter Content Resolution
+
+    func resolveChapterPlainText(
+        book: Book,
+        chapter: Chapter,
+        modelContext: ModelContext?,
+        apiConfigSnapshot: CustomAPISettingsSnapshot,
+        requestEpoch: Int,
+        requestPrivacyGeneration: UInt64
+    ) async throws -> String {
+        guard !Task.isCancelled, chapterLoadEpoch == requestEpoch,
+              privacyGeneration == requestPrivacyGeneration, !isPrivacyLocked,
+              activeBook?.id == book.id else { throw CancellationError() }
+        if environment.loadChapterText == nil, let cached = chapter.cachedContent, !cached.isEmpty {
+            return cached
+        }
+
+        let descriptor = BookDescriptor(book: book)
+        let meta = ChapterMeta(
+            index: chapter.index,
+            title: chapter.title,
+            url: chapter.url,
+            byteOffset: chapter.byteOffset,
+            byteLength: chapter.byteLength
+        )
+
+        let sourceType = book.sourceType
+        let content: String
+        if let loadChapterText = environment.loadChapterText {
+            content = try await loadChapterText(book, chapter)
+        } else {
+            switch sourceType {
+            case .localTXT:
+                content = try await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta)
+            case .localEPUB:
+                content = try await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta)
+            case .localAudio:
+                throw BookProviderError.parseError("本地音频文件请直接通过有声播放器收听")
+            case .localPDF, .localCBZ:
+                throw BookProviderError.parseError("该类型不支持文字朗读")
+            case .customAPI:
+                content = try await CustomAPIProvider(config: apiConfigSnapshot).fetchContent(for: descriptor, chapter: meta)
+            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
+                let sourceURL = book.sourceIdentifier
+                let query = FetchDescriptor<BookSourceRecord>(
+                    predicate: #Predicate { $0.sourceURL == sourceURL }
+                )
+                guard let record = try? modelContext?.fetch(query).first,
+                      let source = record.parsedSource else {
+                    throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
+                }
+                let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
+                content = parsed.plainText
+            }
+        }
+
+        // Providers can finish after cancellation. Validate the original request before
+        // any SwiftData mutation, including a transient lock that has already unlocked.
+        guard !Task.isCancelled, chapterLoadEpoch == requestEpoch,
+              privacyGeneration == requestPrivacyGeneration, !isPrivacyLocked,
+              activeBook?.id == book.id else { throw CancellationError() }
+        switch sourceType {
+        case .customAPI, .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
+            chapter.cachedContent = content
+            try? modelContext?.save()
+        default:
+            break
+        }
+        return content
+    }
+
+    func applyReplaceRules(to raw: String, bookTitle: String, modelContext: ModelContext?) -> String {
+        guard let modelContext else { return raw }
+        let descriptor = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
+        guard let activeRules = try? modelContext.fetch(descriptor), !activeRules.isEmpty else {
+            return raw
+        }
+        return ReplaceRuleEngine.apply(rules: activeRules.map(\.snapshot), to: raw, bookTitle: bookTitle)
+    }
+}

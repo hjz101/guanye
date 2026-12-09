@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// Native bottom sheet for Audiobook Episode Comments (本集评论) & Album Reviews (专辑书评).
+/// Full-screen Liquid Glass audiobook comments page (本集评论 / 专辑书评) designed for horizontal
+/// swipe-left from the Cover stage inside `AudiobookPlayerView` (swipe-right returns to Cover).
 /// Supports qimo backend proxy comment endpoints with automatic fallback to Ximalaya public APIs.
 struct AudiobookCommentsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var player
 
     let bookTitle: String
     let episodeTitle: String
@@ -13,6 +14,8 @@ struct AudiobookCommentsSheet: View {
     let tocURL: String
     let chapterURL: String?
     let sourceIdentifier: String
+    var isActivePage: Bool = true
+    var onBackToCover: (() -> Void)? = nil
 
     @State private var scope: AudioCommentScope
     @State private var sort: AudioCommentSort = .hot
@@ -35,7 +38,9 @@ struct AudiobookCommentsSheet: View {
         bookURL: String,
         tocURL: String,
         chapterURL: String?,
-        sourceIdentifier: String
+        sourceIdentifier: String,
+        isActivePage: Bool = true,
+        onBackToCover: (() -> Void)? = nil
     ) {
         self.bookTitle = bookTitle
         self.episodeTitle = episodeTitle
@@ -43,6 +48,8 @@ struct AudiobookCommentsSheet: View {
         self.tocURL = tocURL
         self.chapterURL = chapterURL
         self.sourceIdentifier = sourceIdentifier
+        self.isActivePage = isActivePage
+        self.onBackToCover = onBackToCover
         let ids = AudioCommentsService.extractIdentifiers(
             bookURL: bookURL,
             tocURL: tocURL,
@@ -69,14 +76,20 @@ struct AudiobookCommentsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 12) {
+            // 1. Minimal Liquid Glass Top Header
+            topGlassHeader
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+
+            // 2. Full-Screen Translucent Liquid Glass Comments Stage
             VStack(spacing: 0) {
-                headerControls
+                glassPaneMetaBar
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                    .padding(.top, 14)
                     .padding(.bottom, 10)
 
-                Divider().opacity(0.28)
+                Divider().opacity(0.22).padding(.horizontal, 14)
 
                 Group {
                     if !identifiers.hasAny {
@@ -88,11 +101,10 @@ struct AudiobookCommentsSheet: View {
                     } else if isLoading && items.isEmpty {
                         VStack(spacing: 12) {
                             Spacer()
-                            ProgressView()
-                                .tint(palette.accent)
+                            ProgressView().tint(palette.accent)
                             Text("正在加载\(scope.rawValue)…")
                                 .font(.caption)
-                                .foregroundStyle(palette.inkMuted)
+                                .foregroundStyle(palette.inkSecondary)
                             Spacer()
                         }
                     } else if let errorMessage, items.isEmpty {
@@ -105,7 +117,7 @@ struct AudiobookCommentsSheet: View {
                                 .font(.subheadline)
                                 .foregroundStyle(palette.inkSecondary)
                                 .multilineTextAlignment(.center)
-                                .padding(.horizontal, 28)
+                                .padding(.horizontal, 24)
                             HStack(spacing: 10) {
                                 Button("重试") {
                                     Task { await loadInitial() }
@@ -142,84 +154,125 @@ struct AudiobookCommentsSheet: View {
                         commentsScrollList
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .studyCanvas(palette)
-            .navigationTitle("听友评论")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
-                        .foregroundStyle(palette.accent)
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: false)
+            .padding(.horizontal, 12)
+
+            // 3. Compact Floating Liquid Glass Mini Playback Capsule
+            miniPlaybackBar
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
         }
-        .task(id: "\(scope.rawValue)|\(sort.rawValue)|\(chapterURL ?? "")") {
+        .task(id: "\(isActivePage)|\(scope.rawValue)|\(sort.rawValue)|\(chapterURL ?? "")") {
+            guard isActivePage else { return }
             await loadInitial()
         }
     }
 
-    // MARK: - Header Controls
+    // MARK: - Top Glass Header (3 Balanced Controls)
 
-    private var headerControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(bookTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                    Text(episodeTitle)
-                        .font(.caption)
-                        .foregroundStyle(palette.inkMuted)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                if totalCount > 0 {
-                    Text("\(totalCount) 条")
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
-                }
+    private var topGlassHeader: some View {
+        HStack(spacing: 10) {
+            LiquidGlassIconOrb(palette: palette) {
+                onBackToCover?()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
             }
+            .accessibilityLabel("返回封面页")
 
-            HStack(spacing: 10) {
-                Picker("评论范围", selection: $scope) {
-                    ForEach(AudioCommentScope.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
+            Spacer(minLength: 4)
 
-                if scope == .album {
-                    Menu {
-                        ForEach(AudioCommentSort.allCases) { option in
-                            Button {
-                                sort = option
-                            } label: {
-                                if sort == option {
-                                    Label(option.rawValue, systemImage: "checkmark")
-                                } else {
-                                    Text(option.rawValue)
-                                }
-                            }
+            // Scope Switcher Pill (本集评论 | 专辑书评)
+            HStack(spacing: 2) {
+                ForEach(AudioCommentScope.allCases) { item in
+                    let selected = (scope == item)
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            scope = item
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.caption2.weight(.semibold))
-                            Text(sort.rawValue)
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 11)
-                        .frame(minHeight: 32)
-                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                        Text(item.rawValue)
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? palette.inkPrimary : palette.inkSecondary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background {
+                                if selected {
+                                    Capsule()
+                                        .fill(palette.cardSurface.opacity(0.92))
+                                        .shadow(color: palette.shelfShadow.opacity(0.45), radius: 3, y: 1)
+                                }
+                            }
                     }
+                    .buttonStyle(.plain)
                 }
+            }
+            .padding(3)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+
+            Spacer(minLength: 4)
+
+            if scope == .album {
+                Menu {
+                    ForEach(AudioCommentSort.allCases) { option in
+                        Button {
+                            sort = option
+                        } label: {
+                            if sort == option {
+                                Label(option.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(option.rawValue)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                }
+                .accessibilityLabel("切换评论排序")
+            } else {
+                LiquidGlassIconOrb(palette: palette) {
+                    Task { await loadInitial() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .accessibilityLabel("刷新评论")
+            }
+        }
+    }
+
+    private var glassPaneMetaBar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(bookTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Text(scope == .episode ? episodeTitle : "右滑返回封面 · \(sort.rawValue)排序")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if totalCount > 0 {
+                Text("\(totalCount) 条")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(palette.accent.opacity(0.14), in: Capsule())
             }
         }
     }
@@ -228,12 +281,15 @@ struct AudiobookCommentsSheet: View {
 
     private var commentsScrollList: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 if scope == .album && (albumScore != nil || !tags.isEmpty) {
-                    albumSummaryCard
+                    albumSummaryStrip
                 }
 
-                ForEach(items) { item in
+                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                    if idx > 0 {
+                        Divider().opacity(0.18).padding(.horizontal, 4)
+                    }
                     commentRow(item)
                 }
 
@@ -252,12 +308,12 @@ struct AudiobookCommentsSheet: View {
                                 .foregroundStyle(palette.accent)
                         }
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .studyCard(palette, cornerRadius: 14)
+                        .background(palette.inkPrimary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(isLoadingMore)
                 } else if !providerLabel.isEmpty {
-                    Text("已显示全部加载内容 · 来源：\(providerLabel)")
+                    Text("已展示当前加载评论 · 来源：\(providerLabel)")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -272,8 +328,8 @@ struct AudiobookCommentsSheet: View {
         }
     }
 
-    private var albumSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var albumSummaryStrip: some View {
+        VStack(alignment: .leading, spacing: 9) {
             if let albumScore, albumScore > 0 {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "star.fill")
@@ -284,7 +340,7 @@ struct AudiobookCommentsSheet: View {
                         .foregroundStyle(palette.inkPrimary)
                     Text("专辑评分")
                         .font(.caption)
-                        .foregroundStyle(palette.inkMuted)
+                        .foregroundStyle(palette.inkSecondary)
                     Spacer()
                     if !providerLabel.isEmpty {
                         Text(providerLabel)
@@ -310,18 +366,18 @@ struct AudiobookCommentsSheet: View {
                             .foregroundStyle(palette.inkPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(palette.cardElevated, in: Capsule())
+                            .background(palette.inkPrimary.opacity(0.07), in: Capsule())
                         }
                     }
                 }
             }
         }
-        .padding(14)
-        .studyCard(palette, cornerRadius: 16)
+        .padding(12)
+        .background(palette.inkPrimary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func commentRow(_ item: AudioCommentItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .center, spacing: 6) {
                 Text(item.nickname)
                     .font(.caption.weight(.semibold))
@@ -346,7 +402,7 @@ struct AudiobookCommentsSheet: View {
                     Text("\(item.likes)")
                         .font(.caption2.monospacedDigit())
                 }
-                .foregroundStyle(palette.inkMuted)
+                .foregroundStyle(palette.inkSecondary)
             }
 
             Text(item.content)
@@ -368,7 +424,7 @@ struct AudiobookCommentsSheet: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.cardElevated.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(palette.inkPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             HStack(spacing: 10) {
@@ -389,9 +445,64 @@ struct AudiobookCommentsSheet: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .studyCard(palette, cornerRadius: 16)
+    }
+
+    // MARK: - Mini Floating Playback Bar
+
+    private var miniPlaybackBar: some View {
+        HStack(spacing: 10) {
+            TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 14)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(episodeTitle.isEmpty ? bookTitle : episodeTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Text("\(player.formattedAudioCurrentTime) / \(player.audioDuration > 0 ? player.formattedAudioDuration : "--:--")")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onBackToCover?()
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                player.togglePlayPause()
+            } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(width: 36, height: 36)
+                    .background(palette.primaryButtonBg, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel(player.isPlaying ? "暂停播放" : "继续播放")
+
+            Button {
+                player.nextChapter()
+            } label: {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(player.canGoNextChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.4))
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .disabled(!player.canGoNextChapter || player.isLoadingChapter)
+            .accessibilityLabel("下一集")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(height: 54)
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
     }
 
     private func badge(_ text: String, tint: Color) -> some View {
@@ -400,7 +511,7 @@ struct AudiobookCommentsSheet: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(tint.opacity(0.12), in: Capsule())
+            .background(tint.opacity(0.14), in: Capsule())
     }
 
     private func emptyView(icon: String, title: String, subtitle: String) -> some View {
@@ -414,7 +525,7 @@ struct AudiobookCommentsSheet: View {
                 .foregroundStyle(palette.inkPrimary)
             Text(subtitle)
                 .font(.caption)
-                .foregroundStyle(palette.inkMuted)
+                .foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
             Spacer()

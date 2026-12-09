@@ -39,10 +39,14 @@ extension AudiobookPlayerView {
             .contentShape(Rectangle())
             .onTapGesture {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                    stageMode = .transcript
+                    if player.isAudioStreamMode {
+                        audioPage = .comments
+                    } else {
+                        stageMode = .transcript
+                    }
                 }
             }
-            .accessibilityHint("轻点书封切换到同步文稿视图")
+            .accessibilityHint(player.isAudioStreamMode ? "轻点书封或左滑查看听友评论" : "轻点书封切换到同步文稿视图")
 
             Spacer(minLength: 18)
 
@@ -60,10 +64,14 @@ extension AudiobookPlayerView {
             }
             .padding(.horizontal, 24)
 
-            // Live Spoken Excerpt Card (1-tap jump to Synced Transcript)
+            // Live Spoken Excerpt Card (TTS -> Synced Transcript; Real Audiobook -> Swipe-left Comments)
             Button {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                    stageMode = .transcript
+                    if player.isAudioStreamMode {
+                        audioPage = .comments
+                    } else {
+                        stageMode = .transcript
+                    }
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -72,7 +80,9 @@ extension AudiobookPlayerView {
                     Text(
                         player.isLoadingChapter
                             ? "正在加载章节内容..."
-                            : (player.currentExcerpt.isEmpty ? "准备开始朗读..." : player.currentExcerpt)
+                            : (player.isAudioStreamMode
+                               ? (player.currentChapterTitle.isEmpty ? "左滑查看本集与专辑听友评论" : player.currentChapterTitle)
+                               : (player.currentExcerpt.isEmpty ? "准备开始朗读..." : player.currentExcerpt))
                     )
                     .font(.bookSerif(size: 14, weight: .regular))
                     .foregroundStyle(palette.inkPrimary)
@@ -82,7 +92,7 @@ extension AudiobookPlayerView {
                     Spacer(minLength: 4)
 
                     HStack(spacing: 2) {
-                        Text("文稿")
+                        Text(player.isAudioStreamMode ? "左滑看评" : "文稿")
                             .font(.caption2.weight(.semibold))
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))

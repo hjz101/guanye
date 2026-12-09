@@ -2,24 +2,6 @@
   "originHash" : "16ecdb1866e7920920564557cc2c3e0fba5a450cbe9aab8d4ef470d4aa55d050",
   "pins" : [
     {
-      "identity" : "ffmpegkit",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/kingslay/FFmpegKit.git",
-      "state" : {
-        "revision" : "b80cde8f476bbc374310e9a34e2cf17104705030",
-        "version" : "6.1.5"
-      }
-    },
-    {
-      "identity" : "ksplayer",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/kingslay/KSPlayer.git",
-      "state" : {
-        "revision" : "bdfa2da39bb18865b317c4ffd08cdef5f8efc043",
-        "version" : "2.3.4"
-      }
-    },
-    {
       "identity" : "punycodeswift",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/gumob/PunycodeSwift.git",

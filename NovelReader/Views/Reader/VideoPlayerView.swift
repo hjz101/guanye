@@ -1,21 +1,15 @@
 import AVFoundation
-@preconcurrency import KSPlayer
 import SwiftData
 import SwiftUI
 
-/// Full-screen immersive video & short-drama player powered by **KSPlayer** (AVPlayer + FFmpeg/Metal automatic fallback).
-/// Supports:
-/// - Anti-hotlink headers (`Referer`, `User-Agent`, `Cookie`) for both AVPlayer & FFmpeg kernels
-/// - Swipe Up/Down to switch episodes (with background next-episode stream prefetch)
-/// - Swipe Left/Right for ±10s skip, Double-Tap to Play/Pause, Long-Press for temporary 2.0× speed
-/// - Interactive seek bar, playback speed menu, Fit/Fill aspect toggle, kernel switcher, and episode drawer
+/// Pure native AVFoundation short-drama & video player.
+/// Features:
+/// - True Douyin / Hongguo vertical-swipe paging (`UIScrollView` 3-slot live `AVPlayerLayer` pool)
+/// - Background next-episode first-frame prebuffering & URL lookahead for instant switching
+/// - Anti-hotlink HTTP headers (`Referer`, `User-Agent`, `Cookie`) via `AVURLAsset`
+/// - Native Picture-in-Picture, horizontal pan scrubbing, double-tap play/pause, long-press 2.0× speed
+/// - iOS 27 Liquid Glass immersive HUD with clean-screen mode & episode drawer
 struct VideoPlayerView: View {
-    enum KernelPreference: String, CaseIterable, Identifiable {
-        case auto = "自动(硬解优先)"
-        case ffmpeg = "强制 FFmpeg"
-        var id: String { rawValue }
-    }
-
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) private var colorScheme
@@ -28,42 +22,36 @@ struct VideoPlayerView: View {
     var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
     @State var resources: ChapterMediaResources<LegadoProvider.ResolvedVideoStream>
 
-    init(book: Book, initialStream: LegadoProvider.ResolvedVideoStream? = nil, chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil) {
+    init(
+        book: Book,
+        initialStream: LegadoProvider.ResolvedVideoStream? = nil,
+        chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
+    ) {
         self.book = book
         self.chapterResolver = chapterResolver
         _resources = State(initialValue: ChapterMediaResources(initial: initialStream, chapterIndex: book.currentChapterIndex))
     }
 
-    @State var playerCoordinator = KSVideoPlayer.Coordinator()
-    @State var isAspectFill = false
+    @State var engine = ShortDramaPlayerEngine()
     @State var chapters: [Chapter] = []
     @State var currentIndex: Int = 0
-    @State var activeStream: LegadoProvider.ResolvedVideoStream?
-    @State var activeOptions: KSOptions = VideoPlayerView.makeOptions(headers: [:], forceFFmpeg: false)
-    @State var kernelPreference: KernelPreference = .auto
-    @State var playbackRate: Float = 1.0
-    @State var isBoostSpeedActive = false
-    @State var isPlaying = false
-    @State var isBuffering = true
-    @State var currentTime: Double = 0
-    @State var totalTime: Double = 0
-    @State private var isScrubbing = false
-    @State private var scrubValue: Double = 0
-    @State var errorMessage: String?
-    @State private var showHUD = true
-    @State private var showEpisodesSheet = false
-    @State var gestureToast: String?
-    @State var toastTask: Task<Void, Never>?
-    @State var prefetchedStreams: [Int: LegadoProvider.ResolvedVideoStream] = [:]
-    @State var prefetchTask: Task<Void, Never>?
-    @State var reloadToken = UUID()
+    @State var scrollTriggerID = UUID()
     @State var loads = MediaLoadSession()
-    @State var prefetchSourceJSON: String?
-    @State var prefetchSourceURL: String?
     @State var isVisible = false
     @State var privacyRequiresPlay = false
-    @State var privacyResumeSeconds: Double?
     @State var loadPrivacyGeneration: UInt64?
+    @State var bootstrapErrorMessage: String?
+    @State var isBootstrapping = true
+
+    @State private var showHUD = true
+    @State private var isCleanScreen = false
+    @State private var showEpisodesSheet = false
+    @State private var isScrubbingSlider = false
+    @State private var sliderScrubValue: Double = 0
+    @State private var horizontalScrubOrigin: Double?
+    @State private var horizontalScrubTarget: Double?
+    @State var gestureToast: String?
+    @State var toastTask: Task<Void, Never>?
     @State private var watchRecorder = ReadingIntervalRecorder()
 
     private let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
@@ -74,178 +62,150 @@ struct VideoPlayerView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    private var activeErrorMessage: String? {
+        bootstrapErrorMessage ?? engine.errorMessage
+    }
+
+    private var isBufferingOverlayVisible: Bool {
+        !privacyRequiresPlay && activeErrorMessage == nil && (isBootstrapping || engine.isBuffering)
+    }
+
     private var currentEpisodeTitle: String {
         guard chapters.indices.contains(currentIndex) else { return book.title }
         return chapters[currentIndex].title
+    }
+
+    private var displayedTime: Double {
+        if let horizontalScrubTarget { return horizontalScrubTarget }
+        if isScrubbingSlider { return sliderScrubValue }
+        return engine.currentTime
     }
 
     var body: some View {
         ZStack {
             AppSkinPalette.media.canvas.ignoresSafeArea()
 
-            // 1. KSPlayer Full-Bleed Hardware/FFmpeg Video Canvas
-            if let stream = activeStream {
-                let itemEpoch = loads.epoch
-                let itemToken = reloadToken
-                let itemCoordinator = playerCoordinator
-                KSVideoPlayer(coordinator: itemCoordinator, url: stream.url, options: activeOptions)
-                    .onPlay { cur, total in
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken), !isScrubbing else { return }
-                        if cur.isFinite { currentTime = max(0, cur) }
-                        if total.isFinite && total > 0 { totalTime = total }
-                    }
-                    .onStateChanged { layer, state in
-                        if isPrivacyLocked || privacyRequiresPlay {
-                            if state == .readyToPlay || state == .bufferFinished { layer.pause() }
-                            return
-                        }
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else {
-                            if state == .readyToPlay || state == .bufferFinished { layer.pause() }
-                            return
-                        }
-                        switch state {
-                        case .preparing, .buffering:
-                            isBuffering = true
-                        case .readyToPlay, .bufferFinished:
-                            isBuffering = false
-                            isPlaying = true
-                            if let seconds = privacyResumeSeconds {
-                                privacyResumeSeconds = nil
-                                itemCoordinator.seek(time: seconds)
-                            }
-                            layer.player.contentMode = isAspectFill ? .scaleAspectFill : .scaleAspectFit
-                            layer.player.playbackRate = isBoostSpeedActive ? 2.0 : playbackRate
-                        case .paused:
-                            isBuffering = false
-                            isPlaying = false
-                        case .playedToTheEnd:
-                            isPlaying = false
-                        case .error:
-                            isBuffering = false
-                            isPlaying = false
-                        default:
-                            break
-                        }
-                    }
-                    .onFinish { _, error in
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
-                        if let error {
-                            // If AVPlayer failed under auto mode, automatically retry once with FFmpeg kernel
-                            if kernelPreference == .auto {
-                                kernelPreference = .ffmpeg
-                                showToast("已自动切换 FFmpeg 内核重试")
-                                reloadCurrentStreamWithNewOptions()
-                            } else {
-                                errorMessage = "播放出错：\(error.localizedDescription)"
-                                isBuffering = false
-                            }
-                        } else if currentIndex + 1 < chapters.count {
-                            let nextIndex = currentIndex + 1
-                            showToast("自动连播下一集")
-                            Task {
-                                guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
-                                await playEpisode(at: nextIndex)
-                            }
-                        }
-                    }
-                    .onSwipe { direction in
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
-                        handleSwipe(direction, epoch: itemEpoch, token: itemToken)
-                    }
-                    .id(itemToken)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
-                        togglePlayPause()
-                    }
-                    .onTapGesture {
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
-                        withAnimation(.easeInOut(duration: 0.2)) {
+            // 1. Native Vertical-Swipe 3-Slot AVPlayerLayer Feed
+            ShortDramaFeedView(
+                engine: engine,
+                episodeCount: chapters.count,
+                activeIndex: currentIndex,
+                poolVersion: engine.poolVersion,
+                isAspectFill: engine.isAspectFill,
+                isInteractionDisabled: privacyRequiresPlay || isPrivacyLocked || activeErrorMessage != nil,
+                scrollTriggerID: scrollTriggerID,
+                onPageSettled: { settledIndex in
+                    handleSettledPage(settledIndex)
+                },
+                onSingleTap: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if isCleanScreen {
+                            isCleanScreen = false
+                            showHUD = true
+                        } else {
                             showHUD.toggle()
                         }
                     }
-                    .onLongPressGesture(minimumDuration: 0.35, pressing: { pressing in
-                        guard isCurrentItem(epoch: itemEpoch, token: itemToken) else { return }
-                        if pressing {
-                            if !isBoostSpeedActive {
-                                isBoostSpeedActive = true
-                                playerCoordinator.playbackRate = 2.0
-                            }
-                        } else if isBoostSpeedActive {
-                            isBoostSpeedActive = false
-                            playerCoordinator.playbackRate = playbackRate
-                        }
-                    }, perform: {})
-            }
+                },
+                onDoubleTap: {
+                    togglePlayPause()
+                },
+                onBoostSpeedChanged: { pressing in
+                    engine.isBoostSpeedActive = pressing
+                },
+                onHorizontalScrub: { phase in
+                    handleHorizontalScrub(phase)
+                }
+            )
+            .ignoresSafeArea()
 
-            // 2. Buffering / Error Overlays
+            // 2. Center State Overlays (Privacy / Error / Buffering / Horizontal Scrub)
             if privacyRequiresPlay {
-                VStack(spacing: 14) {
+                VStack(spacing: 16) {
                     Text("视频播放已暂停")
-                        .font(.bookSerif(size: 18, weight: .semibold))
+                        .font(.bookSerif(size: 19, weight: .semibold))
                         .foregroundStyle(AppSkinPalette.media.ink)
+                        .fixedSize(horizontal: true, vertical: true)
                     Button("继续视频") {
                         togglePlayPause()
                     }
+                    .fixedSize(horizontal: true, vertical: true)
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     .disabled(isPrivacyLocked)
                 }
-            } else if let errorMessage {
-                VStack(spacing: 14) {
+                .padding(.horizontal, 28)
+                .padding(.vertical, 22)
+                .background(
+                    AppSkinPalette.media.scrim.opacity(0.72),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+            } else if let errorMessage = activeErrorMessage {
+                VStack(spacing: 16) {
                     Image(systemName: "play.slash.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.8))
-                    Text(errorMessage)
-                        .font(.subheadline)
+                        .font(.system(size: 38, weight: .medium))
                         .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
+                    Text(errorMessage)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
-                    HStack(spacing: 12) {
-                        Button("重试当前集") {
-                            privacyRequiresPlay = false
-                            Task { await playEpisode(at: currentIndex, forceRefetch: true) }
-                        }
-                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-
-                        if kernelPreference == .auto {
-                            Button("切 FFmpeg 内核") {
-                                kernelPreference = .ffmpeg
-                                self.errorMessage = nil
-                                reloadCurrentStreamWithNewOptions()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AppSkinPalette.media.ink)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(AppSkinPalette.media.controlSurface.opacity(0.18), in: Capsule())
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("重试当前集") {
+                        privacyRequiresPlay = false
+                        bootstrapErrorMessage = nil
+                        if chapters.isEmpty {
+                            Task { await bootstrap() }
+                        } else {
+                            engine.retryCurrentEpisode()
                         }
                     }
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
-            } else if isBuffering {
+                .padding(.horizontal, 28)
+                .padding(.vertical, 24)
+                .background(
+                    AppSkinPalette.media.scrim.opacity(0.72),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+                .padding(.horizontal, 24)
+            } else if let scrubTarget = horizontalScrubTarget {
+                horizontalScrubPill(target: scrubTarget)
+                    .allowsHitTesting(false)
+            } else if isBufferingOverlayVisible {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
                         .tint(AppSkinPalette.media.ink)
-                    Text(activeStream == nil ? "正在解析视频流…" : "KSPlayer 缓冲中…")
-                        .font(.caption)
-                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.85))
+                    Text(engine.activeStream == nil ? "正在解析视频流…" : "正在缓冲…")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.92))
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 20)
                 .padding(.vertical, 14)
-                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .allowsHitTesting(false)
+            } else if !engine.isPlaying && !isCleanScreen && engine.activeStream != nil {
+                Button {
+                    togglePlayPause()
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                        .frame(width: 68, height: 68)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("继续播放")
             }
 
-            // 3. Speed-Boost / Gesture Feedback Pill
-            if isBoostSpeedActive {
+            // 3. Speed-Boost / Gesture Toast Pill
+            if engine.isBoostSpeedActive {
                 VStack {
                     Label("2.0× 快进中 · 松手恢复", systemImage: "forward.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(AppSkinPalette.media.scrim.opacity(0.65), in: Capsule())
+                        .padding(.vertical, 8)
+                        .liquidGlassSurface(palette, in: Capsule())
                         .padding(.top, 58)
                     Spacer()
                 }
@@ -256,8 +216,8 @@ struct VideoPlayerView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(AppSkinPalette.media.scrim.opacity(0.68), in: Capsule())
+                        .padding(.vertical, 8)
+                        .liquidGlassSurface(palette, in: Capsule())
                         .padding(.top, 58)
                     Spacer()
                 }
@@ -265,18 +225,45 @@ struct VideoPlayerView: View {
                 .transition(.opacity)
             }
 
-            // 4. Floating Immersive Top & Bottom HUD
-            if showHUD {
+            // 4. Immersive Liquid Glass HUD or Clean-Screen Restore Orb
+            if isCleanScreen {
                 VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        LiquidGlassIconOrb(palette: palette) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isCleanScreen = false
+                                showHUD = true
+                            }
+                        } label: {
+                            Image(systemName: "eye")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(AppSkinPalette.media.ink)
+                        }
+                        .accessibilityLabel("退出清屏")
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 24)
+                    }
+                }
+                .transition(.opacity)
+            } else if showHUD {
+                VStack(spacing: 0) {
                     topHUD
                     Spacer()
+                    HStack(alignment: .bottom, spacing: 12) {
+                        Spacer()
+                        rightActionRail
+                    }
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 14)
                     bottomHUD
                 }
                 .transition(.opacity)
             }
         }
         .preferredColorScheme(.dark)
-        .statusBarHidden(!showHUD)
+        .statusBarHidden(!showHUD || isCleanScreen)
         .sheet(isPresented: $showEpisodesSheet) {
             episodesDrawerSheet
                 .presentationDetents([.medium, .large])
@@ -286,9 +273,10 @@ struct VideoPlayerView: View {
             guard !Task.isCancelled else { return }
             isVisible = true
             if ttsPlayer.isPlaying { ttsPlayer.togglePlayPause() }
+            wireEngineCallbacks()
             guard !isPrivacyLocked else {
                 privacyRequiresPlay = true
-                isBuffering = false
+                isBootstrapping = false
                 return
             }
             watchRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
@@ -316,32 +304,24 @@ struct VideoPlayerView: View {
             }
             try? modelContext.save()
             _ = loads.begin()
-            reloadToken = UUID()
-            activeStream = nil
             resources.clear()
-            privacyResumeSeconds = nil
-            prefetchTask?.cancel()
-            prefetchTask = nil
-            prefetchedStreams.removeAll()
             toastTask?.cancel()
-            playerCoordinator.resetPlayer()
+            engine.teardown()
         }
     }
 
-    // MARK: - Immersive HUD
+    // MARK: - Top Immersive Liquid Glass HUD
 
     private var topHUD: some View {
         HStack(spacing: 10) {
-            Button {
+            LiquidGlassIconOrb(palette: palette) {
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AppSkinPalette.media.ink)
-                    .frame(width: 44, height: 44)
-                    .background(AppSkinPalette.media.scrim.opacity(0.42), in: Circle())
             }
-            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title)
@@ -350,52 +330,32 @@ struct VideoPlayerView: View {
                     .lineLimit(1)
                 Text("\(currentEpisodeTitle) · 第 \(currentIndex + 1)/\(max(1, chapters.count)) 集")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.78))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.82))
                     .lineLimit(1)
             }
 
             Spacer()
 
-            // Aspect Fill / Fit toggle (essential for 9:16 short dramas vs 16:9 shows)
-            Button {
-                isAspectFill.toggle()
-                playerCoordinator.isScaleAspectFill = isAspectFill
-                showToast(isAspectFill ? "画面已铺满全屏" : "画面已自适应比例")
-            } label: {
-                Image(systemName: isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AppSkinPalette.media.ink)
-                    .frame(width: 34, height: 34)
-                    .background(AppSkinPalette.media.scrim.opacity(0.42), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换画面填充比例")
-
-            // Kernel Menu (Auto AVPlayer->FFmpeg vs Force FFmpeg)
-            Menu {
-                ForEach(KernelPreference.allCases) { pref in
-                    Button {
-                        guard kernelPreference != pref else { return }
-                        kernelPreference = pref
-                        reloadCurrentStreamWithNewOptions()
-                        showToast("已切换内核：\(pref.rawValue)")
-                    } label: {
-                        HStack {
-                            Text(pref.rawValue)
-                            if kernelPreference == pref {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
+            if engine.isPiPSupported {
+                LiquidGlassIconOrb(palette: palette) {
+                    engine.togglePictureInPicture()
+                } label: {
+                    Image(systemName: engine.isPiPActive ? "pip.exit" : "pip.enter")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
                 }
-            } label: {
-                Text(kernelPreference == .ffmpeg ? "FFmpeg" : "KS内核")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(AppSkinPalette.media.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AppSkinPalette.media.scrim.opacity(0.45), in: Capsule())
+                .accessibilityLabel("画中画")
             }
+
+            LiquidGlassIconOrb(palette: palette) {
+                engine.isAspectFill.toggle()
+                showToast(engine.isAspectFill ? "画面已铺满全屏" : "画面已自适应比例")
+            } label: {
+                Image(systemName: engine.isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+            }
+            .accessibilityLabel("切换画面填充比例")
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
@@ -410,136 +370,236 @@ struct VideoPlayerView: View {
         )
     }
 
-    private var bottomHUD: some View {
-        VStack(spacing: 10) {
-            // Seek bar
-            HStack(spacing: 8) {
-                Text(Self.formatClock(isScrubbing ? scrubValue : currentTime))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.85))
-                    .frame(width: 42, alignment: .leading)
+    // MARK: - Right-Side Short-Drama Floating Liquid Glass Rail
 
-                Slider(
-                    value: Binding(
-                        get: { isScrubbing ? scrubValue : currentTime },
-                        set: { newVal in
-                            isScrubbing = true
-                            scrubValue = newVal
-                        }
-                    ),
-                    in: 0...max(1, totalTime),
-                    onEditingChanged: { editing in
-                        if !editing {
-                            isScrubbing = false
-                            currentTime = scrubValue
-                            playerCoordinator.seek(time: scrubValue)
-                        }
-                    }
-                )
-                .tint(palette.accent)
-
-                Text(Self.formatClock(totalTime))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.75))
-                    .frame(width: 42, alignment: .trailing)
+    private var rightActionRail: some View {
+        VStack(spacing: 14) {
+            // Episodes Drawer
+            VStack(spacing: 4) {
+                LiquidGlassIconOrb(palette: palette, tint: palette.accent.opacity(0.35)) {
+                    showEpisodesSheet = true
+                } label: {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                }
+                Text("选集")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
             }
 
-            // Action Controls Row
-            HStack(spacing: 14) {
-                Button {
-                    togglePlayPause()
-                } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundStyle(AppSkinPalette.media.ink)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isPlaying ? "暂停视频" : "继续视频")
-                .accessibilityIdentifier("video-play-pause")
-
-                Button {
-                    if currentIndex > 0 {
-                        privacyRequiresPlay = false
-                        Task { await playEpisode(at: currentIndex - 1) }
-                    }
-                } label: {
-                    Image(systemName: "backward.end.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(currentIndex > 0 ? AppSkinPalette.media.ink : AppSkinPalette.media.ink.opacity(0.35))
-                }
-                .disabled(currentIndex <= 0)
-                .buttonStyle(.plain)
-
-                Button {
-                    if currentIndex + 1 < chapters.count {
-                        privacyRequiresPlay = false
-                        Task { await playEpisode(at: currentIndex + 1) }
-                    }
-                } label: {
-                    Image(systemName: "forward.end.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(currentIndex + 1 < chapters.count ? AppSkinPalette.media.ink : AppSkinPalette.media.ink.opacity(0.35))
-                }
-                .disabled(currentIndex + 1 >= chapters.count)
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                // Playback Rate Menu
+            // Speed Menu
+            VStack(spacing: 4) {
                 Menu {
                     ForEach(rates, id: \.self) { r in
                         Button {
-                            playbackRate = r
-                            playerCoordinator.playbackRate = r
-                            showToast(String(format: "倍速 %.2gx", r))
+                            engine.playbackRate = r
+                            showToast(String(format: "倍速 %.2g×", r))
                         } label: {
                             HStack {
-                                Text(String(format: "%.2gx", r))
-                                if abs(playbackRate - r) < 0.01 {
+                                Text(String(format: "%.2g×", r))
+                                if abs(engine.playbackRate - r) < 0.01 {
                                     Image(systemName: "checkmark")
                                 }
                             }
                         }
                     }
                 } label: {
-                    Text(String(format: "%.2gx", playbackRate))
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                    Text(String(format: "%.2g×", engine.playbackRate))
+                        .font(.caption.monospacedDigit().weight(.bold))
                         .foregroundStyle(AppSkinPalette.media.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(AppSkinPalette.media.controlSurface.opacity(0.16), in: Capsule())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
-
-                // Episode Drawer Button
-                Button {
-                    showEpisodesSheet = true
-                } label: {
-                    Label("选集", systemImage: "list.bullet")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppSkinPalette.media.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(palette.accent.opacity(0.88), in: Capsule())
-                }
-                .buttonStyle(.plain)
+                Text("倍速")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
             }
 
-            Text("上下滑切集 · 左右滑快进退 · 长按 2× 倍速")
-                .font(.system(size: 10))
-                .foregroundStyle(AppSkinPalette.media.ink.opacity(0.5))
+            // Clean-Screen Toggle
+            VStack(spacing: 4) {
+                LiquidGlassIconOrb(palette: palette) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isCleanScreen = true
+                        showHUD = false
+                    }
+                } label: {
+                    Image(systemName: "eye.slash")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                }
+                .accessibilityLabel("清屏模式")
+                Text("清屏")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
+            }
+        }
+    }
+
+    // MARK: - Bottom Control & Buffered Seek HUD
+
+    private var bottomHUD: some View {
+        VStack(spacing: 10) {
+            // Seek bar with buffered progress hint
+            HStack(spacing: 8) {
+                Text(Self.formatClock(displayedTime))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.88))
+                    .frame(width: 42, alignment: .leading)
+
+                ZStack(alignment: .leading) {
+                    GeometryReader { geo in
+                        let total = max(1, engine.duration)
+                        let bufferedRatio = min(1, max(0, engine.bufferedTime / total))
+                        Capsule()
+                            .fill(AppSkinPalette.media.ink.opacity(0.28))
+                            .frame(width: geo.size.width * bufferedRatio, height: 3)
+                            .frame(maxHeight: .infinity, alignment: .center)
+                    }
+                    .allowsHitTesting(false)
+
+                    Slider(
+                        value: Binding(
+                            get: { displayedTime },
+                            set: { newVal in
+                                isScrubbingSlider = true
+                                sliderScrubValue = newVal
+                            }
+                        ),
+                        in: 0...max(1, engine.duration),
+                        onEditingChanged: { editing in
+                            if !editing {
+                                isScrubbingSlider = false
+                                engine.seek(to: sliderScrubValue, accurate: true)
+                            }
+                        }
+                    )
+                    .tint(palette.accent)
+                }
+                .frame(height: 28)
+
+                Text(Self.formatClock(engine.duration))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.75))
+                    .frame(width: 42, alignment: .trailing)
+            }
+
+            // Action Controls Row (all ≥ 44×44pt)
+            HStack(spacing: 8) {
+                Button {
+                    togglePlayPause()
+                } label: {
+                    Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(engine.isPlaying ? "暂停视频" : "继续视频")
+                .accessibilityIdentifier("video-play-pause")
+
+                Button {
+                    jumpToEpisode(currentIndex - 1, animated: true)
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(currentIndex > 0 ? AppSkinPalette.media.ink : AppSkinPalette.media.ink.opacity(0.35))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .disabled(currentIndex <= 0)
+                .buttonStyle(.plain)
+                .accessibilityLabel("上一集")
+
+                Button {
+                    jumpToEpisode(currentIndex + 1, animated: true)
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(currentIndex + 1 < chapters.count ? AppSkinPalette.media.ink : AppSkinPalette.media.ink.opacity(0.35))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .disabled(currentIndex + 1 >= chapters.count)
+                .buttonStyle(.plain)
+                .accessibilityLabel("下一集")
+
+                Spacer()
+
+                Text("上下滑切集 · 左右拖进度 · 长按 2×")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.62))
+                    .lineLimit(1)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 16)
         .background(
             LinearGradient(
-                colors: [.clear, AppSkinPalette.media.scrim.opacity(0.80)],
+                colors: [.clear, AppSkinPalette.media.scrim.opacity(0.82)],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .ignoresSafeArea(edges: .bottom)
         )
+    }
+
+    // MARK: - Horizontal Scrub Preview Pill
+
+    private func horizontalScrubPill(target: Double) -> some View {
+        let total = max(1, engine.duration)
+        let ratio = min(1, max(0, target / total))
+        let delta = Int((target - (horizontalScrubOrigin ?? target)).rounded())
+        let deltaLabel = delta >= 0 ? "+\(delta)s" : "\(delta)s"
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text(Self.formatClock(target))
+                    .font(.headline.monospacedDigit().weight(.bold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                Text("/ \(Self.formatClock(engine.duration))")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.72))
+                Text(deltaLabel)
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(palette.accent)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(AppSkinPalette.media.ink.opacity(0.22))
+                    Capsule().fill(palette.accent).frame(width: geo.size.width * ratio)
+                }
+            }
+            .frame(width: 168, height: 4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func handleHorizontalScrub(_ phase: HorizontalScrubPhase) {
+        guard engine.duration > 0 else { return }
+        switch phase {
+        case .began:
+            horizontalScrubOrigin = engine.currentTime
+            horizontalScrubTarget = engine.currentTime
+        case .changed(let delta):
+            let origin = horizontalScrubOrigin ?? engine.currentTime
+            let target = min(max(0, origin + delta), engine.duration)
+            horizontalScrubTarget = target
+        case .ended(let delta):
+            let origin = horizontalScrubOrigin ?? engine.currentTime
+            let target = min(max(0, origin + delta), engine.duration)
+            horizontalScrubOrigin = nil
+            horizontalScrubTarget = nil
+            engine.seek(to: target, accurate: true)
+        case .cancelled:
+            horizontalScrubOrigin = nil
+            horizontalScrubTarget = nil
+        }
     }
 
     // MARK: - Episode Drawer Sheet
@@ -553,18 +613,17 @@ struct VideoPlayerView: View {
                         Button {
                             showEpisodesSheet = false
                             privacyRequiresPlay = false
-                            Task { await playEpisode(at: idx) }
+                            jumpToEpisode(idx, animated: false)
                         } label: {
                             Text(ch.title)
                                 .font(.caption2.weight(isCurrent ? .bold : .regular))
                                 .foregroundStyle(isCurrent ? palette.primaryButtonFg : palette.inkPrimary)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 10)
                                 .background(
                                     isCurrent ? palette.accent : palette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 )
                         }
                         .buttonStyle(.plain)

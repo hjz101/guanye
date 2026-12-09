@@ -1,77 +1,64 @@
 import AVFoundation
-@preconcurrency import KSPlayer
 import SwiftData
 import SwiftUI
 
 extension VideoPlayerView {
-    // MARK: - Playback & Prefetch Logic
+    // MARK: - Engine Wiring & Lifecycle
 
-    static func makeOptions(headers: [String: String], forceFFmpeg: Bool) -> KSOptions {
-        KSOptions.firstPlayerType = forceFFmpeg ? KSMEPlayer.self : KSAVPlayer.self
-        KSOptions.secondPlayerType = KSMEPlayer.self
-        KSOptions.isAutoPlay = true
-        KSOptions.isSecondOpen = true
-        KSOptions.canStartPictureInPictureAutomaticallyFromInline = true
-
-        let opts = KSOptions()
-        opts.isSecondOpen = true
-        opts.isAccurateSeek = true
-        opts.hardwareDecode = true
-        opts.asynchronousDecompression = true
-        opts.canStartPictureInPictureAutomaticallyFromInline = true
-        opts.maxBufferDuration = 30
-        opts.preferredForwardBufferDuration = 5
-        if !headers.isEmpty {
-            opts.appendHeader(headers)
-            if let ref = headers["Referer"] ?? headers["referer"] {
-                opts.referer = ref
-            }
-            if let ua = headers["User-Agent"] ?? headers["user-agent"] {
-                opts.userAgent = ua
-            }
+    func wireEngineCallbacks() {
+        engine.onActiveEpisodeCommitted = { index, stream in
+            guard isVisible, !isPrivacyLocked, !privacyRequiresPlay else { return }
+            resources.commit(stream, at: index)
+            currentIndex = index
+            book.currentChapterIndex = index
+            book.lastReadAt = .now
+            if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
+            try? modelContext.save()
         }
-        return opts
+
+        engine.onEpisodeEnded = { endedIndex in
+            guard isVisible, !isPrivacyLocked, !privacyRequiresPlay else { return }
+            let nextIndex = endedIndex + 1
+            guard nextIndex < chapters.count else {
+                showToast("已是最后一集")
+                return
+            }
+            showToast("自动连播下一集")
+            jumpToEpisode(nextIndex, animated: true)
+        }
     }
 
     func togglePlayPause() {
         guard !isPrivacyLocked else { return }
-        privacyRequiresPlay = false
-        if activeStream == nil {
-            if let stream = resources.takePrivacyResume(at: currentIndex) {
-                startStream(stream, index: currentIndex, epoch: beginLoad())
-                return
+        if privacyRequiresPlay {
+            privacyRequiresPlay = false
+            if chapters.isEmpty {
+                Task { await bootstrap() }
+            } else if let resumedStream = resources.takePrivacyResume(at: currentIndex) {
+                engine.resumeFromPrivacyLock(with: resumedStream)
+            } else {
+                engine.resumeFromPrivacyLock()
             }
-            Task { await bootstrap() }
             return
         }
-        guard let layer = playerCoordinator.playerLayer else { return }
-        if isPlaying {
-            layer.pause()
-            isPlaying = false
-            showToast("已暂停")
-        } else {
-            layer.play()
-            isPlaying = true
-            showToast("继续播放")
+        if engine.activeStream == nil {
+            if chapters.isEmpty {
+                Task { await bootstrap() }
+            } else {
+                engine.activateEpisode(at: currentIndex, autoPlay: true)
+            }
+            return
         }
+        engine.togglePlayPause()
+        showToast(engine.isPlaying ? "继续播放" : "已暂停")
     }
 
     func pauseForPrivacyLock() {
         privacyRequiresPlay = true
-        if activeStream != nil {
-            privacyResumeSeconds = currentTime
-        }
         resources.pauseForPrivacy()
         _ = loads.begin()
-        reloadToken = UUID()
-        activeStream = nil
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        prefetchedStreams.removeAll()
-        playerCoordinator.resetPlayer()
-        isPlaying = false
-        isBuffering = false
-        isBoostSpeedActive = false
+        isBootstrapping = false
+        engine.pauseForPrivacyLock()
     }
 
     private func beginLoad() -> UUID {
@@ -85,57 +72,6 @@ extension VideoPlayerView {
             && loads.isCurrent(epoch) && !Task.isCancelled
     }
 
-    func handleSwipe(_ direction: UISwipeGestureRecognizer.Direction, epoch: UUID, token: UUID) {
-        switch direction {
-        case .up:
-            if currentIndex + 1 < chapters.count {
-                let index = currentIndex + 1
-                showToast("切换下一集")
-                Task {
-                    guard isCurrentItem(epoch: epoch, token: token) else { return }
-                    await playEpisode(at: index)
-                }
-            } else {
-                showToast("已是最后一集")
-            }
-        case .down:
-            if currentIndex > 0 {
-                let index = currentIndex - 1
-                showToast("切换上一集")
-                Task {
-                    guard isCurrentItem(epoch: epoch, token: token) else { return }
-                    await playEpisode(at: index)
-                }
-            } else {
-                showToast("已是第一集")
-            }
-        case .right:
-            playerCoordinator.skip(interval: 10)
-            showToast("快进 10 秒")
-        case .left:
-            playerCoordinator.skip(interval: -10)
-            showToast("快退 10 秒")
-        default:
-            break
-        }
-    }
-
-    func reloadCurrentStreamWithNewOptions() {
-        guard let stream = activeStream, canCommit(epoch: loads.epoch) else { return }
-        isBuffering = true
-        isBoostSpeedActive = false
-        activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
-        reloadToken = UUID()
-        replacePlayerCoordinator()
-    }
-
-    private func replacePlayerCoordinator() {
-        playerCoordinator.resetPlayer()
-        let coordinator = KSVideoPlayer.Coordinator()
-        coordinator.isScaleAspectFill = isAspectFill
-        playerCoordinator = coordinator
-    }
-
     private func resolveProvider() -> LegadoProvider? {
         guard let rec = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier }),
               let src = rec.parsedSource else {
@@ -147,8 +83,8 @@ extension VideoPlayerView {
     func bootstrap() async {
         guard isVisible, !isPrivacyLocked, !privacyRequiresPlay, !Task.isCancelled else { return }
         let epoch = beginLoad()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        isBootstrapping = true
+        bootstrapErrorMessage = nil
 
         chapters = book.sortedChapters
         currentIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
@@ -173,115 +109,70 @@ extension VideoPlayerView {
             }, failure: { error in
                 guard canCommit(epoch: epoch) else { return }
                 failed = true
-                errorMessage = "选集列表加载失败：\(error.localizedDescription)"
-                isBuffering = false
+                bootstrapErrorMessage = "选集列表加载失败：\(error.localizedDescription)"
+                isBootstrapping = false
             })
             guard !failed, canCommit(epoch: epoch) else { return }
         }
 
         guard canCommit(epoch: epoch) else { return }
+        isBootstrapping = false
+
+        guard !chapters.isEmpty else {
+            bootstrapErrorMessage = "当前作品暂无可播放剧集"
+            return
+        }
+
         await resources.bootstrap(at: currentIndex, use: { stream in
-            startStream(stream, index: currentIndex, epoch: epoch)
+            configureAndActivate(initialStream: stream, at: currentIndex)
         }, resolve: {
-            await playEpisode(at: currentIndex)
+            configureAndActivate(initialStream: nil, at: currentIndex)
         })
     }
 
-    func playEpisode(at index: Int, forceRefetch: Bool = false) async {
-        guard isVisible, !isPrivacyLocked, !privacyRequiresPlay, !Task.isCancelled else { return }
-        resources.beginChapter()
-        privacyResumeSeconds = nil
-        let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON
-        let cached = !forceRefetch && prefetchSourceURL == book.sourceIdentifier && prefetchSourceJSON == sourceJSON ? prefetchedStreams[index] : nil
-        let epoch = beginLoad()
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        prefetchedStreams.removeAll()
-        prefetchSourceJSON = nil
-        prefetchSourceURL = nil
-        reloadToken = UUID()
-        activeStream = nil
-        playerCoordinator.resetPlayer()
-        isPlaying = false
-        isBoostSpeedActive = false
-        guard chapters.indices.contains(index) else {
-            isBuffering = false
-            errorMessage = "当前作品暂无可播放剧集"
-            return
-        }
-        guard let provider = resolveProvider() else {
-            isBuffering = false
-            errorMessage = "未找到对应的视频书源"
-            return
-        }
-
-        currentIndex = index
-        currentTime = 0
-        totalTime = 0
-        errorMessage = nil
-        isBuffering = true
-
-        if let cached {
-            startStream(cached, index: index, epoch: epoch)
-            return
-        }
-
-        let ch = chapters[index]
-        let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
-        await loads.load(epoch: epoch, resolve: {
-            try await provider.fetchVideoStream(for: BookDescriptor(book: book), chapter: meta)
-        }, success: { stream in
-            startStream(stream, index: index, epoch: epoch)
-        }, failure: { error in
-            guard canCommit(epoch: epoch) else { return }
-            isBuffering = false
-            errorMessage = error.localizedDescription
-        })
-    }
-
-    func isCurrentItem(epoch: UUID, token: UUID) -> Bool {
-        canCommit(epoch: epoch) && reloadToken == token && activeStream != nil
-    }
-
-    private func startStream(_ stream: LegadoProvider.ResolvedVideoStream, index: Int, epoch: UUID) {
-        guard canCommit(epoch: epoch) else { return }
-        resources.commit(stream, at: index)
-        replacePlayerCoordinator()
-        activeOptions = Self.makeOptions(headers: stream.headers, forceFFmpeg: kernelPreference == .ffmpeg)
-        activeStream = stream
-        reloadToken = UUID()
-        currentIndex = index
-        book.currentChapterIndex = index
-        book.lastReadAt = .now
-        if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
-        try? modelContext.save()
-        scheduleNextEpisodePrefetch(epoch: epoch)
-    }
-
-    /// Pre-resolves the next episode's video stream URL in the background so swiping up plays instantaneously.
-    private func scheduleNextEpisodePrefetch(epoch: UUID) {
-        prefetchTask?.cancel()
-        let nextIdx = currentIndex + 1
-        guard canCommit(epoch: epoch), chapters.indices.contains(nextIdx),
-              prefetchedStreams[nextIdx] == nil,
-              let sourceJSON = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON,
-              let provider = resolveProvider() else { return }
-
-        let nextCh = chapters[nextIdx]
-        let sourceURL = book.sourceIdentifier
+    private func configureAndActivate(initialStream: LegadoProvider.ResolvedVideoStream?, at index: Int) {
         let descriptor = BookDescriptor(book: book)
-        let meta = ChapterMeta(index: nextCh.index, title: nextCh.title, url: nextCh.url)
+        let chapterMetas = chapters.map { ChapterMeta(index: $0.index, title: $0.title, url: $0.url) }
+        let provider = resolveProvider()
 
-        prefetchTask = Task {
-            if let stream = try? await provider.fetchVideoStream(for: descriptor, chapter: meta) {
-                guard canCommit(epoch: epoch),
-                      book.sourceIdentifier == sourceURL,
-                      sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier })?.rawJSON == sourceJSON else { return }
-                prefetchSourceJSON = sourceJSON
-                prefetchSourceURL = sourceURL
-                prefetchedStreams[nextIdx] = stream
+        engine.configure(
+            episodeCount: chapters.count,
+            initialIndex: index,
+            initialStream: initialStream,
+            streamResolver: { targetIndex in
+                guard chapterMetas.indices.contains(targetIndex) else {
+                    throw BookProviderError.notConfigured("当前作品暂无可播放剧集")
+                }
+                guard let provider else {
+                    throw BookProviderError.notConfigured("未找到对应的视频书源")
+                }
+                return try await provider.fetchVideoStream(for: descriptor, chapter: chapterMetas[targetIndex])
             }
+        )
+        currentIndex = index
+        scrollTriggerID = UUID()
+        engine.activateEpisode(at: index, autoPlay: true)
+    }
+
+    func handleSettledPage(_ index: Int) {
+        guard isVisible, !isPrivacyLocked, !privacyRequiresPlay, chapters.indices.contains(index) else { return }
+        guard index != engine.activeIndex || engine.activeStream == nil else { return }
+        bootstrapErrorMessage = nil
+        currentIndex = index
+        resources.beginChapter()
+        engine.activateEpisode(at: index, autoPlay: true)
+    }
+
+    func jumpToEpisode(_ index: Int, animated: Bool) {
+        guard chapters.indices.contains(index), !isPrivacyLocked else { return }
+        privacyRequiresPlay = false
+        bootstrapErrorMessage = nil
+        currentIndex = index
+        if animated {
+            scrollTriggerID = UUID()
         }
+        resources.beginChapter()
+        engine.activateEpisode(at: index, autoPlay: true)
     }
 
     func showToast(_ text: String) {

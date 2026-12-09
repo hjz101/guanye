@@ -20,6 +20,9 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     var headerFooter: ReaderHeaderFooterConfig
     var typographyPreset: ThemeTypographyPreset?
     var iconOverrides: [String: ThemeIconOverride]
+    var chapterTitleCSS: String?
+    var commentBubbleCSS: String?
+    var godCommentCSS: String?
 
     init(
         id: String = UUID().uuidString,
@@ -34,7 +37,10 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         commentStyle: CommentStyleThemeConfig = .default,
         headerFooter: ReaderHeaderFooterConfig = .default,
         typographyPreset: ThemeTypographyPreset? = nil,
-        iconOverrides: [String: ThemeIconOverride] = [:]
+        iconOverrides: [String: ThemeIconOverride] = [:],
+        chapterTitleCSS: String? = nil,
+        commentBubbleCSS: String? = nil,
+        godCommentCSS: String? = nil
     ) {
         self.id = id
         self.version = version
@@ -49,6 +55,9 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         self.headerFooter = headerFooter
         self.typographyPreset = typographyPreset
         self.iconOverrides = iconOverrides
+        self.chapterTitleCSS = chapterTitleCSS
+        self.commentBubbleCSS = commentBubbleCSS
+        self.godCommentCSS = godCommentCSS
     }
 
     init(from decoder: Decoder) throws {
@@ -66,6 +75,20 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         headerFooter = try c.decodeIfPresent(ReaderHeaderFooterConfig.self, forKey: .headerFooter) ?? .default
         typographyPreset = try? c.decodeIfPresent(ThemeTypographyPreset.self, forKey: .typographyPreset)
         iconOverrides = try c.decodeIfPresent([String: ThemeIconOverride].self, forKey: .iconOverrides) ?? [:]
+        chapterTitleCSS = try c.decodeIfPresent(String.self, forKey: .chapterTitleCSS)
+        commentBubbleCSS = try c.decodeIfPresent(String.self, forKey: .commentBubbleCSS)
+        godCommentCSS = try c.decodeIfPresent(String.self, forKey: .godCommentCSS)
+    }
+
+    func resolvedReaderCSS(isDark: Bool) -> ResolvedReaderCSS {
+        ReaderCSSStyleSheet.resolve(
+            titleCSS: chapterTitleCSS,
+            bubbleCSS: commentBubbleCSS,
+            godCSS: godCommentCSS,
+            legacyTitle: chapterTitle,
+            legacyComments: commentStyle,
+            isDark: isDark
+        )
     }
 
     /// Returns all asset filenames referenced by this pack (wallpapers + custom icon PNGs).

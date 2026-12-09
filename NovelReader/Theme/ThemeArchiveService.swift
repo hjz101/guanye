@@ -172,7 +172,10 @@ enum ThemeArchiveService {
             commentStyle: decoded.commentStyle,
             headerFooter: decoded.headerFooter,
             typographyPreset: decoded.typographyPreset,
-            iconOverrides: remappedIcons
+            iconOverrides: remappedIcons,
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
         )
     }
 

@@ -11,6 +11,7 @@
 		AA0000010000000000000002 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000002 /* ZIPFoundation */; };
 		AA0000010000000000000004 /* KSPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000003 /* KSPlayer */; };
 		AA0000010000000000000005 /* PublicSuffixList in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000004 /* PublicSuffixList */; };
+		AA0000010000000000000006 /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000005 /* SwiftDraw */; };
 		AA0000010000000000000003 /* NovelReaderWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FF0000010000000000000003 /* NovelReaderWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -114,6 +115,7 @@
 				AA0000010000000000000002 /* ZIPFoundation in Frameworks */,
 				AA0000010000000000000004 /* KSPlayer in Frameworks */,
 				AA0000010000000000000005 /* PublicSuffixList in Frameworks */,
+				AA0000010000000000000006 /* SwiftDraw in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -191,6 +193,7 @@
 				AA0000020000000000000002 /* ZIPFoundation */,
 				AA0000020000000000000003 /* KSPlayer */,
 				AA0000020000000000000004 /* PublicSuffixList */,
+				AA0000020000000000000005 /* SwiftDraw */,
 			);
 			productName = NovelReader;
 			productReference = FF0000010000000000000001 /* NovelReader.app */;
@@ -302,6 +305,7 @@
 				PK0000010000000000000002 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				PK0000010000000000000003 /* XCRemoteSwiftPackageReference "KSPlayer" */,
 				PK0000010000000000000004 /* XCRemoteSwiftPackageReference "swift-psl" */,
+				PK0000010000000000000005 /* XCRemoteSwiftPackageReference "SwiftDraw" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = GG0000010000000000000002 /* Products */;
@@ -698,6 +702,14 @@
 				version = 1.1.215;
 			};
 		};
+		PK0000010000000000000005 /* XCRemoteSwiftPackageReference "SwiftDraw" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/swhitty/SwiftDraw.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.31.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -720,6 +732,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = PK0000010000000000000004 /* XCRemoteSwiftPackageReference "swift-psl" */;
 			productName = PublicSuffixList;
+		};
+		AA0000020000000000000005 /* SwiftDraw */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = PK0000010000000000000005 /* XCRemoteSwiftPackageReference "SwiftDraw" */;
+			productName = SwiftDraw;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

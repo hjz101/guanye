@@ -20,18 +20,22 @@ enum CoreTextPageRenderer {
         var origins = [CGPoint](repeating: .zero, count: lineCount)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
 
-        let defaultAccent = config.resolvedIsDark
-            ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
-            : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
-        let cStyle = config.commentStyle
-        let bubbleAlpha = CGFloat(min(max(cStyle.bubbleOpacity, 0.35), 1.0))
-        let accentText = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent)
-            .withAlphaComponent(bubbleAlpha)
-        let bubbleFill = (cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.14))
-            .withAlphaComponent(cStyle.bubbleFillHex != nil ? bubbleAlpha : 0.14 * bubbleAlpha)
-        let bubbleBorder = (cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) } ?? accentText.withAlphaComponent(0.55))
-            .withAlphaComponent(0.55 * bubbleAlpha)
+        let defaultAccent = config.resolvedAccentUIColor
+        let inkColor = config.resolvedTextUIColor
+        let secondaryInk = config.resolvedSecondaryUIColor
+        let paperColor = config.resolvedBackgroundUIColor
+        let css = config.resolvedCSS
         let ttsAccent = config.ttsHighlightHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent
+
+        func lineAttributeString(_ line: CTLine, key: NSAttributedString.Key) -> String? {
+            let runs = CTLineGetGlyphRuns(line) as NSArray
+            for r in 0..<runs.count {
+                let run = runs[r] as! CTRun
+                let attrs = CTRunGetAttributes(run) as NSDictionary
+                if let str = attrs[key] as? String { return str }
+            }
+            return nil
+        }
 
         func lineHasAttribute(_ line: CTLine, key: NSAttributedString.Key, equals expected: String? = nil) -> Bool {
             let runs = CTLineGetGlyphRuns(line) as NSArray
@@ -47,6 +51,73 @@ enum CoreTextPageRenderer {
                 }
             }
             return false
+        }
+
+        // Pre-pass: draw unified multi-line CSS/SVG boxes for Chapter Title and God Comment blocks
+        // so wrapped multi-line titles & god comments render as ONE cohesive card instead of split per-line strips.
+        var idx = 0
+        while idx < lineCount {
+            let line = lines[idx] as! CTLine
+            if lineHasAttribute(line, key: .novelChapterTitleLine) && css.chapterTitle.hasBoxDecoration {
+                let startIdx = idx
+                var endIdx = idx
+                while endIdx + 1 < lineCount && lineHasAttribute(lines[endIdx + 1] as! CTLine, key: .novelChapterTitleLine) {
+                    endIdx += 1
+                }
+                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+
+                let pad = css.chapterTitle.padding
+                let boxMinY = origins[endIdx].y - botDescent - max(2, pad.bottom)
+                let boxMaxY = origins[startIdx].y + topAscent + max(2, pad.top)
+                let titleBox = CGRect(x: 0, y: boxMinY, width: drawWidth, height: max(8, boxMaxY - boxMinY))
+                ReaderCSSBoxRenderer.drawInCoreTextContext(
+                    ctx,
+                    block: css.chapterTitle,
+                    rect: titleBox,
+                    accent: defaultAccent,
+                    ink: inkColor,
+                    secondaryInk: secondaryInk,
+                    paper: paperColor
+                )
+                idx = endIdx + 1
+                continue
+            }
+
+            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "god") && css.godComment.hasBoxDecoration {
+                let anchorID = lineAttributeString(line, key: .novelCommentAnchorID)
+                let startIdx = idx
+                var endIdx = idx
+                while endIdx + 1 < lineCount {
+                    let nextLine = lines[endIdx + 1] as! CTLine
+                    guard lineHasAttribute(nextLine, key: .novelCommentBubbleKind, equals: "god"),
+                          lineAttributeString(nextLine, key: .novelCommentAnchorID) == anchorID else { break }
+                    endIdx += 1
+                }
+                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+
+                let pad = css.godComment.padding
+                let boxMinY = origins[endIdx].y - botDescent - max(3, pad.bottom)
+                let boxMaxY = origins[startIdx].y + topAscent + max(3, pad.top)
+                let godBox = CGRect(x: 0, y: boxMinY, width: drawWidth, height: max(12, boxMaxY - boxMinY))
+                ReaderCSSBoxRenderer.drawInCoreTextContext(
+                    ctx,
+                    block: css.godComment,
+                    rect: godBox,
+                    accent: defaultAccent,
+                    ink: inkColor,
+                    secondaryInk: secondaryInk,
+                    paper: paperColor
+                )
+                idx = endIdx + 1
+                continue
+            }
+            idx += 1
         }
 
         func lineParagraphIndex(_ line: CTLine) -> Int? {
@@ -133,80 +204,7 @@ enum CoreTextPageRenderer {
                 ctx.fillPath()
             }
 
-            // 1. Chapter title decorative rules & banners
-            let isTitleLine = lineHasAttribute(line, key: .novelChapterTitleLine)
-            let nextIsTitleLine = (i + 1 < lineCount) && lineHasAttribute(lines[i + 1] as! CTLine, key: .novelChapterTitleLine)
-            if isTitleLine && config.chapterTitleStyle.decoration == .bannerTint {
-                let band = CGRect(
-                    x: -6,
-                    y: origin.y - descent - 4,
-                    width: drawWidth + 12,
-                    height: ascent + descent + 8
-                )
-                ctx.setFillColor(defaultAccent.withAlphaComponent(config.resolvedIsDark ? 0.16 : 0.09).cgColor)
-                ctx.addPath(UIBezierPath(roundedRect: band, cornerRadius: 8).cgPath)
-                ctx.fillPath()
-            }
-            if isTitleLine && !nextIsTitleLine {
-                let ruleY = origin.y - descent - 7
-                switch config.chapterTitleStyle.decoration {
-                case .thinLine:
-                    let w = min(drawWidth * 0.42, 128)
-                    let x = config.chapterTitleStyle.alignment == .center ? (drawWidth - w) * 0.5 : 0
-                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.55).cgColor)
-                    ctx.fill(CGRect(x: x, y: ruleY, width: w, height: 1.2))
-                case .doubleBookLine:
-                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.52).cgColor)
-                    ctx.fill(CGRect(x: 0, y: ruleY, width: drawWidth, height: 1.2))
-                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.28).cgColor)
-                    ctx.fill(CGRect(x: 0, y: ruleY - 3.2, width: drawWidth, height: 0.7))
-                case .diamondOrnament:
-                    let cx = config.chapterTitleStyle.alignment == .center ? drawWidth * 0.5 : min(drawWidth * 0.28, 64)
-                    let arm: CGFloat = min(drawWidth * 0.22, 54)
-                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.42).cgColor)
-                    ctx.fill(CGRect(x: max(0, cx - arm - 8), y: ruleY, width: arm, height: 0.9))
-                    ctx.fill(CGRect(x: cx + 8, y: ruleY, width: min(arm, drawWidth - cx - 8), height: 0.9))
-                    let d = UIBezierPath()
-                    d.move(to: CGPoint(x: cx, y: ruleY + 3.6))
-                    d.addLine(to: CGPoint(x: cx + 3.6, y: ruleY + 0.4))
-                    d.addLine(to: CGPoint(x: cx, y: ruleY - 2.8))
-                    d.addLine(to: CGPoint(x: cx - 3.6, y: ruleY + 0.4))
-                    d.close()
-                    ctx.setFillColor(defaultAccent.withAlphaComponent(0.75).cgColor)
-                    ctx.addPath(d.cgPath)
-                    ctx.fillPath()
-                case .none, .cinnabarStamp, .bannerTint:
-                    break
-                }
-            }
-
-            // 2. God comment line visual framing
-            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "god") {
-                let box = CGRect(x: 0, y: origin.y - descent - 2.5, width: drawWidth, height: ascent + descent + 5)
-                switch cStyle.godCommentStyle {
-                case .accentBar:
-                    let barPath = UIBezierPath(roundedRect: CGRect(x: 2, y: box.minY + 1, width: 2.6, height: max(8, box.height - 2)), cornerRadius: 1.3)
-                    ctx.setFillColor(accentText.withAlphaComponent(0.85).cgColor)
-                    ctx.addPath(barPath.cgPath)
-                    ctx.fillPath()
-                case .tintedCard:
-                    let bgPath = UIBezierPath(roundedRect: box, cornerRadius: 6)
-                    ctx.setFillColor(accentText.withAlphaComponent(0.08).cgColor)
-                    ctx.addPath(bgPath.cgPath)
-                    ctx.fillPath()
-                case .classicBox:
-                    let bgPath = UIBezierPath(roundedRect: box, cornerRadius: 4)
-                    ctx.setFillColor(accentText.withAlphaComponent(0.04).cgColor)
-                    ctx.addPath(bgPath.cgPath)
-                    ctx.fillPath()
-                    ctx.setStrokeColor(accentText.withAlphaComponent(0.32).cgColor)
-                    ctx.setLineWidth(0.75)
-                    ctx.addPath(bgPath.cgPath)
-                    ctx.strokePath()
-                }
-            }
-
-            // 2b. Custom HighlightRule soft rounded background tint runs
+            // 1. Custom HighlightRule soft rounded background tint runs
             if !config.highlightRules.isEmpty {
                 let runs = CTLineGetGlyphRuns(line) as NSArray
                 for r in 0..<runs.count {
@@ -235,8 +233,8 @@ enum CoreTextPageRenderer {
                 }
             }
 
-            // 3. Paragraph comment bubble framing (capsule / stamp)
-            if cStyle.bubbleStyle == .capsule || cStyle.bubbleStyle == .stamp {
+            // 2. Paragraph comment inline bubble framing (CSS box / gradient / border / SVG bubble)
+            if css.commentBubble.hasBoxDecoration {
                 let runs = CTLineGetGlyphRuns(line) as NSArray
                 for r in 0..<runs.count {
                     let run = runs[r] as! CTRun
@@ -253,31 +251,24 @@ enum CoreTextPageRenderer {
                     var rLeading: CGFloat = 0
                     _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &rAscent, &rDescent, &rLeading)
 
-                    let insetX: CGFloat = cStyle.bubbleStyle == .capsule ? 2.5 : 1.5
+                    let pad = css.commentBubble.padding
+                    let extraTop = max(1.5, pad.top)
+                    let extraBottom = max(1.5, pad.bottom)
                     let bRect = CGRect(
-                        x: startX + insetX,
-                        y: origin.y - rDescent - 1.5,
-                        width: max(16, (endX - startX) - insetX * 2),
-                        height: rAscent + rDescent + 3.5
+                        x: startX + 1.5,
+                        y: origin.y - rDescent - extraBottom,
+                        width: max(18, (endX - startX) - 3.0),
+                        height: rAscent + rDescent + extraTop + extraBottom
                     )
-                    let cornerRadius: CGFloat = cStyle.bubbleStyle == .stamp
-                        ? CGFloat(min(cStyle.bubbleCornerRadius, 4))
-                        : CGFloat(min(max(cStyle.bubbleCornerRadius, 4), bRect.height * 0.5))
-                    let path = UIBezierPath(roundedRect: bRect, cornerRadius: cornerRadius)
-
-                    if cStyle.bubbleStyle == .capsule {
-                        ctx.setFillColor(bubbleFill.cgColor)
-                        ctx.addPath(path.cgPath)
-                        ctx.fillPath()
-                    } else {
-                        ctx.setFillColor(bubbleFill.withAlphaComponent(0.08).cgColor)
-                        ctx.addPath(path.cgPath)
-                        ctx.fillPath()
-                    }
-                    ctx.setStrokeColor(bubbleBorder.cgColor)
-                    ctx.setLineWidth(cStyle.bubbleStyle == .stamp ? 1.1 : 0.75)
-                    ctx.addPath(path.cgPath)
-                    ctx.strokePath()
+                    ReaderCSSBoxRenderer.drawInCoreTextContext(
+                        ctx,
+                        block: css.commentBubble,
+                        rect: bRect,
+                        accent: defaultAccent,
+                        ink: inkColor,
+                        secondaryInk: secondaryInk,
+                        paper: paperColor
+                    )
                 }
             }
         }

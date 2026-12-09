@@ -8,16 +8,13 @@ extension ReaderView {
         let cfg = settings.typographyConfig(forBookTitle: book.title)
         let titleStyle = cfg.chapterTitleStyle
         let cStyle = cfg.commentStyle
-        let bodyFont = Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular))
-        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
-        let titleUIFont: UIFont = titleStyle.fontFamily?.uiFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
-            ?? cfg.resolvedUIFont(size: cfg.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
-        let titleFont = Font(titleUIFont)
+        let css = cfg.resolvedCSS
+        let baseUIFont = cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular)
+        let bodyFont = Font(baseUIFont)
         let defaultAccent = palette.accent
         let bubbleAlpha = min(max(cStyle.bubbleOpacity, 0.35), 1.0)
         let accentColor = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent)
             .opacity(bubbleAlpha)
-        let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? settings.effectiveTextColor
         let ttsAccent = cfg.ttsHighlightHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
         let bubbleFill = (cStyle.bubbleFillHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.12))
             .opacity(bubbleAlpha)
@@ -25,9 +22,6 @@ extension ReaderView {
             .opacity(bubbleAlpha)
         let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
-        let splitHeading = titleStyle.splitChapterNumber
-            ? ChapterTitleThemeConfig.splitHeading(vm.currentChapterTitle)
-            : (kicker: nil as String?, mainTitle: vm.currentChapterTitle)
         let renderToken = vm.renderToken
         let scrollAnchor = vm.scrollAnchor
 
@@ -36,57 +30,21 @@ extension ReaderView {
                 VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                     Color.clear.frame(height: 1).id("vertical-chapter-top")
 
-                    // Custom Chapter Title Header
-                    VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 6) {
-                        if let kicker = splitHeading.kicker {
-                            Text(kicker)
-                                .font(.system(size: max(11, cfg.fontSize * 0.76), weight: .medium, design: .monospaced))
-                                .foregroundStyle(titleColor.opacity(0.66))
-                        }
-
-                        HStack(spacing: 6) {
-                            if titleStyle.decoration == .cinnabarStamp {
-                                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .fill(defaultAccent)
-                                    .frame(width: 4, height: cfg.fontSize + CGFloat(titleStyle.sizeDelta))
-                            }
-                            Text(splitHeading.mainTitle)
-                                .font(titleFont)
-                                .foregroundStyle(titleColor)
-                                .multilineTextAlignment(titleStyle.alignment == .center ? .center : .leading)
-                        }
-
-                        if titleStyle.decoration == .thinLine {
-                            Rectangle()
-                                .fill(defaultAccent.opacity(0.55))
-                                .frame(width: 110, height: 1.2)
-                        } else if titleStyle.decoration == .doubleBookLine {
-                            VStack(spacing: 3) {
-                                Rectangle().fill(defaultAccent.opacity(0.55)).frame(height: 1.2)
-                                Rectangle().fill(defaultAccent.opacity(0.28)).frame(height: 0.7)
-                            }
-                        } else if titleStyle.decoration == .diamondOrnament {
-                            HStack(spacing: 8) {
-                                Rectangle().fill(defaultAccent.opacity(0.42)).frame(width: 48, height: 0.9)
-                                Rectangle()
-                                    .fill(defaultAccent.opacity(0.78))
-                                    .frame(width: 5.5, height: 5.5)
-                                    .rotationEffect(.degrees(45))
-                                Rectangle().fill(defaultAccent.opacity(0.42)).frame(width: 48, height: 0.9)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: titleStyle.alignment == .center ? .center : .leading)
-                    .padding(.horizontal, titleStyle.decoration == .bannerTint ? 12 : 0)
-                    .padding(.vertical, titleStyle.decoration == .bannerTint ? 10 : 0)
-                    .background(
-                        titleStyle.decoration == .bannerTint
-                            ? defaultAccent.opacity(settings.effectiveIsDark ? 0.16 : 0.09)
-                            : .clear,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    // CSS + SVG Driven Chapter Title Header
+                    ReaderCSSChapterTitleView(
+                        rawTitle: vm.currentChapterTitle,
+                        splitChapterNumber: titleStyle.splitChapterNumber,
+                        titleBlock: css.chapterTitle,
+                        kickerBlock: css.chapterKicker,
+                        baseFont: baseUIFont,
+                        fallbackTitleSize: cfg.fontSize + CGFloat(titleStyle.sizeDelta),
+                        accent: cfg.resolvedAccentUIColor,
+                        ink: cfg.resolvedTextUIColor,
+                        secondaryInk: cfg.resolvedSecondaryUIColor,
+                        paper: cfg.resolvedBackgroundUIColor
                     )
-                    .padding(.top, max(12, 16 + CGFloat(titleStyle.topSpacing)))
-                    .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - settings.paragraphSpacing))
+                    .padding(.top, max(12, 16 + css.chapterTitle.margin.top))
+                    .padding(.bottom, max(6, css.chapterTitle.margin.bottom - settings.paragraphSpacing))
 
                 ForEach(vm.verticalStyling.paragraphs) { paragraph in
                     verticalParagraphRow(
@@ -354,16 +312,18 @@ extension ReaderView {
                     }
 
                 if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                    let css = cfg.resolvedCSS
                     Button {
                         activeCommentSelection = vm.commentSelection(for: anchor)
                     } label: {
-                        verticalCommentBubble(
+                        ReaderCSSCommentBubbleView(
                             count: anchor.count,
-                            baseFontSize: cfg.fontSize,
-                            style: cStyle,
-                            textColor: accentColor,
-                            fillColor: bubbleFill,
-                            borderColor: bubbleBorder
+                            block: css.commentBubble,
+                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            accent: cfg.resolvedAccentUIColor,
+                            ink: cfg.resolvedTextUIColor,
+                            secondaryInk: cfg.resolvedSecondaryUIColor,
+                            paper: cfg.resolvedBackgroundUIColor
                         )
                     }
                     .buttonStyle(.plain)
@@ -371,109 +331,25 @@ extension ReaderView {
             }
 
             if !gods.isEmpty {
+                let css = cfg.resolvedCSS
                 ForEach(gods) { god in
                     Button {
                         activeCommentSelection = vm.commentSelection(for: god)
                     } label: {
-                        verticalGodCommentCard(
+                        ReaderCSSGodCommentCardView(
                             text: god.previewText,
-                            style: cStyle.godCommentStyle,
-                            accentColor: accentColor
+                            containerBlock: css.godComment,
+                            tagBlock: css.godCommentTag,
+                            textBlock: css.godCommentText,
+                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            accent: cfg.resolvedAccentUIColor,
+                            ink: cfg.resolvedTextUIColor,
+                            secondaryInk: cfg.resolvedSecondaryUIColor,
+                            paper: cfg.resolvedBackgroundUIColor
                         )
                     }
                     .buttonStyle(.plain)
                 }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func verticalCommentBubble(
-        count: Int,
-        baseFontSize: CGFloat,
-        style: CommentStyleThemeConfig,
-        textColor: Color,
-        fillColor: Color,
-        borderColor: Color
-    ) -> some View {
-        let radius = CGFloat(min(max(style.bubbleCornerRadius, 3), 12))
-        let bubbleFontSize = max(10, baseFontSize * CGFloat(min(max(style.bubbleFontScale, 0.58), 0.92)))
-        let countLabel = style.bubbleShowIcon ? "✦\(count)" : "\(count)"
-        switch style.bubbleStyle {
-        case .brackets:
-            Text("〔\(countLabel)〕")
-                .font(.system(size: bubbleFontSize, weight: .semibold, design: .monospaced))
-                .foregroundStyle(textColor)
-        case .capsule:
-            Text(countLabel)
-                .font(.system(size: bubbleFontSize, weight: .semibold, design: .monospaced))
-                .foregroundStyle(textColor)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(fillColor, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 0.8)
-                )
-        case .stamp:
-            Text(countLabel)
-                .font(.system(size: bubbleFontSize, weight: .bold, design: .monospaced))
-                .foregroundStyle(textColor)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 2)
-                .background(fillColor.opacity(0.45), in: RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 1.1)
-                )
-        case .minimal:
-            Text(countLabel)
-                .font(.system(size: bubbleFontSize, weight: .medium, design: .monospaced))
-                .foregroundStyle(textColor.opacity(0.85))
-        }
-    }
-
-    @ViewBuilder
-    private func verticalGodCommentCard(
-        text: String,
-        style: GodCommentCardStyle,
-        accentColor: Color
-    ) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            if style == .accentBar {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(accentColor)
-                    .frame(width: 2.8)
-            }
-            Text("神评")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(accentColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(accentColor.opacity(0.12), in: Capsule())
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(settings.effectiveTextColor.opacity(0.76))
-                .multilineTextAlignment(.leading)
-                .lineSpacing(3)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, style == .accentBar ? 6 : 10)
-        .padding(.vertical, style == .accentBar ? 4 : 8)
-        .background {
-            switch style {
-            case .accentBar:
-                Color.clear
-            case .tintedCard:
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(accentColor.opacity(0.08))
-            case .classicBox:
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(accentColor.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.8)
-                    )
             }
         }
     }

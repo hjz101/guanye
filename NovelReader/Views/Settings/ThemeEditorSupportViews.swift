@@ -340,45 +340,25 @@ struct ThemeFullscreenReaderPreview: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: CGFloat(settings.paragraphSpacing)) {
-                        // Chapter Title
-                        VStack(alignment: titleStyle.alignment == .center ? .center : .leading, spacing: 6) {
-                            if let kicker = split.kicker {
-                                Text(kicker)
-                                    .font(.system(size: max(11, cfg.fontSize * 0.76), weight: .medium, design: .monospaced))
-                                    .foregroundStyle(titleColor.opacity(0.66))
-                            }
-                            HStack(spacing: 6) {
-                                if titleStyle.decoration == .cinnabarStamp {
-                                    RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 4, height: titleFontSize)
-                                }
-                                Text(split.mainTitle)
-                                    .font(Font(titleUIFont))
-                                    .foregroundStyle(titleColor)
-                            }
-                            if titleStyle.decoration == .thinLine {
-                                Rectangle().fill(accent.opacity(0.55)).frame(width: 110, height: 1.2)
-                            } else if titleStyle.decoration == .doubleBookLine {
-                                VStack(spacing: 3) {
-                                    Rectangle().fill(accent.opacity(0.55)).frame(height: 1.2)
-                                    Rectangle().fill(accent.opacity(0.28)).frame(height: 0.7)
-                                }
-                            } else if titleStyle.decoration == .diamondOrnament {
-                                HStack(spacing: 8) {
-                                    Rectangle().fill(accent.opacity(0.42)).frame(width: 48, height: 0.9)
-                                    Rectangle().fill(accent.opacity(0.78)).frame(width: 5.5, height: 5.5).rotationEffect(.degrees(45))
-                                    Rectangle().fill(accent.opacity(0.42)).frame(width: 48, height: 0.9)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: titleStyle.alignment == .center ? .center : .leading)
-                        .padding(.horizontal, titleStyle.decoration == .bannerTint ? 12 : 0)
-                        .padding(.vertical, titleStyle.decoration == .bannerTint ? 10 : 0)
-                        .background(
-                            titleStyle.decoration == .bannerTint ? accent.opacity(isDark ? 0.16 : 0.09) : .clear,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        // Chapter Title (CSS + SVG)
+                        let css = pack.resolvedReaderCSS(isDark: isDark)
+                        let accentUI = UIColor(accent)
+                        let inkUI = UIColor(paperTextColor)
+                        let paperUI = UIColor(paperBgColor)
+                        ReaderCSSChapterTitleView(
+                            rawTitle: "第十二章 朱雀街的灯笼",
+                            splitChapterNumber: titleStyle.splitChapterNumber,
+                            titleBlock: css.chapterTitle,
+                            kickerBlock: css.chapterKicker,
+                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            fallbackTitleSize: titleFontSize,
+                            accent: accentUI,
+                            ink: inkUI,
+                            secondaryInk: inkUI.withAlphaComponent(0.62),
+                            paper: paperUI
                         )
-                        .padding(.top, max(10, CGFloat(titleStyle.topSpacing) + 12))
-                        .padding(.bottom, max(6, CGFloat(titleStyle.bottomSpacing) - CGFloat(settings.paragraphSpacing)))
+                        .padding(.top, max(10, css.chapterTitle.margin.top + 12))
+                        .padding(.bottom, max(6, css.chapterTitle.margin.bottom - CGFloat(settings.paragraphSpacing)))
 
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
                             let useDropCap = (idx == 0 && titleStyle.dropCapEnabled)
@@ -410,26 +390,17 @@ struct ThemeFullscreenReaderPreview: View {
                                 .foregroundStyle(paperTextColor)
                         }
 
-                        // Sample God Comment Card
-                        HStack(spacing: 8) {
-                            if cStyle.godCommentStyle == .accentBar {
-                                RoundedRectangle(cornerRadius: 1.5).fill(accent).frame(width: 2.5, height: 22)
-                            }
-                            Text("神评")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(accent.opacity(0.12), in: Capsule())
-                            Text("长安夜雨配铜鱼符，这一幕的画面感绝了！")
-                                .font(.caption)
-                                .foregroundStyle(paperTextColor.opacity(0.75))
-                            Spacer(minLength: 0)
-                        }
-                        .padding(10)
-                        .background(
-                            cStyle.godCommentStyle == .accentBar ? .clear : accent.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        // Sample CSS + SVG God Comment Card
+                        ReaderCSSGodCommentCardView(
+                            text: "长安夜雨配铜鱼符，这一幕的画面感绝了！",
+                            containerBlock: css.godComment,
+                            tagBlock: css.godCommentTag,
+                            textBlock: css.godCommentText,
+                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            accent: UIColor(accent),
+                            ink: UIColor(paperTextColor),
+                            secondaryInk: UIColor(paperTextColor).withAlphaComponent(0.62),
+                            paper: UIColor(paperBgColor)
                         )
                     }
                     .padding(.horizontal, CGFloat(settings.horizontalMargin))

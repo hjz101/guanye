@@ -39,6 +39,10 @@ struct ThemePaperSpecimenView: View {
 
     var body: some View {
         let accent = previewPalette.accent
+        let accentUI = UIColor(accent)
+        let paperBgUI = UIColor(paperBackground)
+        let paperInkUI = UIColor(paperInk)
+        let css = pack.resolvedReaderCSS(isDark: isDark)
         let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
             ?? pack.chrome.resolvedBackgroundImageFilename(isDark: isDark)
 
@@ -60,47 +64,21 @@ struct ThemePaperSpecimenView: View {
                 )
             }
 
-            VStack(alignment: pack.chapterTitle.alignment == .center ? .center : .leading, spacing: compact ? 5 : 6) {
-                // Miniature chapter title with decoration
-                VStack(alignment: pack.chapterTitle.alignment == .center ? .center : .leading, spacing: 3) {
-                    HStack(spacing: 4) {
-                        if pack.chapterTitle.decoration == .cinnabarStamp {
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(accent)
-                                .frame(width: 2.5, height: compact ? 11 : 13)
-                        }
-                        Text("第一章 暮色")
-                            .font(.bookSerif(size: compact ? 11.5 : 12.5, weight: pack.chapterTitle.isBold ? .bold : .regular))
-                            .foregroundStyle(titleColor)
-                            .lineLimit(1)
-                    }
-
-                    switch pack.chapterTitle.decoration {
-                    case .thinLine:
-                        Rectangle().fill(accent.opacity(0.6)).frame(width: 44, height: 1)
-                    case .doubleBookLine:
-                        VStack(spacing: 1.5) {
-                            Rectangle().fill(accent.opacity(0.6)).frame(width: 58, height: 1)
-                            Rectangle().fill(accent.opacity(0.3)).frame(width: 58, height: 0.6)
-                        }
-                    case .diamondOrnament:
-                        HStack(spacing: 4) {
-                            Rectangle().fill(accent.opacity(0.45)).frame(width: 18, height: 0.8)
-                            Rectangle().fill(accent.opacity(0.85)).frame(width: 3.5, height: 3.5).rotationEffect(.degrees(45))
-                            Rectangle().fill(accent.opacity(0.45)).frame(width: 18, height: 0.8)
-                        }
-                    default:
-                        EmptyView()
-                    }
-                }
-                .padding(.horizontal, pack.chapterTitle.decoration == .bannerTint ? 6 : 0)
-                .padding(.vertical, pack.chapterTitle.decoration == .bannerTint ? 3 : 0)
-                .background(
-                    pack.chapterTitle.decoration == .bannerTint ? accent.opacity(isDark ? 0.2 : 0.12) : .clear,
-                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            VStack(alignment: .leading, spacing: compact ? 5 : 6) {
+                ReaderCSSChapterTitleView(
+                    rawTitle: "第一章 暮色",
+                    splitChapterNumber: false,
+                    titleBlock: css.chapterTitle,
+                    kickerBlock: css.chapterKicker,
+                    baseFont: UIFont.systemFont(ofSize: 14),
+                    fallbackTitleSize: 18,
+                    accent: accentUI,
+                    ink: paperInkUI,
+                    secondaryInk: paperInkUI.withAlphaComponent(0.65),
+                    paper: paperBgUI,
+                    compact: true
                 )
 
-                // Crisp prose sample + comment bubble hint
                 VStack(alignment: .leading, spacing: 3.5) {
                     Text("立秋后的长安城，")
                         .font(.bookSerif(size: compact ? 9.5 : 10, weight: .regular))
@@ -115,17 +93,16 @@ struct ThemePaperSpecimenView: View {
                             )
                             .lineLimit(1)
 
-                        Text(pack.commentStyle.bubbleStyle == .brackets ? "〔12〕" : "12")
-                            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, pack.commentStyle.bubbleStyle == .brackets ? 0 : 4)
-                            .padding(.vertical, 1)
-                            .background(
-                                pack.commentStyle.bubbleStyle == .capsule || pack.commentStyle.bubbleStyle == .stamp
-                                    ? accent.opacity(0.14)
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: pack.commentStyle.bubbleStyle == .stamp ? 2.5 : 5)
-                            )
+                        ReaderCSSCommentBubbleView(
+                            count: 12,
+                            block: css.commentBubble,
+                            baseFont: UIFont.systemFont(ofSize: 12),
+                            accent: accentUI,
+                            ink: paperInkUI,
+                            secondaryInk: paperInkUI.withAlphaComponent(0.65),
+                            paper: paperBgUI,
+                            compact: true
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

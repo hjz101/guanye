@@ -22,6 +22,10 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let chapterTitleStyle: ChapterTitleThemeConfig
     let commentStyle: CommentStyleThemeConfig
     let headerFooterStyle: ReaderHeaderFooterConfig
+    let chapterTitleCSS: String?
+    let commentBubbleCSS: String?
+    let godCommentCSS: String?
+    let themeAccentHex: String?
     let paperBackgroundImageFilename: String?
     let paperBackgroundBlur: Double
     let paperBackgroundTileMode: Bool
@@ -54,6 +58,10 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         chapterTitleStyle: ChapterTitleThemeConfig = .default,
         commentStyle: CommentStyleThemeConfig = .default,
         headerFooterStyle: ReaderHeaderFooterConfig = .default,
+        chapterTitleCSS: String? = nil,
+        commentBubbleCSS: String? = nil,
+        godCommentCSS: String? = nil,
+        themeAccentHex: String? = nil,
         paperBackgroundImageFilename: String? = nil,
         paperBackgroundBlur: Double = 0,
         paperBackgroundTileMode: Bool = false,
@@ -85,6 +93,10 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.chapterTitleStyle = chapterTitleStyle
         self.commentStyle = commentStyle
         self.headerFooterStyle = headerFooterStyle
+        self.chapterTitleCSS = chapterTitleCSS
+        self.commentBubbleCSS = commentBubbleCSS
+        self.godCommentCSS = godCommentCSS
+        self.themeAccentHex = themeAccentHex
         self.paperBackgroundImageFilename = paperBackgroundImageFilename
         self.paperBackgroundBlur = paperBackgroundBlur
         self.paperBackgroundTileMode = paperBackgroundTileMode
@@ -126,6 +138,26 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         resolvedBackgroundUIColor.isPerceivedDark
     }
 
+    var resolvedAccentUIColor: UIColor {
+        if let hex = themeAccentHex, let col = UIColor(hexString: hex) {
+            return col
+        }
+        return resolvedIsDark
+            ? UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1)
+            : UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1)
+    }
+
+    var resolvedCSS: ResolvedReaderCSS {
+        ReaderCSSStyleSheet.resolve(
+            titleCSS: chapterTitleCSS,
+            bubbleCSS: commentBubbleCSS,
+            godCSS: godCommentCSS,
+            legacyTitle: chapterTitleStyle,
+            legacyComments: commentStyle,
+            isDark: resolvedIsDark
+        )
+    }
+
     func resolvedUIFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         if let psName = customFontPostScriptName, !psName.isEmpty,
            let custom = UIFont(name: psName, size: size) {
@@ -148,8 +180,10 @@ extension NSAttributedString.Key {
     static let novelCommentAnchorID = NSAttributedString.Key("novelCommentAnchorID")
     /// Marks visual decoration role (`"paragraph"`, `"god"`, `"chapter"`) for CoreText custom bubble rendering.
     static let novelCommentBubbleKind = NSAttributedString.Key("novelCommentBubbleKind")
-    /// Marks chapter title lines so CoreText can draw decorative book-header rules underneath.
+    /// Marks chapter title lines so CoreText can draw CSS/SVG decorative title boxes & dividers.
     static let novelChapterTitleLine = NSAttributedString.Key("novelChapterTitleLine")
+    /// Marks chapter kicker lines (`第十二章`) separately from the main title box.
+    static let novelChapterKickerLine = NSAttributedString.Key("novelChapterKickerLine")
     /// Marks 0-based body paragraph index so CoreText long-press can highlight and act on exact paragraphs.
     static let novelParagraphIndex = NSAttributedString.Key("novelParagraphIndex")
     /// Marks custom HighlightRule background pill color (`UIColor`) for rounded CoreText rendering.
@@ -237,17 +271,28 @@ enum TextPaginator {
         guard hasValidTypography(config) else { return NSAttributedString() }
         let result = NSMutableAttributedString()
 
-        let defaultAccentColor = config.resolvedIsDark
-            ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
-            : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
+        let defaultAccentColor = config.resolvedAccentUIColor
+        let inkColor = config.resolvedTextUIColor
+        let secondaryInk = config.resolvedSecondaryUIColor
+        let paperColor = config.resolvedBackgroundUIColor
+        let css = config.resolvedCSS
 
-        // Chapter Title (honoring custom ThemePack `chapterTitleStyle`)
+        // Chapter Title (driven by CSS + SVG stylesheet with automatic legacy fallback)
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let titleStyle = config.chapterTitleStyle
-        let resolvedTitleColor: UIColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }
-            ?? config.resolvedTextUIColor
-        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
+        let titleCSS = css.chapterTitle
+        let kickerCSS = css.chapterKicker
+        let baseBodyFont = config.resolvedUIFont(size: config.fontSize, weight: .regular)
+        let resolvedTitleColor: UIColor = (
+            titleCSS.color?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+            ?? titleStyle.colorHex.flatMap { UIColor(hexString: $0) }
+            ?? inkColor
+        ).withAlphaComponent(titleCSS.opacity ?? 1.0)
+        let titleWeight: UIFont.Weight = titleCSS.fontWeight ?? (titleStyle.isBold ? .semibold : .regular)
         func resolveTitleFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+            if titleCSS.fontFamilyName != nil || titleCSS.fontSize != nil || titleCSS.fontSizeEm != nil || titleCSS.isItalic != nil {
+                return titleCSS.resolvedFont(baseFont: baseBodyFont, fallbackSize: size, fallbackWeight: weight)
+            }
             if let family = titleStyle.fontFamily {
                 return family.uiFont(size: size, weight: weight)
             }
@@ -261,41 +306,68 @@ enum TextPaginator {
 
             if let kicker = split.kicker {
                 let kickerParagraph = NSMutableParagraphStyle()
-                kickerParagraph.paragraphSpacingBefore = CGFloat(titleStyle.topSpacing)
-                kickerParagraph.paragraphSpacing = 4
-                kickerParagraph.alignment = titleStyle.alignment.nsTextAlignment
-                let kickerAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.monospacedDigitSystemFont(ofSize: max(11, config.fontSize * 0.76), weight: .medium),
-                    .foregroundColor: resolvedTitleColor.withAlphaComponent(0.66),
+                kickerParagraph.paragraphSpacingBefore = max(0, kickerCSS.margin.top)
+                kickerParagraph.paragraphSpacing = max(2, kickerCSS.margin.bottom)
+                kickerParagraph.alignment = kickerCSS.textAlignment ?? titleCSS.textAlignment ?? titleStyle.alignment.nsTextAlignment
+                let kickerColor = (
+                    kickerCSS.color?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+                    ?? resolvedTitleColor
+                ).withAlphaComponent(kickerCSS.opacity ?? 0.66)
+                let kickerSize = kickerCSS.resolvedFontSize(baseFontSize: config.fontSize, fallback: max(11, config.fontSize * 0.76))
+                let kickerFont = kickerCSS.fontFamilyName != nil
+                    ? kickerCSS.resolvedFont(baseFont: baseBodyFont, fallbackSize: kickerSize, fallbackWeight: kickerCSS.fontWeight ?? .medium)
+                    : UIFont.monospacedDigitSystemFont(ofSize: kickerSize, weight: kickerCSS.fontWeight ?? .medium)
+                var kickerAttrs: [NSAttributedString.Key: Any] = [
+                    .font: kickerFont,
+                    .foregroundColor: kickerColor,
                     .paragraphStyle: kickerParagraph,
-                    .novelChapterTitleLine: true
+                    .novelChapterKickerLine: true
                 ]
-                result.append(NSAttributedString(string: kicker + "\n", attributes: kickerAttrs))
+                if let kern = kickerCSS.letterSpacing, abs(kern) > 0.01 { kickerAttrs[.kern] = kern }
+                let kickerStr = (kickerCSS.before.text ?? "") + kicker + (kickerCSS.after.text ?? "")
+                result.append(NSAttributedString(string: kickerStr + "\n", attributes: kickerAttrs))
             }
 
             let titleParagraph = NSMutableParagraphStyle()
-            titleParagraph.lineSpacing = 6
-            titleParagraph.paragraphSpacingBefore = split.kicker == nil ? CGFloat(titleStyle.topSpacing) : 0
-            titleParagraph.paragraphSpacing = CGFloat(titleStyle.bottomSpacing)
-            titleParagraph.alignment = titleStyle.alignment.nsTextAlignment
+            titleParagraph.lineSpacing = max(2, (titleCSS.lineHeight.map { max(2, $0 - (config.fontSize + CGFloat(titleStyle.sizeDelta))) }) ?? 6)
+            titleParagraph.paragraphSpacingBefore = split.kicker == nil
+                ? max(0, titleCSS.margin.top + titleCSS.padding.top)
+                : max(0, titleCSS.padding.top)
+            titleParagraph.paragraphSpacing = max(4, titleCSS.margin.bottom + titleCSS.padding.bottom)
+            titleParagraph.alignment = titleCSS.textAlignment ?? titleStyle.alignment.nsTextAlignment
+            if titleCSS.padding.left > 0 {
+                titleParagraph.firstLineHeadIndent = titleCSS.padding.left
+                titleParagraph.headIndent = titleCSS.padding.left
+            }
+            if titleCSS.padding.right > 0 {
+                titleParagraph.tailIndent = -titleCSS.padding.right
+            }
 
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: resolveTitleFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight),
+            let resolvedTitleFont = resolveTitleFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: titleWeight)
+            var titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: resolvedTitleFont,
                 .foregroundColor: resolvedTitleColor,
                 .paragraphStyle: titleParagraph,
                 .novelChapterTitleLine: true
             ]
+            if let kern = titleCSS.letterSpacing, abs(kern) > 0.01 { titleAttrs[.kern] = kern }
 
-            if titleStyle.decoration == .cinnabarStamp {
-                let stampAttrs: [NSAttributedString.Key: Any] = [
-                    .font: resolveTitleFont(size: config.fontSize + CGFloat(titleStyle.sizeDelta), weight: .bold),
-                    .foregroundColor: defaultAccentColor,
-                    .paragraphStyle: titleParagraph,
-                    .novelChapterTitleLine: true
-                ]
-                result.append(NSAttributedString(string: "▍ ", attributes: stampAttrs))
+            if let beforeText = titleCSS.before.text, !beforeText.isEmpty {
+                var bAttrs = titleAttrs
+                if let bc = titleCSS.before.color {
+                    bAttrs[.foregroundColor] = bc.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+                }
+                result.append(NSAttributedString(string: beforeText, attributes: bAttrs))
             }
-            result.append(NSAttributedString(string: split.mainTitle + "\n", attributes: titleAttrs))
+            result.append(NSAttributedString(string: split.mainTitle, attributes: titleAttrs))
+            if let afterText = titleCSS.after.text, !afterText.isEmpty {
+                var aAttrs = titleAttrs
+                if let ac = titleCSS.after.color {
+                    aAttrs[.foregroundColor] = ac.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+                }
+                result.append(NSAttributedString(string: afterText, attributes: aAttrs))
+            }
+            result.append(NSAttributedString(string: "\n", attributes: titleAttrs))
         }
 
         // Body Paragraphs
@@ -376,32 +448,59 @@ enum TextPaginator {
         }
 
         let cStyle = config.commentStyle
-        let bubbleAlpha = CGFloat(min(max(cStyle.bubbleOpacity, 0.35), 1.0))
-        let accentColor = (cStyle.bubbleTextHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor)
-            .withAlphaComponent(bubbleAlpha)
-        let badgeFont = UIFont.monospacedDigitSystemFont(
-            ofSize: max(10, config.fontSize * CGFloat(min(max(cStyle.bubbleFontScale, 0.58), 0.92))),
-            weight: .semibold
+        let bubbleCSS = css.commentBubble
+        let godCSS = css.godComment
+        let godTagCSS = css.godCommentTag
+        let godTextCSS = css.godCommentText
+
+        let bubbleAlpha = bubbleCSS.opacity ?? CGFloat(min(max(cStyle.bubbleOpacity, 0.35), 1.0))
+        let bubbleTextColor = (
+            bubbleCSS.color?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+            ?? defaultAccentColor
+        ).withAlphaComponent(bubbleAlpha)
+        let badgeFontSize = bubbleCSS.resolvedFontSize(
+            baseFontSize: config.fontSize,
+            fallback: max(10, config.fontSize * CGFloat(min(max(cStyle.bubbleFontScale, 0.58), 0.92)))
         )
+        let badgeFont = bubbleCSS.fontFamilyName != nil
+            ? bubbleCSS.resolvedFont(baseFont: baseBodyFont, fallbackSize: badgeFontSize, fallbackWeight: bubbleCSS.fontWeight ?? .semibold)
+            : UIFont.monospacedDigitSystemFont(ofSize: badgeFontSize, weight: bubbleCSS.fontWeight ?? .semibold)
         let minHot = max(1, cStyle.minHotCommentCount)
-        let godTagFont = UIFont.systemFont(ofSize: max(11, config.fontSize * 0.72), weight: .semibold)
-        let godBodyFont = config.resolvedUIFont(size: max(12, config.fontSize * 0.80), weight: .regular)
+
+        let godTagColor = (
+            godTagCSS.color?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+            ?? defaultAccentColor
+        ).withAlphaComponent(godTagCSS.opacity ?? 1.0)
+        let godTagSize = godTagCSS.resolvedFontSize(baseFontSize: config.fontSize, fallback: max(11, config.fontSize * 0.72))
+        let godTagFont = godTagCSS.fontFamilyName != nil
+            ? godTagCSS.resolvedFont(baseFont: baseBodyFont, fallbackSize: godTagSize, fallbackWeight: godTagCSS.fontWeight ?? .semibold)
+            : UIFont.systemFont(ofSize: godTagSize, weight: godTagCSS.fontWeight ?? .semibold)
+
+        let godBodyColor = (
+            godTextCSS.color?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+            ?? secondaryInk
+        ).withAlphaComponent(godTextCSS.opacity ?? 1.0)
+        let godBodySize = godTextCSS.resolvedFontSize(baseFontSize: config.fontSize, fallback: max(12, config.fontSize * 0.80))
+        let godBodyFont = godTextCSS.fontFamilyName != nil || godTextCSS.fontWeight != nil || godTextCSS.isItalic != nil
+            ? godTextCSS.resolvedFont(baseFont: baseBodyFont, fallbackSize: godBodySize, fallbackWeight: godTextCSS.fontWeight ?? .regular)
+            : config.resolvedUIFont(size: godBodySize, weight: .regular)
 
         let godParagraphStyle = NSMutableParagraphStyle()
-        godParagraphStyle.lineSpacing = max(4, config.lineSpacing * 0.65)
-        godParagraphStyle.paragraphSpacing = config.paragraphSpacing
-        godParagraphStyle.paragraphSpacingBefore = 3
-        godParagraphStyle.firstLineHeadIndent = 12
-        godParagraphStyle.headIndent = 12
-        godParagraphStyle.tailIndent = -8
-        godParagraphStyle.alignment = .left
+        godParagraphStyle.lineSpacing = godTextCSS.lineHeight.map { max(2, $0 - godBodySize) } ?? max(4, config.lineSpacing * 0.65)
+        godParagraphStyle.paragraphSpacing = max(6, config.paragraphSpacing + godCSS.margin.bottom + godCSS.padding.bottom)
+        godParagraphStyle.paragraphSpacingBefore = max(3, godCSS.margin.top + godCSS.padding.top)
+        let godLeftInset = max(8, godCSS.padding.left)
+        let godRightInset = max(6, godCSS.padding.right)
+        godParagraphStyle.firstLineHeadIndent = godLeftInset
+        godParagraphStyle.headIndent = godLeftInset
+        godParagraphStyle.tailIndent = -godRightInset
+        godParagraphStyle.alignment = godCSS.textAlignment ?? .left
         godParagraphStyle.lineBreakMode = .byWordWrapping
 
         for (idx, para) in paragraphs.enumerated() {
             let hasGodBelow = !(godAnchors[idx]?.isEmpty ?? true)
             let isLast = (idx == paragraphs.count - 1)
 
-            // Tighter bottom spacing on a paragraph immediately followed by its God Comment
             let paraStyle: NSMutableParagraphStyle
             if hasGodBelow {
                 paraStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
@@ -422,27 +521,19 @@ enum TextPaginator {
             result.append(makeStyledBodyParagraph(para, index: idx, style: paraStyle))
 
             if let anchor = paraAnchors[idx], anchor.count >= minHot {
-                let countText = cStyle.bubbleShowIcon ? "✦\(anchor.count)" : "\(anchor.count)"
-                let badgeText: String
-                switch cStyle.bubbleStyle {
-                case .brackets:
-                    badgeText = " 〔\(countText)〕"
-                case .capsule:
-                    badgeText = "  \(countText)  "
-                case .stamp:
-                    badgeText = " \(countText) "
-                case .minimal:
-                    badgeText = " \(countText)"
-                }
+                let innerText = (bubbleCSS.before.text ?? "") + "\(anchor.count)" + (bubbleCSS.after.text ?? "")
+                let padSpace = bubbleCSS.hasBoxDecoration ? "  " : " "
+                let badgeText = bubbleCSS.hasBoxDecoration ? "\(padSpace)\(innerText)\(padSpace)" : " \(innerText)"
 
-                let badgeAttrs: [NSAttributedString.Key: Any] = [
+                var badgeAttrs: [NSAttributedString.Key: Any] = [
                     .font: badgeFont,
-                    .foregroundColor: accentColor,
+                    .foregroundColor: bubbleTextColor,
                     .paragraphStyle: paraStyle,
-                    .baselineOffset: cStyle.bubbleStyle == .minimal ? 3.0 : 1.0,
+                    .baselineOffset: bubbleCSS.baselineOffset ?? 1.0,
                     .novelCommentAnchorID: anchor.id,
                     .novelCommentBubbleKind: "paragraph"
                 ]
+                if let kern = bubbleCSS.letterSpacing, abs(kern) > 0.01 { badgeAttrs[.kern] = kern }
                 result.append(NSAttributedString(string: badgeText, attributes: badgeAttrs))
             }
 
@@ -451,23 +542,25 @@ enum TextPaginator {
             }
 
             if let gods = godAnchors[idx], !gods.isEmpty {
+                let tagText = (godTagCSS.before.text ?? "") + (godTagCSS.contentOverride ?? "神评") + (godTagCSS.after.text ?? "｜")
                 for (gIdx, god) in gods.enumerated() {
                     let isLastGod = (gIdx == gods.count - 1)
                     let tagAttrs: [NSAttributedString.Key: Any] = [
                         .font: godTagFont,
-                        .foregroundColor: accentColor,
+                        .foregroundColor: godTagColor,
                         .paragraphStyle: godParagraphStyle,
                         .novelCommentAnchorID: god.id,
                         .novelCommentBubbleKind: "god"
                     ]
-                    let textAttrs: [NSAttributedString.Key: Any] = [
+                    var textAttrs: [NSAttributedString.Key: Any] = [
                         .font: godBodyFont,
-                        .foregroundColor: config.resolvedSecondaryUIColor,
+                        .foregroundColor: godBodyColor,
                         .paragraphStyle: godParagraphStyle,
                         .novelCommentAnchorID: god.id,
                         .novelCommentBubbleKind: "god"
                     ]
-                    result.append(NSAttributedString(string: "神评｜", attributes: tagAttrs))
+                    if let kern = godTextCSS.letterSpacing, abs(kern) > 0.01 { textAttrs[.kern] = kern }
+                    result.append(NSAttributedString(string: tagText, attributes: tagAttrs))
                     result.append(NSAttributedString(string: god.previewText, attributes: textAttrs))
                     if !isLast || !isLastGod || chapterAnchor != nil {
                         result.append(NSAttributedString(string: "\n", attributes: textAttrs))
@@ -487,7 +580,7 @@ enum TextPaginator {
                 : "〔 本章说 · 写下本章章评 › 〕"
             let chapterAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.monospacedDigitSystemFont(ofSize: max(12, config.fontSize * 0.78), weight: .medium),
-                .foregroundColor: accentColor,
+                .foregroundColor: defaultAccentColor,
                 .paragraphStyle: chapterStyle,
                 .novelCommentAnchorID: chapterAnchor.id,
                 .novelCommentBubbleKind: "chapter"

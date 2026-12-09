@@ -366,7 +366,10 @@ final class ThemeManager {
             commentStyle: source.commentStyle,
             headerFooter: source.headerFooter,
             typographyPreset: source.typographyPreset,
-            iconOverrides: iconOverridesCopy
+            iconOverrides: iconOverridesCopy,
+            chapterTitleCSS: source.chapterTitleCSS,
+            commentBubbleCSS: source.commentBubbleCSS,
+            godCommentCSS: source.godCommentCSS
         )
         guard persistCustomPacks([copy] + customPacks) else {
             for filename in copiedMap.values { assetStore.deleteImage(named: filename) }
@@ -509,7 +512,10 @@ final class ThemeManager {
             commentStyle: decoded.commentStyle,
             headerFooter: decoded.headerFooter,
             typographyPreset: decoded.typographyPreset,
-            iconOverrides: sanitizedIcons
+            iconOverrides: sanitizedIcons,
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
         )
         guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
         activePackID = imported.id
@@ -550,7 +556,10 @@ final class ThemeManager {
             iconOverrides: decoded.iconOverrides.compactMapValues { ov in
                 guard let sym = ov.symbolName, !sym.isEmpty else { return nil }
                 return ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
-            }
+            },
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
         )
         guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
         activePackID = imported.id

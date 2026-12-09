@@ -82,13 +82,13 @@ struct SettingsView: View {
                     // 2. Four Logical Level-2 Hubs
                     VStack(spacing: 0) {
                         NavigationLink {
-                            SettingsAppearanceHubView()
+                            ThemeStudioView()
                         } label: {
                             SettingsHubRow(
                                 palette: palette,
                                 slot: .settingsTheme,
                                 title: "外观与自定义主题",
-                                subtitle: "液态玻璃 · 3+1/4+1 底栏 · 主题工坊与图标",
+                                subtitle: "主题画廊 · 点选实时编辑 · 素材库与底栏",
                                 badge: themeManager.effectivePack(for: colorScheme).name,
                                 accentBadge: true
                             )

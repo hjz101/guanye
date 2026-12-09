@@ -34,7 +34,85 @@ final class ThemeEditorRenderingTests: XCTestCase {
             await settle()
             try capture(window, name: "studio-\(scheme)")
             window.isHidden = true
+
+            let (libWindow, _) = try hostView(NavigationStack { ThemeAssetLibraryView() }, fixture: fixture, scheme: scheme)
+            await settle()
+            try capture(libWindow, name: "asset-library-\(scheme)")
+            libWindow.isHidden = true
         }
+    }
+
+    func testSharedAssetLibraryProtectsLibraryFilesAndTypographyIndependentMarginsPersist() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let store = fixture.manager.assetStore
+
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { ctx in
+            UIColor.systemCyan.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }
+        let pngData = try XCTUnwrap(img.pngData())
+        let wp = try store.importLibraryWallpaper(from: pngData, name: "海蓝测试")
+        let icon = try store.importLibraryIcon(from: pngData, name: "测试图标")
+        let svg = try store.saveLibrarySVG(
+            name: "测试圆章",
+            rawSVG: "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"var(--accent)\"/></svg>"
+        )
+
+        XCTAssertEqual(store.libraryAssets(kind: .wallpaper, includeBuiltInSVG: false).map(\.id), [wp.id])
+        XCTAssertEqual(store.libraryAssets(kind: .icon, includeBuiltInSVG: false).map(\.id), [icon.id])
+        XCTAssertTrue(store.libraryAssets(kind: .svg, includeBuiltInSVG: true).contains(where: { $0.id == svg.id }))
+        XCTAssertTrue(svg.cssSnippet(for: .commentBubble).contains("data:image/svg+xml"))
+
+        // Pruning unreferenced orphans MUST NOT delete files protected by the shared asset library manifest.
+        let orphanFile = try store.saveImage(from: pngData)
+        let removed = store.pruneUnreferencedAssets(keeping: [])
+        XCTAssertEqual(removed, 1)
+        XCTAssertNil(store.fileURL(for: orphanFile))
+        XCTAssertNotNil(store.fileURL(for: wp.filename))
+        XCTAssertNotNil(store.fileURL(for: icon.filename))
+
+        // Deleting a library asset keeps its file on disk if a theme pack still references it.
+        var pack = fixture.pack
+        pack.readerPaper.backgroundImageFilename = wp.filename
+        XCTAssertTrue(fixture.manager.updatePack(pack, pruneOrphans: false))
+        try store.deleteLibraryAsset(id: wp.id, referencedByPacks: fixture.manager.allReferencedAssetFilenames)
+        XCTAssertNotNil(store.fileURL(for: wp.filename))
+        try store.deleteLibraryAsset(id: icon.id, referencedByPacks: fixture.manager.allReferencedAssetFilenames)
+        XCTAssertNil(store.fileURL(for: icon.filename))
+
+        // Independent 4-way margins & letter spacing round-trip through ThemeTypographyPreset & ReaderSettingsStore.
+        let preset = ThemeTypographyPreset(
+            fontFamily: .songti,
+            fontSize: 21,
+            lineSpacing: 14,
+            paragraphSpacing: 18,
+            horizontalMargin: 24,
+            leftMargin: 16,
+            rightMargin: 32,
+            firstLineIndentEnabled: false,
+            letterSpacing: 1.5,
+            verticalMarginTop: 20,
+            verticalMarginBottom: 26,
+            textAlignment: .leading
+        )
+        let encoded = try JSONEncoder().encode(preset)
+        let decoded = try JSONDecoder().decode(ThemeTypographyPreset.self, from: encoded)
+        XCTAssertEqual(decoded.resolvedLeftMargin, 16)
+        XCTAssertEqual(decoded.resolvedRightMargin, 32)
+        XCTAssertEqual(decoded.verticalMarginTop, 20)
+        XCTAssertEqual(decoded.verticalMarginBottom, 26)
+        XCTAssertEqual(decoded.letterSpacing, 1.5)
+
+        fixture.settings.applyTypographyPreset(decoded)
+        XCTAssertEqual(fixture.settings.fontSize, 21)
+        XCTAssertEqual(fixture.settings.lineSpacing, 14)
+        XCTAssertEqual(fixture.settings.paragraphSpacing, 18)
+        XCTAssertEqual(fixture.settings.letterSpacing, 1.5)
+        XCTAssertEqual(fixture.settings.topMargin, 20)
+        XCTAssertEqual(fixture.settings.bottomMargin, 26)
+        XCTAssertEqual(fixture.settings.leftMargin, 16)
+        XCTAssertEqual(fixture.settings.rightMargin, 32)
     }
 
     func testFullscreenPreviewAndItsDismissalDoNotCommitTheEditorDraft() async throws {

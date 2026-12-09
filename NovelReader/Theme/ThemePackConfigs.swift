@@ -357,11 +357,16 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
     var lineSpacing: Double
     var paragraphSpacing: Double
     var horizontalMargin: Double
+    var leftMargin: Double?
+    var rightMargin: Double?
     var firstLineIndentEnabled: Bool
     var letterSpacing: Double
     var verticalMarginTop: Double
     var verticalMarginBottom: Double
     var textAlignment: ReaderTextAlignmentMode
+
+    var resolvedLeftMargin: Double { leftMargin ?? horizontalMargin }
+    var resolvedRightMargin: Double { rightMargin ?? horizontalMargin }
 
     init(
         fontFamily: ReaderFontFamily = .songti,
@@ -369,6 +374,8 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         lineSpacing: Double = 10,
         paragraphSpacing: Double = 14,
         horizontalMargin: Double = 22,
+        leftMargin: Double? = nil,
+        rightMargin: Double? = nil,
         firstLineIndentEnabled: Bool = true,
         letterSpacing: Double = 0.4,
         verticalMarginTop: Double = 14,
@@ -380,6 +387,8 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         self.lineSpacing = lineSpacing
         self.paragraphSpacing = paragraphSpacing
         self.horizontalMargin = horizontalMargin
+        self.leftMargin = leftMargin
+        self.rightMargin = rightMargin
         self.firstLineIndentEnabled = firstLineIndentEnabled
         self.letterSpacing = letterSpacing
         self.verticalMarginTop = verticalMarginTop
@@ -393,7 +402,17 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 19, min: 12, max: 40)
         lineSpacing = clampedThemeDouble(c, key: .lineSpacing, fallback: 10, max: 40)
         paragraphSpacing = clampedThemeDouble(c, key: .paragraphSpacing, fallback: 14, max: 60)
-        horizontalMargin = clampedThemeDouble(c, key: .horizontalMargin, fallback: 22, max: 100)
+        horizontalMargin = clampedThemeDouble(c, key: .horizontalMargin, fallback: 22, min: 8, max: 100)
+        if let rawLeft = try? c.decodeIfPresent(Double.self, forKey: .leftMargin), rawLeft.isFinite {
+            leftMargin = min(max(rawLeft, 8), 100)
+        } else {
+            leftMargin = nil
+        }
+        if let rawRight = try? c.decodeIfPresent(Double.self, forKey: .rightMargin), rawRight.isFinite {
+            rightMargin = min(max(rawRight, 8), 100)
+        } else {
+            rightMargin = nil
+        }
         firstLineIndentEnabled = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndentEnabled) ?? true
         letterSpacing = clampedThemeDouble(c, key: .letterSpacing, fallback: 0.4, min: -1, max: 8)
         verticalMarginTop = clampedThemeDouble(c, key: .verticalMarginTop, fallback: 14, min: 0, max: 64)

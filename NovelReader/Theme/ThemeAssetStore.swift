@@ -12,8 +12,9 @@ final class ThemeAssetStore: @unchecked Sendable {
 
     private let cache = NSCache<NSString, UIImage>()
     private let tabBarCache = NSCache<NSString, UIImage>()
-    private let fileManager = FileManager.default
-    private let directoryURL: URL
+    let fileManager = FileManager.default
+    let directoryURL: URL
+    let libraryLock = NSLock()
 
     init(directoryURL: URL? = nil) {
         if let directoryURL {
@@ -164,16 +165,19 @@ final class ThemeAssetStore: @unchecked Sendable {
         return try? saveRawAssetData(data, preferredExtension: ext)
     }
 
-    /// Removes all asset files in storage that are NOT present in `referencedFilenames`.
+    /// Removes all asset files in storage that are NOT present in `referencedFilenames`
+    /// and NOT protected by the shared Theme Asset Library manifest.
     @discardableResult
     func pruneUnreferencedAssets(keeping referencedFilenames: Set<String>) -> Int {
         guard let contents = try? fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) else {
             return 0
         }
+        let protected = referencedFilenames.union(protectedLibraryFilenames())
         var removed = 0
         for url in contents {
             let name = url.lastPathComponent
-            if !referencedFilenames.contains(name) {
+            if name == Self.libraryManifestFilename { continue }
+            if !protected.contains(name) {
                 deleteImage(named: name)
                 removed += 1
             }

@@ -1,0 +1,330 @@
+import Foundation
+import UIKit
+
+// MARK: - Shared Theme Asset Library Models
+
+enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case wallpaper
+    case icon
+    case svg
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .wallpaper: return "壁纸"
+        case .icon: return "图标"
+        case .svg: return "SVG 装饰"
+        }
+    }
+
+    var sectionTitle: String {
+        switch self {
+        case .wallpaper: return "壁纸与纸纹"
+        case .icon: return "自定义图标"
+        case .svg: return "SVG 气泡与章头装饰"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .wallpaper: return "photo.on.rectangle.angled"
+        case .icon: return "app.grid"
+        case .svg: return "scribble.variable"
+        }
+    }
+}
+
+struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
+    let id: UUID
+    var kind: ThemeAssetKind
+    var name: String
+    /// Relative filename inside `ThemeAssetStore.directoryURL` (used by `.wallpaper` and `.icon`).
+    var filename: String?
+    /// Sanitized raw `<svg ...>...</svg>` XML (used by `.svg`).
+    var svgContent: String?
+    var createdAt: Date
+    /// True for read-only built-in starter SVG vectors.
+    var isBuiltIn: Bool
+
+    init(
+        id: UUID = UUID(),
+        kind: ThemeAssetKind,
+        name: String,
+        filename: String? = nil,
+        svgContent: String? = nil,
+        createdAt: Date = Date(),
+        isBuiltIn: Bool = false
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.filename = filename
+        self.svgContent = svgContent
+        self.createdAt = createdAt
+        self.isBuiltIn = isBuiltIn
+    }
+
+    /// Generates ready-to-apply CSS snippet embedding this SVG asset for a target reader scope.
+    func cssSnippet(for scope: ReaderCSSScope) -> String {
+        guard let svg = svgContent, !svg.isEmpty else { return "" }
+        let singleLine = svg
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        switch scope {
+        case .chapterTitle:
+            return """
+            text-align: center;
+            padding: 8px 10px 18px 10px;
+            background-image: url("data:image/svg+xml,\(singleLine)");
+            background-size: 160px 14px;
+            background-position: bottom center;
+            """
+        case .commentBubble:
+            return """
+            color: var(--accent);
+            font-weight: 600;
+            padding: 2px 7px 4px 7px;
+            background-image: url("data:image/svg+xml,\(singleLine)");
+            background-size: 100% 100%;
+            svg-cap-insets: 5px 7px 6px 7px;
+            """
+        case .godComment:
+            return """
+            background: rgba(var(--accent-rgb), 0.08);
+            border: 0.7px solid rgba(var(--accent-rgb), 0.28);
+            border-radius: 12px;
+            padding: 10px 12px 10px 30px;
+            background-image: url("data:image/svg+xml,\(singleLine)");
+            background-size: 18px 18px;
+            background-position: 9px 10px;
+            """
+        }
+    }
+
+    static let builtInSVGAssets: [ThemeLibraryAsset] = [
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000001")!,
+            kind: .svg,
+            name: "水墨笔触底线",
+            svgContent: ReaderCSSTemplates.brushDividerSVG,
+            createdAt: .distantPast,
+            isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000002")!,
+            kind: .svg,
+            name: "菱星花纹分割线",
+            svgContent: ReaderCSSTemplates.diamondDividerSVG,
+            createdAt: .distantPast,
+            isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000003")!,
+            kind: .svg,
+            name: "圆角对话气泡",
+            svgContent: ReaderCSSTemplates.speechBubbleSVG,
+            createdAt: .distantPast,
+            isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000004")!,
+            kind: .svg,
+            name: "朱雀印章角标",
+            svgContent: ReaderCSSTemplates.sealStampSVG,
+            createdAt: .distantPast,
+            isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000005")!,
+            kind: .svg,
+            name: "双引号水印",
+            svgContent: ReaderCSSTemplates.quoteMarkSVG,
+            createdAt: .distantPast,
+            isBuiltIn: true
+        )
+    ]
+}
+
+// MARK: - ThemeAssetStore Library Persistence & Operations
+
+extension ThemeAssetStore {
+    static let libraryManifestFilename = "assets_manifest.json"
+
+    private var manifestURL: URL {
+        directoryURL.appendingPathComponent(Self.libraryManifestFilename)
+    }
+
+    private func loadManifestLocked() -> [ThemeLibraryAsset] {
+        guard let data = try? Data(contentsOf: manifestURL),
+              let decoded = try? JSONDecoder().decode([ThemeLibraryAsset].self, from: data) else {
+            return []
+        }
+        return decoded.filter { asset in
+            if asset.kind == .svg {
+                return !(asset.svgContent?.isEmpty ?? true)
+            }
+            guard let name = asset.filename else { return false }
+            return fileManager.fileExists(atPath: directoryURL.appendingPathComponent(name).path)
+        }
+    }
+
+    private func saveManifestLocked(_ assets: [ThemeLibraryAsset]) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(assets)
+        try data.write(to: manifestURL, options: .atomic)
+    }
+
+    /// Filenames currently protected by the shared asset library manifest.
+    func protectedLibraryFilenames() -> Set<String> {
+        libraryLock.lock()
+        defer { libraryLock.unlock() }
+        return Set(loadManifestLocked().compactMap(\.filename))
+    }
+
+    /// Returns user library assets (optionally filtered by kind), newest first,
+    /// plus built-in starter SVG vectors when `includeBuiltInSVG` is true.
+    func libraryAssets(kind: ThemeAssetKind? = nil, includeBuiltInSVG: Bool = true) -> [ThemeLibraryAsset] {
+        libraryLock.lock()
+        let userItems = loadManifestLocked().sorted { $0.createdAt > $1.createdAt }
+        libraryLock.unlock()
+
+        var combined: [ThemeLibraryAsset] = []
+        if let kind {
+            combined = userItems.filter { $0.kind == kind }
+            if kind == .svg && includeBuiltInSVG {
+                combined.append(contentsOf: ThemeLibraryAsset.builtInSVGAssets)
+            }
+        } else {
+            combined = userItems
+            if includeBuiltInSVG {
+                combined.append(contentsOf: ThemeLibraryAsset.builtInSVGAssets)
+            }
+        }
+        return combined
+    }
+
+    @discardableResult
+    func importLibraryWallpaper(from rawData: Data, name: String? = nil) throws -> ThemeLibraryAsset {
+        let filename = try saveImage(from: rawData)
+        return try registerExistingFile(filename: filename, kind: .wallpaper, name: name ?? defaultAssetName(for: .wallpaper))
+    }
+
+    @discardableResult
+    func importLibraryIcon(from rawData: Data, name: String? = nil) throws -> ThemeLibraryAsset {
+        let filename = try saveIconImage(from: rawData)
+        return try registerExistingFile(filename: filename, kind: .icon, name: name ?? defaultAssetName(for: .icon))
+    }
+
+    @discardableResult
+    func saveLibrarySVG(name: String, rawSVG: String) throws -> ThemeLibraryAsset {
+        guard let cleaned = ReaderSVGRenderer.extractSVGXML(from: rawSVG) else {
+            throw NSError(
+                domain: "ThemeAssetLibrary",
+                code: 10,
+                userInfo: [NSLocalizedDescriptionKey: "SVG 无效或包含受限标签（不支持 script / 外链，体积 ≤ 32KB）"]
+            )
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmedName.isEmpty ? defaultAssetName(for: .svg) : trimmedName
+        let asset = ThemeLibraryAsset(kind: .svg, name: finalName, svgContent: cleaned)
+
+        libraryLock.lock()
+        defer { libraryLock.unlock() }
+        var items = loadManifestLocked()
+        items.insert(asset, at: 0)
+        try saveManifestLocked(items)
+        return asset
+    }
+
+    @discardableResult
+    func registerExistingFile(filename: String, kind: ThemeAssetKind, name: String) throws -> ThemeLibraryAsset {
+        libraryLock.lock()
+        defer { libraryLock.unlock() }
+        var items = loadManifestLocked()
+        if let existing = items.first(where: { $0.filename == filename && $0.kind == kind }) {
+            return existing
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let asset = ThemeLibraryAsset(
+            kind: kind,
+            name: trimmed.isEmpty ? defaultAssetName(for: kind) : trimmed,
+            filename: filename
+        )
+        items.insert(asset, at: 0)
+        try saveManifestLocked(items)
+        return asset
+    }
+
+    func renameLibraryAsset(id: UUID, newName: String) throws {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        libraryLock.lock()
+        defer { libraryLock.unlock() }
+        var items = loadManifestLocked()
+        guard let idx = items.firstIndex(where: { $0.id == id && !$0.isBuiltIn }) else { return }
+        items[idx].name = trimmed
+        try saveManifestLocked(items)
+    }
+
+    /// Removes an asset from the manifest. Deletes the underlying file on disk only if
+    /// no active theme pack still references it.
+    func deleteLibraryAsset(id: UUID, referencedByPacks: Set<String>) throws {
+        libraryLock.lock()
+        var items = loadManifestLocked()
+        guard let idx = items.firstIndex(where: { $0.id == id && !$0.isBuiltIn }) else {
+            libraryLock.unlock()
+            return
+        }
+        let removed = items.remove(at: idx)
+        try saveManifestLocked(items)
+        let stillInLibrary = items.contains { $0.filename == removed.filename }
+        libraryLock.unlock()
+
+        if let filename = removed.filename, !stillInLibrary, !referencedByPacks.contains(filename) {
+            deleteImage(named: filename)
+        }
+    }
+
+    /// Registers all wallpaper and icon files referenced by `pack` into the shared asset library.
+    /// Returns the number of newly registered library items.
+    @discardableResult
+    func collectAssets(from pack: ThemePack) -> Int {
+        var added = 0
+        let pairs: [(String?, ThemeAssetKind, String)] = [
+            (pack.chrome.backgroundImageFilename, .wallpaper, "\(pack.name) · 全局浅色壁纸"),
+            (pack.chrome.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 全局深色壁纸"),
+            (pack.readerPaper.backgroundImageFilename, .wallpaper, "\(pack.name) · 阅读日间壁纸"),
+            (pack.readerPaper.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 阅读夜间壁纸")
+        ]
+        for (filename, kind, label) in pairs {
+            guard let filename, fileURL(for: filename) != nil else { continue }
+            let before = protectedLibraryFilenames().contains(filename)
+            if !before, (try? registerExistingFile(filename: filename, kind: kind, name: label)) != nil {
+                added += 1
+            }
+        }
+        for (slotKey, override) in pack.iconOverrides {
+            guard let filename = override.imageFilename, fileURL(for: filename) != nil else { continue }
+            let before = protectedLibraryFilenames().contains(filename)
+            let slotLabel = ThemeIconSlot(rawValue: slotKey)?.displayName ?? slotKey
+            if !before, (try? registerExistingFile(filename: filename, kind: .icon, name: "\(pack.name) · \(slotLabel)")) != nil {
+                added += 1
+            }
+        }
+        return added
+    }
+
+    private func defaultAssetName(for kind: ThemeAssetKind) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMdd-HHmm"
+        let stamp = formatter.string(from: Date())
+        switch kind {
+        case .wallpaper: return "壁纸 \(stamp)"
+        case .icon: return "图标 \(stamp)"
+        case .svg: return "SVG 装饰 \(stamp)"
+        }
+    }
+}

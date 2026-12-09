@@ -17,6 +17,7 @@ struct IconSlotPickerSheet: View {
     @State private var customImageFilename: String?
     @State private var useOriginalColors: Bool
     @State private var photoItem: PhotosPickerItem?
+    @State private var showLibraryPicker = false
     @State private var errorMsg: String?
     @State private var iconLoadEpoch = 0
     @State private var iconLoadTask: Task<Void, Never>?
@@ -112,22 +113,34 @@ struct IconSlotPickerSheet: View {
                     .padding(14)
                     .studyCard(palette)
 
-                    // Custom Image from Photos
+                    // Custom Image from Asset Library or Photos
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("从相册导入自定义图标（推荐透明 PNG）")
+                        Text("从素材库或相册选用图标（推荐透明 PNG）")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.inkMuted)
 
-                        PhotosPicker(selection: $photoItem, matching: .images) {
-                            Label(
-                                photoTitle,
-                                systemImage: "photo.badge.plus"
-                            )
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.accent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        HStack(spacing: 8) {
+                            Button {
+                                showLibraryPicker = true
+                            } label: {
+                                Label("从素材库调用", systemImage: "square.stack.3d.up")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.primaryButtonFg)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+
+                            PhotosPicker(selection: $photoItem, matching: .images) {
+                                Label(
+                                    photoTitle,
+                                    systemImage: "photo.badge.plus"
+                                )
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
                         }
 
                         if customImageFilename != nil {
@@ -180,6 +193,20 @@ struct IconSlotPickerSheet: View {
                 iconLoadTask = Task { await loadIconPhoto(item, epoch: epoch) }
             }
             .onDisappear { cancelIconImport(close: true) }
+            .sheet(isPresented: $showLibraryPicker) {
+                ThemeAssetLibraryPickerSheet(
+                    kind: .icon,
+                    palette: palette,
+                    selectedFilename: customImageFilename,
+                    title: "从素材库选图标"
+                ) { asset in
+                    guard let filename = asset.filename else { return }
+                    cancelIconImport()
+                    customImageFilename = filename
+                    useOriginalColors = true
+                    applyCurrent()
+                }
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

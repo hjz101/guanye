@@ -9,42 +9,103 @@ struct ThemeEditorView: View {
 
     private let initialSnapshot: ThemePack
     @State var session: ThemeEditingSession
-    @State private var previewMode: PreviewMode = .reader
+    @State var canvasMode: CanvasMode
     @State private var previewAppearance: ColorScheme?
-    @State private var activeSection: EditorSection
+    @State var activeModule: EditorDeckModule?
+    @State var isDeckExpanded = false
+    @FocusState var isCodeEditorFocused: Bool
+
     @State var globalPhotoItem: PhotosPickerItem?
     @State var globalDarkPhotoItem: PhotosPickerItem?
     @State var readerPhotoItem: PhotosPickerItem?
     @State var readerDarkPhotoItem: PhotosPickerItem?
     @State var editingIconSlot: ThemeIconSlot?
+    @State var assetPickerRequest: AssetPickerRequest?
     @State private var photoError: String?
     @State var feedbackNotice: String?
     @State private var showFullscreenPreview = false
-    @State private var isPreviewExpanded = true
 
-    private enum PreviewMode: String, CaseIterable, Identifiable {
-        case reader = "阅读预览"
-        case chrome = "界面预览"
+    enum CanvasMode: String, CaseIterable, Identifiable {
+        case reader = "正文"
+        case bookshelf = "书架"
+        case icons = "图标"
         var id: String { rawValue }
     }
 
+    /// Preserved public entry section enum for callers & rendering tests.
     enum EditorSection: String, CaseIterable, Identifiable {
         case chrome = "外观"
         case paper = "阅读"
         case style = "标题·评论"
         var id: String { rawValue }
+
+        var defaultDeckModule: EditorDeckModule {
+            switch self {
+            case .chrome: return .colorsAndGlass
+            case .paper: return .typography
+            case .style: return .chapterTitle
+            }
+        }
+
+        var defaultCanvasMode: CanvasMode {
+            switch self {
+            case .chrome: return .bookshelf
+            case .paper, .style: return .reader
+            }
+        }
+    }
+
+    enum EditorDeckModule: String, CaseIterable, Identifiable {
+        case typography = "正文排版"
+        case chapterTitle = "章节标题"
+        case commentBubble = "段评气泡"
+        case godComment = "神评卡片"
+        case paperAndWallpaper = "壁纸纸纹"
+        case colorsAndGlass = "配色玻璃"
+        case icons = "28 图标"
+        case headerFooter = "页眉高亮"
+
+        var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .typography: return "textformat.size"
+            case .chapterTitle: return "text.aligncenter"
+            case .commentBubble: return "bubble.left.and.text.bubble.right"
+            case .godComment: return "sparkles.rectangle.stack"
+            case .paperAndWallpaper: return "photo.on.rectangle.angled"
+            case .colorsAndGlass: return "paintpalette"
+            case .icons: return "app.grid"
+            case .headerFooter: return "doc.plaintext"
+            }
+        }
+    }
+
+    struct AssetPickerRequest: Identifiable {
+        let id = UUID()
+        let kind: ThemeAssetKind
+        let title: String
+        let selectedFilename: String?
+        let onSelect: (ThemeLibraryAsset) -> Void
     }
 
     init(
-        pack: ThemePack, session: ThemeEditingSession, initialSection: EditorSection = .chrome,
-        previewAppearance: ColorScheme? = nil, showFullscreenPreview: Bool = false
+        pack: ThemePack,
+        session: ThemeEditingSession,
+        initialSection: EditorSection = .paper,
+        previewAppearance: ColorScheme? = nil,
+        showFullscreenPreview: Bool = false
     ) {
         self.initialSnapshot = session.initial
         _session = State(initialValue: session)
-        _activeSection = State(initialValue: initialSection)
-        _previewMode = State(initialValue: initialSection == .chrome ? .chrome : .reader)
+        _activeModule = State(initialValue: initialSection.defaultDeckModule)
+        _canvasMode = State(initialValue: initialSection.defaultCanvasMode)
         _previewAppearance = State(initialValue: previewAppearance)
         _showFullscreenPreview = State(initialValue: showFullscreenPreview)
+    }
+
+    var currentModule: EditorDeckModule {
+        activeModule ?? .typography
     }
 
     private var effectivePreviewScheme: ColorScheme {
@@ -63,17 +124,53 @@ struct ThemeEditorView: View {
         AppSkinPalette.palette(for: session.draft, colorScheme: colorScheme)
     }
 
+    /// Live typography used by the real-time reading canvas and the typography deck card.
+    var liveTypographyPreset: ThemeTypographyPreset {
+        session.draft.typographyPreset ?? settings.currentTypographyPreset()
+    }
+
+    func jumpToModule(_ module: EditorDeckModule, preferredCanvas: CanvasMode? = nil) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            activeModule = module
+            if let preferredCanvas {
+                canvasMode = preferredCanvas
+            }
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Sticky Live Dual Preview Header
-            VStack(spacing: 10) {
+        GeometryReader { geo in
+            let compactCanvasHeight: CGFloat = 104
+            let splitCanvasHeight = min(max(geo.size.height * 0.43, 210), 340)
+            let canvasHeight = isDeckExpanded ? compactCanvasHeight : splitCanvasHeight
+
+            VStack(spacing: 0) {
+                // 1. Floating Top Canvas Toolbar (正文 | 书架 | 图标 + 日/夜 + 全屏)
                 HStack(spacing: 8) {
-                    Picker("预览模式", selection: $previewMode) {
-                        ForEach(PreviewMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                    HStack(spacing: 2) {
+                        ForEach(CanvasMode.allCases) { mode in
+                            let selected = (canvasMode == mode)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    canvasMode = mode
+                                    if isDeckExpanded { isDeckExpanded = false }
+                                }
+                            } label: {
+                                Text(mode.rawValue)
+                                    .font(.caption.weight(selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 32)
+                                    .contentShape(Capsule())
+                                    .background(selected ? editorChromePalette.cardSurface : .clear, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .padding(3)
+                    .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
+
+                    Spacer(minLength: 4)
 
                     // Instant Light / Dark Preview Toggle
                     Button {
@@ -83,13 +180,13 @@ struct ThemeEditorView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: previewIsDark ? "moon.stars.fill" : "sun.max.fill")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                             Text(previewIsDark ? "夜" : "日")
                                 .font(.caption2.weight(.semibold))
                         }
                         .foregroundStyle(editorChromePalette.accent)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 36)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
                         .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
@@ -100,119 +197,150 @@ struct ThemeEditorView: View {
                         showFullscreenPreview = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(editorChromePalette.inkPrimary)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 34, height: 34)
                             .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("全屏预览当前主题效果")
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
 
-                    // Collapse / Expand Preview Card to reclaim editing space
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                            isPreviewExpanded.toggle()
-                        }
-                    } label: {
-                        Image(systemName: isPreviewExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(editorChromePalette.inkSecondary)
-                            .frame(width: 36, height: 36)
-                            .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
+                // 2. Direct-Tap Live Canvas Stage (D Paradigm: Tap Element to Edit Directly)
+                Group {
+                    switch canvasMode {
+                    case .reader:
+                        directTapReaderCanvas(compact: isDeckExpanded)
+                            .environment(\.colorScheme, effectivePreviewScheme)
+                    case .bookshelf:
+                        directTapBookshelfCanvas(compact: isDeckExpanded)
+                            .environment(\.colorScheme, effectivePreviewScheme)
+                    case .icons:
+                        directTapIconsCanvas(compact: isDeckExpanded)
+                            .environment(\.colorScheme, effectivePreviewScheme)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isPreviewExpanded ? "收起预览区域" : "展开预览区域")
+                }
+                .frame(height: canvasHeight)
+                .padding(.horizontal, 14)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
+
+                // Compact Notice / Error Banner (only when needed)
+                if let error = photoError ?? session.importError ?? themeManager.storageError {
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(editorChromePalette.destructiveInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
                 }
 
-                if isPreviewExpanded {
-                    Group {
-                        if previewMode == .reader {
-                            liveReaderPreviewCard
-                                .environment(\.colorScheme, effectivePreviewScheme)
-                        } else {
-                            liveChromePreviewCard
-                                .environment(\.colorScheme, effectivePreviewScheme)
-                        }
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-
-                // Liquid Glass Pill Section Bar
-                HStack(spacing: 4) {
-                    ForEach(EditorSection.allCases) { sec in
-                        let selected = (activeSection == sec)
+                if let feedbackNotice {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.caption2)
+                            .foregroundStyle(editorChromePalette.accent)
+                        Text(feedbackNotice)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .lineLimit(1)
+                        Spacer()
                         Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                activeSection = sec
-                                previewMode = (sec == .chrome) ? .chrome : .reader
-                            }
+                            self.feedbackNotice = nil
                         } label: {
-                            Text(sec.rawValue)
-                                .font(.caption.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .contentShape(Capsule())
-                                .background(
-                                    selected ? editorChromePalette.cardSurface : .clear,
-                                    in: Capsule()
-                                )
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(editorChromePalette.inkMuted)
                         }
                         .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .studyCard(editorChromePalette, cornerRadius: 10, elevated: true)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
                 }
-                .padding(4)
-                .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
 
-            Divider().opacity(0.22)
-
-            // Active Editor Controls
-            ScrollView {
-                VStack(spacing: 14) {
-                    if let error = photoError ?? session.importError ?? themeManager.storageError {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(editorChromePalette.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if let feedbackNotice {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
-                                .font(.caption)
-                                .foregroundStyle(editorChromePalette.accent)
-                            Text(feedbackNotice)
-                                .font(.caption)
-                                .foregroundStyle(editorChromePalette.inkPrimary)
-                            Spacer()
-                            Button {
-                                self.feedbackNotice = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2)
-                                    .foregroundStyle(editorChromePalette.inkMuted)
+                // 3. Lower Swipe-Deck Editor (E Paradigm: Horizontal Card Deck + Pill Breadcrumb)
+                VStack(spacing: 6) {
+                    // Breadcrumb Module Strip + Expand/Collapse Handle
+                    HStack(spacing: 8) {
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(EditorDeckModule.allCases) { mod in
+                                        let selected = (currentModule == mod)
+                                        Button {
+                                            jumpToModule(mod)
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: mod.icon)
+                                                    .font(.system(size: 10.5, weight: .semibold))
+                                                Text(mod.rawValue)
+                                                    .font(.caption2.weight(selected ? .semibold : .medium))
+                                            }
+                                            .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkSecondary)
+                                            .padding(.horizontal, 10)
+                                            .frame(minHeight: 30)
+                                            .background(
+                                                selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
+                                                in: Capsule()
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .id(mod)
+                                    }
+                                }
+                                .padding(.leading, 14)
+                                .padding(.trailing, 4)
                             }
-                            .buttonStyle(.plain)
+                            .onChange(of: activeModule) { _, newMod in
+                                if let newMod {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        proxy.scrollTo(newMod, anchor: .center)
+                                    }
+                                }
+                            }
                         }
-                        .padding(10)
-                        .studyCard(editorChromePalette, cornerRadius: 12, elevated: true)
-                    }
 
-                    switch activeSection {
-                    case .chrome:
-                        chromeControls
-                    case .paper:
-                        paperControls
-                    case .style:
-                        styleControls
+                        Button {
+                            if isCodeEditorFocused { isCodeEditorFocused = false }
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                isDeckExpanded.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isDeckExpanded ? "chevron.down" : "chevron.up")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(editorChromePalette.inkSecondary)
+                                .frame(width: 30, height: 30)
+                                .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .accessibilityLabel(isDeckExpanded ? "还原双屏高度" : "展开编辑台")
                     }
+                    .padding(.top, 8)
+
+                    // Horizontal Swipeable Card Deck
+                    let deckCardWidth = max(280, geo.size.width - 36)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 12) {
+                            ForEach(EditorDeckModule.allCases) { mod in
+                                deckCard(for: mod)
+                                    .frame(width: deckCardWidth)
+                                    .id(mod)
+                            }
+                        }
+                        .scrollTargetLayout()
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 10)
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: $activeModule)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 32)
+                .frame(maxHeight: .infinity)
             }
         }
         .studyCanvas(editorChromePalette)
@@ -220,8 +348,12 @@ struct ThemeEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") { if commitEdits() { dismiss() } }
-                    .foregroundStyle(editorChromePalette.accent)
+                Button("完成") {
+                    isCodeEditorFocused = false
+                    if commitEdits() { dismiss() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(editorChromePalette.accent)
             }
             if session.draft != initialSnapshot {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -232,11 +364,18 @@ struct ThemeEditorView: View {
                         feedbackNotice = "已还原为本次打开时的主题配置"
                     }
                     .font(.subheadline)
-                    .foregroundStyle(editorChromePalette.accent)
+                    .foregroundStyle(editorChromePalette.inkSecondary)
                 }
             }
         }
         .hidesMainDock()
+        .onChange(of: isCodeEditorFocused) { _, focused in
+            if focused && !isDeckExpanded {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    isDeckExpanded = true
+                }
+            }
+        }
         .onChange(of: globalPhotoItem) { _, item in
             importPhoto(item, target: .global)
         }
@@ -254,6 +393,102 @@ struct ThemeEditorView: View {
                 pack: session.draft,
                 initialIsDark: previewIsDark
             )
+        }
+        .sheet(item: $editingIconSlot) { slot in
+            IconSlotPickerSheet(
+                slot: slot,
+                palette: editorChromePalette,
+                currentOverride: session.draft.iconOverrides[slot.rawValue],
+                assetStore: themeManager.assetStore,
+                onCreatedAsset: { session.recordCreatedAsset($0) }
+            ) { newOverride in
+                guard !session.isClosed else { return }
+                if let newOverride {
+                    session.draft.iconOverrides[slot.rawValue] = newOverride
+                } else {
+                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
+                }
+            }
+        }
+        .sheet(item: $assetPickerRequest) { req in
+            ThemeAssetLibraryPickerSheet(
+                kind: req.kind,
+                palette: editorChromePalette,
+                selectedFilename: req.selectedFilename,
+                title: req.title,
+                onSelect: req.onSelect
+            )
+        }
+    }
+
+    // MARK: - Deck Card Shell
+
+    private func deckCard(for module: EditorDeckModule) -> some View {
+        let idx = (EditorDeckModule.allCases.firstIndex(of: module) ?? 0) + 1
+        let total = EditorDeckModule.allCases.count
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: module.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(editorChromePalette.accent)
+                Text("\(idx)/\(total) \(module.rawValue)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+                Spacer()
+                Button {
+                    if isCodeEditorFocused { isCodeEditorFocused = false }
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        isDeckExpanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: isDeckExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(editorChromePalette.inkMuted)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider().opacity(0.24)
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    deckContent(for: module)
+                }
+                .padding(14)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .frame(maxHeight: .infinity)
+        .studyCard(editorChromePalette, cornerRadius: 22)
+    }
+
+    @ViewBuilder
+    private func deckContent(for module: EditorDeckModule) -> some View {
+        switch module {
+        case .typography:
+            liveTypographyDeckControls
+        case .chapterTitle:
+            chapterTitleCSSDeckControls
+        case .commentBubble:
+            commentBubbleCSSDeckControls
+        case .godComment:
+            godCommentCSSDeckControls
+        case .paperAndWallpaper:
+            paperAndWallpaperDeckControls
+        case .colorsAndGlass:
+            colorsAndGlassDeckControls
+        case .icons:
+            iconSlotControls
+        case .headerFooter:
+            VStack(spacing: 12) {
+                headerFooterControls
+                dialogueAndTTSCard
+            }
         }
     }
 
@@ -344,7 +579,14 @@ struct ThemeEditorView: View {
             photoError = themeManager.storageError
             return false
         }
-        if themeManager.activePackID == session.draft.id { settings.appSkin = session.draft.baseSkin }
+        if themeManager.activePackID == session.draft.id {
+            settings.appSkin = session.draft.baseSkin
+        }
+        let affectsReader = (themeManager.readerPackID == session.draft.id)
+            || (themeManager.readerPackID == nil && themeManager.activePackID == session.draft.id)
+        if affectsReader, let preset = session.draft.typographyPreset {
+            settings.applyTypographyPreset(preset)
+        }
         return true
     }
 

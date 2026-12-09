@@ -112,6 +112,8 @@ final class ThemeManager {
             defaults.set(bookThemeBindings, forKey: Keys.bookThemeBindings)
         }
     }
+    /// Incremented whenever shared asset library contents change so SwiftUI views refresh immediately.
+    var assetLibraryRevision: Int = 0
     /// Non-nil while the user is reading a book that may have a per-book theme override.
     var activeBookOverrideID: UUID? = nil
 
@@ -155,6 +157,26 @@ final class ThemeManager {
 
         loadCustomPacks()
         validatePackReferences()
+    }
+
+    func bumpAssetLibraryRevision() {
+        assetLibraryRevision &+= 1
+    }
+
+    func referenceCount(for asset: ThemeLibraryAsset) -> Int {
+        guard let filename = asset.filename, !filename.isEmpty else { return 0 }
+        return allPacks.filter { $0.referencedAssetFilenames.contains(filename) }.count
+    }
+
+    var allReferencedAssetFilenames: Set<String> {
+        allPacks.reduce(into: Set<String>()) { $0.formUnion($1.referencedAssetFilenames) }
+    }
+
+    @discardableResult
+    func collectAssetsIntoLibrary(from pack: ThemePack) -> Int {
+        let count = assetStore.collectAssets(from: pack)
+        if count > 0 { bumpAssetLibraryRevision() }
+        return count
     }
 
     private func validatePackReferences() {

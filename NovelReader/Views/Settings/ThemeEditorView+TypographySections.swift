@@ -35,12 +35,12 @@ extension ThemeEditorView {
         .studyCard(editorChromePalette, cornerRadius: 16)
     }
 
-    var cssSummarySubtitle: String {
-        var active: [String] = []
-        if !(session.draft.chapterTitleCSS?.isEmpty ?? true) { active.append("章节标题") }
-        if !(session.draft.commentBubbleCSS?.isEmpty ?? true) { active.append("段评气泡") }
-        if !(session.draft.godCommentCSS?.isEmpty ?? true) { active.append("神评卡片") }
-        return active.isEmpty ? "默认样式 · 点此手写 CSS 或 SVG 装饰" : "已自定义：\(active.joined(separator: " · "))"
+    /// Top-level tab: 3 CSS/SVG code editors immediately visible above the fold + quick one-tap style presets below.
+    var styleControls: some View {
+        VStack(spacing: 12) {
+            cssEditorBlocksOnly
+            quickReaderStyleChipsCard
+        }
     }
 
     /// Clean, zero-code one-tap style picker shown at Level-1 on the Reader tab.
@@ -216,29 +216,6 @@ extension ThemeEditorView {
                 }
             }
         }
-    }
-
-    /// Level-2 Hub: 3-Block CSS + SVG Code Studio with Live Reader Preview
-    var cssStudioDestination: some View {
-        VStack(spacing: 0) {
-            liveReaderPreviewCard
-                .environment(\.colorScheme, previewIsDark ? .dark : .light)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-
-            Divider().opacity(0.22)
-
-            ScrollView {
-                VStack(spacing: 12) {
-                    cssEditorBlocksOnly
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-            }
-        }
-        .groupedStudyCanvas(editorChromePalette)
-        .navigationTitle("CSS / SVG 样式代码")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Level-2 Hub: Bundled Typography Preset, Header/Footer Slots & Dialogue/TTS Highlights

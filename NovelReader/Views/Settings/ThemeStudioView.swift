@@ -191,7 +191,11 @@ struct ThemeStudioView: View {
         }) { pack in
             NavigationStack {
                 if let session = editorPresentation.session {
-                    ThemeEditorView(pack: pack, session: session)
+                    ThemeEditorView(
+                        pack: pack,
+                        session: session,
+                        initialSection: selectedScope == .reader ? .paper : .chrome
+                    )
                 }
             }
             .presentationDragIndicator(.visible)

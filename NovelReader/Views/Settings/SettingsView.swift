@@ -13,11 +13,19 @@ struct SettingsView: View {
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
 
+    private struct JournalStripSummary {
+        let signature: String
+        let todayMinutes: Int
+        let streakDays: Int
+        let last7DayPoints: [DailyReadingPoint]
+    }
+
     @State private var highlightRuleStore = HighlightRuleStore.shared
     @State private var aiCompanion = AIReadingCompanionStore.shared
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
     @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
+    @State private var cachedJournalStrip: JournalStripSummary?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -27,26 +35,25 @@ struct SettingsView: View {
         themeManager.effectivePack(for: colorScheme)
     }
 
-    private var sessionSnapshots: [ReadingSessionSnapshot] {
-        readingSessions.map {
+    private var journalStripSignature: String {
+        let latest = readingSessions.max(by: { $0.recordedAt < $1.recordedAt })
+        return "\(readingSessions.count)|\(latest?.recordedAt.timeIntervalSince1970 ?? 0)|\(latest?.durationSeconds ?? 0)"
+    }
+
+    private func computeJournalStrip(signature: String) -> JournalStripSummary {
+        let snapshots = readingSessions.map {
             ReadingSessionSnapshot(
                 bookTitle: $0.bookTitle,
                 dayKey: $0.dayKey,
                 durationSeconds: $0.durationSeconds
             )
         }
-    }
-
-    private var todayMinutes: Int {
-        ReadingStatsCalculator.todayMinutes(sessions: sessionSnapshots)
-    }
-
-    private var streakDays: Int {
-        ReadingStatsCalculator.streakDays(sessions: sessionSnapshots)
-    }
-
-    private var last7DayPoints: [DailyReadingPoint] {
-        ReadingStatsCalculator.last7Days(sessions: sessionSnapshots)
+        return JournalStripSummary(
+            signature: signature,
+            todayMinutes: ReadingStatsCalculator.todayMinutes(sessions: snapshots),
+            streakDays: ReadingStatsCalculator.streakDays(sessions: snapshots),
+            last7DayPoints: ReadingStatsCalculator.last7Days(sessions: snapshots)
+        )
     }
 
     private var enabledSourcesCount: Int {
@@ -63,6 +70,10 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        let stripSig = journalStripSignature
+        let journalStrip = (cachedJournalStrip?.signature == stripSig ? cachedJournalStrip : nil)
+            ?? computeJournalStrip(signature: stripSig)
+
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
@@ -116,11 +127,11 @@ struct SettingsView: View {
                                     .foregroundStyle(palette.inkPrimary)
                                 Text("·")
                                     .foregroundStyle(palette.inkMuted)
-                                Text("今日 \(todayMinutes) 分钟")
+                                Text("今日 \(journalStrip.todayMinutes) 分钟")
                                     .font(.subheadline.weight(.medium).monospacedDigit())
                                     .foregroundStyle(palette.inkPrimary)
-                                if streakDays > 0 {
-                                    Text("· 连续 \(streakDays) 天")
+                                if journalStrip.streakDays > 0 {
+                                    Text("· 连续 \(journalStrip.streakDays) 天")
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(palette.inkSecondary)
                                 }
@@ -130,7 +141,7 @@ struct SettingsView: View {
 
                             Spacer(minLength: 6)
 
-                            mini7DayBarChart
+                            mini7DayBarChart(points: journalStrip.last7DayPoints)
                         }
                         .padding(.horizontal, 16)
                         .frame(minHeight: 52)
@@ -408,6 +419,11 @@ struct SettingsView: View {
             .trackDockScrollCollapse()
             .groupedStudyCanvas(palette)
             .toolbar(.hidden, for: .navigationBar)
+            .task(id: stripSig) {
+                if cachedJournalStrip?.signature != stripSig {
+                    cachedJournalStrip = journalStrip
+                }
+            }
             .sheet(isPresented: $showTypographySheet) {
                 ReaderSettingsSheet(showHeaderPreview: true) {}
                     .presentationDetents([.height(486), .large])
@@ -423,8 +439,7 @@ struct SettingsView: View {
 
     // MARK: - Bento Subviews
 
-    private var mini7DayBarChart: some View {
-        let points = last7DayPoints
+    private func mini7DayBarChart(points: [DailyReadingPoint]) -> some View {
         let peak = max(points.map(\.minutes).max() ?? 0, 1)
 
         return HStack(alignment: .bottom, spacing: 3.5) {
@@ -442,7 +457,7 @@ struct SettingsView: View {
 
     private var themeBentoTile: some View {
         let pack = activePack
-        let packPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        let packPalette = palette
         let bgFilename = pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
 
         return VStack(alignment: .leading, spacing: 10) {

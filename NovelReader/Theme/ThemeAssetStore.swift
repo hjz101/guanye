@@ -15,6 +15,7 @@ final class ThemeAssetStore: @unchecked Sendable {
     let fileManager = FileManager.default
     let directoryURL: URL
     let libraryLock = NSLock()
+    var cachedLibraryManifest: [ThemeLibraryAsset]? = nil
 
     init(directoryURL: URL? = nil) {
         if let directoryURL {
@@ -174,6 +175,9 @@ final class ThemeAssetStore: @unchecked Sendable {
         tabBarCache.removeObject(forKey: "\(filename)_tmpl" as NSString)
         let fileURL = directoryURL.appendingPathComponent(filename)
         try? fileManager.removeItem(at: fileURL)
+        libraryLock.lock()
+        cachedLibraryManifest = nil
+        libraryLock.unlock()
     }
 
     /// Creates an independent on-disk copy of an asset file so duplicated themes never share mutable files.

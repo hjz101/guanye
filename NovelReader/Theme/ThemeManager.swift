@@ -119,6 +119,9 @@ final class ThemeManager {
     /// Non-nil while the user is reading a book that may have a per-book theme override.
     var activeBookOverrideID: UUID? = nil
 
+    @ObservationIgnored private var resolvedPaletteCache: [ColorScheme: (pack: ThemePack, palette: AppSkinPalette)] = [:]
+    @ObservationIgnored private var resolvedReaderPaletteCache: [ColorScheme: (pack: ThemePack, palette: AppSkinPalette)] = [:]
+
     init(
         defaults: UserDefaults = .standard,
         storageDirectory: URL? = nil,
@@ -617,12 +620,23 @@ final class ThemeManager {
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
         let pack = effectivePack(for: colorScheme)
+        if let cached = resolvedPaletteCache[colorScheme], cached.pack == pack {
+            return cached.palette
+        }
         ThemeDisplayFontBridge.set(pack.chrome.titleFontStyle)
-        return AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        let palette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        resolvedPaletteCache[colorScheme] = (pack, palette)
+        return palette
     }
 
     func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {
-        AppSkinPalette.palette(for: effectiveReaderPack(for: colorScheme), colorScheme: colorScheme)
+        let pack = effectiveReaderPack(for: colorScheme)
+        if let cached = resolvedReaderPaletteCache[colorScheme], cached.pack == pack {
+            return cached.palette
+        }
+        let palette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        resolvedReaderPaletteCache[colorScheme] = (pack, palette)
+        return palette
     }
 
     // MARK: - Persistence

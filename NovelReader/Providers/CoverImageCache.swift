@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -10,8 +11,15 @@ final class CoverImageCache: @unchecked Sendable {
 
     private let memoryCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 220
+        cache.countLimit = 240
         cache.totalCostLimit = 64 * 1024 * 1024 // 64 MB
+        return cache
+    }()
+
+    /// Fast raw-key lookup (`rawURL|referer`) so 120Hz scrolling avoids `parseCoverRequest` JSON/URL work on cache hits.
+    private let rawMemoryCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 240
         return cache
     }()
 
@@ -113,21 +121,37 @@ final class CoverImageCache: @unchecked Sendable {
     // MARK: - Cache Lookup & Loading
 
     func memoryImage(for rawURL: String, referer: String? = nil) -> UIImage? {
+        let fastKey = Self.rawLookupKey(rawURL, referer: referer)
+        if let hit = rawMemoryCache.object(forKey: fastKey as NSString) {
+            return hit
+        }
         guard let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
-        return memoryCache.object(forKey: parsed.cacheKey as NSString)
+        if let hit = memoryCache.object(forKey: parsed.cacheKey as NSString) {
+            rawMemoryCache.setObject(hit, forKey: fastKey as NSString)
+            return hit
+        }
+        return nil
     }
 
     func loadImage(for rawURL: String, referer: String? = nil) async -> UIImage? {
+        let fastKey = Self.rawLookupKey(rawURL, referer: referer)
+        if let cached = rawMemoryCache.object(forKey: fastKey as NSString) { return cached }
         guard !Task.isCancelled, let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
         let key = parsed.cacheKey
-        if let cached = memoryCache.object(forKey: key as NSString) { return cached }
+        if let cached = memoryCache.object(forKey: key as NSString) {
+            rawMemoryCache.setObject(cached, forKey: fastKey as NSString)
+            return cached
+        }
         return try? await flights.value(for: key) { [self] token in
             try token.check()
-            if let cached = memoryCache.object(forKey: key as NSString) { return cached }
+            if let cached = memoryCache.object(forKey: key as NSString) {
+                rawMemoryCache.setObject(cached, forKey: fastKey as NSString)
+                return cached
+            }
             let fileURL = diskURL(for: key)
             if let data = disk.read(fileURL) {
                 if let image = Self.decode(data) {
-                    try token.commit { storeInMemory(image, forKey: key) }
+                    try token.commit { storeInMemory(image, forKey: key, rawKey: fastKey) }
                     return image
                 }
                 try token.commit { disk.remove(fileURL) }
@@ -137,7 +161,7 @@ final class CoverImageCache: @unchecked Sendable {
                 if let fetched = try await fetchRemoteImage(parsed: parsed, stripReferer: stripReferer) {
                     try token.commit {
                         _ = try? disk.write(fetched.data, to: fileURL)
-                        storeInMemory(fetched.image, forKey: key)
+                        storeInMemory(fetched.image, forKey: key, rawKey: fastKey)
                     }
                     return fetched.image
                 }
@@ -146,7 +170,24 @@ final class CoverImageCache: @unchecked Sendable {
         }
     }
 
+    private static func rawLookupKey(_ rawURL: String, referer: String?) -> String {
+        "\(rawURL)|\(referer ?? "")"
+    }
+
     private static func decode(_ data: Data) -> UIImage? {
+        // Downsample remote covers to 540px and pre-decode immediately so huge covers never thrash RAM or stutter scroll.
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if let source = CGImageSourceCreateWithData(data as CFData, sourceOpts as CFDictionary) {
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 540
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) {
+                return UIImage(cgImage: cg)
+            }
+        }
         guard let image = UIImage(data: data) else { return nil }
         return image.preparingForDisplay() ?? image
     }
@@ -172,9 +213,10 @@ final class CoverImageCache: @unchecked Sendable {
         }
     }
 
-    private func storeInMemory(_ image: UIImage, forKey key: String) {
+    private func storeInMemory(_ image: UIImage, forKey key: String, rawKey: String) {
         let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
         memoryCache.setObject(image, forKey: key as NSString, cost: max(1, cost))
+        rawMemoryCache.setObject(image, forKey: rawKey as NSString)
     }
 
     func diskURL(for cacheKey: String) -> URL {
@@ -190,6 +232,7 @@ final class CoverImageCache: @unchecked Sendable {
     func clearCache() {
         flights.clear {
             memoryCache.removeAllObjects()
+            rawMemoryCache.removeAllObjects()
             disk.clear()
         }
     }
@@ -205,19 +248,22 @@ struct CachedCoverImage<Placeholder: View>: View {
     @State private var loadedImage: UIImage?
     @State private var loadedKey: String = ""
 
-    private var requestKey: String {
-        urlString.flatMap { CoverImageCache.parseCoverRequest($0, fallbackReferer: referer)?.cacheKey } ?? ""
+    private var rawRequestKey: String {
+        guard let urlString, !urlString.isEmpty else { return "" }
+        return "\(urlString)|\(referer ?? "")"
     }
 
     private var activeImage: UIImage? {
         guard let urlString, !urlString.isEmpty else { return nil }
-        if loadedKey == requestKey, let loadedImage {
+        let key = rawRequestKey
+        if loadedKey == key, let loadedImage {
             return loadedImage
         }
         return CoverImageCache.shared.memoryImage(for: urlString, referer: referer)
     }
 
     var body: some View {
+        let key = rawRequestKey
         Group {
             if let img = activeImage {
                 Image(uiImage: img)
@@ -227,8 +273,7 @@ struct CachedCoverImage<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: requestKey) {
-            let key = requestKey
+        .task(id: key) {
             guard let urlString, !urlString.isEmpty else {
                 loadedImage = nil
                 loadedKey = ""

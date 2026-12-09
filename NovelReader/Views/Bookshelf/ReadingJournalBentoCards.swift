@@ -95,12 +95,21 @@ struct ReadingJournalCalendarDiaryCard: View {
 
     @State private var monthOffset = 0
     @State private var selectedDayKey: String = ReadingStatsCalculator.dayKey(for: .now)
+    @State private var cachedIndex: CachedDayIndex?
 
-    private var calendar: Calendar {
+    private struct CachedDayIndex {
+        let signature: String
+        let buckets: [String: DayBucket]
+        let booksByTitle: [String: Book]
+    }
+
+    private static let mondayCalendar: Calendar = {
         var cal = Calendar.current
         cal.firstWeekday = 2 // Monday
         return cal
-    }
+    }()
+
+    private var calendar: Calendar { Self.mondayCalendar }
 
     private var displayedMonthDate: Date {
         calendar.date(byAdding: .month, value: monthOffset, to: Date()) ?? Date()
@@ -123,7 +132,11 @@ struct ReadingJournalCalendarDiaryCard: View {
         let topBook: Book?
     }
 
-    private var bucketsByDay: [String: DayBucket] {
+    private var indexSignature: String {
+        "\(sessions.count)|\(sessions.first?.dayKey ?? "")|\(sessions.first?.durationSeconds ?? 0)|\(books.count)"
+    }
+
+    private func computeDayIndex(signature: String) -> CachedDayIndex {
         var secondsByDayBook: [String: [String: Int]] = [:]
         for s in sessions {
             secondsByDayBook[s.dayKey, default: [:]][s.bookTitle, default: 0] += max(0, s.durationSeconds)
@@ -143,7 +156,7 @@ struct ReadingJournalCalendarDiaryCard: View {
                 topBook: topBook
             )
         }
-        return result
+        return CachedDayIndex(signature: signature, buckets: result, booksByTitle: booksByTitle)
     }
 
     private var monthDaySlots: [Date?] {
@@ -177,8 +190,10 @@ struct ReadingJournalCalendarDiaryCard: View {
     }
 
     var body: some View {
-        let buckets = bucketsByDay
-        let booksByTitle = Dictionary(grouping: books, by: \.title).compactMapValues(\.first)
+        let sig = indexSignature
+        let index = (cachedIndex?.signature == sig ? cachedIndex : nil) ?? computeDayIndex(signature: sig)
+        let buckets = index.buckets
+        let booksByTitle = index.booksByTitle
         let selectedBucket = buckets[selectedDayKey]
         let weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"]
         let todayKey = ReadingStatsCalculator.dayKey(for: .now, calendar: calendar)
@@ -384,6 +399,11 @@ struct ReadingJournalCalendarDiaryCard: View {
         }
         .padding(16)
         .studyCard(palette, cornerRadius: 22)
+        .task(id: sig) {
+            if cachedIndex?.signature != sig {
+                cachedIndex = index
+            }
+        }
     }
 }
 

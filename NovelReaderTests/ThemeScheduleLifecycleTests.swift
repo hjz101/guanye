@@ -117,8 +117,8 @@ final class ThemeScheduleLifecycleTests: XCTestCase {
             )
             manager.autoSwitchDayNightPacks = true
             manager.useScheduledDayNight = true
-            manager.dayPackID = "builtin.celadonBamboo"
-            manager.nightPackID = "builtin.pineSmokeNight"
+            manager.dayPackID = "builtin.mistCeladon"
+            manager.nightPackID = "builtin.midnightPrism"
         }
         func date(hour: Int, minute: Int) -> Date {
             Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: hour, minute: minute))!

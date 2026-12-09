@@ -12,13 +12,19 @@ struct ThemeStudioView: View {
         let url: URL
     }
 
+    enum ThemeTargetScope: String, CaseIterable, Identifiable {
+        case global = "全局界面"
+        case reader = "阅读专属"
+        var id: String { rawValue }
+    }
+
     @State private var editorPresentation: ThemeEditorPresentation
+    @State var selectedScope: ThemeTargetScope = .global
     @State var previewingPack: ThemePack?
     @State var statusBanner: String?
     @State var exportItem: ShareableURL?
     @State var packPendingDelete: ThemePack?
     @State var storageBytes: Int64 = 0
-    @State var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
 
     init(initialExportURL: URL? = nil, editorPresentation: ThemeEditorPresentation = ThemeEditorPresentation()) {
         _exportItem = State(initialValue: initialExportURL.map { ShareableURL(url: $0) })
@@ -34,13 +40,21 @@ struct ThemeStudioView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    var activePack: ThemePack {
+    var activeGlobalPack: ThemePack {
         themeManager.effectivePack(for: colorScheme)
+    }
+
+    var activeReaderPack: ThemePack {
+        themeManager.effectiveReaderPack(for: colorScheme)
+    }
+
+    var focusedPack: ThemePack {
+        selectedScope == .global ? activeGlobalPack : activeReaderPack
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 if let statusBanner {
                     statusNoticeBanner(statusBanner)
                 }
@@ -54,19 +68,22 @@ struct ThemeStudioView: View {
                         .studyCard(palette, cornerRadius: 14)
                 }
 
-                // 1. Active Theme Hero Stage
+                // 1. Scope Switcher: Global App Theme vs Independent Reader Theme
+                scopeSelectorBar
+
+                // 2. Focused Active Theme Stage (Live Native Liquid Glass Preview)
                 activeThemeHeroCard
 
-                // 2. Compact Appearance Mode Bar
+                // 3. Compact Appearance Mode Strip (System / Light / Dark)
                 compactAppearanceBar
 
-                // 3. My Custom Themes (2-Column Gallery)
+                // 4. My Custom Themes (2-Column Gallery)
                 if !themeManager.customPacks.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         sectionHeader(
                             title: "我的主题",
                             count: themeManager.customPacks.count,
-                            trailingHint: "点按切换 · 长按或点 ⋯ 管理"
+                            trailingHint: selectedScope == .global ? "点按设为全局 · ⋯ 管理" : "点按设为阅读主题 · ⋯ 管理"
                         )
 
                         LazyVGrid(columns: galleryColumns, spacing: 12) {
@@ -77,12 +94,12 @@ struct ThemeStudioView: View {
                     }
                 }
 
-                // 4. Built-in Curated Themes (2-Column Gallery)
+                // 5. Official Built-in Themes (2-Column Gallery)
                 VStack(alignment: .leading, spacing: 10) {
                     sectionHeader(
-                        title: "典藏主题",
+                        title: "官方主题",
                         count: ThemePack.builtInPacks.count,
-                        trailingHint: "可随时复制改造"
+                        trailingHint: "原生液态玻璃 · 可复制定制"
                     )
 
                     LazyVGrid(columns: galleryColumns, spacing: 12) {
@@ -92,24 +109,52 @@ struct ThemeStudioView: View {
                     }
                 }
 
-                // 5. Secondary Preferences (Day/Night Schedule, App Icon, Storage)
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionHeader(title: "外观偏好与维护", count: nil, trailingHint: nil)
-                    preferencesAndMaintenanceCard
+                // 6. Single Level-2 Hub Row: Day/Night Schedule, App Icon & Asset Maintenance
+                NavigationLink {
+                    ThemePreferencesMaintenanceView(storageBytes: $storageBytes)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 36, height: 36)
+                            .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("外观偏好、定时与素材维护")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(maintenanceSummarySubtitle)
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 56)
+                    .studyCard(palette, cornerRadius: 18)
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 32)
         }
-        .studyCanvas(palette)
+        .groupedStudyCanvas(palette)
         .navigationTitle("主题工坊")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        createCustomPackFromActive()
+                        createCustomPackFromFocused()
                     } label: {
                         Label("基于当前主题新建", systemImage: "plus.circle")
                     }
@@ -208,7 +253,6 @@ struct ThemeStudioView: View {
         }
         storageBytes = themeManager.assetStorageBytes()
     }
-
 }
 
 struct ShareActivitySheet: UIViewControllerRepresentable {
@@ -238,16 +282,16 @@ struct ShareActivitySheet: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let vc = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-        let coordinator = context.coordinator
-        vc.completionWithItemsHandler = { _, _, _, _ in coordinator.finish(updatePresentation: true) }
-        return vc
+        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            Task { @MainActor in context.coordinator.finish(updatePresentation: true) }
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 
     static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: Coordinator) {
-        controller.completionWithItemsHandler = nil
         coordinator.finish(updatePresentation: false)
     }
 }

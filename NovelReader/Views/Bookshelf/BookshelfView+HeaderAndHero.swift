@@ -8,8 +8,12 @@ extension BookshelfView {
         @Bindable var settings = settings
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("追更雷达", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.bookSerif(size: 18, weight: .semibold))
+                HStack(spacing: 6) {
+                    ThemeSlotIconView(slot: .bookshelfRadar, size: 16, weight: .semibold)
+                        .foregroundStyle(palette.accent)
+                    Text("追更雷达")
+                        .font(.bookSerif(size: 18, weight: .semibold))
+                }
                 Spacer(minLength: 8)
                 Button(updateRadar.isRunning ? "取消检查" : "一键检查") {
                     if updateRadar.isRunning { updateRadar.cancel() }
@@ -75,74 +79,166 @@ extension BookshelfView {
         }
     }
     var studyHeader: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("私人书房 · \(books.count) 册藏书")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkMuted)
+        let activeScopeLabel: String = {
+            if let media = selectedMediaFilter { return media.rawValue }
+            return selectedGroup == "全部" ? "\(books.count) 册" : selectedGroup
+        }()
 
+        return HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("书架")
-                    .font(.bookSerif(size: 32, weight: .bold))
+                    .font(.appTitle(size: 32, weight: .bold, palette: palette))
                     .foregroundStyle(palette.inkPrimary)
+
+                Menu {
+                    Section("分组筛选") {
+                        ForEach(availableGroups, id: \.self) { group in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    selectedGroup = group
+                                }
+                            } label: {
+                                if selectedGroup == group {
+                                    Label(group, systemImage: "checkmark")
+                                } else {
+                                    Text(group)
+                                }
+                            }
+                        }
+                    }
+
+                    Section("媒介类型") {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { selectedMediaFilter = nil }
+                        } label: {
+                            if selectedMediaFilter == nil {
+                                Label("全部类型", systemImage: "checkmark")
+                            } else {
+                                Text("全部类型")
+                            }
+                        }
+                        ForEach(BookMediaCategory.allCases) { category in
+                            let count = mediaCount(for: category)
+                            if count > 0 || selectedMediaFilter == category {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.18)) { selectedMediaFilter = category }
+                                } label: {
+                                    let title = "\(category.rawValue) (\(count))"
+                                    if selectedMediaFilter == category {
+                                        Label(title, systemImage: "checkmark")
+                                    } else {
+                                        Text(title)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(activeScopeLabel)
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(selectedGroup != "全部" || selectedMediaFilter != nil ? palette.accent : palette.inkSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(palette.cardElevated, in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            HStack(spacing: 10) {
+            // Unified Native Liquid Glass Action Capsule
+            HStack(spacing: 2) {
                 NavigationLink {
                     ReadingStatsView()
                 } label: {
-                    Image(systemName: "chart.bar.doc.horizontal")
-                        .font(.system(size: 15, weight: .medium))
+                    ThemeSlotIconView(slot: .bookshelfStats, size: 15, weight: .medium)
                         .foregroundStyle(palette.inkPrimary)
                         .frame(width: 38, height: 38)
-                        .background(palette.cardSurface, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                        .contentShape(Circle())
                 }
                 .accessibilityLabel("阅读手账")
 
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        showSearchBar.toggle()
-                        if !showSearchBar { searchText = "" }
-                    }
-                } label: {
-                    Image(systemName: showSearchBar ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .background(palette.cardSurface, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.8))
-                }
-                .accessibilityLabel("搜索书架")
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        settings.shelfIsGrid.toggle()
-                    }
-                } label: {
-                    Image(systemName: settings.shelfIsGrid ? "list.bullet" : "books.vertical")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .background(palette.cardSurface, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.8))
-                }
-                .accessibilityLabel(settings.shelfIsGrid ? "切换清单视图" : "切换书架视图")
-
-                Button {
                     presentBookFilePicker()
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.primaryButtonFg)
+                    ThemeSlotIconView(slot: .bookshelfImport, size: 16, weight: .semibold)
+                        .foregroundStyle(palette.inkPrimary)
                         .frame(width: 38, height: 38)
-                        .background(palette.primaryButtonBg, in: Circle())
-                        .shadow(color: palette.shelfShadow, radius: 6, y: 3)
+                        .contentShape(Circle())
                 }
                 .disabled(isProcessingImport)
                 .accessibilityLabel("导入本地书籍")
+
+                Menu {
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            showSearchBar.toggle()
+                            if !showSearchBar { searchText = "" }
+                        }
+                    } label: {
+                        Label(showSearchBar ? "收起书架搜索" : "搜索书架", systemImage: "magnifyingglass")
+                    }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            settings.shelfIsGrid.toggle()
+                        }
+                    } label: {
+                        Label(settings.shelfIsGrid ? "切换为列表视图" : "切换为封面网格", systemImage: settings.shelfIsGrid ? "list.bullet" : "square.grid.2x2")
+                    }
+
+                    Menu("排序方式") {
+                        ForEach(ShelfSortOrder.allCases) { order in
+                            Button {
+                                settings.shelfSortOrder = order
+                            } label: {
+                                if settings.shelfSortOrder == order {
+                                    Label(order.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(order.displayName)
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isBatchEditing.toggle()
+                            if !isBatchEditing { selectedBookIDs.removeAll() }
+                        }
+                    } label: {
+                        Label(isBatchEditing ? "完成批量管理" : "批量整理书籍", systemImage: "checklist")
+                    }
+
+                    Divider()
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showRadarPanel.toggle()
+                        }
+                    } label: {
+                        ThemeMenuLabel(
+                            title: showRadarPanel ? "隐藏追更雷达" : "打开追更雷达",
+                            slot: .bookshelfRadar
+                        )
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("更多书架操作")
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         }
     }
 
@@ -166,97 +262,69 @@ extension BookshelfView {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
     }
 
-    // MARK: - Hero "Currently Reading" Stage
+    // MARK: - Slim Atmospheric "Continue Reading" Ribbon
 
     func heroReadingCard(book: Book) -> some View {
         let currentChapterTitle = book.sortedChapters.indices.contains(book.currentChapterIndex)
             ? book.sortedChapters[book.currentChapterIndex].title
             : "准备开始阅读"
+        let cloth = AppSkinPalette.covers.cloth(for: book.title)
 
-        return HStack(spacing: 18) {
-            HardcoverBookView(book: book, showBellyBand: true, cornerRadius: 8)
-                .frame(width: 102, height: 146)
+        return HStack(spacing: 14) {
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 8)
+                .frame(width: 56, height: 78)
                 .matchedTransitionSource(id: "hero-\(book.id)", in: shelfNamespace)
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("正在阅读")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
-
-                    Text(book.sourceType.displayName)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.inkMuted)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(book.title)
+                        .font(.appTitle(size: 17, weight: .bold, palette: palette))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(Int(book.readingProgress * 100))%")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.82))
                 }
-
-                Text(book.title)
-                    .font(.bookSerif(size: 20, weight: .bold))
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(2)
 
                 Text(currentChapterTitle)
                     .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
+                    .foregroundStyle(Color.white.opacity(0.78))
                     .lineLimit(1)
 
-                HStack(spacing: 8) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(palette.inkPrimary.opacity(0.10))
-                            Capsule()
-                                .fill(palette.accent)
-                                .frame(width: max(6, geo.size.width * book.readingProgress))
-                        }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.20))
+                        Capsule()
+                            .fill(palette.accent)
+                            .frame(width: max(6, geo.size.width * book.readingProgress))
                     }
-                    .frame(height: 5)
-
-                    Text("\(Int(book.readingProgress * 100))%")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(palette.inkSecondary)
                 }
-                .padding(.top, 2)
-
-                Button {
-                    openBook(book, zoomSourceID: "hero-\(book.id)")
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: book.isAudioBook ? "headphones" : (book.isMangaBook ? "photo.on.rectangle.angled" : (book.isVideoBook ? "play.rectangle.fill" : "book.pages.fill")))
-                            .font(.caption)
-                        Text(book.isAudioBook ? "继续听书" : (book.isMangaBook ? "继续看漫" : (book.isVideoBook ? "继续追剧" : "继续阅读")))
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(palette.primaryButtonBg, in: Capsule())
-                }
-                .padding(.top, 4)
+                .frame(height: 3.5)
+                .padding(.top, 3)
             }
+
+            Image(systemName: book.isAudioBook ? "headphones" : "play.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.white)
+                .frame(width: 38, height: 38)
+                .background(Color.white.opacity(0.18), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6))
         }
-        .padding(18)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [palette.cardSurface, palette.cardElevated],
+                        colors: [cloth.top.opacity(0.92), cloth.bottom.opacity(0.96)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
-                .shadow(
-                    color: palette.shelfShadow,
-                    radius: palette.usesHardShadow ? 0 : 14,
-                    x: palette.usesHardShadow ? 3 : 0,
-                    y: palette.usesHardShadow ? 3 : 7
-                )
+                .shadow(color: Color.black.opacity(palette.isDarkAppearance ? 0.35 : 0.14), radius: 14, y: 6)
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture {
             openBook(book, zoomSourceID: "hero-\(book.id)")
         }

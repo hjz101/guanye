@@ -2,135 +2,144 @@ import SwiftUI
 
 extension ReaderView {
 
-    // MARK: - Minimalist Floating Bookcraft HUD
+    // MARK: - Ultra-Slim Native iOS 27 Liquid Glass Reader HUD
 
     func hudOverlay(vm: ReaderViewModel) -> some View {
         let isListeningThisBook = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
 
         return VStack(spacing: 0) {
-            // Clean Floating Top Capsule: Back + Wide Title/Chapter + Overflow Menu
-            HStack(spacing: 10) {
-                Button {
-                    dismiss()
-                } label: {
-                    ThemeSlotIconView(slot: .readerBack, size: 15, weight: .semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(palette.cardElevated.opacity(0.75), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(book.title)
-                        .font(.bookSerif(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                    Text(vm.currentChapterTitle)
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                if isAutoPaging {
+            // Top Floating Liquid Glass Islands: Back + Book Capsule | Compact Overflow Menu Orb
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
                     Button {
-                        stopAutoPaging()
+                        dismiss()
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "pause.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("自动中")
-                                .font(.caption2.weight(.semibold))
+                        HStack(spacing: 8) {
+                            ThemeSlotIconView(slot: .readerBack, size: 15, weight: .semibold)
+                                .foregroundStyle(palette.inkPrimary)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(book.title)
+                                    .font(.appTitle(size: 14.5, weight: .semibold, palette: palette))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Text(vm.currentChapterTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                            }
                         }
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
+                        .padding(.leading, 14)
+                        .padding(.trailing, 16)
+                        .frame(minHeight: 44)
+                        .contentShape(Capsule())
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
-                }
+                    .accessibilityLabel("返回")
 
-                Button {
-                    showHUD = false
-                    showHighlightRules = true
-                } label: {
-                    Image(systemName: "highlighter")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(palette.cardElevated.opacity(0.82), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("正文高亮规则")
+                    Spacer(minLength: 8)
 
-                if book.sourceType == .localEPUB {
-                    Button {
-                        let chapter = book.sortedChapters.first(where: { $0.index == vm.currentChapterIndex })
-                        illustrationURLs = chapter.map {
-                            LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
-                        } ?? []
-                        if !illustrationURLs.isEmpty {
-                            showHUD = false
-                            showIllustrationGallery = true
-                        }
-                    } label: {
-                        Image(systemName: "photo.on.rectangle")
-                            .font(.system(size: 13.5, weight: .semibold))
+                    if isAutoPaging {
+                        Button {
+                            stopAutoPaging()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "pause.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("自动中")
+                                    .font(.caption.weight(.semibold))
+                            }
                             .foregroundStyle(palette.accent)
-                            .frame(width: 34, height: 34)
-                            .background(palette.accent.opacity(0.12), in: Circle())
+                            .padding(.horizontal, 13)
+                            .frame(minHeight: 44)
+                            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("本章插图")
-                }
 
-                Button {
-                    aiCompanionInitialQuery = ""
-                    showHUD = false
-                    showAICompanion = true
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 34, height: 34)
-                        .background(palette.accent.opacity(0.12), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("AI 伴读助手")
+                    Menu {
+                        Button {
+                            vm.toggleBookmark()
+                            showQuickToast(vm.isCurrentPositionBookmarked ? "已添加书签" : "已移除书签")
+                        } label: {
+                            ThemeMenuLabel(
+                                title: vm.isCurrentPositionBookmarked ? "取消本页书签" : "添加本页书签",
+                                slot: .readerBookmark,
+                                fallbackSymbol: vm.isCurrentPositionBookmarked ? "bookmark.fill" : "bookmark"
+                            )
+                        }
 
-                Button {
-                    showSourceSwitch = true
-                } label: {
-                    HStack(spacing: 4) {
-                        ThemeSlotIconView(slot: .readerSourceSwitch, size: 14, weight: .semibold)
-                        Text("换源")
-                            .font(.caption.weight(.medium))
+                        Button {
+                            aiCompanionInitialQuery = ""
+                            showHUD = false
+                            showAICompanion = true
+                        } label: {
+                            ThemeMenuLabel(title: "AI 伴读助手", slot: .readerAI)
+                        }
+
+                        Button {
+                            showSourceSwitch = true
+                        } label: {
+                            ThemeMenuLabel(title: "切换书源", slot: .readerSourceSwitch)
+                        }
+
+                        Button {
+                            showHUD = false
+                            showInBookSearch = true
+                        } label: {
+                            ThemeMenuLabel(title: "书内搜索", slot: .readerSearch)
+                        }
+
+                        Button {
+                            showHUD = false
+                            showHighlightRules = true
+                        } label: {
+                            ThemeMenuLabel(title: "正文高亮规则", slot: .readerHighlight)
+                        }
+
+                        if book.sourceType == .localEPUB {
+                            Button {
+                                let chapter = book.sortedChapters.first(where: { $0.index == vm.currentChapterIndex })
+                                illustrationURLs = chapter.map {
+                                    LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
+                                } ?? []
+                                if !illustrationURLs.isEmpty {
+                                    showHUD = false
+                                    showIllustrationGallery = true
+                                }
+                            } label: {
+                                Label("本章插图", systemImage: "photo.on.rectangle")
+                            }
+                        }
+
+                        Divider()
+
+                        Button {
+                            if isAutoPaging {
+                                stopAutoPaging()
+                            } else {
+                                showHUD = false
+                                startAutoPaging(vm: vm)
+                            }
+                        } label: {
+                            ThemeMenuLabel(
+                                title: isAutoPaging ? "停止自动翻页" : "开启自动翻页",
+                                slot: .readerAutoPage,
+                                fallbackSymbol: isAutoPaging ? "pause.circle" : "play.circle"
+                            )
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                            .liquidGlassSurface(palette, in: Circle(), interactive: true)
                     }
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(palette.cardElevated.opacity(0.82), in: Capsule())
+                    .accessibilityLabel("更多阅读操作")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换书源")
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 10)
-            .padding(.vertical, 7)
-            .background {
-                Capsule()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Capsule().fill(palette.cardSurface.opacity(0.72)))
-            }
-            .overlay(
-                Capsule()
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.85), radius: 14, y: 6)
             .padding(.horizontal, 14)
             .padding(.top, 4)
 
@@ -141,22 +150,22 @@ extension ReaderView {
                     dismissAllReaderOverlays()
                 }
 
-            // Slim 2-Tier Floating Bottom Dock (Chapter Progress + 5 Core Actions)
+            // Slim Floating Liquid Glass Bottom Control Deck
             VStack(spacing: 12) {
                 if vm.chapters.count > 1 {
                     HStack(spacing: 10) {
                         Button {
                             Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
                         } label: {
-                            Text("上一章")
-                                .font(.caption.weight(.medium))
+                            Image(systemName: "chevron.left")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                                .padding(.vertical, 6)
-                                .padding(.horizontal, 4)
+                                .frame(width: 34, height: 34)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(vm.currentChapterIndex == 0)
+                        .accessibilityLabel("上一章")
 
                         Slider(
                             value: Binding(
@@ -176,18 +185,18 @@ extension ReaderView {
                         Button {
                             Task { await vm.goToNextChapter() }
                         } label: {
-                            Text("下一章")
-                                .font(.caption.weight(.medium))
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
-                                .padding(.vertical, 6)
-                                .padding(.horizontal, 4)
+                                .frame(width: 34, height: 34)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
+                        .accessibilityLabel("下一章")
                     }
 
-                    Divider().opacity(0.32)
+                    Divider().opacity(0.24)
                 }
 
                 HStack(spacing: 0) {
@@ -233,7 +242,7 @@ extension ReaderView {
                     hudActionButton(
                         title: "设置",
                         slot: .readerTypography,
-                        fallbackSymbol: "gearshape"
+                        fallbackSymbol: "textformat.size"
                     ) {
                         showHUD = false
                         showSettings = true
@@ -242,27 +251,9 @@ extension ReaderView {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
-            .background {
-                if palette.dockStyle == .solidPaper {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(palette.cardSurface)
-                } else {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                .fill(palette.cardSurface.opacity(0.76))
-                        )
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 2)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 4)
         }
     }
 
@@ -303,7 +294,7 @@ extension ReaderView {
                         let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
                         let swatchUIColor = UIColor(hexString: ink.hex) ?? UIColor(palette.accent)
                         let swatch = Color(uiColor: swatchUIColor)
-                        let checkInk = AppSkinPalette.palette(for: .tactileBookcraft, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
+                        let checkInk = AppSkinPalette.palette(for: .pureGlass, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
                         Button {
                             vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
                             showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")
@@ -378,20 +369,7 @@ extension ReaderView {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(palette.cardSurface.opacity(0.84))
-                    )
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.95), radius: 16, y: 6)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
         }
@@ -447,16 +425,7 @@ extension ReaderView {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(palette.cardSurface.opacity(0.84)))
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-            )
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
@@ -530,7 +499,7 @@ extension ReaderView {
                     .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
                     .lineLimit(1)
             }
-            .frame(minWidth: 52, minHeight: 42)
+            .frame(minWidth: 52, minHeight: 46)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

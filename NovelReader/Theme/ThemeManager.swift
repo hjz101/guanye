@@ -11,6 +11,7 @@ final class ThemeManager {
 
     private enum Keys {
         static let activePackID = "theme.activePackID"
+        static let readerPackID = "theme.readerPackID"
         static let appearanceMode = "theme.appearanceMode"
         static let autoSwitchDayNightPacks = "theme.autoSwitchDayNightPacks"
         static let dayPackID = "theme.dayPackID"
@@ -46,6 +47,16 @@ final class ThemeManager {
     var activePackID: String {
         didSet {
             defaults.set(activePackID, forKey: Keys.activePackID)
+        }
+    }
+    /// Optional independent theme pack dedicated to the Reader (`nil` = follow global theme).
+    var readerPackID: String? {
+        didSet {
+            if let readerPackID, !readerPackID.isEmpty {
+                defaults.set(readerPackID, forKey: Keys.readerPackID)
+            } else {
+                defaults.removeObject(forKey: Keys.readerPackID)
+            }
         }
     }
     var appearanceMode: AppAppearanceMode {
@@ -127,14 +138,16 @@ final class ThemeManager {
         self.storageFileURL = dir.appendingPathComponent("packs.json")
 
         let savedID = defaults.string(forKey: Keys.activePackID)
-            ?? ThemePack.builtInID(for: .tactileBookcraft)
+            ?? ThemePack.builtInID(for: .pureGlass)
         self.activePackID = savedID
+        let savedReaderID = defaults.string(forKey: Keys.readerPackID)
+        self.readerPackID = (savedReaderID?.isEmpty == false) ? savedReaderID : nil
         self.appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
         self.autoSwitchDayNightPacks = defaults.object(forKey: Keys.autoSwitchDayNightPacks) as? Bool ?? false
         self.dayPackID = defaults.string(forKey: Keys.dayPackID)
-            ?? ThemePack.builtInID(for: .tactileBookcraft)
+            ?? ThemePack.builtInID(for: .pureGlass)
         self.nightPackID = defaults.string(forKey: Keys.nightPackID)
-            ?? "builtin.pineSmokeNight"
+            ?? ThemePack.builtInID(for: .midnightPrism)
         self.useScheduledDayNight = defaults.object(forKey: Keys.useScheduledDayNight) as? Bool ?? false
         self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
         self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
@@ -149,15 +162,16 @@ final class ThemeManager {
         guard !hasUnrecoveredPacks, !storageReadFailed else { return }
         let validIDs = Set(allPacks.map(\.id))
         if !validIDs.contains(activePackID) {
-            activePackID = ThemePack.builtInID(for: .tactileBookcraft)
+            activePackID = ThemePack.builtInID(for: .pureGlass)
+        }
+        if let readerID = readerPackID, !validIDs.contains(readerID) {
+            readerPackID = nil
         }
         if !validIDs.contains(dayPackID) {
-            dayPackID = ThemePack.builtInID(for: .tactileBookcraft)
+            dayPackID = ThemePack.builtInID(for: .pureGlass)
         }
         if !validIDs.contains(nightPackID) {
-            nightPackID = validIDs.contains("builtin.pineSmokeNight")
-                ? "builtin.pineSmokeNight"
-                : ThemePack.builtInID(for: .tactileBookcraft)
+            nightPackID = ThemePack.builtInID(for: .midnightPrism)
         }
         let cleanedBindings = bookThemeBindings.filter { validIDs.contains($0.value) }
         if cleanedBindings.count != bookThemeBindings.count {
@@ -172,6 +186,12 @@ final class ThemeManager {
     var activePack: ThemePack {
         allPacks.first(where: { $0.id == activePackID })
             ?? ThemePack.builtInPacks[0]
+    }
+
+    /// Explicitly selected independent reader theme pack, or `nil` when following the global theme.
+    var readerPack: ThemePack? {
+        guard let readerPackID, !readerPackID.isEmpty else { return nil }
+        return allPacks.first(where: { $0.id == readerPackID })
     }
 
     /// Evaluates whether the given wall-clock date falls inside `[nightStartMinutes, nightEndMinutes)` (supports overnight wrap).
@@ -270,9 +290,33 @@ final class ThemeManager {
         return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }
 
+    /// Returns the active reader theme pack, honoring:
+    /// 1) per-book theme binding, 2) explicit independent `readerPackID`, 3) global `effectivePack`.
+    func effectiveReaderPack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
+        _ = scheduleTick
+        if let overrideBookID = activeBookOverrideID,
+           let boundID = bookThemeBindings[overrideBookID.uuidString],
+           let boundPack = allPacks.first(where: { $0.id == boundID }) {
+            return boundPack
+        }
+        if let dedicated = readerPack {
+            return dedicated
+        }
+        return effectivePack(for: colorScheme, at: date)
+    }
+
     func selectPack(_ id: String) {
         guard allPacks.contains(where: { $0.id == id }) else { return }
         activePackID = id
+    }
+
+    func selectReaderPack(_ id: String?) {
+        guard let id, !id.isEmpty else {
+            readerPackID = nil
+            return
+        }
+        guard allPacks.contains(where: { $0.id == id }) else { return }
+        readerPackID = id
     }
 
     func selectBuiltInSkin(_ skin: AppSkinKind) {
@@ -296,6 +340,7 @@ final class ThemeManager {
 
         var chromeCopy = source.chrome
         chromeCopy.backgroundImageFilename = cloneAsset(source.chrome.backgroundImageFilename)
+        chromeCopy.darkBackgroundImageFilename = cloneAsset(source.chrome.darkBackgroundImageFilename)
 
         var paperCopy = source.readerPaper
         paperCopy.backgroundImageFilename = cloneAsset(source.readerPaper.backgroundImageFilename)
@@ -321,7 +366,10 @@ final class ThemeManager {
             commentStyle: source.commentStyle,
             headerFooter: source.headerFooter,
             typographyPreset: source.typographyPreset,
-            iconOverrides: iconOverridesCopy
+            iconOverrides: iconOverridesCopy,
+            chapterTitleCSS: source.chapterTitleCSS,
+            commentBubbleCSS: source.commentBubbleCSS,
+            godCommentCSS: source.godCommentCSS
         )
         guard persistCustomPacks([copy] + customPacks) else {
             for filename in copiedMap.values { assetStore.deleteImage(named: filename) }
@@ -357,11 +405,14 @@ final class ThemeManager {
         if activePackID == id {
             activePackID = ThemePack.builtInID(for: removed.baseSkin)
         }
+        if readerPackID == id {
+            readerPackID = nil
+        }
         if dayPackID == id {
-            dayPackID = ThemePack.builtInID(for: .tactileBookcraft)
+            dayPackID = ThemePack.builtInID(for: .pureGlass)
         }
         if nightPackID == id {
-            nightPackID = "builtin.pineSmokeNight"
+            nightPackID = ThemePack.builtInID(for: .midnightPrism)
         }
         let remainingBindings = bookThemeBindings.filter { $0.value != id }
         if remainingBindings.count != bookThemeBindings.count {
@@ -393,6 +444,7 @@ final class ThemeManager {
         var stripped = pack
         stripped.isBuiltIn = false
         stripped.chrome.backgroundImageFilename = nil
+        stripped.chrome.darkBackgroundImageFilename = nil
         stripped.readerPaper.backgroundImageFilename = nil
         stripped.readerPaper.darkBackgroundImageFilename = nil
         var strippedIcons: [String: ThemeIconOverride] = [:]
@@ -435,6 +487,7 @@ final class ThemeManager {
         let decoded = try JSONDecoder().decode(ThemePack.self, from: jsonData)
         var sanitizedChrome = decoded.chrome
         sanitizedChrome.backgroundImageFilename = nil
+        sanitizedChrome.darkBackgroundImageFilename = nil
         var sanitizedPaper = decoded.readerPaper
         sanitizedPaper.backgroundImageFilename = nil
         sanitizedPaper.darkBackgroundImageFilename = nil
@@ -459,7 +512,10 @@ final class ThemeManager {
             commentStyle: decoded.commentStyle,
             headerFooter: decoded.headerFooter,
             typographyPreset: decoded.typographyPreset,
-            iconOverrides: sanitizedIcons
+            iconOverrides: sanitizedIcons,
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
         )
         guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
         activePackID = imported.id
@@ -480,6 +536,7 @@ final class ThemeManager {
         let decoded = try decoder.decode(ThemePack.self, from: data)
         var chrome = decoded.chrome
         chrome.backgroundImageFilename = nil
+        chrome.darkBackgroundImageFilename = nil
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = nil
         paper.darkBackgroundImageFilename = nil
@@ -499,7 +556,10 @@ final class ThemeManager {
             iconOverrides: decoded.iconOverrides.compactMapValues { ov in
                 guard let sym = ov.symbolName, !sym.isEmpty else { return nil }
                 return ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
-            }
+            },
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
         )
         guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
         activePackID = imported.id
@@ -524,7 +584,13 @@ final class ThemeManager {
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
-        AppSkinPalette.palette(for: effectivePack(for: colorScheme), colorScheme: colorScheme)
+        let pack = effectivePack(for: colorScheme)
+        ThemeDisplayFontBridge.set(pack.chrome.titleFontStyle)
+        return AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+    }
+
+    func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {
+        AppSkinPalette.palette(for: effectiveReaderPack(for: colorScheme), colorScheme: colorScheme)
     }
 
     // MARK: - Persistence

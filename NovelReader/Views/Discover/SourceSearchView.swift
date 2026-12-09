@@ -25,6 +25,7 @@ struct SourceSearchView: View {
 
     @Binding var searchText: String
     let submitToken: UUID
+    var onSubmitSearch: (() -> Void)? = nil
     /// Opens a local book at a chapter/paragraph when the user taps a local hit.
     var onOpenLocalBook: ((Book, LocalLibraryReadingTarget) -> Void)? = nil
 
@@ -59,11 +60,13 @@ struct SourceSearchView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        StudyPageHeader(
-                            subtitle: "多源并发聚合 · 同名书籍自动合并去重",
-                            title: "搜索书源",
-                            palette: palette
-                        )
+                        if !palette.usesLiquidGlassChrome {
+                            StudyPageHeader(
+                                subtitle: "多源并发聚合 · 同名书籍自动合并去重",
+                                title: "搜索书源",
+                                palette: palette
+                            )
+                        }
 
                         sourceScopeStrip
 

@@ -1,5 +1,5 @@
 {
-  "originHash" : "5d5f453f338720dc4195b2c2eaa03ce1f2a9bf77b05d83643559c67c54e67340",
+  "originHash" : "16ecdb1866e7920920564557cc2c3e0fba5a450cbe9aab8d4ef470d4aa55d050",
   "pins" : [
     {
       "identity" : "ffmpegkit",
@@ -35,6 +35,15 @@
       "state" : {
         "revision" : "4d0e6fa52e76a75b385f26abdd4a5dad1229337a",
         "version" : "1.1.215"
+      }
+    },
+    {
+      "identity" : "swiftdraw",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swhitty/SwiftDraw.git",
+      "state" : {
+        "revision" : "9bbffd243ebefb45c943468150375564e4e203a5",
+        "version" : "0.31.0"
       }
     },
     {

@@ -64,25 +64,7 @@ struct AudiobookPlayerView: View {
             StudyCanvasBackgroundView(palette: palette)
                 .ignoresSafeArea()
 
-            // Theme-linked Audiobook Stage Atmosphere (`ambientGlow` / `vinylStudio` / `paperDesk`)
-            if palette.audiobookStageStyle == .paperDesk {
-                let activePack = themeManager.effectivePack(for: colorScheme)
-                ProceduralPaperTextureView(
-                    texture: activePack.readerPaper.texture == .none ? .xuanPaper : activePack.readerPaper.texture,
-                    intensity: 0.55,
-                    isDark: colorScheme == .dark
-                )
-                .ignoresSafeArea()
-                if activePack.readerPaper.backdropArtwork != .none {
-                    ReaderBackdropArtworkView(
-                        artwork: activePack.readerPaper.backdropArtwork,
-                        accentColor: palette.accent,
-                        inkColor: palette.inkPrimary,
-                        isDark: colorScheme == .dark
-                    )
-                    .ignoresSafeArea()
-                }
-            } else if stageMode == .cover && !palette.usesHardShadow {
+            if stageMode == .cover {
                 RadialGradient(
                     colors: [
                         palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.13),

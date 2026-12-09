@@ -513,9 +513,8 @@ struct ReaderView: View {
 
         var body: some View {
             let isDark = settings.effectiveIsDark
-            let pack = themeManager.effectivePack(for: isDark ? .dark : .light)
+            let pack = themeManager.effectiveReaderPack(for: isDark ? .dark : .light)
             let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
-            let palette = themeManager.resolvedPalette(colorScheme: colorScheme)
             ZStack {
                 settings.effectiveBackgroundColor
                 if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
@@ -539,14 +538,6 @@ struct ReaderView: View {
                     ProceduralPaperTextureView(
                         texture: pack.readerPaper.texture,
                         intensity: pack.readerPaper.textureIntensity,
-                        isDark: isDark
-                    )
-                }
-                if pack.readerPaper.backdropArtwork != .none {
-                    ReaderBackdropArtworkView(
-                        artwork: pack.readerPaper.backdropArtwork,
-                        accentColor: palette.accent,
-                        inkColor: settings.effectiveTextColor,
                         isDark: isDark
                     )
                 }

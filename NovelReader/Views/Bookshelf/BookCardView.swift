@@ -4,16 +4,9 @@ import UIKit
 /// Realistic 3D cloth-bound hardcover book casing with spine crease, stacked paper edge thickness,
 /// cinnabar publisher seal, vertical serif typography for coverless books, and ivory belly-band progress.
 struct HardcoverBookView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ThemeManager.self) private var themeManager
     let book: Book
     var showBellyBand: Bool = true
     var cornerRadius: CGFloat = 8
-    var explicitCoverStyle: CoverlessBookStyle? = nil
-
-    private var activeCoverStyle: CoverlessBookStyle {
-        explicitCoverStyle ?? themeManager.effectivePack(for: colorScheme).chrome.coverlessBookStyle
-    }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -114,14 +107,7 @@ struct HardcoverBookView: View {
 
     @ViewBuilder
     private var clothEditionCover: some View {
-        switch activeCoverStyle {
-        case .clothHardcover:
-            classicClothCover
-        case .threadBound:
-            threadBoundAncientCover
-        case .modernMinimal:
-            modernEditorialCover
-        }
+        modernEditorialCover
     }
 
     private var threadBoundAncientCover: some View {

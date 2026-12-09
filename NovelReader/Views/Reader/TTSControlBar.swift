@@ -30,6 +30,7 @@ struct TTSMiniPlayerBar: View {
     @Environment(ThemeManager.self) private var themeManager
 
     @Bindable var player: TTSPlayer
+    var embeddedInTabAccessory: Bool = false
     let onExpand: () -> Void
     let onClose: () -> Void
 
@@ -57,7 +58,7 @@ struct TTSMiniPlayerBar: View {
                 HStack(spacing: 6) {
                     TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 10)
                     Text(player.currentBookTitle.isEmpty ? "正在听书" : player.currentBookTitle)
-                        .font(.bookSerif(size: 13.5, weight: .bold))
+                        .font(.appTitle(size: 13.5, weight: .bold, palette: palette))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                     if let sleep = player.formattedSleepRemaining {
@@ -118,26 +119,14 @@ struct TTSMiniPlayerBar: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, embeddedInTabAccessory ? 4 : 8)
         .background {
-            if palette.usesHardShadow {
+            if !embeddedInTabAccessory {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(palette.cardSurface)
-                    .shadow(color: palette.shelfShadow, radius: 0, x: 2.5, y: 2.5)
-            } else {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(palette.cardSurface.opacity(0.76))
-                    )
-                    .shadow(color: palette.shelfShadow.opacity(0.85), radius: 14, y: 6)
+                    .fill(.clear)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             }
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture(perform: onExpand)
     }

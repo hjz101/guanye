@@ -194,7 +194,7 @@ final class ReaderSettingsStore {
         self.defaults = defaults
         self.themeManager = themeManager
         self.highlightRuleStore = highlightRuleStore
-        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .tactileBookcraft
+        self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .pureGlass
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
         self.customTextHex = defaults.string(forKey: Keys.customTextHex) ?? "#2C241B"
@@ -283,9 +283,10 @@ final class ReaderSettingsStore {
         return theme.isDark
     }
 
-    /// Active `ThemePack` matching the reader's current Light/Dark state.
+    /// Active `ThemePack` matching the reader's current Light/Dark state (honors per-book binding,
+    /// then independent reader theme pack, then global theme).
     private var readerActivePack: ThemePack {
-        themeManager.effectivePack(for: baseIsDark ? .dark : .light)
+        themeManager.effectiveReaderPack(for: baseIsDark ? .dark : .light)
     }
 
     /// True when the active ThemePack defines linked paper colors AND the reader is following it.
@@ -325,7 +326,7 @@ final class ReaderSettingsStore {
     }
 
     var readerPalette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: effectiveIsDark ? .dark : .light)
+        themeManager.resolvedReaderPalette(colorScheme: effectiveIsDark ? .dark : .light)
     }
 
     var effectiveBackgroundColor: Color { Color(uiColor: effectiveBackgroundUIColor) }
@@ -346,6 +347,10 @@ final class ReaderSettingsStore {
     func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
         let pack = readerActivePack
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
+        let preset = pack.typographyPreset
+        let topInset = CGFloat(min(max(38 + (preset?.verticalMarginTop ?? 14), 38), 100))
+        let bottomInset = CGFloat(min(max(30 + (preset?.verticalMarginBottom ?? 14), 30), 96))
+        let resolvedLetterSpacing = CGFloat(preset?.letterSpacing ?? 0.3)
         return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
@@ -353,8 +358,9 @@ final class ReaderSettingsStore {
             lineSpacing: CGFloat(lineSpacing),
             paragraphSpacing: CGFloat(paragraphSpacing),
             horizontalMargin: CGFloat(horizontalMargin),
-            verticalInsetTop: 52,
-            verticalInsetBottom: 44,
+            verticalInsetTop: topInset,
+            verticalInsetBottom: bottomInset,
+            letterSpacing: resolvedLetterSpacing,
             firstLineIndentEnabled: firstLineIndentEnabled,
             textAlignment: textAlignment,
             theme: theme,
@@ -365,13 +371,16 @@ final class ReaderSettingsStore {
             chapterTitleStyle: pack.chapterTitle,
             commentStyle: pack.commentStyle,
             headerFooterStyle: pack.headerFooter,
+            chapterTitleCSS: pack.chapterTitleCSS,
+            commentBubbleCSS: pack.commentBubbleCSS,
+            godCommentCSS: pack.godCommentCSS,
+            themeAccentHex: UIColor(AppSkinPalette.palette(for: pack, colorScheme: baseIsDark ? .dark : .light).accent).hexString,
             paperBackgroundImageFilename: pack.readerPaper.resolvedBackgroundImageFilename(isDark: baseIsDark),
             paperBackgroundBlur: pack.readerPaper.backgroundBlur,
             paperBackgroundTileMode: pack.readerPaper.backgroundTileMode,
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
             paperTexture: pack.readerPaper.texture,
             paperTextureIntensity: pack.readerPaper.textureIntensity,
-            paperBackdropArtwork: pack.readerPaper.backdropArtwork,
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
@@ -381,13 +390,18 @@ final class ReaderSettingsStore {
     }
 
     func currentTypographyPreset() -> ThemeTypographyPreset {
-        ThemeTypographyPreset(
+        let active = readerActivePack.typographyPreset
+        return ThemeTypographyPreset(
             fontFamily: fontFamily,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
             paragraphSpacing: paragraphSpacing,
             horizontalMargin: horizontalMargin,
-            firstLineIndentEnabled: firstLineIndentEnabled
+            firstLineIndentEnabled: firstLineIndentEnabled,
+            letterSpacing: active?.letterSpacing ?? 0.3,
+            verticalMarginTop: active?.verticalMarginTop ?? 14,
+            verticalMarginBottom: active?.verticalMarginBottom ?? 14,
+            textAlignment: textAlignment == .left ? .leading : .justified
         )
     }
 
@@ -399,5 +413,6 @@ final class ReaderSettingsStore {
         paragraphSpacing = min(max(preset.paragraphSpacing, 6), 32)
         horizontalMargin = min(max(preset.horizontalMargin, 12), 40)
         firstLineIndentEnabled = preset.firstLineIndentEnabled
+        textAlignment = (preset.textAlignment == .leading) ? .left : .justified
     }
 }

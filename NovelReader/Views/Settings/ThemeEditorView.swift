@@ -13,6 +13,7 @@ struct ThemeEditorView: View {
     @State private var previewAppearance: ColorScheme?
     @State private var activeSection: EditorSection
     @State var globalPhotoItem: PhotosPickerItem?
+    @State var globalDarkPhotoItem: PhotosPickerItem?
     @State var readerPhotoItem: PhotosPickerItem?
     @State var readerDarkPhotoItem: PhotosPickerItem?
     @State var editingIconSlot: ThemeIconSlot?
@@ -22,18 +23,14 @@ struct ThemeEditorView: View {
     @State private var isPreviewExpanded = true
 
     private enum PreviewMode: String, CaseIterable, Identifiable {
-        case reader = "阅读正文预览"
-        case chrome = "书房界面预览"
+        case reader = "阅读预览"
+        case chrome = "界面预览"
         var id: String { rawValue }
     }
 
     enum EditorSection: String, CaseIterable, Identifiable {
-        case chrome = "全局"
-        case paper = "纸张"
-        case title = "标题"
-        case comments = "段评"
-        case margins = "页眉"
-        case icons = "图标"
+        case chrome = "外观"
+        case paper = "阅读"
         var id: String { rawValue }
     }
 
@@ -44,6 +41,7 @@ struct ThemeEditorView: View {
         self.initialSnapshot = pack
         _session = State(initialValue: session)
         _activeSection = State(initialValue: initialSection)
+        _previewMode = State(initialValue: initialSection == .chrome ? .chrome : .reader)
         _previewAppearance = State(initialValue: previewAppearance)
         _showFullscreenPreview = State(initialValue: showFullscreenPreview)
     }
@@ -89,10 +87,9 @@ struct ThemeEditorView: View {
                                 .font(.caption2.weight(.semibold))
                         }
                         .foregroundStyle(editorChromePalette.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(editorChromePalette.cardSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.8))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("切换预览日夜外观")
@@ -102,11 +99,10 @@ struct ThemeEditorView: View {
                         showFullscreenPreview = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(editorChromePalette.inkPrimary)
-                            .frame(width: 30, height: 30)
-                            .background(editorChromePalette.cardSurface, in: Circle())
-                            .overlay(Circle().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.8))
+                            .frame(width: 36, height: 36)
+                            .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("全屏预览当前主题效果")
@@ -118,11 +114,10 @@ struct ThemeEditorView: View {
                         }
                     } label: {
                         Image(systemName: isPreviewExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(editorChromePalette.inkSecondary)
-                            .frame(width: 30, height: 30)
-                            .background(editorChromePalette.cardSurface, in: Circle())
-                            .overlay(Circle().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.8))
+                            .frame(width: 36, height: 36)
+                            .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isPreviewExpanded ? "收起预览区域" : "展开预览区域")
@@ -141,7 +136,7 @@ struct ThemeEditorView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                // 6-Tab Section Bar
+                // Liquid Glass Pill Section Bar
                 HStack(spacing: 4) {
                     ForEach(EditorSection.allCases) { sec in
                         let selected = (activeSection == sec)
@@ -151,24 +146,20 @@ struct ThemeEditorView: View {
                             }
                         } label: {
                             Text(sec.rawValue)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkMuted)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
+                                .padding(.vertical, 8)
                                 .background(
                                     selected ? editorChromePalette.cardSurface : .clear,
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.cardBorder : .clear, lineWidth: 0.7)
+                                    in: Capsule()
                                 )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(3.5)
-                .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(4)
+                .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -213,14 +204,6 @@ struct ThemeEditorView: View {
                         chromeControls
                     case .paper:
                         paperControls
-                    case .title:
-                        chapterTitleControls
-                    case .comments:
-                        commentStyleControls
-                    case .margins:
-                        headerFooterControls
-                    case .icons:
-                        iconSlotControls
                     }
                 }
                 .padding(.horizontal, 16)
@@ -253,27 +236,14 @@ struct ThemeEditorView: View {
         .onChange(of: globalPhotoItem) { _, item in
             importPhoto(item, target: .global)
         }
+        .onChange(of: globalDarkPhotoItem) { _, item in
+            importPhoto(item, target: .globalDark)
+        }
         .onChange(of: readerPhotoItem) { _, item in
             importPhoto(item, target: .readerLight)
         }
         .onChange(of: readerDarkPhotoItem) { _, item in
             importPhoto(item, target: .readerDark)
-        }
-        .sheet(item: $editingIconSlot) { slot in
-            IconSlotPickerSheet(
-                slot: slot,
-                palette: editorChromePalette,
-                currentOverride: session.draft.iconOverrides[slot.rawValue],
-                assetStore: themeManager.assetStore,
-                onCreatedAsset: { session.recordCreatedAsset($0) }
-            ) { newOverride in
-                guard !session.isClosed else { return }
-                if let newOverride {
-                    session.draft.iconOverrides[slot.rawValue] = newOverride
-                } else {
-                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
-                }
-            }
         }
         .fullScreenCover(isPresented: $showFullscreenPreview) {
             ThemeFullscreenReaderPreview(
@@ -353,7 +323,7 @@ struct ThemeEditorView: View {
             session.draft.readerPaper.darkTextHex = extracted.paperDarkTextHex
             session.draft.readerPaper.linkPaperColors = true
         }
-        feedbackNotice = "已根据\(sourceLabel)自动配齐日/夜书房与正文配色"
+        feedbackNotice = "已根据\(sourceLabel)自动配齐日/夜界面与正文配色"
     }
 
     private func importPhoto(_ item: PhotosPickerItem?, target: ThemeEditingSession.PhotoTarget) {

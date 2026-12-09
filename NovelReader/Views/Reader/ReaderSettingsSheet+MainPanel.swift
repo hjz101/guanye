@@ -108,7 +108,7 @@ extension ReaderSettingsSheet {
             // Row 2: Paper Theme Cards with Live "Aa" Preview + Theme-Linked Option + Custom Color Entry
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 9) {
-                    let activePack = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                    let activePack = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
                     if let linkedHex = activePack.readerPaper.resolvedPaperHexPair(isDark: settings.effectiveIsDark),
                        let linkedBg = UIColor(hexString: linkedHex.backgroundHex),
                        let linkedText = UIColor(hexString: linkedHex.textHex) {
@@ -195,6 +195,60 @@ extension ReaderSettingsSheet {
                     }
                     .buttonStyle(.plain)
 
+                    // Independent Reader Theme selector (decoupled from Global App Theme)
+                    let dedicatedReaderPack = themeManager.readerPack
+                    Menu {
+                        Button {
+                            themeManager.selectReaderPack(nil)
+                            onTypographyChanged()
+                        } label: {
+                            HStack {
+                                Text("跟随全局主题")
+                                if dedicatedReaderPack == nil {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        Divider()
+                        ForEach(themeManager.allPacks) { pack in
+                            Button {
+                                themeManager.selectReaderPack(pack.id)
+                                if pack.readerPaper.linkPaperColors {
+                                    settings.followThemePaperColors = true
+                                }
+                                if let preset = pack.typographyPreset {
+                                    settings.applyTypographyPreset(preset)
+                                }
+                                onTypographyChanged()
+                            } label: {
+                                HStack {
+                                    Text(pack.name)
+                                    if dedicatedReaderPack?.id == pack.id {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: dedicatedReaderPack == nil ? "paintpalette" : "paintpalette.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(dedicatedReaderPack == nil ? palette.inkSecondary : palette.accent)
+                            Text(dedicatedReaderPack == nil ? "阅读主题" : "独立主题")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(dedicatedReaderPack == nil ? palette.inkSecondary : palette.accent)
+                        }
+                        .frame(width: 62, height: 52)
+                        .background(
+                            dedicatedReaderPack == nil ? palette.cardElevated : palette.accent.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(dedicatedReaderPack == nil ? palette.cardBorder : palette.accent, lineWidth: dedicatedReaderPack == nil ? 0.9 : 1.5)
+                        )
+                    }
+
                     // Per-Book Theme Binding shortcut (only shown when opened inside a book)
                     if let bookID {
                         let boundName = themeManager.boundThemePackName(for: bookID)
@@ -204,7 +258,7 @@ extension ReaderSettingsSheet {
                                 onTypographyChanged()
                             } label: {
                                 HStack {
-                                    Text("跟随全局主题")
+                                    Text(dedicatedReaderPack == nil ? "跟随全局主题" : "跟随阅读主题")
                                     if boundName == nil {
                                         Image(systemName: "checkmark")
                                     }

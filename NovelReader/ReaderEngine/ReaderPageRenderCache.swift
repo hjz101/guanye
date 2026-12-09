@@ -273,8 +273,7 @@ private final class ReaderPageBackdropCache {
             config.paperBackgroundTileMode ? "T" : "F",
             String(format: "%.2f", config.paperBackgroundOverlayOpacity),
             config.paperTexture.rawValue,
-            String(format: "%.2f", config.paperTextureIntensity),
-            config.paperBackdropArtwork.rawValue
+            String(format: "%.2f", config.paperTextureIntensity)
         ].joined(separator: "|") as NSString
 
         if let cached = cache.object(forKey: key) {
@@ -335,20 +334,6 @@ private final class ReaderPageBackdropCache {
                 PaperTextureRenderer.shared.drawTexture(
                     config.paperTexture,
                     intensity: config.paperTextureIntensity,
-                    isDark: config.resolvedIsDark,
-                    in: bounds,
-                    context: cg
-                )
-            }
-
-            if config.paperBackdropArtwork != .none {
-                let artAccent = config.resolvedIsDark
-                    ? UIColor(red: 0.88, green: 0.44, blue: 0.36, alpha: 1)
-                    : UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1)
-                ReaderBackdropArtworkRenderer.draw(
-                    config.paperBackdropArtwork,
-                    accent: artAccent,
-                    ink: config.resolvedTextUIColor,
                     isDark: config.resolvedIsDark,
                     in: bounds,
                     context: cg

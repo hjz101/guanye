@@ -147,6 +147,8 @@ final class ReaderPageContentViewController: UIViewController {
     private var footerLeftView: UIView?
     private var footerCenterView: UIView?
     private var footerRightView: UIView?
+    private var footerProgressTrackView: UIView?
+    private var footerProgressFillView: UIView?
     private var timeLabels: [UILabel] = []
     private var batteryIcons: [ReaderBatteryIconView] = []
     private var registeredWithTicker = false
@@ -228,6 +230,21 @@ final class ReaderPageContentViewController: UIViewController {
             self.headerDividerView = divider
         }
 
+        if hf.progressBarStyle != .hidden {
+            let track = UIView()
+            track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.10)
+            track.layer.cornerRadius = 1
+            track.isUserInteractionEnabled = false
+            let fill = UIView()
+            fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
+            fill.layer.cornerRadius = 1
+            fill.isUserInteractionEnabled = false
+            track.addSubview(fill)
+            view.addSubview(track)
+            self.footerProgressTrackView = track
+            self.footerProgressFillView = fill
+        }
+
         if !timeLabels.isEmpty || !batteryIcons.isEmpty {
             applyTickerSnapshot(ReaderStatusTicker.shared.snapshot)
             registeredWithTicker = true
@@ -260,29 +277,49 @@ final class ReaderPageContentViewController: UIViewController {
             return label
         }
 
+        func wrapCapsuleIfNeeded(_ child: UIView) -> UIView {
+            guard config.headerFooterStyle.chromeStyle == .glassCapsule else {
+                return child
+            }
+            let padX: CGFloat = 8
+            let padY: CGFloat = 2.5
+            let pill = UIView(frame: CGRect(
+                x: 0,
+                y: 0,
+                width: child.bounds.width + padX * 2,
+                height: child.bounds.height + padY * 2
+            ))
+            pill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.065)
+            pill.layer.cornerRadius = pill.bounds.height * 0.5
+            pill.clipsToBounds = true
+            child.frame = CGRect(x: padX, y: padY, width: child.bounds.width, height: child.bounds.height)
+            pill.addSubview(child)
+            return pill
+        }
+
         switch slot {
         case .none:
             return nil
         case .bookTitle:
             let text = bookTitle.isEmpty ? chapterTitle : bookTitle
-            return text.isEmpty ? nil : makeLabel(text)
+            return text.isEmpty ? nil : wrapCapsuleIfNeeded(makeLabel(text))
         case .chapterTitle:
-            return chapterTitle.isEmpty ? nil : makeLabel(chapterTitle)
+            return chapterTitle.isEmpty ? nil : wrapCapsuleIfNeeded(makeLabel(chapterTitle))
         case .progressPercent:
-            return makeLabel(chapterProgressText, monospaced: true)
+            return wrapCapsuleIfNeeded(makeLabel(chapterProgressText, monospaced: true))
         case .pageNumber:
-            return makeLabel("\(pageIndex + 1) / \(max(1, pageCount))", monospaced: true)
+            return wrapCapsuleIfNeeded(makeLabel("\(pageIndex + 1) / \(max(1, pageCount))", monospaced: true))
         case .time:
             guard config.showFooterTimeAndBattery else { return nil }
             let clock = makeLabel("00:00", monospaced: true)
             timeLabels.append(clock)
-            return clock
+            return wrapCapsuleIfNeeded(clock)
         case .battery:
             guard config.showFooterTimeAndBattery else { return nil }
             let battery = ReaderBatteryIconView(frame: CGRect(x: 0, y: 0, width: 21, height: 10))
             battery.inkColor = color
             batteryIcons.append(battery)
-            return battery
+            return wrapCapsuleIfNeeded(battery)
         case .timeAndBattery:
             guard config.showFooterTimeAndBattery else { return nil }
             let container = UIView()
@@ -297,7 +334,7 @@ final class ReaderPageContentViewController: UIViewController {
             clock.frame = CGRect(x: 0, y: (h - clock.bounds.height) * 0.5, width: clock.bounds.width, height: clock.bounds.height)
             battery.frame = CGRect(x: clock.frame.maxX + 6, y: (h - 10) * 0.5, width: 21, height: 10)
             container.frame = CGRect(x: 0, y: 0, width: battery.frame.maxX, height: h)
-            return container
+            return wrapCapsuleIfNeeded(container)
         }
     }
 
@@ -369,6 +406,13 @@ final class ReaderPageContentViewController: UIViewController {
             let s = v.bounds.size
             let w = min(s.width, contentW * 0.45)
             v.frame = CGRect(x: bounds.width - margin - w, y: footerBottom - s.height, width: w, height: s.height)
+        }
+        if let track = footerProgressTrackView, let fill = footerProgressFillView {
+            let trackH: CGFloat = config.headerFooterStyle.progressBarStyle == .chapterTicks ? 2.0 : 1.5
+            let trackY = min(bounds.height - max(4, safeBottom * 0.45), footerBottom + 4)
+            track.frame = CGRect(x: margin, y: trackY, width: contentW, height: trackH)
+            let progressFraction = CGFloat(pageIndex + 1) / CGFloat(max(1, pageCount))
+            fill.frame = CGRect(x: 0, y: 0, width: max(4, contentW * min(1, max(0, progressFraction))), height: trackH)
         }
     }
 

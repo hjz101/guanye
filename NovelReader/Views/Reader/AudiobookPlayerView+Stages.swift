@@ -41,15 +41,9 @@ extension AudiobookPlayerView {
 
             // Hardcover Book Showcase (tapping flips straight into Synced Transcript)
             ZStack {
-                if palette.audiobookStageStyle == .vinylStudio {
-                    vinylDiscDecoration
-                        .offset(x: 56)
-                }
-
                 if let book = player.activeBook {
                     HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 12)
                         .frame(width: 192, height: 256)
-                        .offset(x: palette.audiobookStageStyle == .vinylStudio ? -18 : 0)
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)

@@ -5,7 +5,7 @@ import Observation
 @Observable
 @MainActor
 final class ThemeEditingSession {
-    enum PhotoTarget: Hashable { case global, readerLight, readerDark }
+    enum PhotoTarget: Hashable { case global, globalDark, readerLight, readerDark }
     let initial: ThemePack
     var draft: ThemePack
     private(set) var isClosed = false
@@ -39,6 +39,7 @@ final class ThemeEditingSession {
                 recordCreatedAsset(name)
                 switch target {
                 case .global: draft.chrome.backgroundImageFilename = name
+                case .globalDark: draft.chrome.darkBackgroundImageFilename = name
                 case .readerLight: draft.readerPaper.backgroundImageFilename = name
                 case .readerDark: draft.readerPaper.darkBackgroundImageFilename = name
                 }
@@ -55,6 +56,7 @@ final class ThemeEditingSession {
         cancelImport(target)
         switch target {
         case .global: draft.chrome.backgroundImageFilename = nil
+        case .globalDark: draft.chrome.darkBackgroundImageFilename = nil
         case .readerLight: draft.readerPaper.backgroundImageFilename = nil
         case .readerDark: draft.readerPaper.darkBackgroundImageFilename = nil
         }

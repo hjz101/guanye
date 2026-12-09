@@ -3,6 +3,7 @@ import UIKit
 
 enum ThemeIconGroup: String, CaseIterable, Identifiable, Sendable {
     case tabBar = "底部导航栏"
+    case bookshelf = "书架与发现"
     case readerHUD = "阅读器工具栏"
     case settings = "设置功能入口"
 
@@ -17,6 +18,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case tabSettings
     case tabSearch
 
+    // Bookshelf & Discover
+    case bookshelfImport
+    case bookshelfRadar
+    case bookshelfStats
+    case discoverFilter
+
     // Reader Top & Bottom HUD
     case readerBack
     case readerAutoPage
@@ -28,14 +35,18 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case readerTTS
     case readerNight
     case readerTypography
+    case readerAI
+    case readerHighlight
 
     // Settings Rows
+    case settingsTheme
     case settingsSources
     case settingsAPI
     case settingsReplace
     case settingsWiFi
     case settingsWebDAV
     case settingsPrivacy
+    case settingsLogs
 
     var id: String { rawValue }
 
@@ -43,10 +54,14 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf, .tabDiscover, .tabSettings, .tabSearch:
             return .tabBar
+        case .bookshelfImport, .bookshelfRadar, .bookshelfStats, .discoverFilter:
+            return .bookshelf
         case .readerBack, .readerAutoPage, .readerSearch, .readerSourceSwitch, .readerBookmark,
-             .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography:
+             .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography,
+             .readerAI, .readerHighlight:
             return .readerHUD
-        case .settingsSources, .settingsAPI, .settingsReplace, .settingsWiFi, .settingsWebDAV, .settingsPrivacy:
+        case .settingsTheme, .settingsSources, .settingsAPI, .settingsReplace,
+             .settingsWiFi, .settingsWebDAV, .settingsPrivacy, .settingsLogs:
             return .settings
         }
     }
@@ -57,6 +72,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabDiscover: return "发现"
         case .tabSettings: return "设置"
         case .tabSearch: return "搜索"
+        case .bookshelfImport: return "导入书籍"
+        case .bookshelfRadar: return "追更雷达"
+        case .bookshelfStats: return "阅读手账"
+        case .discoverFilter: return "发现分类"
         case .readerBack: return "返回"
         case .readerAutoPage: return "自动翻页"
         case .readerSearch: return "书内搜索"
@@ -67,12 +86,16 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readerTTS: return "听书"
         case .readerNight: return "日夜切换"
         case .readerTypography: return "排版设置"
+        case .readerAI: return "AI 伴读"
+        case .readerHighlight: return "正文高亮"
+        case .settingsTheme: return "主题工坊"
         case .settingsSources: return "开源书源"
         case .settingsAPI: return "自有 API"
         case .settingsReplace: return "净化规则"
         case .settingsWiFi: return "Wi-Fi 传书"
         case .settingsWebDAV: return "WebDAV 云备份"
         case .settingsPrivacy: return "隐私锁"
+        case .settingsLogs: return "诊断日志"
         }
     }
 
@@ -82,6 +105,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabDiscover: return "safari"
         case .tabSettings: return "gearshape"
         case .tabSearch: return "magnifyingglass"
+        case .bookshelfImport: return "plus"
+        case .bookshelfRadar: return "dot.radiowaves.left.and.right"
+        case .bookshelfStats: return "chart.bar.xaxis"
+        case .discoverFilter: return "line.3.horizontal.decrease.circle"
         case .readerBack: return "chevron.left"
         case .readerAutoPage: return "play.circle"
         case .readerSearch: return "magnifyingglass"
@@ -92,12 +119,16 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readerTTS: return "headphones"
         case .readerNight: return "moon.fill"
         case .readerTypography: return "textformat.size"
+        case .readerAI: return "sparkles"
+        case .readerHighlight: return "highlighter"
+        case .settingsTheme: return "paintpalette"
         case .settingsSources: return "doc.text.magnifyingglass"
         case .settingsAPI: return "server.rack"
         case .settingsReplace: return "wand.and.stars"
         case .settingsWiFi: return "wifi"
         case .settingsWebDAV: return "externaldrive.badge.icloud"
         case .settingsPrivacy: return "faceid"
+        case .settingsLogs: return "stethoscope"
         }
     }
 
@@ -111,6 +142,14 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["gearshape", "gearshape.fill", "slider.horizontal.3", "paintpalette.fill", "wrench.and.screwdriver.fill", "switch.2"]
         case .tabSearch:
             return ["magnifyingglass", "magnifyingglass.circle.fill", "text.magnifyingglass", "doc.text.magnifyingglass", "sparkle.magnifyingglass"]
+        case .bookshelfImport:
+            return ["plus", "plus.circle.fill", "square.and.arrow.down", "tray.and.arrow.down.fill", "doc.badge.plus"]
+        case .bookshelfRadar:
+            return ["dot.radiowaves.left.and.right", "antenna.radiowaves.left.and.right", "arrow.clockwise.circle", "bell.badge"]
+        case .bookshelfStats:
+            return ["chart.bar.xaxis", "calendar", "book.pages", "flame.fill", "clock"]
+        case .discoverFilter:
+            return ["line.3.horizontal.decrease.circle", "slider.horizontal.3", "square.grid.2x2", "tag"]
         case .readerBack:
             return ["chevron.left", "chevron.left.circle.fill", "arrow.left", "arrow.backward.circle", "xmark"]
         case .readerAutoPage:
@@ -131,6 +170,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["moon.fill", "moon.stars.fill", "moon.circle.fill", "sun.max.fill", "circle.lefthalf.filled"]
         case .readerTypography:
             return ["textformat.size", "textformat", "a.circle.fill", "character.book.closed.fill", "slider.horizontal.3"]
+        case .readerAI:
+            return ["sparkles", "wand.and.stars", "brain.head.profile", "bubble.left.and.exclamationmark.bubble.right"]
+        case .readerHighlight:
+            return ["highlighter", "pencil.tip", "paintbrush", "text.badge.star"]
+        case .settingsTheme:
+            return ["paintpalette", "paintpalette.fill", "swatchpalette", "drop.fill", "sparkles"]
         case .settingsSources:
             return ["doc.text.magnifyingglass", "books.vertical", "tray.full.fill", "shippingbox.fill", "globe"]
         case .settingsAPI:
@@ -143,6 +188,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["externaldrive.badge.icloud", "icloud.fill", "arrow.triangle.2.circlepath.icloud.fill", "folder.fill", "archivebox.fill"]
         case .settingsPrivacy:
             return ["faceid", "lock.shield.fill", "lock.fill", "key.fill", "eye.slash.fill"]
+        case .settingsLogs:
+            return ["stethoscope", "doc.text.magnifyingglass", "terminal", "waveform.path.ecg"]
         }
     }
 
@@ -255,6 +302,30 @@ struct ThemeTabLabel: View {
             }
         } else {
             let symbol = (ov?.symbolName?.isEmpty == false) ? ov!.symbolName! : slot.defaultSymbol
+            Label(title, systemImage: symbol)
+        }
+    }
+}
+
+/// Menu-friendly label supporting both custom SF Symbol and custom PNG/JPG overrides inside SwiftUI `Menu`.
+struct ThemeMenuLabel: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+
+    let title: String
+    let slot: ThemeIconSlot
+    var fallbackSymbol: String? = nil
+
+    var body: some View {
+        let ov = themeManager.effectivePack(for: colorScheme).iconOverrides[slot.rawValue]
+        if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
+            Label {
+                Text(title)
+            } icon: {
+                Image(uiImage: scaled)
+            }
+        } else {
+            let symbol = (ov?.symbolName?.isEmpty == false) ? ov!.symbolName! : (fallbackSymbol ?? slot.defaultSymbol)
             Label(title, systemImage: symbol)
         }
     }

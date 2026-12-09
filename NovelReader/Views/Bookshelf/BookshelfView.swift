@@ -34,6 +34,7 @@ struct BookshelfView: View {
     @State var repairingBook: Book?
     @State var groupInputText = ""
     @State var updateBanner: String?
+    @State var showRadarPanel = false
     @State var updateRadar = BookshelfUpdateRadar.shared
     @State var coverPickingBook: Book?
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -134,10 +135,13 @@ struct BookshelfView: View {
                     emptyStudyView
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 22) {
+                        VStack(alignment: .leading, spacing: 18) {
                             studyHeader
 
-                            updateRadarCard
+                            if showRadarPanel || updateRadar.isRunning || !updateRadar.entries.isEmpty {
+                                updateRadarCard
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
 
                             if let updateBanner {
                                 HStack(spacing: 8) {
@@ -158,22 +162,18 @@ struct BookshelfView: View {
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
-                                .studyCard(palette, cornerRadius: 14)
+                                .groupedStudyCard(palette, cornerRadius: 14)
                             }
 
                             if showSearchBar {
                                 searchField
                             }
 
-                            if availableGroups.count > 1 {
-                                groupFilterStrip
-                            }
-
                             if isBatchEditing {
                                 batchEditToolbar
                             }
 
-                            if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", let heroBook = orderedBooks.first {
+                            if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = orderedBooks.first {
                                 heroReadingCard(book: heroBook)
                             }
 
@@ -187,6 +187,7 @@ struct BookshelfView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 32)
                     }
+                    .animation(.easeInOut(duration: 0.2), value: showRadarPanel)
                     .refreshable {
                         await checkOnlineBooksForUpdates()
                     }

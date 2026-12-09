@@ -184,13 +184,86 @@ struct SettingsReadingHubView: View {
     }
 }
 
-// MARK: - Level 2 Hub 3: Content Sources & Text Rules
+// MARK: - Level 2 Hub 3: Book Sources & Library Interfaces
 
 struct SettingsSourcesHubView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Query private var bookSources: [BookSourceRecord]
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        let enabledSources = bookSources.filter(\.enabled).count
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(spacing: 0) {
+                    NavigationLink {
+                        BookSourceManagerView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            slot: .settingsSources,
+                            title: "开源书源 3.0",
+                            subtitle: "书源导入、登录配置与单源调试",
+                            badge: "\(enabledSources) 启用",
+                            accentBadge: enabledSources > 0
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().opacity(0.3).padding(.leading, 47)
+
+                    NavigationLink {
+                        CustomAPISettingsView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            slot: .settingsAPI,
+                            title: "自有后端 API",
+                            subtitle: apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL,
+                            badge: apiConfig.baseURL.isEmpty ? "未配置" : "已连接"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().opacity(0.3).padding(.leading, 47)
+
+                    NavigationLink {
+                        OPDSCatalogListView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            systemImage: "books.vertical.circle",
+                            title: "私有书库 OPDS",
+                            subtitle: "Calibre-Web / Komga / Kavita 直连",
+                            badge: "HTTPS"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .groupedStudyCard(palette)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+        }
+        .groupedStudyCanvas(palette)
+        .navigationTitle("书源与书库接口")
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+    }
+}
+
+// MARK: - Level 2 Hub 3B: Text Replacement & Highlight Rules
+
+struct SettingsTextRulesHubView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
     @Query private var replaceRules: [ReplaceRule]
 
     @State private var highlightRuleStore = HighlightRuleStore.shared
@@ -200,111 +273,48 @@ struct SettingsSourcesHubView: View {
     }
 
     var body: some View {
-        let enabledSources = bookSources.filter(\.enabled).count
         let enabledReplace = replaceRules.filter(\.isEnabled).count
 
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("书源与书库接口")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(palette.inkMuted)
-                        .padding(.horizontal, 6)
-
-                    VStack(spacing: 0) {
-                        NavigationLink {
-                            BookSourceManagerView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsSources,
-                                title: "开源书源 3.0",
-                                subtitle: "书源导入、登录配置与单源调试",
-                                badge: "\(enabledSources) 启用",
-                                accentBadge: enabledSources > 0
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().opacity(0.3).padding(.leading, 47)
-
-                        NavigationLink {
-                            CustomAPISettingsView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsAPI,
-                                title: "自有后端 API",
-                                subtitle: apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL,
-                                badge: apiConfig.baseURL.isEmpty ? "未配置" : "已连接"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().opacity(0.3).padding(.leading, 47)
-
-                        NavigationLink {
-                            OPDSCatalogListView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                systemImage: "books.vertical.circle",
-                                title: "私有书库 OPDS",
-                                subtitle: "Calibre-Web / Komga / Kavita 直连",
-                                badge: "HTTPS"
-                            )
-                        }
-                        .buttonStyle(.plain)
+                VStack(spacing: 0) {
+                    NavigationLink {
+                        ReplaceRulesView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            slot: .settingsReplace,
+                            title: "正文净化规则",
+                            subtitle: "正则过滤广告与错乱水印",
+                            badge: "\(enabledReplace) 启用"
+                        )
                     }
-                    .padding(.horizontal, 16)
-                    .groupedStudyCard(palette)
-                }
+                    .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("正文规则")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(palette.inkMuted)
-                        .padding(.horizontal, 6)
+                    Divider().opacity(0.3).padding(.leading, 47)
 
-                    VStack(spacing: 0) {
-                        NavigationLink {
-                            ReplaceRulesView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsReplace,
-                                title: "正文净化规则",
-                                subtitle: "正则过滤广告与错乱水印",
-                                badge: "\(enabledReplace) 启用"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().opacity(0.3).padding(.leading, 47)
-
-                        NavigationLink {
-                            HighlightRulesView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .readerHighlight,
-                                title: "正文高亮规则",
-                                subtitle: "关键词、人名、对话与正则自动高亮",
-                                badge: "\(highlightRuleStore.enabledCount) 启用",
-                                accentBadge: highlightRuleStore.enabledCount > 0
-                            )
-                        }
-                        .buttonStyle(.plain)
+                    NavigationLink {
+                        HighlightRulesView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            slot: .readerHighlight,
+                            title: "正文高亮规则",
+                            subtitle: "关键词、人名、对话与正则自动高亮",
+                            badge: "\(highlightRuleStore.enabledCount) 启用",
+                            accentBadge: highlightRuleStore.enabledCount > 0
+                        )
                     }
-                    .padding(.horizontal, 16)
-                    .groupedStudyCard(palette)
+                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 16)
+                .groupedStudyCard(palette)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
         .groupedStudyCanvas(palette)
-        .navigationTitle("内容源与净化规则")
+        .navigationTitle("正文净化与高亮规则")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
     }

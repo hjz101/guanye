@@ -8,6 +8,8 @@ struct SettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Query private var bookSources: [BookSourceRecord]
+    @Query private var replaceRules: [ReplaceRule]
+    @State private var highlightRuleStore = HighlightRuleStore.shared
     @Query private var readingSessions: [ReadingSession]
 
     @State private var coverCacheBytes: Int64 = 0
@@ -36,6 +38,10 @@ struct SettingsView: View {
 
     private var enabledSourcesCount: Int {
         bookSources.filter(\.enabled).count
+    }
+
+    private var enabledTextRulesCount: Int {
+        replaceRules.filter(\.isEnabled).count + highlightRuleStore.enabledCount
     }
 
     private var assetLibraryCount: Int {
@@ -138,10 +144,26 @@ struct SettingsView: View {
                             SettingsHubRow(
                                 palette: palette,
                                 slot: .settingsSources,
-                                title: "内容源与净化规则",
-                                subtitle: "书源登录配置 · API / OPDS · 替换与高亮",
+                                title: "书源与书库接口",
+                                subtitle: "开源书源 3.0 · 自有后端 API · 私有书库 OPDS",
                                 badge: "\(enabledSourcesCount) 源",
                                 accentBadge: enabledSourcesCount > 0
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.3).padding(.leading, 47)
+
+                        NavigationLink {
+                            SettingsTextRulesHubView()
+                        } label: {
+                            SettingsHubRow(
+                                palette: palette,
+                                slot: .settingsReplace,
+                                title: "正文净化与高亮规则",
+                                subtitle: "正则过滤广告水印 · 关键词与对话自动高亮",
+                                badge: "\(enabledTextRulesCount) 条",
+                                accentBadge: enabledTextRulesCount > 0
                             )
                         }
                         .buttonStyle(.plain)

@@ -47,6 +47,7 @@ final class ThemeManager {
     var activePackID: String {
         didSet {
             defaults.set(activePackID, forKey: Keys.activePackID)
+            prewarmActiveWallpapers()
         }
     }
     /// Optional independent theme pack dedicated to the Reader (`nil` = follow global theme).
@@ -57,6 +58,7 @@ final class ThemeManager {
             } else {
                 defaults.removeObject(forKey: Keys.readerPackID)
             }
+            prewarmActiveWallpapers()
         }
     }
     var appearanceMode: AppAppearanceMode {
@@ -157,6 +159,14 @@ final class ThemeManager {
 
         loadCustomPacks()
         validatePackReferences()
+        prewarmActiveWallpapers()
+    }
+
+    func prewarmActiveWallpapers() {
+        assetStore.prewarmWallpapers(for: activePack)
+        if let readerPack, readerPack.id != activePack.id {
+            assetStore.prewarmWallpapers(for: readerPack)
+        }
     }
 
     func bumpAssetLibraryRevision() {

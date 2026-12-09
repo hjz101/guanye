@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 final class DockVisibilityStore {
     private var hiddenTokens: [MainTabView.RootTab: Set<UUID>] = [:]
-    private var lastScrollOffsetY: CGFloat = 0
+    @ObservationIgnored private var lastScrollOffsetY: CGFloat = 0
 
     var isHidden: Bool { !hiddenTokens.values.allSatisfy(\.isEmpty) }
     var isDockCollapsed: Bool = false
@@ -96,10 +96,10 @@ private struct TrackDockScrollCollapseModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top
-            } action: { _, newOffset in
-                dockVisibility?.handleScrollOffset(newOffset)
+            .onScrollGeometryChange(for: Int.self) { geo in
+                Int(((geo.contentOffset.y + geo.contentInsets.top) / 8.0).rounded())
+            } action: { _, quantized in
+                dockVisibility?.handleScrollOffset(CGFloat(quantized) * 8.0)
             }
     }
 }

@@ -277,9 +277,13 @@ extension BookshelfView {
     // MARK: - Slim Atmospheric "Continue Reading" Ribbon
 
     func heroReadingCard(book: Book) -> some View {
-        let currentChapterTitle = book.sortedChapters.indices.contains(book.currentChapterIndex)
-            ? book.sortedChapters[book.currentChapterIndex].title
-            : "准备开始阅读"
+        let targetIdx = book.currentChapterIndex
+        let currentChapterTitle: String = {
+            if let chapter = book.chapters.first(where: { $0.index == targetIdx }) {
+                return chapter.title
+            }
+            return book.totalChapters > 0 ? "第 \(targetIdx + 1) 章" : "准备开始阅读"
+        }()
         let cloth = AppSkinPalette.covers.cloth(for: book.title)
 
         return HStack(spacing: 14) {

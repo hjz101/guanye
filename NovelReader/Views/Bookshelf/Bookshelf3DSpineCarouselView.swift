@@ -391,10 +391,10 @@ private struct Archive3DBookBox: View {
         }
         .frame(width: spineWidth + projectedCoverWidth, height: boxHeight, alignment: .topLeading)
         .shadow(
-            color: palette.shelfShadow.opacity(isLifted ? 0.36 : 0.18),
-            radius: isLifted ? 14 : 5,
-            x: isLifted ? 3 : 1,
-            y: isLifted ? 12 : 4
+            color: isLifted ? palette.shelfShadow.opacity(0.32) : .clear,
+            radius: isLifted ? 14 : 0,
+            x: isLifted ? 3 : 0,
+            y: isLifted ? 12 : 0
         )
     }
 
@@ -446,7 +446,7 @@ private struct Archive3DBookBox: View {
                 }
             }
 
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3)
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false)
                 .padding(.trailing, -4.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))

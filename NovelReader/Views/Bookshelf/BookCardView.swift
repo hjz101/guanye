@@ -8,6 +8,7 @@ struct HardcoverBookView: View {
     let book: Book
     var showBellyBand: Bool = true
     var cornerRadius: CGFloat = 8
+    var showShadow: Bool = true
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -87,7 +88,12 @@ struct HardcoverBookView: View {
                 }
         }
         .padding(.trailing, 4.5)
-        .shadow(color: AppSkinPalette.covers.shadow.opacity(0.24), radius: 8, x: 3, y: 6)
+        .shadow(
+            color: showShadow ? AppSkinPalette.covers.shadow.opacity(0.24) : .clear,
+            radius: showShadow ? 8 : 0,
+            x: showShadow ? 3 : 0,
+            y: showShadow ? 6 : 0
+        )
     }
 
     @ViewBuilder
@@ -185,13 +191,11 @@ struct HardcoverBookView: View {
     }
 
     private func loadLocalCover(bookID: UUID, relativePath: String) -> UIImage? {
-        let dir = LocalFileStorage.booksRootDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
-        var url = dir.appendingPathComponent(relativePath)
-        // Older CBZ imports stored the cover relative to the `cbz/` extract folder.
-        if !FileManager.default.fileExists(atPath: url.path), book.sourceType == .localCBZ {
-            url = dir.appendingPathComponent("cbz", isDirectory: true).appendingPathComponent(relativePath)
-        }
-        return LocalCoverImageCache.image(at: url)
+        LocalCoverImageCache.image(
+            bookID: bookID,
+            relativePath: relativePath,
+            isCBZ: book.sourceType == .localCBZ
+        )
     }
 
     private func clothPalette(for seed: String) -> (top: Color, bottom: Color, accent: Color) {
@@ -302,21 +306,35 @@ struct BookListRowView: View {
 }
 
 
-/// Downsampled, memory-cached local covers so shelf scrolling never re-decodes full-resolution files.
-private enum LocalCoverImageCache {
+/// Downsampled, pre-decoded, memory-cached local covers with zero main-thread `stat()` syscalls on cache hit.
+enum LocalCoverImageCache {
     nonisolated(unsafe) private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 120
+        cache.countLimit = 140
         return cache
     }()
 
-    static func image(at url: URL) -> UIImage? {
-        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-        let key = "\(url.path)|\(mtime)" as NSString
+    static func invalidate(bookID: UUID, relativePath: String? = nil) {
+        if let relativePath {
+            cache.removeObject(forKey: cacheKey(bookID: bookID, relativePath: relativePath))
+        } else {
+            cache.removeAllObjects()
+        }
+    }
+
+    static func image(bookID: UUID, relativePath: String, isCBZ: Bool = false) -> UIImage? {
+        let key = cacheKey(bookID: bookID, relativePath: relativePath)
         if let hit = cache.object(forKey: key) { return hit }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let dir = LocalFileStorage.booksRootDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        var url = dir.appendingPathComponent(relativePath)
+        if isCBZ, !FileManager.default.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent("cbz", isDirectory: true).appendingPathComponent(relativePath)
+        }
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOpts as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 540
         ]
@@ -324,5 +342,9 @@ private enum LocalCoverImageCache {
         let image = UIImage(cgImage: cg)
         cache.setObject(image, forKey: key)
         return image
+    }
+
+    private static func cacheKey(bookID: UUID, relativePath: String) -> NSString {
+        "\(bookID.uuidString)|\(relativePath)" as NSString
     }
 }

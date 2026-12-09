@@ -38,6 +38,11 @@ struct SettingsView: View {
         bookSources.filter(\.enabled).count
     }
 
+    private var assetLibraryCount: Int {
+        _ = themeManager.assetLibraryRevision
+        return themeManager.assetStore.libraryAssets(kind: nil, includeBuiltInSVG: true).count
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -88,9 +93,24 @@ struct SettingsView: View {
                                 palette: palette,
                                 slot: .settingsTheme,
                                 title: "外观与自定义主题",
-                                subtitle: "主题画廊 · 点选实时编辑 · 素材库与底栏",
+                                subtitle: "主题画廊 · 点选实时编辑 · 底栏模式",
                                 badge: themeManager.effectivePack(for: colorScheme).name,
                                 accentBadge: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.3).padding(.leading, 47)
+
+                        NavigationLink {
+                            ThemeAssetLibraryView()
+                        } label: {
+                            SettingsHubRow(
+                                palette: palette,
+                                systemImage: "square.stack.3d.up",
+                                title: "主题素材库",
+                                subtitle: "壁纸 · 自定义图标 · SVG 装饰",
+                                badge: "\(assetLibraryCount) 项"
                             )
                         }
                         .buttonStyle(.plain)

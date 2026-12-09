@@ -239,23 +239,7 @@ struct ThemeStudioView: View {
         .navigationTitle("外观与自定义主题")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                NavigationLink {
-                    ThemeAssetLibraryView()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("素材库")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
-                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-                }
-                .accessibilityLabel("打开主题素材库")
-
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         createCustomPackFromFocused()

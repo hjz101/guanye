@@ -192,7 +192,7 @@ extension BookshelfView {
                         Label(settings.shelfIsGrid ? "切换为列表视图" : "切换为封面网格", systemImage: settings.shelfIsGrid ? "list.bullet" : "square.grid.2x2")
                     }
 
-                    Menu("排序方式") {
+                    Menu {
                         ForEach(ShelfSortOrder.allCases) { order in
                             Button {
                                 settings.shelfSortOrder = order
@@ -204,6 +204,8 @@ extension BookshelfView {
                                 }
                             }
                         }
+                    } label: {
+                        Label("排序方式", systemImage: "arrow.up.arrow.down")
                     }
 
                     Button {

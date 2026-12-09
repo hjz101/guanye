@@ -529,9 +529,21 @@ enum TextPaginator {
             result.append(makeStyledBodyParagraph(para, index: idx, style: paraStyle))
 
             if let anchor = paraAnchors[idx], anchor.count >= minHot {
-                let innerText = (bubbleCSS.before.text ?? "") + "\(anchor.count)" + (bubbleCSS.after.text ?? "")
-                let padSpace = bubbleCSS.hasBoxDecoration ? "  " : " "
-                let badgeText = bubbleCSS.hasBoxDecoration ? "\(padSpace)\(innerText)\(padSpace)" : " \(innerText)"
+                let rawInner = (bubbleCSS.before.text ?? "") + "\(anchor.count)" + (bubbleCSS.after.text ?? "")
+                let unbreakableInner = rawInner.replacingOccurrences(of: " ", with: "\u{00A0}")
+                let nbsp = "\u{00A0}"
+                let badgeText = bubbleCSS.hasBoxDecoration
+                    ? "\(nbsp)\(unbreakableInner)\(nbsp)"
+                    : unbreakableInner
+
+                // Breakable separator before the badge (no bubble decoration) so CoreText wraps the
+                // entire badge cleanly onto the next line instead of splitting padding across lines.
+                let sepAttrs: [NSAttributedString.Key: Any] = [
+                    .font: badgeFont,
+                    .paragraphStyle: paraStyle,
+                    .novelCommentAnchorID: anchor.id
+                ]
+                result.append(NSAttributedString(string: " ", attributes: sepAttrs))
 
                 var badgeAttrs: [NSAttributedString.Key: Any] = [
                     .font: badgeFont,

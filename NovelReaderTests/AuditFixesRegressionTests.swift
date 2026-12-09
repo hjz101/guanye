@@ -1,3 +1,4 @@
+import CoreText
 import Foundation
 import SwiftData
 import XCTest
@@ -254,5 +255,58 @@ final class AuditFixesRegressionTests: XCTestCase {
         let cache = TXTSourceMapCache(data: data, chapters: [ch1], rules: [], bookTitle: "测试", scriptMode: .original)
         XCTAssertNotNil(cache[0])
         XCTAssertNil(cache[99])
+    }
+
+    func testParagraphCommentBadgeNeverSplitsAcrossCoreTextLines() {
+        let paragraph = "韩胖子招呼了几位熟客一声，便把韩立带到酒楼后面，来到了一个偏僻小院子里。"
+        let anchor = CommentAnchor(
+            id: "para-0",
+            paragraphIndex: 0,
+            kind: .paragraph,
+            count: 3,
+            previewText: paragraph,
+            title: "段评"
+        )
+        let bundle = ChapterCommentsBundle(anchors: [anchor])
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 16,
+            paragraphSpacing: 20,
+            horizontalMargin: 28,
+            verticalInsetTop: 40,
+            verticalInsetBottom: 40,
+            theme: .paper
+        )
+        let attr = TextPaginator.buildAttributedChapter(
+            title: "",
+            content: paragraph,
+            config: config,
+            comments: bundle,
+            showComments: true
+        )
+
+        let framesetter = CTFramesetterCreateWithAttributedString(attr as CFAttributedString)
+        for width in stride(from: 240.0, through: 380.0, by: 2.0) {
+            let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 400), transform: nil)
+            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+            let lines = CTFrameGetLines(frame) as NSArray
+            var linesWithParagraphBubble = 0
+            for i in 0..<lines.count {
+                let line = lines[i] as! CTLine
+                let runs = CTLineGetGlyphRuns(line) as NSArray
+                var hasBubbleOnLine = false
+                for r in 0..<runs.count {
+                    let run = runs[r] as! CTRun
+                    let attrs = CTRunGetAttributes(run) as NSDictionary
+                    if (attrs[NSAttributedString.Key.novelCommentBubbleKind] as? String) == "paragraph" {
+                        hasBubbleOnLine = true
+                        break
+                    }
+                }
+                if hasBubbleOnLine { linesWithParagraphBubble += 1 }
+            }
+            XCTAssertEqual(linesWithParagraphBubble, 1, "Comment badge split across lines at width=\(width)")
+        }
     }
 }

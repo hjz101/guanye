@@ -319,6 +319,39 @@ struct ReaderViewModelTests {
             #expect(fixture.vm.book.currentCharOffset == 0)
         }
     }
+
+    @Test func refreshCurrentChapterRecoversFromErrorAndIgnoreCacheBypassesStaleCacheSafely() async throws {
+        var attempt = 0
+        let fixture = try ReaderFixture(sourceType: .legadoSource) { _ in
+            attempt += 1
+            if attempt == 1 {
+                throw ReaderFixtureError.unavailable
+            }
+            return ReaderFixture.content("Refreshed")
+        }
+        defer { fixture.cleanDefaults() }
+
+        await fixture.vm.loadChapter(at: 0)
+        #expect(fixture.vm.errorMessage != nil)
+
+        await fixture.vm.refreshCurrentChapter()
+        #expect(attempt == 2)
+        #expect(fixture.vm.errorMessage == nil)
+        #expect(fixture.vm.currentChapterText.contains("Refreshed"))
+
+        // Verify resolveStructuredContent(for:ignoreCache: true) skips stale cachedContent
+        // and preserves the existing cache if the fresh source lookup fails.
+        let chapter = fixture.vm.chapters[0]
+        chapter.cachedContent = "Stale broken body"
+        let cached = try await fixture.vm.resolveStructuredContent(for: chapter, ignoreCache: false)
+        #expect(cached.plainText == "Stale broken body")
+        do {
+            _ = try await fixture.vm.resolveStructuredContent(for: chapter, ignoreCache: true)
+            Issue.record("Expected ignoreCache=true to bypass cachedContent and fail when source config is absent")
+        } catch {
+            #expect(chapter.cachedContent == "Stale broken body")
+        }
+    }
 }
 
 private enum ReaderFixtureError: Error { case unavailable }

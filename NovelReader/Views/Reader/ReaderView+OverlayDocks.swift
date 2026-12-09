@@ -211,7 +211,6 @@ extension ReaderView {
                     hudActionButton(title: "目录", slot: .readerTOC) {
                         showTOC = true
                     }
-                    Spacer()
                     hudActionButton(
                         title: "章评",
                         slot: .readerComments,
@@ -220,7 +219,6 @@ extension ReaderView {
                         showHUD = false
                         activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
                     }
-                    Spacer()
                     hudActionButton(
                         title: isListeningThisBook ? "听书页" : "听书",
                         slot: .readerTTS,
@@ -235,7 +233,19 @@ extension ReaderView {
                             showAudioPlayer = true
                         }
                     }
-                    Spacer()
+                    hudSystemActionButton(
+                        title: "刷新",
+                        systemImage: "arrow.clockwise",
+                        isDisabled: vm.isChapterLoadInFlight
+                    ) {
+                        showHUD = false
+                        Task {
+                            await vm.refreshCurrentChapter()
+                            if vm.errorMessage == nil {
+                                showQuickToast("已重新加载本章")
+                            }
+                        }
+                    }
                     hudActionButton(
                         title: settings.effectiveIsDark ? "日间" : "夜间",
                         slot: .readerNight,
@@ -246,7 +256,6 @@ extension ReaderView {
                         }
                         vm.applyTypographyChange()
                     }
-                    Spacer()
                     hudActionButton(
                         title: "设置",
                         slot: .readerTypography,
@@ -257,7 +266,7 @@ extension ReaderView {
                     }
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 12)
             .padding(.vertical, 14)
             .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
             .padding(.horizontal, 14)
@@ -509,10 +518,33 @@ extension ReaderView {
                     .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
                     .lineLimit(1)
             }
-            .frame(minWidth: 52, minHeight: 46)
+            .frame(maxWidth: .infinity, minHeight: 46)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func hudSystemActionButton(
+        title: String,
+        systemImage: String,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4.5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(isDisabled ? palette.inkMuted : palette.inkPrimary)
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(isDisabled ? palette.inkMuted : palette.inkSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
     }
 }
 

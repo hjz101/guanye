@@ -205,11 +205,7 @@ struct ReaderView: View {
                         .multilineTextAlignment(.center)
                     Button("重试") {
                         Task {
-                            if vm.chapters.isEmpty {
-                                await vm.loadInitialChapter()
-                            } else {
-                                await vm.loadChapter(at: vm.currentChapterIndex)
-                            }
+                            await vm.refreshCurrentChapter()
                         }
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))

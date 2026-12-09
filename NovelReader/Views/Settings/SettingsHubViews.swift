@@ -247,6 +247,64 @@ struct SettingsTextRulesHubView: View {
 
 // MARK: - Level 2 Hub 4: Sync, Storage, Privacy & Diagnostics
 
+// MARK: - Level 2 Hub 4A: Cloud Sync & Wi-Fi Transfer
+
+struct SettingsSyncHubView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(spacing: 0) {
+                    NavigationLink {
+                        WebDAVSettingsView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            slot: .settingsWebDAV,
+                            title: "WebDAV 云备份",
+                            subtitle: "坚果云 / NAS 进度与书源同步",
+                            badge: "配置"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().opacity(0.3).padding(.leading, 47)
+
+                    NavigationLink {
+                        WiFiTransferView()
+                    } label: {
+                        SettingsHubRow(
+                            palette: palette,
+                            slot: .settingsWiFi,
+                            title: "局域网 Wi-Fi 传书",
+                            subtitle: "拖拽导入书籍、书源、字体与主题包",
+                            badge: "开启",
+                            accentBadge: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .groupedStudyCard(palette)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+        }
+        .groupedStudyCanvas(palette)
+        .navigationTitle("WebDAV 与 Wi-Fi 传书")
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+    }
+}
+
+// MARK: - Level 2 Hub 4B: Offline Downloads, Cache, Privacy & Diagnostics
+
 struct SettingsDataHubView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
@@ -263,43 +321,12 @@ struct SettingsDataHubView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("同步与传书")
+                    Text("离线与存储")
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(palette.inkMuted)
                         .padding(.horizontal, 6)
 
                     VStack(spacing: 0) {
-                        NavigationLink {
-                            WebDAVSettingsView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsWebDAV,
-                                title: "WebDAV 云备份",
-                                subtitle: "坚果云 / NAS 进度与书源同步",
-                                badge: "配置"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().opacity(0.3).padding(.leading, 47)
-
-                        NavigationLink {
-                            WiFiTransferView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsWiFi,
-                                title: "局域网 Wi-Fi 传书",
-                                subtitle: "拖拽导入书籍、书源、字体与主题包",
-                                badge: "开启",
-                                accentBadge: true
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().opacity(0.3).padding(.leading, 47)
-
                         NavigationLink {
                             OfflineDownloadCenterView()
                         } label: {
@@ -389,7 +416,7 @@ struct SettingsDataHubView: View {
             .padding(.vertical, 14)
         }
         .groupedStudyCanvas(palette)
-        .navigationTitle("同步、缓存与诊断")
+        .navigationTitle("离线缓存与隐私日志")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .onAppear {

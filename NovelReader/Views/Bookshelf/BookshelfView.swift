@@ -27,6 +27,7 @@ struct BookshelfView: View {
     @State var activeVideoBook: Book?
     @State var showAudioPlayer = false
     @State var activeZoomSourceID: String = ""
+    @State var openingBookRequest: BookOpeningRequest? = nil
     @State var errorMessage: String?
     @State var isProcessingImport = false
     @State var searchText = ""
@@ -184,8 +185,10 @@ struct BookshelfView: View {
                                     Bookshelf3DSpineCarouselView(
                                         books: filteredBooks,
                                         palette: palette,
+                                        shelfNamespace: shelfNamespace,
+                                        openingBookID: openingBookRequest?.book.id,
                                         onOpenBook: { book in
-                                            openBook(book, zoomSourceID: "hero-\(book.id)")
+                                            openBook(book, zoomSourceID: "spine-\(book.id)")
                                         },
                                         contextMenuBuilder: { book in
                                             bookContextMenu(for: book)
@@ -227,6 +230,34 @@ struct BookshelfView: View {
                     .refreshable {
                         await checkOnlineBooksForUpdates()
                     }
+                }
+            }
+            .overlay {
+                if let request = openingBookRequest {
+                    BookOpenTransitionOverlay(
+                        request: request,
+                        paperBackground: settings.effectiveBackgroundColor,
+                        paperInk: settings.effectiveTextColor,
+                        palette: palette,
+                        onPresentReader: {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                activeZoomSourceID = request.zoomSourceID
+                                if request.isManga {
+                                    activeMangaBook = request.book
+                                } else {
+                                    activeBook = request.book
+                                }
+                            }
+                        },
+                        onComplete: {
+                            if openingBookRequest?.id == request.id {
+                                openingBookRequest = nil
+                            }
+                        }
+                    )
+                    .zIndex(999)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)

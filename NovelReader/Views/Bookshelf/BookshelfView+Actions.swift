@@ -39,11 +39,21 @@ extension BookshelfView {
             )
             showAudioPlayer = true
         } else if isManga {
+            guard openingBookRequest == nil else { return }
             if !book.isMangaBook {
                 book.sourceType = .legadoManga
                 try? modelContext.save()
             }
-            activeMangaBook = book
+            if UIAccessibility.isReduceMotionEnabled {
+                activeMangaBook = book
+            } else {
+                openingBookRequest = BookOpeningRequest(
+                    book: book,
+                    zoomSourceID: zoomSourceID,
+                    isManga: true,
+                    from3DSpine: zoomSourceID.hasPrefix("spine-")
+                )
+            }
         } else if isVideo {
             if !book.isVideoBook {
                 book.sourceType = .legadoVideo
@@ -51,8 +61,18 @@ extension BookshelfView {
             }
             activeVideoBook = book
         } else {
-            activeZoomSourceID = zoomSourceID
-            activeBook = book
+            guard openingBookRequest == nil else { return }
+            if UIAccessibility.isReduceMotionEnabled {
+                activeZoomSourceID = zoomSourceID
+                activeBook = book
+            } else {
+                openingBookRequest = BookOpeningRequest(
+                    book: book,
+                    zoomSourceID: zoomSourceID,
+                    isManga: false,
+                    from3DSpine: zoomSourceID.hasPrefix("spine-")
+                )
+            }
         }
     }
 

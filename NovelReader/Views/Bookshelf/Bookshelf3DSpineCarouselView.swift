@@ -8,6 +8,8 @@ import UIKit
 struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
+    let shelfNamespace: Namespace.ID
+    var openingBookID: UUID? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -79,6 +81,9 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                     let isCenter = absDelta < 0.35
                     let edgeFade = max(0, min(1, 1.0 - max(0, absDelta - 4.8) * 0.55))
 
+                    let isOpeningThis = isCenter && openingBookID == book.id
+                    let extraLift: CGFloat = isOpeningThis ? 18 : 0
+
                     Archive3DBookBox(
                         book: book,
                         displayNumber: bookIdx + 1,
@@ -87,9 +92,14 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         palette: palette,
                         isDark: colorScheme == .dark
                     )
-                    .opacity(edgeFade)
-                    .offset(x: xOffset, y: yOffset)
+                    .matchedTransitionSource(
+                        id: isCenter ? "spine-\(book.id)" : "spine-slot-\(slot)",
+                        in: shelfNamespace
+                    )
+                    .opacity(isOpeningThis ? 0.0 : edgeFade)
+                    .offset(x: xOffset, y: yOffset - extraLift)
                     .zIndex(liftFactor > 0.45 ? 100 + Double(liftFactor) : Double(slot))
+                    .animation(.easeOut(duration: 0.14), value: isOpeningThis)
                     .onTapGesture {
                         if isCenter {
                             onOpenBook(book)

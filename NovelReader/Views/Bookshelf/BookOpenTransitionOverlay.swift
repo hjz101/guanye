@@ -1,0 +1,257 @@
+import SwiftUI
+import UIKit
+
+/// Describes an in-flight 3D physical book-opening transition from the bookshelf into the reader.
+struct BookOpeningRequest: Identifiable, Equatable {
+    let id = UUID()
+    let book: Book
+    let zoomSourceID: String
+    let isManga: Bool
+    let from3DSpine: Bool
+
+    static func == (lhs: BookOpeningRequest, rhs: BookOpeningRequest) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
+/// Full-screen 3D hardcover book opening animation:
+/// 1. Book lifts from the shelf, straightens, and centers.
+/// 2. Front cover swings open along the left spine hinge (`0° → -168°`), revealing the reader's
+///    actual paper color (`paperBackground`) underneath.
+/// 3. The revealed paper page seamlessly expands to full screen and hands off to `ReaderView`.
+struct BookOpenTransitionOverlay: View {
+    let request: BookOpeningRequest
+    let paperBackground: Color
+    let paperInk: Color
+    let palette: AppSkinPalette
+    let onPresentReader: () -> Void
+    let onComplete: () -> Void
+
+    @State private var phase: Phase = .initial
+    @State private var coverAngle: Double = 0
+    @State private var overlayOpacity: Double = 1
+
+    private enum Phase {
+        case initial
+        case centered
+        case opening
+    }
+
+    private let baseBookWidth: CGFloat = 216
+    private let baseBookHeight: CGFloat = 304
+
+    var body: some View {
+        GeometryReader { geo in
+            let fullWidth = max(1, geo.size.width)
+            let fullHeight = max(1, geo.size.height)
+            let expandScale = max(fullWidth / baseBookWidth, fullHeight / baseBookHeight) * 1.06
+
+            let bookScale: CGFloat = {
+                switch phase {
+                case .initial: return request.from3DSpine ? 0.62 : 0.56
+                case .centered: return 1.0
+                case .opening: return expandScale
+                }
+            }()
+
+            let bookOffsetY: CGFloat = {
+                switch phase {
+                case .initial: return request.from3DSpine ? -38 : 24
+                case .centered: return 0
+                case .opening: return 0
+                }
+            }()
+
+            let stageYaw: Double = {
+                switch phase {
+                case .initial: return request.from3DSpine ? -22 : -8
+                case .centered, .opening: return 0
+                }
+            }()
+
+            let scrimOpacity: Double = {
+                switch phase {
+                case .initial: return 0
+                case .centered: return 0.42
+                case .opening: return 0.92
+                }
+            }()
+
+            ZStack {
+                // Soft dimming backdrop transitioning into the reader paper tone
+                (phase == .opening ? paperBackground : palette.canvasTop)
+                    .opacity(scrimOpacity)
+                    .ignoresSafeArea()
+
+                // 3D Physical Hardcover Book
+                ZStack {
+                    // Inner Paper Page Block (revealed as cover swings open)
+                    innerPaperPage(cornerRadius: phase == .opening ? 0 : 10)
+                        .frame(width: baseBookWidth, height: baseBookHeight)
+
+                    // Hinged Front Cover Leaf (swings around left spine edge)
+                    AnimatableBookCoverLeaf(
+                        book: request.book,
+                        angle: coverAngle,
+                        palette: palette
+                    )
+                    .frame(width: baseBookWidth, height: baseBookHeight)
+                    .opacity(phase == .opening && coverAngle < -145 ? 0 : 1)
+                }
+                .rotation3DEffect(
+                    .degrees(stageYaw),
+                    axis: (x: 0, y: 1, z: 0),
+                    perspective: 0.45
+                )
+                .scaleEffect(bookScale)
+                .offset(y: bookOffsetY)
+                .shadow(
+                    color: palette.shelfShadow.opacity(phase == .opening ? 0.12 : 0.42),
+                    radius: phase == .opening ? 8 : 22,
+                    x: 0,
+                    y: phase == .opening ? 4 : 16
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(overlayOpacity)
+            .allowsHitTesting(true)
+            .task(id: request.id) {
+                await runChoreography()
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func innerPaperPage(cornerRadius: CGFloat) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: phase == .opening ? 0 : 3,
+            bottomLeadingRadius: phase == .opening ? 0 : 3,
+            bottomTrailingRadius: cornerRadius,
+            topTrailingRadius: cornerRadius
+        )
+        let gutterShadowOpacity: Double = {
+            switch phase {
+            case .initial: return 0.25
+            case .centered: return 0.22
+            case .opening: return 0.0
+            }
+        }()
+
+        return ZStack(alignment: .topLeading) {
+            shape.fill(paperBackground)
+
+            // Subtle opening chapter header watermark on the inner page
+            VStack(alignment: .leading, spacing: 10) {
+                Text(request.book.title)
+                    .font(.bookSerif(size: 13, weight: .semibold))
+                    .foregroundStyle(paperInk.opacity(phase == .opening ? 0.0 : 0.45))
+                    .lineLimit(2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        Capsule()
+                            .fill(paperInk.opacity(phase == .opening ? 0.0 : 0.12))
+                            .frame(width: idx == 3 ? 96 : 156, height: 3.5)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 36)
+
+            // Left spine fold shadow that clears as cover swings past 90°
+            HStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.black.opacity(gutterShadowOpacity), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 28)
+                Spacer(minLength: 0)
+            }
+        }
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(palette.cardBorder.opacity(phase == .opening ? 0 : 0.45), lineWidth: 0.7)
+        )
+    }
+
+    @MainActor
+    private func runChoreography() async {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.7)
+
+        // Beat 1: Lift book from shelf to center & straighten
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            phase = .centered
+        }
+
+        try? await Task.sleep(for: .milliseconds(135))
+        guard !Task.isCancelled else { return }
+
+        // Beat 2: Swing front cover open in 3D along left spine + expand inner paper to fullscreen
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
+            phase = .opening
+            coverAngle = -168
+        }
+
+        try? await Task.sleep(for: .milliseconds(305))
+        guard !Task.isCancelled else { return }
+
+        // Beat 3: Hand off seamlessly onto live ReaderView (same paper backdrop, zero slide-up jump)
+        onPresentReader()
+
+        try? await Task.sleep(for: .milliseconds(70))
+        guard !Task.isCancelled else { return }
+
+        withAnimation(.easeOut(duration: 0.12)) {
+            overlayOpacity = 0
+        }
+
+        try? await Task.sleep(for: .milliseconds(125))
+        guard !Task.isCancelled else { return }
+        onComplete()
+    }
+}
+
+/// Animatable front cover leaf that smoothly swaps from the outer artwork to a matte inner lining
+/// once rotated past -90° so the inside of the cover never shows mirrored text.
+private struct AnimatableBookCoverLeaf: View, @preconcurrency Animatable {
+    let book: Book
+    var angle: Double
+    let palette: AppSkinPalette
+
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    var body: some View {
+        let isBackSideVisible = angle < -90
+        let coverShape = UnevenRoundedRectangle(
+            topLeadingRadius: 3,
+            bottomLeadingRadius: 3,
+            bottomTrailingRadius: 10,
+            topTrailingRadius: 10
+        )
+
+        ZStack {
+            if isBackSideVisible {
+                coverShape
+                    .fill(palette.cardElevated)
+                    .overlay(
+                        coverShape.strokeBorder(palette.cardBorder.opacity(0.6), lineWidth: 0.8)
+                    )
+            } else {
+                HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 10)
+                    .padding(.trailing, -4.5)
+                    .clipShape(coverShape)
+            }
+        }
+        .rotation3DEffect(
+            .degrees(angle),
+            axis: (x: 0, y: 1, z: 0),
+            anchor: .leading,
+            anchorZ: 0,
+            perspective: 0.42
+        )
+    }
+}

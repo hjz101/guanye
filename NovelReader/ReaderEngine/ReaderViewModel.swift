@@ -333,8 +333,30 @@ final class ReaderViewModel {
         }
     }
 
+    func refreshCurrentChapter() async {
+        let generation = currentPrivacyGeneration()
+        guard canContinue(privacyGeneration: generation) else { return }
+        if chapters.isEmpty {
+            await loadInitialChapter()
+            return
+        }
+        let targetIndex = min(max(0, currentChapterIndex), chapters.count - 1)
+        await loadChapter(
+            at: targetIndex,
+            targetCharOffset: currentCharOffset,
+            jumpToLastPage: false,
+            ignoreCache: true
+        )
+    }
+
     @discardableResult
-    func loadChapter(at index: Int, targetCharOffset: Int = 0, jumpToLastPage: Bool = false, searchMatch: InBookSearchMatch? = nil) async -> UInt64? {
+    func loadChapter(
+        at index: Int,
+        targetCharOffset: Int = 0,
+        jumpToLastPage: Bool = false,
+        searchMatch: InBookSearchMatch? = nil,
+        ignoreCache: Bool = false
+    ) async -> UInt64? {
         let privacyEpoch = currentPrivacyGeneration()
         guard canContinue(privacyGeneration: privacyEpoch), chapters.indices.contains(index) else { return nil }
         typographyTask?.cancel()
@@ -346,8 +368,10 @@ final class ReaderViewModel {
         let sourceEpoch = sourceGeneration
         let directoryEpoch = directoryGeneration
         let directoryConfiguration = book.txtChapterConfigurationData
-        let isInstantAvailable = (book.sourceType == .localTXT || book.sourceType == .localEPUB)
+        let isInstantAvailable = !ignoreCache && (
+            (book.sourceType == .localTXT || book.sourceType == .localEPUB)
             || (chapter.cachedContent?.isEmpty == false)
+        )
         let startUptime = ProcessInfo.processInfo.systemUptime
         isLoading = !isInstantAvailable
         isChapterLoadInFlight = true
@@ -355,7 +379,7 @@ final class ReaderViewModel {
         hasPaginationError = false
         AppDiagnosticLog.shared.debug(
             .reader,
-            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.pageTurnMode.rawValue) cached=\(isInstantAvailable)"
+            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.pageTurnMode.rawValue) cached=\(isInstantAvailable) forceRefresh=\(ignoreCache)"
         )
 
         do {
@@ -363,7 +387,7 @@ final class ReaderViewModel {
             if let chapterResolver {
                 structured = try await chapterResolver(chapter)
             } else {
-                structured = try await resolveStructuredContent(for: chapter)
+                structured = try await resolveStructuredContent(for: chapter, ignoreCache: ignoreCache)
             }
             guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData,
                   isCurrentChapterRequest(chapterID: chapterID, meta: chapterMeta, sourceGeneration: sourceEpoch,

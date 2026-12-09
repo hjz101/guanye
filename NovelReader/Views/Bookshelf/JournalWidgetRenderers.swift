@@ -1,0 +1,642 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+// MARK: - Unified Custom / Third-Party Widget Renderer
+
+struct JournalWidgetCardView: View {
+    let definition: JournalWidgetDefinition
+    let size: JournalWidgetSize
+    let snapshot: JournalStatsSnapshot
+    let recentBooks: [Book]
+    let palette: AppSkinPalette
+    var customTitleOverride: String? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var resolvedAccent: Color {
+        if let hex = definition.accentHex, let ui = UIColor(hexString: hex) {
+            return Color(uiColor: ui)
+        }
+        return palette.accent
+    }
+
+    private var resolvedTintOverride: Color? {
+        guard let hex = definition.backgroundHex, let ui = UIColor(hexString: hex) else {
+            return nil
+        }
+        return Color(uiColor: ui).opacity(definition.useLiquidGlass ? 0.24 : 1.0)
+    }
+
+    var body: some View {
+        let resolvedSize = definition.normalizedSize(size)
+        Group {
+            switch definition.engine {
+            case .declarative:
+                DeclarativeJournalWidgetView(
+                    definition: definition,
+                    size: resolvedSize,
+                    snapshot: snapshot,
+                    recentBooks: recentBooks,
+                    palette: palette,
+                    accent: resolvedAccent,
+                    titleOverride: customTitleOverride
+                )
+            case .html:
+                SandboxedHTMLWidgetView(
+                    definition: definition,
+                    size: resolvedSize,
+                    snapshot: snapshot,
+                    palette: palette,
+                    accent: resolvedAccent,
+                    isDark: colorScheme == .dark
+                )
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: resolvedSize.preferredHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background {
+            if !definition.useLiquidGlass, let hex = definition.backgroundHex, let ui = UIColor(hexString: hex) {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color(uiColor: ui))
+            }
+        }
+        .modifier(JournalWidgetSurfaceModifier(
+            useLiquidGlass: definition.useLiquidGlass,
+            palette: palette,
+            tintOverride: resolvedTintOverride
+        ))
+    }
+}
+
+private struct JournalWidgetSurfaceModifier: ViewModifier {
+    let useLiquidGlass: Bool
+    let palette: AppSkinPalette
+    let tintOverride: Color?
+
+    func body(content: Content) -> some View {
+        if useLiquidGlass {
+            content.liquidGlassSurface(
+                palette,
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous),
+                tintOverride: tintOverride
+            )
+        } else {
+            content.overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: max(0.8, palette.cardBorderWidth))
+            )
+        }
+    }
+}
+
+// MARK: - Engine 1: Native SwiftUI Declarative Renderer
+
+struct DeclarativeJournalWidgetView: View {
+    let definition: JournalWidgetDefinition
+    let size: JournalWidgetSize
+    let snapshot: JournalStatsSnapshot
+    let recentBooks: [Book]
+    let palette: AppSkinPalette
+    let accent: Color
+    var titleOverride: String? = nil
+
+    private var displayTitle: String {
+        titleOverride ?? definition.name
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: size == .small ? 8 : 10) {
+            HStack(spacing: 6) {
+                Text(displayTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if size != .small, !definition.author.isEmpty, definition.author != "我" {
+                    Text(definition.author)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+
+            switch size {
+            case .small:
+                smallLayout
+            case .medium:
+                mediumLayout
+            case .large:
+                largeLayout
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var smallLayout: some View {
+        let blocks = Array(definition.blocks.prefix(2))
+        if let first = blocks.first {
+            blockView(first, compact: true)
+            if blocks.count > 1 {
+                Spacer(minLength: 0)
+                blockView(blocks[1], compact: true)
+            } else {
+                Spacer(minLength: 0)
+            }
+        } else {
+            Spacer()
+            Text("空组件")
+                .font(.caption)
+                .foregroundStyle(palette.inkMuted)
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private var mediumLayout: some View {
+        let blocks = Array(definition.blocks.prefix(3))
+        if blocks.count <= 1, let first = blocks.first {
+            blockView(first, compact: false)
+            Spacer(minLength: 0)
+        } else if blocks.count == 2 {
+            HStack(alignment: .center, spacing: 12) {
+                blockView(blocks[0], compact: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                blockView(blocks[1], compact: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+        } else {
+            HStack(alignment: .center, spacing: 12) {
+                blockView(blocks[0], compact: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    blockView(blocks[1], compact: true)
+                    blockView(blocks[2], compact: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var largeLayout: some View {
+        let blocks = Array(definition.blocks.prefix(5))
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(blocks) { block in
+                blockView(block, compact: false)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: JournalDeclarativeBlock, compact: Bool) -> some View {
+        switch block.kind {
+        case .metric:
+            let field = block.field ?? .todayMinutes
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: block.icon ?? field.defaultIcon)
+                    .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                    .foregroundStyle(accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(snapshot.valueString(for: field))
+                            .font(.system(size: compact ? 20 : 26, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        if !field.unit.isEmpty {
+                            Text(field.unit)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    Text(block.title ?? field.displayName)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+        case .progressRing:
+            let ringSize: CGFloat = compact ? 58 : 74
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .stroke(accent.opacity(0.16), lineWidth: compact ? 6 : 8)
+                    Circle()
+                        .trim(from: 0, to: snapshot.goalProgressRatio)
+                        .stroke(accent, style: StrokeStyle(lineWidth: compact ? 6 : 8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(snapshot.goalProgressPercent)%")
+                        .font(.system(size: compact ? 12 : 15, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .frame(width: ringSize, height: ringSize)
+
+                if !compact {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(block.title ?? "今日目标")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("\(snapshot.todayMinutes) / \(snapshot.goalMinutes) 分钟")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                }
+            }
+
+        case .progressBar:
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(block.title ?? "目标完成度")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Text("\(snapshot.goalProgressPercent)%")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(accent)
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(accent.opacity(0.15))
+                        Capsule()
+                            .fill(accent)
+                            .frame(width: max(6, geo.size.width * snapshot.goalProgressRatio))
+                    }
+                }
+                .frame(height: 7)
+            }
+
+        case .sparkline:
+            let values = snapshot.weekDays.isEmpty ? [0, 0, 0, 0, 0, 0, 0] : Array(snapshot.weekDays.suffix(7))
+            let maxVal = max(1, values.max() ?? 1)
+            VStack(alignment: .leading, spacing: 4) {
+                if let title = block.title, !title.isEmpty {
+                    Text(title)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(Array(values.enumerated()), id: \.offset) { idx, mins in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(idx == values.count - 1 ? accent : accent.opacity(0.32))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(4, CGFloat(mins) / CGFloat(maxVal) * (compact ? 28 : 42)))
+                    }
+                }
+                .frame(height: compact ? 30 : 44, alignment: .bottom)
+            }
+
+        case .miniHeatmap:
+            let levels = snapshot.heatmapLevels.isEmpty ? Array(repeating: 0, count: 28) : Array(snapshot.heatmapLevels.suffix(28))
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
+            VStack(alignment: .leading, spacing: 4) {
+                if let title = block.title, !title.isEmpty {
+                    Text(title)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                LazyVGrid(columns: cols, spacing: 3) {
+                    ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(level == 0 ? palette.inkPrimary.opacity(0.08) : accent.opacity(0.24 + Double(min(level, 4)) * 0.19))
+                            .aspectRatio(1, contentMode: .fit)
+                    }
+                }
+            }
+
+        case .bookCovers:
+            let shown = Array(recentBooks.prefix(compact ? 2 : 3))
+            if shown.isEmpty {
+                Text("暂无在读书目")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(shown) { book in
+                        HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 6)
+                            .frame(width: compact ? 32 : 42, height: compact ? 44 : 58)
+                    }
+                    if !compact, let first = shown.first {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(first.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(2)
+                            Text("共 \(snapshot.booksCount) 本藏书")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
+        case .quote:
+            Text("“\(snapshot.valueString(for: .latestQuote))”")
+                .font(.bookSerif(size: compact ? 12.5 : 14, weight: .regular))
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(compact ? 3 : 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+        case .text:
+            let rendered = snapshot.interpolatePlain(block.text ?? block.title ?? "")
+            Text(rendered)
+                .font(compact ? .caption : .subheadline)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(compact ? 2 : 4)
+        }
+    }
+}
+
+// MARK: - Engine 2: Strictly Sandboxed Offline HTML/CSS Snapshot Renderer
+
+struct SandboxedHTMLWidgetView: View {
+    let definition: JournalWidgetDefinition
+    let size: JournalWidgetSize
+    let snapshot: JournalStatsSnapshot
+    let palette: AppSkinPalette
+    let accent: Color
+    let isDark: Bool
+
+    @State private var renderedImage: UIImage?
+    @State private var renderFailed = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let targetSize = CGSize(
+                width: max(120, floor(geo.size.width)),
+                height: max(100, floor(geo.size.height))
+            )
+            let renderKey = HTMLWidgetSnapshotEngine.RenderRequest(
+                widgetID: definition.id,
+                htmlTemplate: definition.htmlTemplate ?? "",
+                cssTemplate: definition.cssTemplate ?? "",
+                snapshot: snapshot,
+                size: targetSize,
+                isDark: isDark,
+                accentHex: resolvedHex(accent),
+                inkHex: resolvedHex(palette.inkPrimary),
+                inkSecondaryHex: resolvedHex(palette.inkSecondary),
+                borderHex: resolvedHex(palette.cardBorder),
+                scale: UITraitCollection.current.displayScale
+            )
+
+            ZStack {
+                if let renderedImage {
+                    Image(uiImage: renderedImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else if renderFailed {
+                    VStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkMuted)
+                        Text(definition.name)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(12)
+                } else {
+                    ProgressView()
+                        .tint(accent)
+                        .scaleEffect(0.8)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: renderKey.cacheKey) {
+                if let cached = HTMLWidgetSnapshotEngine.shared.cachedImage(for: renderKey.cacheKey) {
+                    renderedImage = cached
+                    renderFailed = false
+                    return
+                }
+                let image = await HTMLWidgetSnapshotEngine.shared.render(renderKey)
+                guard !Task.isCancelled else { return }
+                renderedImage = image
+                renderFailed = (image == nil)
+            }
+        }
+    }
+
+    private func resolvedHex(_ color: Color) -> String {
+        let trait = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        return UIColor(color).resolvedColor(with: trait).hexString
+    }
+}
+
+/// Shared single-instance offscreen WKWebView renderer with strict network & JS blocking
+/// and NSCache-backed snapshots so 10+ third-party HTML/CSS widgets scroll at 120fps.
+@MainActor
+final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
+    static let shared = HTMLWidgetSnapshotEngine()
+
+    struct RenderRequest: Sendable {
+        let widgetID: String
+        let htmlTemplate: String
+        let cssTemplate: String
+        let snapshot: JournalStatsSnapshot
+        let size: CGSize
+        let isDark: Bool
+        let accentHex: String
+        let inkHex: String
+        let inkSecondaryHex: String
+        let borderHex: String
+        let scale: CGFloat
+
+        var cacheKey: String {
+            "\(widgetID)|\(Int(size.width))x\(Int(size.height))|\(isDark ? 1 : 0)|\(accentHex)|\(inkHex)|\(snapshot.dataHash)|\(htmlTemplate.hashValue)|\(cssTemplate.hashValue)"
+        }
+    }
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    private var webView: WKWebView?
+    private var ruleListLoaded = false
+    private var activeNavigationContinuation: CheckedContinuation<Bool, Never>?
+    private var queueTail: Task<Void, Never>?
+
+    private override init() {
+        super.init()
+    }
+
+    func cachedImage(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func invalidateAll() {
+        cache.removeAllObjects()
+    }
+
+    func render(_ request: RenderRequest) async -> UIImage? {
+        if let hit = cachedImage(for: request.cacheKey) {
+            return hit
+        }
+
+        // Serialize offscreen WKWebView snapshots cleanly without spawning multiple WebContent processes
+        let previous = queueTail
+        let task = Task<UIImage?, Never> { @MainActor in
+            await previous?.value
+            if let hit = self.cachedImage(for: request.cacheKey) {
+                return hit
+            }
+            let image = await self.performRender(request)
+            if let image {
+                self.cache.setObject(image, forKey: request.cacheKey as NSString)
+            }
+            return image
+        }
+        queueTail = Task { _ = await task.value }
+        return await task.value
+    }
+
+    private func ensureWebView() async -> WKWebView {
+        if let existing = webView {
+            return existing
+        }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        // Strictly disable JavaScript in third-party HTML/CSS widgets
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+
+        // Strictly block all outbound network protocols (http/https/ws/wss) at WebKit content-rule level
+        if !ruleListLoaded {
+            let rulesJSON = """
+            [
+              {
+                "trigger": { "url-filter": "^(https?|wss?|ftp)://.*" },
+                "action": { "type": "block" }
+              }
+            ]
+            """
+            if let list = try? await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "guanye.journalWidget.offlineSandbox",
+                encodedContentRuleList: rulesJSON
+            ) {
+                config.userContentController.add(list)
+                ruleListLoaded = true
+            }
+        }
+
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 164), configuration: config)
+        wv.isOpaque = false
+        wv.backgroundColor = .clear
+        wv.scrollView.backgroundColor = .clear
+        wv.scrollView.isScrollEnabled = false
+        wv.navigationDelegate = self
+        self.webView = wv
+        return wv
+    }
+
+    private func performRender(_ request: RenderRequest) async -> UIImage? {
+        let wv = await ensureWebView()
+        wv.frame = CGRect(origin: .zero, size: request.size)
+
+        let document = Self.buildSandboxedDocument(for: request)
+        let loaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            self.activeNavigationContinuation?.resume(returning: false)
+            self.activeNavigationContinuation = continuation
+            wv.loadHTMLString(document, baseURL: nil)
+        }
+        guard loaded else { return nil }
+
+        // Allow one layout pass so CSS flex/grid & SVG paint completely
+        try? await Task.sleep(for: .milliseconds(35))
+
+        let snapConfig = WKSnapshotConfiguration()
+        snapConfig.rect = CGRect(origin: .zero, size: request.size)
+        snapConfig.snapshotWidth = NSNumber(value: Double(request.size.width))
+        snapConfig.afterScreenUpdates = true
+
+        return try? await wv.takeSnapshot(configuration: snapConfig)
+    }
+
+    static func buildSandboxedDocument(for request: RenderRequest) -> String {
+        let safeBody = request.snapshot.interpolateHTML(
+            JournalWidgetStore.stripScriptTags(from: request.htmlTemplate)
+        )
+        let safeCSS = request.cssTemplate
+            .replacingOccurrences(of: "</style", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "@import", with: "/*blocked*/", options: .caseInsensitive)
+
+        let ringTrack = request.isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.10)"
+        let barMuted = request.isDark ? "rgba(255,255,255,0.20)" : "rgba(0,0,0,0.14)"
+
+        return """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">
+        <style>
+          :root {
+            --accent: \(request.accentHex);
+            --ink: \(request.inkHex);
+            --ink-secondary: \(request.inkSecondaryHex);
+            --border: \(request.borderHex);
+            --ring-track: \(ringTrack);
+            --bar-muted: \(barMuted);
+          }
+          html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background: transparent;
+            -webkit-font-smoothing: antialiased;
+          }
+          .gy-heatmap {
+            display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
+          }
+          .gy-cell {
+            aspect-ratio: 1; border-radius: 3px; background: var(--ring-track); display: block;
+          }
+          .gy-cell.lv-1 { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+          .gy-cell.lv-2 { background: color-mix(in srgb, var(--accent) 52%, transparent); }
+          .gy-cell.lv-3 { background: color-mix(in srgb, var(--accent) 76%, transparent); }
+          .gy-cell.lv-4 { background: var(--accent); }
+          \(safeCSS)
+        </style>
+        </head>
+        <body>\(safeBody)</body>
+        </html>
+        """
+    }
+
+    // MARK: - WKNavigationDelegate (Strict Offline Fence)
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        if let url = navigationAction.request.url, url.absoluteString == "about:blank" {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        activeNavigationContinuation?.resume(returning: true)
+        activeNavigationContinuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        activeNavigationContinuation?.resume(returning: false)
+        activeNavigationContinuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        activeNavigationContinuation?.resume(returning: false)
+        activeNavigationContinuation = nil
+    }
+}

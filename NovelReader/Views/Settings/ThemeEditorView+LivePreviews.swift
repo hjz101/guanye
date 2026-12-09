@@ -2,10 +2,10 @@ import SwiftUI
 
 extension ThemeEditorView {
 
-    // MARK: - Live Previews
+    // MARK: - Direct-Tap Live Reader Canvas ("点哪改哪" + Real-Time Typography & 4-Way Margins)
 
-    var liveReaderPreviewCard: some View {
-        let cfg = settings.typographyConfig
+    func directTapReaderCanvas(compact: Bool) -> some View {
+        let typo = liveTypographyPreset
         let titleStyle = session.draft.chapterTitle
         let css = session.draft.resolvedReaderCSS(isDark: previewIsDark)
         let paperBgUI: UIColor = {
@@ -31,229 +31,601 @@ extension ThemeEditorView {
         let resolvedBgFilename = session.draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
         let hf = session.draft.headerFooter
         let marginTextColor = paperTextColor.opacity(min(max(hf.opacity, 0.2), 0.95))
-        let baseUIFont = cfg.resolvedUIFont(size: 14, weight: .regular)
 
-        let previewBody: AttributedString = {
-            let raw = (titleStyle.dropCapEnabled ? "" : "　　") + "立秋后的长安城，“灯笼亮了。”暮色更早些。"
-            var attr = AttributedString(raw)
-            if let dialogueColor {
-                for r in TextPaginator.dialogueRanges(in: raw) {
-                    if let s = AttributedString.Index(r.lowerBound, within: attr),
-                       let e = AttributedString.Index(r.upperBound, within: attr) {
-                        attr[s..<e].foregroundColor = dialogueColor
+        // Scale typography smoothly in compact strip; render 1:1 exact metrics in normal split canvas
+        let scale: CGFloat = compact ? 0.78 : 1.0
+        let bodyFontSize = CGFloat(typo.fontSize) * scale
+        let bodyUIFont = typo.fontFamily.uiFont(size: bodyFontSize, weight: .regular)
+        let lineSpace = CGFloat(typo.lineSpacing) * scale
+        let paraSpace = CGFloat(typo.paragraphSpacing) * scale
+        let kerning = CGFloat(typo.letterSpacing) * scale
+        let padTop = CGFloat(typo.verticalMarginTop) * (compact ? 0.35 : 0.75) + 6
+        let padBottom = CGFloat(typo.verticalMarginBottom) * (compact ? 0.35 : 0.75) + 6
+        let padLeft = CGFloat(typo.resolvedLeftMargin) * scale
+        let padRight = CGFloat(typo.resolvedRightMargin) * scale
+        let indent = typo.firstLineIndentEnabled ? "　　" : ""
+
+        let para1 = makePreviewParagraph(
+            raw: (titleStyle.dropCapEnabled ? "" : indent) + "夜色渐浓，朱雀长街两侧挂满了红彤彤的灯笼，“灯笼亮了。”微风拂过青石板路。",
+            dialogueColor: dialogueColor,
+            dropCapEnabled: titleStyle.dropCapEnabled,
+            titleStyle: titleStyle,
+            baseSize: bodyFontSize,
+            defaultAccent: defaultAccent
+        )
+        let para2 = makePreviewParagraph(
+            raw: indent + "少年穿行在人潮中，手中握着那枚微温的铜鱼符，听见远处钟声轻轻荡开。",
+            dialogueColor: dialogueColor,
+            dropCapEnabled: false,
+            titleStyle: titleStyle,
+            baseSize: bodyFontSize,
+            defaultAccent: defaultAccent
+        )
+
+        return ZStack(alignment: .topTrailing) {
+            // 1. Tappable Paper + Wallpaper + Procedural Texture Background
+            ZStack {
+                paperBgColor
+                if let img = themeManager.assetStore.blurredImage(named: resolvedBgFilename, radius: session.draft.readerPaper.backgroundBlur) {
+                    GeometryReader { geo in
+                        if session.draft.readerPaper.backgroundTileMode {
+                            Image(uiImage: img)
+                                .resizable(resizingMode: .tile)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        } else {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        }
                     }
+                    paperBgColor.opacity(min(max(session.draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
+                }
+                if session.draft.readerPaper.texture != .none {
+                    ProceduralPaperTextureView(
+                        texture: session.draft.readerPaper.texture,
+                        intensity: session.draft.readerPaper.textureIntensity,
+                        isDark: previewIsDark
+                    )
                 }
             }
-            if titleStyle.dropCapEnabled, let second = raw.index(raw.startIndex, offsetBy: 1, limitedBy: raw.endIndex),
-               let s = AttributedString.Index(raw.startIndex, within: attr),
-               let e = AttributedString.Index(second, within: attr) {
-                attr[s..<e].font = Font(titleStyle.fontFamily?.uiFont(size: 21, weight: .bold) ?? cfg.resolvedUIFont(size: 21, weight: .bold))
-                attr[s..<e].foregroundColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if compact {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { isDeckExpanded = false }
+                } else {
+                    jumpToModule(.paperAndWallpaper)
+                }
             }
-            return attr
-        }()
 
-        return ZStack {
-            paperBgColor
-            if let img = themeManager.assetStore.blurredImage(named: resolvedBgFilename, radius: session.draft.readerPaper.backgroundBlur) {
-                GeometryReader { geo in
-                    if session.draft.readerPaper.backgroundTileMode {
-                        Image(uiImage: img)
-                            .resizable(resizingMode: .tile)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    } else {
-                        Image(uiImage: img)
+            // 2. Real Scrollable Page Specimen with Direct-Tap Hotspots
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: compact ? 4 : max(6, paraSpace * 0.6)) {
+                    // Header Margin Hotspot
+                    if !compact && (hf.headerLeft != .none || hf.headerCenter != .none || hf.headerRight != .none) {
+                        Button {
+                            jumpToModule(.headerFooter)
+                        } label: {
+                            VStack(spacing: 3) {
+                                HStack {
+                                    Text(previewMarginText(for: hf.headerLeft))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(previewMarginText(for: hf.headerCenter))
+                                        .frame(maxWidth: .infinity, alignment: .center)
+                                    Text(previewMarginText(for: hf.headerRight))
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .font(.system(size: min(11, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
+                                .foregroundStyle(marginTextColor)
+                                .lineLimit(1)
+
+                                if hf.showHeaderDivider {
+                                    Rectangle().fill(marginTextColor.opacity(0.32)).frame(height: 0.6)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                            .padding(.horizontal, 4)
+                            .hotspotHighlight(
+                                active: currentModule == .headerFooter,
+                                tag: "页眉",
+                                accent: defaultAccent,
+                                palette: previewPalette
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Chapter Title Hotspot
+                    Button {
+                        jumpToModule(.chapterTitle)
+                    } label: {
+                        ReaderCSSChapterTitleView(
+                            rawTitle: "第十二章 朱雀街的灯笼",
+                            splitChapterNumber: titleStyle.splitChapterNumber,
+                            titleBlock: css.chapterTitle,
+                            kickerBlock: css.chapterKicker,
+                            baseFont: bodyUIFont,
+                            fallbackTitleSize: max(15, bodyFontSize * 1.15),
+                            accent: accentUI,
+                            ink: paperTextUI,
+                            secondaryInk: secondaryInkUI,
+                            paper: paperBgUI,
+                            compact: compact
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 4)
+                        .hotspotHighlight(
+                            active: currentModule == .chapterTitle,
+                            tag: "章节标题",
+                            accent: defaultAccent,
+                            palette: previewPalette
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    // Body Typography + Comment Bubble Row (Bubble gets dedicated ≥44×44pt hit target!)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        Button {
+                            jumpToModule(.typography)
+                        } label: {
+                            VStack(alignment: .leading, spacing: paraSpace) {
+                                Text(para1)
+                                    .font(Font(bodyUIFont))
+                                    .kerning(kerning)
+                                    .lineSpacing(lineSpace)
+                                    .foregroundStyle(paperTextColor)
+                                    .multilineTextAlignment(typo.textAlignment == .leading ? .leading : .leading)
+                                    .lineLimit(compact ? 1 : 4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                if !compact {
+                                    Text(para2)
+                                        .font(Font(bodyUIFont))
+                                        .kerning(kerning)
+                                        .lineSpacing(lineSpace)
+                                        .foregroundStyle(paperTextColor)
+                                        .lineLimit(3)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(4)
+                            .hotspotHighlight(
+                                active: currentModule == .typography,
+                                tag: "正文排版",
+                                accent: defaultAccent,
+                                palette: previewPalette
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        // Comment Bubble Hotspot (Expanded >= 44x44pt invisible hit zone!)
+                        Button {
+                            jumpToModule(.commentBubble)
+                        } label: {
+                            ZStack {
+                                ReaderCSSCommentBubbleView(
+                                    count: 12,
+                                    block: css.commentBubble,
+                                    baseFont: bodyUIFont,
+                                    accent: accentUI,
+                                    ink: paperTextUI,
+                                    secondaryInk: secondaryInkUI,
+                                    paper: paperBgUI
+                                )
+                                .padding(4)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(
+                                            currentModule == .commentBubble ? defaultAccent : defaultAccent.opacity(0.35),
+                                            style: StrokeStyle(lineWidth: currentModule == .commentBubble ? 1.5 : 0.8, dash: [3, 2])
+                                        )
+                                )
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                            .overlay(alignment: .bottomTrailing) {
+                                if !compact && currentModule == .commentBubble {
+                                    hotspotBadge("段评气泡", accent: defaultAccent, fg: previewPalette.primaryButtonFg)
+                                        .offset(x: 4, y: 12)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("编辑段评气泡样式")
+                    }
+
+                    // God Comment Card Hotspot
+                    if !compact {
+                        Button {
+                            jumpToModule(.godComment)
+                        } label: {
+                            ReaderCSSGodCommentCardView(
+                                text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！",
+                                containerBlock: css.godComment,
+                                tagBlock: css.godCommentTag,
+                                textBlock: css.godCommentText,
+                                baseFont: bodyUIFont,
+                                accent: accentUI,
+                                ink: paperTextUI,
+                                secondaryInk: secondaryInkUI,
+                                paper: paperBgUI,
+                                compact: true
+                            )
+                            .padding(2)
+                            .hotspotHighlight(
+                                active: currentModule == .godComment,
+                                tag: "神评卡片",
+                                accent: defaultAccent,
+                                palette: previewPalette
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Footer Hotspot
+                    if !compact {
+                        Button {
+                            jumpToModule(.headerFooter)
+                        } label: {
+                            VStack(spacing: 4) {
+                                if hf.footerLeft != .none || hf.footerCenter != .none || hf.footerRight != .none {
+                                    HStack {
+                                        Text(previewMarginText(for: hf.footerLeft))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(previewMarginText(for: hf.footerCenter))
+                                            .frame(maxWidth: .infinity, alignment: .center)
+                                        Text(previewMarginText(for: hf.footerRight))
+                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                    }
+                                    .font(.system(size: min(10.5, CGFloat(hf.fontSize) * 0.82), design: .monospaced))
+                                    .foregroundStyle(marginTextColor)
+                                    .lineLimit(1)
+                                }
+
+                                if hf.progressBarStyle != .hidden {
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(marginTextColor.opacity(0.22))
+                                            .frame(height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
+                                        Capsule()
+                                            .fill(defaultAccent.opacity(0.82))
+                                            .frame(width: 96, height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
+                                    }
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, padTop)
+                .padding(.bottom, padBottom)
+                .padding(.leading, padLeft)
+                .padding(.trailing, padRight)
+            }
+
+            // Corner Direct-Tap Pill for Paper/Wallpaper (or Restore Hint in Compact Mode)
+            Button {
+                if compact {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { isDeckExpanded = false }
+                } else {
+                    jumpToModule(.paperAndWallpaper)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: compact ? "arrow.down.left.and.arrow.up.right" : "photo")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(compact ? "展开画布" : "背景/纸纹")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(currentModule == .paperAndWallpaper && !compact ? previewPalette.primaryButtonFg : previewPalette.inkPrimary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    currentModule == .paperAndWallpaper && !compact
+                        ? AnyShapeStyle(defaultAccent)
+                        : AnyShapeStyle(previewPalette.cardSurface.opacity(0.82)),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    currentModule == .paperAndWallpaper ? defaultAccent : previewPalette.cardBorder,
+                    lineWidth: currentModule == .paperAndWallpaper ? 1.8 : 0.8
+                )
+        )
+    }
+
+    // MARK: - Direct-Tap Bookshelf / App Chrome Canvas
+
+    func directTapBookshelfCanvas(compact: Bool) -> some View {
+        let p = previewPalette
+        let bgFilename = session.draft.chrome.resolvedBackgroundImageFilename(isDark: previewIsDark)
+        let radius = CGFloat(min(max(session.draft.chrome.cardCornerRadius, 8), 26))
+
+        return ZStack(alignment: .topTrailing) {
+            ZStack {
+                LinearGradient(colors: [p.canvasTop, p.canvasBottom], startPoint: .top, endPoint: .bottom)
+                if let bgImg = themeManager.assetStore.blurredImage(named: bgFilename, radius: session.draft.chrome.backgroundBlur) {
+                    GeometryReader { geo in
+                        Image(uiImage: bgImg)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
                     }
+                    p.canvasTop.opacity(min(max(session.draft.chrome.backgroundOverlayOpacity, 0.15), 0.90))
                 }
-                paperBgColor.opacity(min(max(session.draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
             }
-            if session.draft.readerPaper.texture != .none {
-                ProceduralPaperTextureView(
-                    texture: session.draft.readerPaper.texture,
-                    intensity: session.draft.readerPaper.textureIntensity,
-                    isDark: previewIsDark
-                )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if compact {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { isDeckExpanded = false }
+                } else {
+                    jumpToModule(.paperAndWallpaper)
+                }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                if hf.headerLeft != .none || hf.headerCenter != .none || hf.headerRight != .none {
-                    VStack(spacing: 3) {
+            VStack(spacing: compact ? 6 : 10) {
+                // Header + Bookshelf Card Hotspot -> Colors & Glass
+                Button {
+                    jumpToModule(.colorsAndGlass)
+                } label: {
+                    VStack(spacing: 8) {
                         HStack {
-                            Text(previewMarginText(for: hf.headerLeft))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(previewMarginText(for: hf.headerCenter))
-                                .frame(maxWidth: .infinity, alignment: .center)
-                            Text(previewMarginText(for: hf.headerRight))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
+                            Text("观页 · 书架")
+                                .font(.appTitle(size: compact ? 13 : 16, weight: .bold, palette: p))
+                                .foregroundStyle(p.inkPrimary)
+                            Spacer()
+                            HStack(spacing: 10) {
+                                ThemeSlotIconView(slot: .bookshelfImport, size: 12, weight: .semibold, explicitPack: session.draft)
+                                ThemeSlotIconView(slot: .bookshelfRadar, size: 12, weight: .semibold, explicitPack: session.draft)
+                                ThemeSlotIconView(slot: .bookshelfStats, size: 12, weight: .semibold, explicitPack: session.draft)
+                            }
+                            .foregroundStyle(p.accent)
                         }
-                        .font(.system(size: min(11, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
-                        .foregroundStyle(marginTextColor)
-                        .lineLimit(1)
 
-                        if hf.showHeaderDivider {
-                            Rectangle().fill(marginTextColor.opacity(0.32)).frame(height: 0.6)
+                        if !compact {
+                            HStack(spacing: 10) {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(p.accent.opacity(0.20))
+                                    .frame(width: 34, height: 46)
+                                    .overlay(
+                                        Image(systemName: "book.closed.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(p.accent)
+                                    )
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("绍宋 · 继续阅读")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(p.inkPrimary)
+                                    Text("第 31 章 · 卡片圆角 \(Int(radius))pt · \(session.draft.chrome.glassStyle.displayName)")
+                                        .font(.caption2)
+                                        .foregroundStyle(p.inkSecondary)
+                                        .lineLimit(1)
+                                    Capsule()
+                                        .fill(p.accent)
+                                        .frame(width: 86, height: 4)
+                                }
+                                Spacer()
+                            }
+                            .padding(10)
+                            .background(p.cardSurface, in: RoundedRectangle(cornerRadius: radius * 0.75, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: radius * 0.75, style: .continuous)
+                                    .strokeBorder(p.cardBorder, lineWidth: p.cardBorderWidth)
+                            )
                         }
                     }
-                }
-
-                // Live CSS + SVG Chapter Title Preview
-                ReaderCSSChapterTitleView(
-                    rawTitle: "第一章 朱雀街的灯笼",
-                    splitChapterNumber: titleStyle.splitChapterNumber,
-                    titleBlock: css.chapterTitle,
-                    kickerBlock: css.chapterKicker,
-                    baseFont: baseUIFont,
-                    fallbackTitleSize: 18,
-                    accent: accentUI,
-                    ink: paperTextUI,
-                    secondaryInk: secondaryInkUI,
-                    paper: paperBgUI,
-                    compact: false
-                )
-
-                // Live Prose + CSS/SVG Comment Bubble Preview
-                HStack(alignment: .center, spacing: 6) {
-                    Text(previewBody)
-                        .font(Font(baseUIFont))
-                        .foregroundStyle(paperTextColor)
-                        .lineLimit(1)
-
-                    ReaderCSSCommentBubbleView(
-                        count: 28,
-                        block: css.commentBubble,
-                        baseFont: baseUIFont,
-                        accent: accentUI,
-                        ink: paperTextUI,
-                        secondaryInk: secondaryInkUI,
-                        paper: paperBgUI
+                    .padding(6)
+                    .hotspotHighlight(
+                        active: currentModule == .colorsAndGlass,
+                        tag: "配色与玻璃",
+                        accent: p.accent,
+                        palette: p
                     )
                 }
+                .buttonStyle(.plain)
 
-                // Live CSS/SVG God Comment Card Preview
-                ReaderCSSGodCommentCardView(
-                    text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！",
-                    containerBlock: css.godComment,
-                    tagBlock: css.godCommentTag,
-                    textBlock: css.godCommentText,
-                    baseFont: baseUIFont,
-                    accent: accentUI,
-                    ink: paperTextUI,
-                    secondaryInk: secondaryInkUI,
-                    paper: paperBgUI,
-                    compact: true
-                )
+                if !compact { Spacer(minLength: 4) }
 
-                // Live Footer Margin + Progress Bar Preview
-                VStack(spacing: 4) {
-                    if hf.footerLeft != .none || hf.footerCenter != .none || hf.footerRight != .none {
-                        HStack {
-                            Text(previewMarginText(for: hf.footerLeft))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(previewMarginText(for: hf.footerCenter))
-                                .frame(maxWidth: .infinity, alignment: .center)
-                            Text(previewMarginText(for: hf.footerRight))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
+                // Floating Liquid Glass Dock Hotspot -> 28 Icons
+                Button {
+                    jumpToModule(.icons)
+                } label: {
+                    HStack(spacing: 0) {
+                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabSettings, .tabSearch], id: \.self) { slot in
+                            VStack(spacing: 2) {
+                                ThemeSlotIconView(slot: slot, size: 13, weight: .semibold, explicitPack: session.draft)
+                                    .foregroundStyle(slot == .tabBookshelf ? p.accent : p.inkMuted)
+                                if !compact {
+                                    Text(slot.displayName.replacingOccurrences(of: "底栏 · ", with: ""))
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(slot == .tabBookshelf ? p.accent : p.inkMuted)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                        .font(.system(size: min(10.5, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
-                        .foregroundStyle(marginTextColor)
-                        .lineLimit(1)
                     }
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 6)
+                    .liquidGlassSurface(p, in: Capsule(), interactive: false)
+                    .hotspotHighlight(
+                        active: currentModule == .icons,
+                        tag: "28 图标",
+                        accent: p.accent,
+                        palette: p
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(12)
 
-                    if hf.progressBarStyle != .hidden {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(paperTextColor.opacity(0.14))
-                                Capsule()
-                                    .fill(defaultAccent.opacity(0.8))
-                                    .frame(width: geo.size.width * 0.38)
+            if !compact {
+                Button {
+                    jumpToModule(.paperAndWallpaper)
+                } label: {
+                    Text("背景壁纸")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(p.inkPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(p.cardSurface.opacity(0.84), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(8)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(p.cardBorder, lineWidth: 0.8)
+        )
+    }
+
+    // MARK: - Direct-Tap Icons Matrix Canvas
+
+    func directTapIconsCanvas(compact: Bool) -> some View {
+        let p = previewPalette
+        let slots = Array(ThemeIconSlot.allCases.prefix(compact ? 6 : 12))
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("点按任意图标直接替换（共 \(ThemeIconSlot.allCases.count) 槽）")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(p.inkSecondary)
+                Spacer()
+                Text("已改 \(session.draft.iconOverrides.count)")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(p.accent)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 8)], spacing: 8) {
+                ForEach(slots) { slot in
+                    let customized = (session.draft.iconOverrides[slot.rawValue] != nil)
+                    Button {
+                        jumpToModule(.icons)
+                        editingIconSlot = slot
+                    } label: {
+                        VStack(spacing: 3) {
+                            ThemeSlotIconView(slot: slot, size: 17, weight: .semibold, explicitPack: session.draft)
+                                .foregroundStyle(customized ? p.accent : p.inkPrimary)
+                                .frame(width: 40, height: 40)
+                                .liquidGlassSurface(
+                                    p,
+                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous),
+                                    interactive: true,
+                                    tintOverride: customized ? p.accent.opacity(0.14) : nil
+                                )
+                            if !compact {
+                                Text(slot.displayName.components(separatedBy: "·").last?.trimmingCharacters(in: .whitespaces) ?? slot.displayName)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(p.inkMuted)
+                                    .lineLimit(1)
                             }
                         }
-                        .frame(height: hf.progressBarStyle == .chapterTicks ? 3 : 1.5)
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
         }
-        .frame(minHeight: 186)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(p.canvasTop)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(previewPalette.cardBorder, lineWidth: 0.9)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(p.cardBorder, lineWidth: 0.8)
         )
     }
 
-    var liveChromePreviewCard: some View {
-        ZStack {
-            StudyCanvasBackgroundView(palette: previewPalette)
+    // MARK: - Helpers
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(session.draft.name.isEmpty ? "观页" : session.draft.name)
-                        .font(.appTitle(size: 19, weight: .bold, palette: previewPalette))
-                        .foregroundStyle(previewPalette.inkPrimary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    HStack(spacing: 8) {
-                        ThemeSlotIconView(slot: .bookshelfStats, size: 12, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .bookshelfImport, size: 12, explicitPack: session.draft)
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(previewPalette.inkPrimary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .liquidGlassSurface(previewPalette, in: Capsule(), interactive: false)
+    private func makePreviewParagraph(
+        raw: String,
+        dialogueColor: Color?,
+        dropCapEnabled: Bool,
+        titleStyle: ChapterTitleThemeConfig,
+        baseSize: CGFloat,
+        defaultAccent: Color
+    ) -> AttributedString {
+        var attr = AttributedString(raw)
+        if let dialogueColor {
+            for r in TextPaginator.dialogueRanges(in: raw) {
+                if let s = AttributedString.Index(r.lowerBound, within: attr),
+                   let e = AttributedString.Index(r.upperBound, within: attr) {
+                    attr[s..<e].foregroundColor = dialogueColor
                 }
-
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(session.draft.chrome.glassStyle.displayName) · 圆角 \(themeSafeInt(session.draft.chrome.cardCornerRadius))pt")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(previewPalette.inkPrimary)
-                        Text("密度 \(session.draft.chrome.listDensity.displayName) · 图标 \(session.draft.iconOverrides.count)/\(ThemeIconSlot.allCases.count)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(previewPalette.inkMuted)
-                    }
-                    Spacer()
-                    HStack(spacing: 10) {
-                        ThemeSlotIconView(slot: .tabBookshelf, size: 14, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .tabDiscover, size: 14, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .tabSettings, size: 14, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .tabSearch, size: 14, explicitPack: session.draft)
-                    }
-                    .foregroundStyle(previewPalette.accent)
-                }
-                .padding(12)
-                .studyCard(previewPalette)
             }
-            .padding(14)
         }
-        .frame(height: 152)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(previewPalette.cardBorder, lineWidth: 0.9)
-        )
+        if dropCapEnabled,
+           let second = raw.index(raw.startIndex, offsetBy: 1, limitedBy: raw.endIndex),
+           let s = AttributedString.Index(raw.startIndex, within: attr),
+           let e = AttributedString.Index(second, within: attr) {
+            attr[s..<e].font = Font(titleStyle.fontFamily?.uiFont(size: baseSize * 1.45, weight: .bold) ?? liveTypographyPreset.fontFamily.uiFont(size: baseSize * 1.45, weight: .bold))
+            attr[s..<e].foregroundColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? defaultAccent
+        }
+        return attr
     }
 
-    private func previewMarginText(for slot: ReaderMarginSlot) -> String {
+    private func hotspotBadge(_ text: String, accent: Color, fg: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(accent, in: Capsule())
+    }
+
+    func previewMarginText(for slot: ReaderMarginSlot) -> String {
         switch slot {
         case .none: return ""
         case .bookTitle: return "长安夜雨"
-        case .chapterTitle: return "第一章 朱雀街"
-        case .progressPercent: return "36.2%"
-        case .pageNumber: return "3 / 12"
+        case .chapterTitle: return "第十二章 朱雀街"
+        case .progressPercent: return "38.4%"
+        case .pageNumber: return "3 / 9"
         case .time: return "21:30"
-        case .battery: return "88%"
-        case .timeAndBattery: return "21:30 · 88%"
+        case .battery: return "86%"
+        case .timeAndBattery: return "21:30  86%"
         }
+    }
+}
+
+// MARK: - Subtle Direct-Tap Hotspot Frame Modifier
+
+private extension View {
+    func hotspotHighlight(
+        active: Bool,
+        tag: String,
+        accent: Color,
+        palette: AppSkinPalette
+    ) -> some View {
+        self
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        active ? accent : accent.opacity(0.24),
+                        style: StrokeStyle(lineWidth: active ? 1.4 : 0.7, dash: active ? [] : [4, 3])
+                    )
+            )
+            .overlay(alignment: .topTrailing) {
+                if active {
+                    Text(tag)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(accent, in: Capsule())
+                        .offset(x: -2, y: -7)
+                }
+            }
     }
 }

@@ -419,10 +419,10 @@ extension ReaderViewModel {
         return String(data: data, encoding: .utf8)
     }
 
-    func resolveStructuredContent(for chapter: Chapter) async throws -> ParsedStructuredChapter {
+    func resolveStructuredContent(for chapter: Chapter, ignoreCache: Bool = false) async throws -> ParsedStructuredChapter {
         let generation = currentPrivacyGeneration()
         try checkPrivacyGeneration(generation)
-        if let cached = chapter.cachedContent, !cached.isEmpty {
+        if !ignoreCache, let cached = chapter.cachedContent, !cached.isEmpty {
             let comments = decodeCachedComments(from: chapter.cachedCommentsJSON)
             return ParsedStructuredChapter(plainText: cached, comments: comments)
         }

@@ -442,7 +442,9 @@ final class ReaderSettingsStore {
             fontSize: fontSize,
             lineSpacing: lineSpacing,
             paragraphSpacing: paragraphSpacing,
-            horizontalMargin: horizontalMargin,
+            horizontalMargin: (leftMargin + rightMargin) * 0.5,
+            leftMargin: leftMargin,
+            rightMargin: rightMargin,
             firstLineIndentEnabled: firstLineIndentEnabled,
             letterSpacing: letterSpacing,
             verticalMarginTop: topMargin,
@@ -456,9 +458,9 @@ final class ReaderSettingsStore {
         customFontPostScriptName = ""
         fontSize = min(max(preset.fontSize, 13), 32)
         lineSpacing = min(max(preset.lineSpacing, 4), 24)
-        paragraphSpacing = min(max(preset.paragraphSpacing, 6), 32)
-        leftMargin = min(max(preset.horizontalMargin, 8), 60)
-        rightMargin = min(max(preset.horizontalMargin, 8), 60)
+        paragraphSpacing = min(max(preset.paragraphSpacing, 4), 32)
+        leftMargin = min(max(preset.resolvedLeftMargin, 8), 60)
+        rightMargin = min(max(preset.resolvedRightMargin, 8), 60)
         topMargin = min(max(preset.verticalMarginTop, 0), 60)
         bottomMargin = min(max(preset.verticalMarginBottom, 0), 60)
         letterSpacing = min(max(preset.letterSpacing, -1), 6)

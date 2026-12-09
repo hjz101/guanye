@@ -1,19 +1,30 @@
 import SwiftData
 import SwiftUI
 
-/// De-bloated root Settings hub: 1 concise Reading Journal summary card + 4 logical Level-2 hubs
-/// so related settings live together cleanly instead of 17 flat rows on one page.
+/// Plan 1 Settings Layout: Bento Dashboard (Journal 7-Day Mini Chart + Visual Theme & Asset Library Tiles)
+/// followed by direct Level-1 single-line grouped entries (zero Level-2 middlemen).
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     @Query private var bookSources: [BookSourceRecord]
+    @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
 
+    @State private var highlightRuleStore = HighlightRuleStore.shared
+    @State private var aiCompanion = AIReadingCompanionStore.shared
+    @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
+    @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var activePack: ThemePack {
+        themeManager.effectivePack(for: colorScheme)
     }
 
     private var sessionSnapshots: [ReadingSessionSnapshot] {
@@ -34,138 +45,619 @@ struct SettingsView: View {
         ReadingStatsCalculator.streakDays(sessions: sessionSnapshots)
     }
 
+    private var last7DayPoints: [DailyReadingPoint] {
+        ReadingStatsCalculator.last7Days(sessions: sessionSnapshots)
+    }
+
     private var enabledSourcesCount: Int {
         bookSources.filter(\.enabled).count
+    }
+
+    private var enabledReplaceCount: Int {
+        replaceRules.filter(\.isEnabled).count
+    }
+
+    private var libraryAssets: [ThemeLibraryAsset] {
+        _ = themeManager.assetLibraryRevision
+        return themeManager.assetStore.libraryAssets(kind: nil, includeBuiltInSVG: true)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("设置")
-                        .font(.appTitle(size: 32, weight: .bold, palette: palette))
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 2)
-                        .padding(.top, 4)
+                VStack(alignment: .leading, spacing: 11) {
+                    // 1. Minimal Header + Quick Appearance Orb
+                    HStack(alignment: .center) {
+                        Text("设置")
+                            .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                            .foregroundStyle(palette.inkPrimary)
 
-                    // 1. Compact Reading Journal Entry (Stats + Goals + Notes consolidated)
-                    NavigationLink {
-                        SettingsJournalHubView()
-                    } label: {
-                        HStack(spacing: 14) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("阅读手账 · 统计 / 目标 / 笔记")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkMuted)
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text("今日 \(todayMinutes) 分钟")
-                                        .font(.title3.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(palette.inkPrimary)
-                                    if streakDays > 0 {
-                                        Text("· 连续 \(streakDays) 天")
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                themeManager.appearanceMode = (colorScheme == .dark) ? .light : .dark
+                            }
+                        } label: {
+                            Image(systemName: colorScheme == .dark ? "moon.stars.fill" : "sun.max.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 40, height: 40)
+                                .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Circle())
+                        .contextMenu {
+                            ForEach(AppAppearanceMode.allCases) { mode in
+                                Button {
+                                    themeManager.appearanceMode = mode
+                                } label: {
+                                    if themeManager.appearanceMode == mode {
+                                        Label(mode.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(mode.displayName)
                                     }
                                 }
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .accessibilityLabel("切换浅色与深色模式")
+                    }
+                    .padding(.top, 4)
+
+                    // 2. Bento Top Strip: Reading Journal + 7-Day Mini Bar Chart (Direct to Stats)
+                    NavigationLink {
+                        ReadingStatsView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            HStack(spacing: 6) {
+                                Text("阅读手账")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("·")
+                                    .foregroundStyle(palette.inkMuted)
+                                Text("今日 \(todayMinutes) 分钟")
+                                    .font(.subheadline.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(palette.inkPrimary)
+                                if streakDays > 0 {
+                                    Text("· 连续 \(streakDays) 天")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
+                            }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+
+                            Spacer(minLength: 6)
+
+                            mini7DayBarChart
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 15)
+                        .frame(minHeight: 52)
                         .groupedStudyCard(palette)
                     }
                     .buttonStyle(.plain)
 
-                    // 2. Four Logical Level-2 Hubs
-                    VStack(spacing: 0) {
+                    // 3. Bento 2-Column Visual Tiles: Appearance Theme + Asset Library
+                    HStack(spacing: 12) {
                         NavigationLink {
-                            SettingsAppearanceHubView()
+                            ThemeStudioView()
                         } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsTheme,
-                                title: "外观与自定义主题",
-                                subtitle: "液态玻璃 · 3+1/4+1 底栏 · 主题工坊与图标",
-                                badge: themeManager.effectivePack(for: colorScheme).name,
-                                accentBadge: true
-                            )
+                            themeBentoTile
                         }
                         .buttonStyle(.plain)
 
-                        Divider().opacity(0.3).padding(.leading, 47)
-
                         NavigationLink {
-                            SettingsReadingHubView()
+                            ThemeAssetLibraryView()
                         } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .readerTypography,
-                                title: "阅读、听书与 AI 伴读",
-                                subtitle: "默认排版 · 页眉页脚 · TTS 语音 · AI 接口",
-                                badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))"
-                            )
+                            assetLibraryBentoTile
                         }
                         .buttonStyle(.plain)
+                    }
 
-                        Divider().opacity(0.3).padding(.leading, 47)
-
+                    // 4. Group 1: Book Sources & Interfaces
+                    settingsGroupCard {
                         NavigationLink {
-                            SettingsSourcesHubView()
+                            BookSourceManagerView()
                         } label: {
-                            SettingsHubRow(
+                            SettingsCompactRow(
                                 palette: palette,
                                 slot: .settingsSources,
-                                title: "内容源与净化规则",
-                                subtitle: "书源登录配置 · API / OPDS · 替换与高亮",
-                                badge: "\(enabledSourcesCount) 源",
+                                title: "开源书源 3.0",
+                                badge: "\(enabledSourcesCount) 启用",
                                 accentBadge: enabledSourcesCount > 0
                             )
                         }
                         .buttonStyle(.plain)
 
-                        Divider().opacity(0.3).padding(.leading, 47)
+                        Divider().opacity(0.28).padding(.leading, 44)
 
                         NavigationLink {
-                            SettingsDataHubView()
+                            CustomAPISettingsView()
                         } label: {
-                            SettingsHubRow(
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsAPI,
+                                title: "自有后端 API",
+                                badge: apiConfig.baseURL.isEmpty ? "未配置" : "已连接",
+                                accentBadge: !apiConfig.baseURL.isEmpty
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            OPDSCatalogListView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                systemImage: "books.vertical.circle",
+                                title: "私有书库 OPDS",
+                                badge: "HTTPS"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 5. Group 2: Reading, TTS, AI & Notes
+                    settingsGroupCard {
+                        Button {
+                            showTypographySheet = true
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .readerTypography,
+                                title: "默认正文排版与翻页",
+                                badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))",
+                                accentBadge: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            TTSEngineConfigView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .readerTTS,
+                                title: "听书引擎与 AI 语音",
+                                badge: ttsPlayer.selectedVoiceDisplayName,
+                                accentBadge: ttsPlayer.engineConfig.activeEngine != .system
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            AICompanionSettingsView()
+                        } label: {
+                            let modelBadge = aiCompanion.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .readerAI,
+                                title: "AI 伴读助手",
+                                badge: aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "未配置",
+                                accentBadge: aiCompanion.isConfigured
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            ReadingNotesLibraryView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                systemImage: "quote.opening",
+                                title: "书房摘录与划线本"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 6. Group 3: Text Rules
+                    settingsGroupCard {
+                        NavigationLink {
+                            ReplaceRulesView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsReplace,
+                                title: "正文净化规则",
+                                badge: "\(enabledReplaceCount) 启用",
+                                accentBadge: enabledReplaceCount > 0
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            HighlightRulesView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .readerHighlight,
+                                title: "正文高亮规则",
+                                badge: "\(highlightRuleStore.enabledCount) 启用",
+                                accentBadge: highlightRuleStore.enabledCount > 0
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 7. Group 4: Sync, Transfer & Storage
+                    settingsGroupCard {
+                        NavigationLink {
+                            WebDAVSettingsView()
+                        } label: {
+                            SettingsCompactRow(
                                 palette: palette,
                                 slot: .settingsWebDAV,
-                                title: "同步、缓存与诊断",
-                                subtitle: "WebDAV · Wi-Fi 传书 · 隐私锁 · 诊断日志",
+                                title: "WebDAV 云备份",
+                                badge: "配置"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            WiFiTransferView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsWiFi,
+                                title: "局域网 Wi-Fi 传书",
+                                badge: "开启",
+                                accentBadge: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            OfflineDownloadCenterView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                systemImage: "arrow.down.circle",
+                                title: "离线下载中心",
+                                badge: "队列"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            CacheStorageView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                systemImage: "internaldrive",
+                                title: "缓存与存储空间",
                                 badge: ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
                             )
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
-                    .groupedStudyCard(palette)
 
-                    // 3. Minimal Colophon
+                    // 8. Group 5: Privacy & Diagnostics
+                    settingsGroupCard {
+                        HStack(spacing: 12) {
+                            ThemeSlotIconView(slot: .settingsPrivacy, size: 14, weight: .semibold)
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 30, height: 30)
+                                .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                            Text("书房隐私锁")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 8)
+
+                            Toggle("", isOn: Binding(
+                                get: { settings.appLockEnabled },
+                                set: { settings.appLockEnabled = $0 }
+                            ))
+                            .labelsHidden()
+                            .tint(palette.accent)
+                        }
+                        .frame(minHeight: 48)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            DiagnosticLogsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsLogs,
+                                title: "诊断与运行日志",
+                                badge: detailedLoggingEnabled ? "详细" : "标准",
+                                accentBadge: detailedLoggingEnabled
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 9. Minimal Colophon
                     HStack(spacing: 4) {
                         Text("观页")
-                            .font(.appTitle(size: 12.5, weight: .semibold, palette: palette))
+                            .font(.appTitle(size: 12, weight: .semibold, palette: palette))
                             .foregroundStyle(palette.inkSecondary)
                         Text("· v0.2.0")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(palette.inkMuted)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .padding(.bottom, 32)
+                .padding(.bottom, 96)
             }
             .trackDockScrollCollapse()
             .groupedStudyCanvas(palette)
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showTypographySheet) {
+                ReaderSettingsSheet(showHeaderPreview: true) {}
+                    .presentationDetents([.height(486), .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+            }
             .onAppear {
                 coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
+                detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
             }
         }
+    }
+
+    // MARK: - Bento Subviews
+
+    private var mini7DayBarChart: some View {
+        let points = last7DayPoints
+        let peak = max(points.map(\.minutes).max() ?? 0, 1)
+
+        return HStack(alignment: .bottom, spacing: 3.5) {
+            ForEach(Array(points.enumerated()), id: \.offset) { idx, pt in
+                let ratio = CGFloat(pt.minutes) / CGFloat(peak)
+                let barHeight = max(4, ratio * 22)
+                let isToday = (idx == points.count - 1)
+                Capsule()
+                    .fill(pt.minutes > 0 ? (isToday ? palette.accent : palette.accent.opacity(0.55)) : palette.inkMuted.opacity(0.24))
+                    .frame(width: 4, height: barHeight)
+            }
+        }
+        .frame(height: 24, alignment: .bottom)
+    }
+
+    private var themeBentoTile: some View {
+        let pack = activePack
+        let packPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        let bgFilename = pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("外观与主题")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        packPalette.accent.opacity(0.75),
+                        packPalette.canvasTop,
+                        packPalette.accent.opacity(0.35)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                if let img = themeManager.assetStore.image(named: bgFilename) {
+                    GeometryReader { geo in
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    }
+                }
+            }
+            .frame(height: 60)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+            )
+
+            HStack {
+                Text(pack.name)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.inkMuted.opacity(0.8))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupedStudyCard(palette)
+    }
+
+    private var assetLibraryBentoTile: some View {
+        let assets = libraryAssets
+        let wallpapers = assets.filter { $0.kind == .wallpaper }
+        let icons = assets.filter { $0.kind == .icon }
+        let firstSVG = assets.first(where: { $0.kind == .svg })?.svgContent
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("主题素材库")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            HStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.accent.opacity(0.14))
+                    if let wp = wallpapers.first, let img = themeManager.assetStore.image(named: wp.filename) {
+                        GeometryReader { geo in
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        }
+                    } else {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(spacing: 6) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.cardElevated)
+                        if let icon = icons.first, let img = themeManager.assetStore.image(named: icon.filename) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 18, height: 18)
+                        } else {
+                            Image(systemName: "app.grid")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.cardElevated)
+                        if let firstSVG {
+                            ThemeLibrarySVGPreview(svgXML: firstSVG, palette: palette, size: CGSize(width: 36, height: 16))
+                        } else {
+                            Image(systemName: "scribble.variable")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: 46, height: 60)
+            }
+
+            HStack {
+                Text("\(assets.count) 项")
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.inkMuted.opacity(0.8))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupedStudyCard(palette)
+    }
+
+    private func settingsGroupCard<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .padding(.horizontal, 14)
+        .groupedStudyCard(palette)
+    }
+}
+
+// MARK: - Compact Single-Line Settings Row (Zero Verbose Subtitles)
+
+private struct SettingsCompactRow: View {
+    let palette: AppSkinPalette
+    let icon: String
+    let iconSlot: ThemeIconSlot?
+    let title: String
+    var badge: String? = nil
+    var accentBadge: Bool = false
+
+    init(
+        palette: AppSkinPalette,
+        slot: ThemeIconSlot,
+        title: String,
+        badge: String? = nil,
+        accentBadge: Bool = false
+    ) {
+        self.palette = palette
+        self.icon = slot.defaultSymbol
+        self.iconSlot = slot
+        self.title = title
+        self.badge = badge
+        self.accentBadge = accentBadge
+    }
+
+    init(
+        palette: AppSkinPalette,
+        systemImage: String,
+        title: String,
+        badge: String? = nil,
+        accentBadge: Bool = false
+    ) {
+        self.palette = palette
+        self.icon = systemImage
+        self.iconSlot = nil
+        self.title = title
+        self.badge = badge
+        self.accentBadge = accentBadge
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let iconSlot {
+                    ThemeSlotIconView(slot: iconSlot, size: 14, weight: .semibold)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                }
+            }
+            .foregroundStyle(palette.accent)
+            .frame(width: 30, height: 30)
+            .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if let badge, !badge.isEmpty {
+                Text(badge)
+                    .font(.caption.monospacedDigit().weight(accentBadge ? .semibold : .regular))
+                    .foregroundStyle(accentBadge ? palette.accent : palette.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.inkMuted.opacity(0.8))
+        }
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
     }
 }

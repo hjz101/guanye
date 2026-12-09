@@ -13,13 +13,15 @@ struct ThemeStudioView: View {
     }
 
     enum ThemeTargetScope: String, CaseIterable, Identifiable {
-        case global = "全局界面"
-        case reader = "阅读专属"
+        case global = "全局"
+        case reader = "阅读"
         var id: String { rawValue }
     }
 
     @State private var editorPresentation: ThemeEditorPresentation
     @State var selectedScope: ThemeTargetScope = .global
+    @State var centeredPackID: String?
+    @State var expandedCardPackID: String?
     @State var previewingPack: ThemePack?
     @State var statusBanner: String?
     @State var exportItem: ShareableURL?
@@ -30,11 +32,6 @@ struct ThemeStudioView: View {
         _exportItem = State(initialValue: initialExportURL.map { ShareableURL(url: $0) })
         _editorPresentation = State(initialValue: editorPresentation)
     }
-
-    private let galleryColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
 
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -52,103 +49,194 @@ struct ThemeStudioView: View {
         selectedScope == .global ? activeGlobalPack : activeReaderPack
     }
 
+    var orderedCarouselPacks: [ThemePack] {
+        themeManager.customPacks + ThemePack.builtInPacks
+    }
+
+    var currentCarouselPack: ThemePack {
+        if let centeredPackID, let found = orderedCarouselPacks.first(where: { $0.id == centeredPackID }) {
+            return found
+        }
+        return focusedPack
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if let statusBanner {
-                    statusNoticeBanner(statusBanner)
+        VStack(spacing: 12) {
+            // 1. Compact Sub-Header: Scope (Global | Reader) + Appearance Mode Menu
+            HStack(spacing: 10) {
+                HStack(spacing: 3) {
+                    ForEach(ThemeTargetScope.allCases) { scope in
+                        let selected = (selectedScope == scope)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                selectedScope = scope
+                                expandedCardPackID = nil
+                                centeredPackID = (scope == .global ? activeGlobalPack.id : activeReaderPack.id)
+                            }
+                        } label: {
+                            Text(scope.rawValue)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .contentShape(Capsule())
+                                .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+
+                if selectedScope == .reader && themeManager.readerPackID != nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            themeManager.selectReaderPack(nil)
+                            centeredPackID = activeGlobalPack.id
+                            statusBanner = "阅读主题已恢复跟随全局"
+                        }
+                    } label: {
+                        Text("跟随全局")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 34)
+                            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
                 }
 
-                if let warning = themeManager.storageError ?? themeManager.storageWarning {
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .studyCard(palette, cornerRadius: 14)
-                }
+                Spacer(minLength: 4)
 
-                // 1. Scope Switcher: Global App Theme vs Independent Reader Theme
-                scopeSelectorBar
-
-                // 2. Focused Active Theme Stage (Live Native Liquid Glass Preview)
-                activeThemeHeroCard
-
-                // 3. Compact Appearance Mode Strip (System / Light / Dark)
-                compactAppearanceBar
-
-                // 4. My Custom Themes (2-Column Gallery)
-                if !themeManager.customPacks.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        sectionHeader(
-                            title: "我的主题",
-                            count: themeManager.customPacks.count,
-                            trailingHint: selectedScope == .global ? "点按设为全局 · ⋯ 管理" : "点按设为阅读主题 · ⋯ 管理"
-                        )
-
-                        LazyVGrid(columns: galleryColumns, spacing: 12) {
-                            ForEach(themeManager.customPacks) { pack in
-                                galleryCard(for: pack)
+                Menu {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                themeManager.appearanceMode = mode
+                            }
+                        } label: {
+                            if themeManager.appearanceMode == mode {
+                                Label(mode.shortName, systemImage: "checkmark")
+                            } else {
+                                Text(mode.shortName)
                             }
                         }
                     }
-                }
-
-                // 5. Official Built-in Themes (2-Column Gallery)
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionHeader(
-                        title: "官方主题",
-                        count: ThemePack.builtInPacks.count,
-                        trailingHint: "原生液态玻璃 · 可复制定制"
-                    )
-
-                    LazyVGrid(columns: galleryColumns, spacing: 12) {
-                        ForEach(ThemePack.builtInPacks) { pack in
-                            galleryCard(for: pack)
-                        }
-                    }
-                }
-
-                // 6. Single Level-2 Hub Row: Day/Night Schedule, App Icon & Asset Maintenance
-                NavigationLink {
-                    ThemePreferencesMaintenanceView(storageBytes: $storageBytes)
                 } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 36, height: 36)
-                            .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("外观偏好、定时与素材维护")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                            Text(maintenanceSummarySubtitle)
-                                .font(.caption)
-                                .foregroundStyle(palette.inkMuted)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Image(systemName: "chevron.right")
+                    HStack(spacing: 5) {
+                        Image(systemName: appearanceModeIcon)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(themeManager.appearanceMode.shortName)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkMuted)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 56)
-                    .studyCard(palette, cornerRadius: 18)
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
-                .buttonStyle(.plain)
+                .accessibilityLabel("外观模式切换")
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 32)
+            .padding(.top, 4)
+
+            if let statusBanner {
+                statusNoticeBanner(statusBanner)
+                    .padding(.horizontal, 16)
+            }
+
+            if let warning = themeManager.storageError ?? themeManager.storageWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .studyCard(palette, cornerRadius: 14)
+                    .padding(.horizontal, 16)
+            }
+
+            // 2. Lock-Screen Style Large Theme Card Carousel
+            GeometryReader { geo in
+                let cardWidth = min(max(geo.size.width * 0.76, 252), 340)
+                let sideInset = max(16, (geo.size.width - cardWidth) * 0.5)
+                let cardHeight = min(max(geo.size.height - 8, 340), 500)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 16) {
+                        ForEach(orderedCarouselPacks) { pack in
+                            lockScreenThemeCard(
+                                for: pack,
+                                width: cardWidth,
+                                height: cardHeight
+                            )
+                            .id(pack.id)
+                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                content
+                                    .scaleEffect(phase.isIdentity ? 1.0 : 0.93)
+                                    .opacity(phase.isIdentity ? 1.0 : 0.78)
+                            }
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.horizontal, sideInset)
+                    .padding(.vertical, 4)
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $centeredPackID)
+                .onChange(of: centeredPackID) { _, newID in
+                    if expandedCardPackID != nil && expandedCardPackID != newID {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            expandedCardPackID = nil
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+
+            // 3. Compact Page Dots + Hint
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(orderedCarouselPacks) { pack in
+                        let active = (currentCarouselPack.id == pack.id)
+                        Capsule()
+                            .fill(active ? palette.accent : palette.inkMuted.opacity(0.32))
+                            .frame(width: active ? 18 : 6, height: 6)
+                            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: currentCarouselPack.id)
+                    }
+                }
+
+                Text(currentCarouselPack.tagline.isEmpty ? "轻点卡片应用或进入点选编辑" : currentCarouselPack.tagline)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                    .padding(.horizontal, 24)
+            }
+
+            // 4. Bottom Compact System Bar (App Icons · Day/Night Schedule · 3+1/4+1 Dock)
+            NavigationLink {
+                ThemePreferencesMaintenanceView(storageBytes: $storageBytes)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                    Text("桌面图标 · 日夜定时 · 底栏模式")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
         }
         .groupedStudyCanvas(palette)
-        .navigationTitle("主题工坊")
+        .navigationTitle("外观与自定义主题")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -175,9 +263,11 @@ struct ThemeStudioView: View {
                         Label("粘贴主题口令 / JSON", systemImage: "doc.on.clipboard")
                     }
                 } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 18, weight: .semibold))
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.accent)
+                        .frame(width: 32, height: 32)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
                 .accessibilityLabel("新建或导入主题")
             }
@@ -185,6 +275,9 @@ struct ThemeStudioView: View {
         .hidesMainDock()
         .onAppear {
             storageBytes = themeManager.assetStorageBytes()
+            if centeredPackID == nil {
+                centeredPackID = focusedPack.id
+            }
         }
         .sheet(item: $editorPresentation.pack, onDismiss: {
             finishEditing()
@@ -226,39 +319,51 @@ struct ThemeStudioView: View {
                 set: { if !$0 { packPendingDelete = nil } }
             ),
             presenting: packPendingDelete
-        ) { target in
+        ) { pack in
+            Button("取消", role: .cancel) { packPendingDelete = nil }
             Button("删除", role: .destructive) {
-                if themeManager.deletePack(target.id) {
+                if themeManager.deletePack(pack.id) {
                     storageBytes = themeManager.assetStorageBytes()
-                    statusBanner = "已删除主题「\(target.name)」"
+                    expandedCardPackID = nil
+                    centeredPackID = focusedPack.id
+                    statusBanner = "已删除主题「\(pack.name)」"
                 } else {
                     statusBanner = themeManager.storageError
                 }
                 packPendingDelete = nil
             }
-            Button("取消", role: .cancel) {
-                packPendingDelete = nil
-            }
-        } message: { target in
-            Text("「\(target.name)」及其专属壁纸、自定义图标将被永久移除，无法撤销。")
+        } message: { pack in
+            Text("主题「\(pack.name)」将被移除，已收录进素材库的壁纸与图标不会受影响。")
         }
     }
 
-    // MARK: - Editing Session Lifecycle
+    private var appearanceModeIcon: String {
+        switch themeManager.appearanceMode {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.stars.fill"
+        }
+    }
 
     func openEditor(_ pack: ThemePack) {
+        expandedCardPackID = nil
         editorPresentation.open(pack)
     }
 
     private func finishEditing() {
-        guard let session = editorPresentation.session else { return }
-        if editorPresentation.finish(using: themeManager) {
-            statusBanner = nil
-            if themeManager.activePackID == session.draft.id {
-                settings.appSkin = session.draft.baseSkin
-            }
-        } else {
+        let editingID = editorPresentation.session?.draft.id
+        if !editorPresentation.finish(using: themeManager) {
             statusBanner = themeManager.storageError
+        } else if let editingID,
+                  let saved = themeManager.allPacks.first(where: { $0.id == editingID }) {
+            if themeManager.activePackID == saved.id {
+                settings.appSkin = saved.baseSkin
+            }
+            let affectsReader = (themeManager.readerPackID == saved.id)
+                || (themeManager.readerPackID == nil && themeManager.activePackID == saved.id)
+            if affectsReader, let preset = saved.typographyPreset {
+                settings.applyTypographyPreset(preset)
+            }
         }
         storageBytes = themeManager.assetStorageBytes()
     }

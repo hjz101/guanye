@@ -1,44 +1,94 @@
 import Observation
 import SwiftUI
 
+enum ReadingJournalCardSize: String, Codable, Equatable, Sendable {
+    case wide
+    case half
+
+    var displayName: String {
+        switch self {
+        case .wide: return "宽卡"
+        case .half: return "半宽"
+        }
+    }
+}
+
 enum ReadingJournalModule: String, CaseIterable, Identifiable, Codable, Sendable {
     case kpiSummary
+    case calendarDiary
+    case unifiedHeatmap
+    case mediaBreakdown
+    case recentBooks
+    case quoteHighlight
+    case bookLeaderboard
+    case monthlyReport
+    // Optional standalone chart cards (collapsed into `unifiedHeatmap` by default; toggleable in layout editor)
     case calendarHeatmap
     case timeSlotHeatmap
-    case mediaBreakdown
     case weeklyStreakBands
     case sevenDayChart
     case goalsJournal
-    case bookLeaderboard
-    case monthlyReport
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .kpiSummary: return "核心阅读指标"
-        case .calendarHeatmap: return "阅读日历方格热力图"
-        case .timeSlotHeatmap: return "星期 × 24小时时段热力图"
-        case .mediaBreakdown: return "阅读媒体类型热力对比"
-        case .weeklyStreakBands: return "连续打卡与周趋势热力条"
-        case .sevenDayChart: return "近七日柱状趋势"
-        case .goalsJournal: return "每日读听目标与打卡月历"
-        case .bookLeaderboard: return "书目阅读时长排行"
+        case .kpiSummary: return "今日进度环与统计"
+        case .calendarDiary: return "手账打卡书封月历"
+        case .unifiedHeatmap: return "多合一阅读热力图"
+        case .mediaBreakdown: return "媒体类型占比"
+        case .recentBooks: return "最近在读书封"
+        case .quoteHighlight: return "精选书房金句"
+        case .bookLeaderboard: return "书目阅读时长榜"
         case .monthlyReport: return "书房月报长图"
+        case .calendarHeatmap: return "独立日历方格热力图"
+        case .timeSlotHeatmap: return "独立 24 小时时段热力图"
+        case .weeklyStreakBands: return "独立周趋势热力条"
+        case .sevenDayChart: return "独立近七日柱状图"
+        case .goalsJournal: return "每日读听目标与打卡月历"
         }
     }
 
     var systemImage: String {
         switch self {
         case .kpiSummary: return "gauge.with.needle"
-        case .calendarHeatmap: return "square.grid.3x3.fill"
-        case .timeSlotHeatmap: return "clock.badge.checkmark"
+        case .calendarDiary: return "calendar"
+        case .unifiedHeatmap: return "square.grid.3x3.fill"
         case .mediaBreakdown: return "chart.bar.doc.horizontal"
+        case .recentBooks: return "books.vertical"
+        case .quoteHighlight: return "quote.opening"
+        case .bookLeaderboard: return "list.number"
+        case .monthlyReport: return "sparkles.rectangle.stack"
+        case .calendarHeatmap: return "calendar.day.timeline.left"
+        case .timeSlotHeatmap: return "clock.badge.checkmark"
         case .weeklyStreakBands: return "flame.fill"
         case .sevenDayChart: return "chart.bar.fill"
         case .goalsJournal: return "target"
-        case .bookLeaderboard: return "books.vertical.fill"
-        case .monthlyReport: return "calendar.badge.clock"
+        }
+    }
+
+    var supportsHalfWidth: Bool {
+        switch self {
+        case .mediaBreakdown, .recentBooks: return true
+        default: return false
+        }
+    }
+
+    var defaultEnabled: Bool {
+        switch self {
+        case .kpiSummary, .calendarDiary, .unifiedHeatmap, .mediaBreakdown,
+             .recentBooks, .quoteHighlight, .bookLeaderboard, .monthlyReport:
+            return true
+        case .calendarHeatmap, .timeSlotHeatmap, .weeklyStreakBands,
+             .sevenDayChart, .goalsJournal:
+            return false
+        }
+    }
+
+    var defaultSize: ReadingJournalCardSize {
+        switch self {
+        case .mediaBreakdown, .recentBooks: return .half
+        default: return .wide
         }
     }
 }
@@ -46,6 +96,18 @@ enum ReadingJournalModule: String, CaseIterable, Identifiable, Codable, Sendable
 struct ReadingJournalModuleConfig: Identifiable, Codable, Equatable, Sendable {
     let id: ReadingJournalModule
     var isEnabled: Bool
+    var size: ReadingJournalCardSize?
+
+    var resolvedSize: ReadingJournalCardSize {
+        guard id.supportsHalfWidth else { return .wide }
+        return size ?? id.defaultSize
+    }
+
+    init(id: ReadingJournalModule, isEnabled: Bool, size: ReadingJournalCardSize? = nil) {
+        self.id = id
+        self.isEnabled = isEnabled
+        self.size = size
+    }
 }
 
 @Observable
@@ -54,7 +116,7 @@ final class ReadingJournalLayoutStore {
     static let shared = ReadingJournalLayoutStore()
 
     private let defaults: UserDefaults
-    private let key = "journal.modulesLayout.v1"
+    private let key = "journal.modulesLayout.v2"
 
     var items: [ReadingJournalModuleConfig] {
         didSet { save() }
@@ -67,7 +129,7 @@ final class ReadingJournalLayoutStore {
            !decoded.isEmpty {
             let existing = Set(decoded.map(\.id))
             let missing = ReadingJournalModule.allCases.filter { !existing.contains($0) }
-                .map { ReadingJournalModuleConfig(id: $0, isEnabled: true) }
+                .map { ReadingJournalModuleConfig(id: $0, isEnabled: $0.defaultEnabled, size: $0.defaultSize) }
             self.items = decoded + missing
         } else {
             self.items = Self.defaultItems
@@ -75,16 +137,32 @@ final class ReadingJournalLayoutStore {
     }
 
     static var defaultItems: [ReadingJournalModuleConfig] {
-        ReadingJournalModule.allCases.map { ReadingJournalModuleConfig(id: $0, isEnabled: true) }
+        ReadingJournalModule.allCases.map {
+            ReadingJournalModuleConfig(id: $0, isEnabled: $0.defaultEnabled, size: $0.defaultSize)
+        }
+    }
+
+    var enabledConfigs: [ReadingJournalModuleConfig] {
+        items.filter(\.isEnabled)
     }
 
     var enabledModules: [ReadingJournalModule] {
         items.filter(\.isEnabled).map(\.id)
     }
 
+    func isEnabled(_ module: ReadingJournalModule) -> Bool {
+        items.first(where: { $0.id == module })?.isEnabled ?? module.defaultEnabled
+    }
+
     func setEnabled(_ module: ReadingJournalModule, enabled: Bool) {
         guard let idx = items.firstIndex(where: { $0.id == module }) else { return }
         items[idx].isEnabled = enabled
+    }
+
+    func toggleSize(_ module: ReadingJournalModule) {
+        guard module.supportsHalfWidth,
+              let idx = items.firstIndex(where: { $0.id == module }) else { return }
+        items[idx].size = (items[idx].resolvedSize == .half) ? .wide : .half
     }
 
     func move(from source: IndexSet, to destination: Int) {
@@ -427,6 +505,20 @@ struct ReadingJournalLayoutEditorSheet: View {
 
                             Spacer()
 
+                            if item.id.supportsHalfWidth {
+                                Button {
+                                    layoutStore.toggleSize(item.id)
+                                } label: {
+                                    Text(item.resolvedSize.displayName)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(palette.accent.opacity(0.11), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
                             Toggle("", isOn: Binding(
                                 get: { item.isEnabled },
                                 set: { layoutStore.setEnabled(item.id, enabled: $0) }
@@ -440,13 +532,13 @@ struct ReadingJournalLayoutEditorSheet: View {
                         layoutStore.move(from: source, to: destination)
                     }
                 } header: {
-                    Text("按住右侧把手拖动排序，开关可控制卡片是否展示")
+                    Text("拖动排序，开关可控制手账日历与各卡片显示，支持切换半宽/宽卡")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }
 
                 Section {
-                    Button("恢复默认顺序与全部显示") {
+                    Button("恢复默认推荐布局") {
                         layoutStore.resetToDefault()
                     }
                     .foregroundStyle(palette.accent)

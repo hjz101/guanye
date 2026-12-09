@@ -3,191 +3,274 @@ import UIKit
 
 extension ThemeStudioView {
 
-    // MARK: - Scope Selector (Global vs Independent Reader Theme)
+    // MARK: - Lock-Screen Large Theme Card (Tap to Reveal Apply / Edit Liquid Glass Popover)
 
-    var scopeSelectorBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("生效范围", selection: $selectedScope) {
-                ForEach(ThemeTargetScope.allCases) { scope in
-                    Text(scope.rawValue).tag(scope)
-                }
+    func lockScreenThemeCard(for pack: ThemePack, width: CGFloat, height: CGFloat) -> some View {
+        let isGlobalActive = (activeGlobalPack.id == pack.id)
+        let isReaderDedicated = (themeManager.readerPack?.id == pack.id)
+        let isScopeActive = (selectedScope == .global) ? isGlobalActive : (activeReaderPack.id == pack.id)
+        let isExpanded = (expandedCardPackID == pack.id)
+        let cardPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        let bgFilename = pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
+
+        return ZStack {
+            // Card Background Canvas (Wallpaper or Native Gradient)
+            LinearGradient(
+                colors: [cardPalette.canvasTop, cardPalette.canvasBottom],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            if let bgImg = themeManager.assetStore.blurredImage(named: bgFilename, radius: pack.chrome.backgroundBlur) {
+                Image(uiImage: bgImg)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipped()
+                cardPalette.canvasTop.opacity(min(max(pack.chrome.backgroundOverlayOpacity * 0.65, 0.08), 0.72))
             }
-            .pickerStyle(.segmented)
 
-            if selectedScope == .reader {
-                HStack(spacing: 8) {
-                    if let dedicated = themeManager.readerPack {
-                        Image(systemName: "book.pages.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                        Text("阅读页已独立使用「\(dedicated.name)」")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Button("跟随全局") {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                themeManager.selectReaderPack(nil)
-                            }
-                            statusBanner = "阅读主题已恢复跟随全局主题"
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                    } else {
-                        Image(systemName: "link")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkMuted)
-                        Text("阅读页当前跟随全局主题，点按下方任意卡片可独立指定")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .studyCard(palette, cornerRadius: 12)
-            }
-        }
-    }
-
-    // MARK: - Focused Active Theme Hero Stage
-
-    var activeThemeHeroCard: some View {
-        let pack = focusedPack
-        let stagePalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
-
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                ThemePaperSpecimenView(
-                    pack: pack,
-                    colorScheme: colorScheme,
-                    assetStore: themeManager.assetStore,
-                    compact: false
-                )
-                .frame(width: 92, height: 112)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(stagePalette.cardBorder, lineWidth: 0.7)
-                )
-
-                VStack(alignment: .leading, spacing: 6) {
+            // Main Content Layer
+            VStack(spacing: 12) {
+                // Header: Title + Status Pills
+                VStack(spacing: 6) {
                     HStack(spacing: 6) {
-                        Text(selectedScope == .global ? "当前全局" : (themeManager.readerPack == nil ? "阅读（跟随全局）" : "阅读专属"))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(stagePalette.accent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(stagePalette.accent.opacity(0.12), in: Capsule())
-
+                        if isGlobalActive {
+                            badgePill("全局使用中", accent: cardPalette.accent, fg: cardPalette.primaryButtonFg)
+                        }
+                        if isReaderDedicated {
+                            badgePill("阅读专属", accent: cardPalette.inkPrimary, fg: cardPalette.canvasTop)
+                        }
+                        if !isGlobalActive && !isReaderDedicated {
+                            badgePill(pack.isBuiltIn ? "官方" : "自定义", accent: cardPalette.cardSurface.opacity(0.88), fg: cardPalette.inkSecondary)
+                        }
+                        Spacer(minLength: 4)
                         Text(pack.chrome.glassStyle.displayName)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(stagePalette.inkSecondary)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(cardPalette.inkSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .liquidGlassSurface(stagePalette, in: Capsule(), interactive: false)
+                            .liquidGlassSurface(cardPalette, in: Capsule(), interactive: false)
                     }
 
                     Text(pack.name)
-                        .font(.appTitle(size: 20, weight: .bold, palette: stagePalette))
-                        .foregroundStyle(stagePalette.inkPrimary)
+                        .font(.appTitle(size: 21, weight: .bold, palette: cardPalette))
+                        .foregroundStyle(cardPalette.inkPrimary)
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
-                    Text(pack.tagline)
-                        .font(.caption)
-                        .foregroundStyle(stagePalette.inkSecondary)
-                        .lineLimit(2)
+                // Dual Live Mini Showcase: Left Reader Specimen + Right Mini Bookshelf
+                HStack(spacing: 10) {
+                    ThemePaperSpecimenView(
+                        pack: pack,
+                        colorScheme: colorScheme,
+                        assetStore: themeManager.assetStore,
+                        compact: false
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(cardPalette.cardBorder, lineWidth: 0.7)
+                    )
 
-                    Spacer(minLength: 2)
+                    miniBookshelfShowcase(for: pack, palette: cardPalette)
+                        .frame(width: max(84, width * 0.34))
+                        .frame(maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(cardPalette.cardBorder, lineWidth: 0.7)
+                        )
+                }
+                .frame(maxHeight: .infinity)
 
-                    // Live swatch dots
-                    HStack(spacing: 6) {
-                        Circle().fill(stagePalette.accent).frame(width: 12, height: 12)
-                        Circle().fill(stagePalette.canvasTop).frame(width: 12, height: 12)
-                            .overlay(Circle().strokeBorder(stagePalette.cardBorder, lineWidth: 0.6))
+                // Footer Hint or Swatches
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Circle().fill(cardPalette.accent).frame(width: 10, height: 10)
+                        Circle().fill(cardPalette.cardSurface).frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(cardPalette.cardBorder, lineWidth: 0.6))
                         if let pair = pack.readerPaper.resolvedPaperHexPair(isDark: colorScheme == .dark),
                            let ui = UIColor(hexString: pair.backgroundHex) {
-                            Circle().fill(Color(uiColor: ui)).frame(width: 12, height: 12)
-                                .overlay(Circle().strokeBorder(stagePalette.cardBorder, lineWidth: 0.6))
-                        }
-                        if !pack.iconOverrides.isEmpty {
-                            Text("\(pack.iconOverrides.count) 个自定义图标")
-                                .font(.caption2)
-                                .foregroundStyle(stagePalette.inkMuted)
+                            Circle().fill(Color(uiColor: ui)).frame(width: 10, height: 10)
+                                .overlay(Circle().strokeBorder(cardPalette.cardBorder, lineWidth: 0.6))
                         }
                     }
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.tap")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(isExpanded ? "轻点收起" : "点按应用或编辑")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(cardPalette.inkSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .liquidGlassSurface(cardPalette, in: Capsule(), interactive: false)
+                }
+            }
+            .padding(16)
+
+            // Floating Liquid Glass Action Overlay when Card is Tapped
+            if isExpanded {
+                VStack {
+                    Spacer()
+                    VStack(spacing: 10) {
+                        Button {
+                            activatePack(pack, for: selectedScope)
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                expandedCardPackID = nil
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isScopeActive ? "checkmark.circle.fill" : "sparkles")
+                                Text(selectedScope == .global
+                                     ? (isGlobalActive ? "已是当前全局主题" : "应用为全局主题")
+                                     : (isReaderDedicated ? "已是当前阅读主题" : "应用为阅读主题"))
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(LiquidGlassProminentButtonStyle(palette: cardPalette))
+
+                        Button {
+                            if pack.isBuiltIn {
+                                cloneAndEdit(pack)
+                            } else {
+                                openEditor(pack)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "pencil")
+                                Text(pack.isBuiltIn ? "复制并编辑主题" : "编辑主题")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(LiquidGlassCapsuleButtonStyle(palette: cardPalette))
+
+                        HStack(spacing: 0) {
+                            overlayMiniAction("复制", icon: "doc.on.doc", palette: cardPalette) {
+                                cloneAndEdit(pack)
+                            }
+                            overlayMiniAction("导出", icon: "square.and.arrow.up", palette: cardPalette) {
+                                expandedCardPackID = nil
+                                exportPack(pack)
+                            }
+                            overlayMiniAction("收录素材", icon: "square.stack.3d.up", palette: cardPalette) {
+                                let count = themeManager.collectAssetsIntoLibrary(from: pack)
+                                expandedCardPackID = nil
+                                statusBanner = count > 0
+                                    ? "已将「\(pack.name)」的 \(count) 项素材收录进素材库"
+                                    : "该主题无新图片素材可收录"
+                            }
+                            if !pack.isBuiltIn {
+                                overlayMiniAction("删除", icon: "trash", palette: cardPalette, isDestructive: true) {
+                                    expandedCardPackID = nil
+                                    packPendingDelete = pack
+                                }
+                            } else {
+                                overlayMiniAction("预览", icon: "eye", palette: cardPalette) {
+                                    expandedCardPackID = nil
+                                    previewingPack = pack
+                                }
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                    .padding(14)
+                    .liquidGlassSurface(cardPalette, in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
+                    .padding(12)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(
+                    isScopeActive ? cardPalette.accent : cardPalette.cardBorder,
+                    lineWidth: isScopeActive ? 2.2 : 0.9
+                )
+        )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.10), radius: 16, y: 8)
+        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .onTapGesture {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+                if centeredPackID != pack.id {
+                    centeredPackID = pack.id
+                }
+                expandedCardPackID = (expandedCardPackID == pack.id) ? nil : pack.id
+            }
+        }
+        .contextMenu {
+            packContextActions(for: pack)
+        }
+    }
+
+    private func overlayMiniAction(
+        _ title: String,
+        icon: String,
+        palette: AppSkinPalette,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(isDestructive ? palette.destructiveInk : palette.inkPrimary)
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func miniBookshelfShowcase(for pack: ThemePack, palette cardPalette: AppSkinPalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("书架")
+                    .font(.appTitle(size: 11, weight: .bold, palette: cardPalette))
+                    .foregroundStyle(cardPalette.inkPrimary)
+                Spacer()
+                ThemeSlotIconView(slot: .tabSearch, size: 9, weight: .semibold, explicitPack: pack)
+                    .foregroundStyle(cardPalette.accent)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 6) {
+                ForEach(0..<4, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(idx == 0 ? cardPalette.accent.opacity(0.26) : cardPalette.cardElevated)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(cardPalette.cardBorder, lineWidth: 0.5)
+                        )
+                        .frame(height: 36)
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    if pack.isBuiltIn {
-                        cloneAndEdit(pack)
-                    } else {
-                        openEditor(pack)
-                    }
-                } label: {
-                    Label(pack.isBuiltIn ? "复制并定制" : "编辑主题", systemImage: pack.isBuiltIn ? "doc.on.doc" : "slider.horizontal.3")
+            Spacer(minLength: 2)
+
+            HStack(spacing: 0) {
+                ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabSettings], id: \.self) { slot in
+                    ThemeSlotIconView(slot: slot, size: 9, weight: .semibold, explicitPack: pack)
+                        .foregroundStyle(slot == .tabBookshelf ? cardPalette.accent : cardPalette.inkMuted)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(LiquidGlassProminentButtonStyle(palette: stagePalette))
-
-                Button {
-                    previewingPack = pack
-                } label: {
-                    Label("全屏预览", systemImage: "eye")
-                }
-                .buttonStyle(LiquidGlassCapsuleButtonStyle(palette: stagePalette))
             }
+            .padding(.vertical, 5)
+            .liquidGlassSurface(cardPalette, in: Capsule(), interactive: false)
         }
-        .padding(16)
-        .studyCard(palette, cornerRadius: 22)
-    }
-
-    // MARK: - Compact Appearance Mode Bar
-
-    var compactAppearanceBar: some View {
-        @Bindable var manager = themeManager
-        return HStack(spacing: 12) {
-            Text("外观模式")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(palette.inkPrimary)
-
-            Spacer()
-
-            Picker("外观模式", selection: $manager.appearanceMode) {
-                ForEach(AppAppearanceMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 210)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .studyCard(palette, cornerRadius: 16)
-    }
-
-    // MARK: - Section Header & Status Banner
-
-    func sectionHeader(title: String, count: Int?, trailingHint: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
-            if let count {
-                Text("\(count)")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(palette.inkMuted)
-            }
-            Spacer()
-            if let trailingHint {
-                Text(trailingHint)
-                    .font(.caption2)
-                    .foregroundStyle(palette.inkMuted)
-            }
-        }
-        .padding(.horizontal, 2)
+        .padding(8)
+        .background(cardPalette.cardSurface.opacity(0.92))
     }
 
     func statusNoticeBanner(_ message: String) -> some View {
@@ -213,98 +296,12 @@ extension ThemeStudioView {
         .studyCard(palette, cornerRadius: 14)
     }
 
-    var maintenanceSummarySubtitle: String {
-        var parts: [String] = []
-        if themeManager.autoSwitchDayNightPacks {
-            parts.append(themeManager.useScheduledDayNight ? "定时日夜已开" : "跟随系统日夜")
-        } else {
-            parts.append("日夜调度关闭")
-        }
-        parts.append("素材 \(ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file))")
-        return parts.joined(separator: " · ")
-    }
-
-    // MARK: - 2-Column Gallery Card
-
-    func galleryCard(for pack: ThemePack) -> some View {
-        let isGlobalActive = (activeGlobalPack.id == pack.id)
-        let isReaderDedicated = (themeManager.readerPack?.id == pack.id)
-        let isSelectedForCurrentScope = (selectedScope == .global) ? isGlobalActive : (activeReaderPack.id == pack.id)
-        let cardPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                ThemePaperSpecimenView(
-                    pack: pack,
-                    colorScheme: colorScheme,
-                    assetStore: themeManager.assetStore,
-                    compact: true
-                )
-                .frame(height: 112)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(
-                            isSelectedForCurrentScope ? cardPalette.accent : cardPalette.cardBorder,
-                            lineWidth: isSelectedForCurrentScope ? 2 : 0.6
-                        )
-                )
-
-                // Scope badges
-                HStack(spacing: 4) {
-                    if isGlobalActive {
-                        badgePill("全局", accent: cardPalette.accent, fg: cardPalette.primaryButtonFg)
-                    }
-                    if isReaderDedicated {
-                        badgePill("阅读", accent: cardPalette.inkPrimary, fg: cardPalette.canvasTop)
-                    }
-                }
-                .padding(7)
-            }
-
-            HStack(spacing: 4) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(pack.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                    Text(pack.chrome.glassStyle.displayName)
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 2)
-
-                Menu {
-                    packContextActions(for: pack)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkSecondary)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
-                }
-            }
-            .padding(.horizontal, 4)
-        }
-        .padding(8)
-        .studyCard(palette, cornerRadius: 18)
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .onTapGesture {
-            activatePack(pack, for: selectedScope)
-        }
-        .contextMenu {
-            packContextActions(for: pack)
-        }
-    }
-
     private func badgePill(_ text: String, accent: Color, fg: Color) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold))
+            .font(.system(size: 10, weight: .bold))
             .foregroundStyle(fg)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(accent, in: Capsule())
     }
 
@@ -506,6 +503,7 @@ extension ThemeStudioView {
 
 struct ThemePreferencesMaintenanceView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Binding var storageBytes: Int64
 
@@ -560,6 +558,29 @@ struct ThemePreferencesMaintenanceView: View {
                     .padding(12)
                     .studyCard(palette, cornerRadius: 14)
                 }
+
+                // 0. Bottom Tab Bar Mode (3+1 vs 4+1)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("4+1 底栏模式（显示阅读手账）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(settings.tabBarFourPlusOneEnabled
+                             ? "底栏显示 书架 · 发现 · 手账 · 设置 + 搜索"
+                             : "当前为 3+1 模式（书架 · 发现 · 设置 + 搜索）")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { settings.tabBarFourPlusOneEnabled },
+                        set: { settings.tabBarFourPlusOneEnabled = $0 }
+                    ))
+                    .labelsHidden()
+                    .tint(palette.accent)
+                }
+                .padding(16)
+                .studyCard(palette, cornerRadius: 18)
 
                 // 1. Day/Night Auto-Switch
                 VStack(alignment: .leading, spacing: 12) {

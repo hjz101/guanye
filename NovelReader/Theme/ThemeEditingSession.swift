@@ -43,13 +43,15 @@ final class ThemeEditingSession {
         p.headerFooter.fontSize = clamp(p.headerFooter.fontSize, 9...15, fallback: 11)
         p.headerFooter.opacity = clamp(p.headerFooter.opacity, 0.20...0.95, fallback: 0.50)
         if var preset = p.typographyPreset {
-            preset.fontSize = clamp(preset.fontSize, 14...30, fallback: 18)
-            preset.lineSpacing = clamp(preset.lineSpacing, 4...22, fallback: 12)
-            preset.paragraphSpacing = clamp(preset.paragraphSpacing, 6...28, fallback: 16)
-            preset.letterSpacing = clamp(preset.letterSpacing, -0.5...4.0, fallback: 0)
-            preset.horizontalMargin = clamp(preset.horizontalMargin, 12...40, fallback: 22)
-            preset.verticalMarginTop = clamp(preset.verticalMarginTop, 4...44, fallback: 14)
-            preset.verticalMarginBottom = clamp(preset.verticalMarginBottom, 4...44, fallback: 14)
+            preset.fontSize = clamp(preset.fontSize, 14...32, fallback: 18)
+            preset.lineSpacing = clamp(preset.lineSpacing, 4...24, fallback: 12)
+            preset.paragraphSpacing = clamp(preset.paragraphSpacing, 4...28, fallback: 16)
+            preset.letterSpacing = clamp(preset.letterSpacing, -1.0...6.0, fallback: 0.4)
+            preset.horizontalMargin = clamp(preset.horizontalMargin, 8...60, fallback: 22)
+            if let l = preset.leftMargin { preset.leftMargin = clamp(l, 8...60, fallback: preset.horizontalMargin) }
+            if let r = preset.rightMargin { preset.rightMargin = clamp(r, 8...60, fallback: preset.horizontalMargin) }
+            preset.verticalMarginTop = clamp(preset.verticalMarginTop, 0...60, fallback: 14)
+            preset.verticalMarginBottom = clamp(preset.verticalMarginBottom, 0...60, fallback: 14)
             p.typographyPreset = preset
         }
         return p
@@ -137,11 +139,12 @@ final class ThemeEditingSession {
     }
 
     private func cleanupCreatedAssets(using manager: ThemeManager, keeping extra: Set<String>) {
-        let referenced = manager.allPacks.reduce(into: extra) { $0.formUnion($1.referencedAssetFilenames) }
-        for name in createdAssets where !referenced.contains(name) {
+        var protected = manager.allPacks.reduce(into: extra) { $0.formUnion($1.referencedAssetFilenames) }
+        protected.formUnion(manager.assetStore.protectedLibraryFilenames())
+        for name in createdAssets where !protected.contains(name) {
             manager.assetStore.deleteImage(named: name)
         }
-        createdAssets.formIntersection(referenced)
+        createdAssets.formIntersection(protected)
     }
 }
 

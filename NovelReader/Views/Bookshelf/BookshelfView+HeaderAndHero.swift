@@ -348,8 +348,15 @@ extension BookshelfView {
                             .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkSecondary)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 6)
-                            .background(isSelected ? palette.primaryButtonBg : palette.cardSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: isSelected ? 0 : 0.8))
+                            .background {
+                                if isSelected { Capsule().fill(palette.primaryButtonBg) }
+                            }
+                            .liquidGlassSurface(
+                                palette,
+                                in: Capsule(),
+                                interactive: true,
+                                tintOverride: isSelected ? palette.primaryButtonBg.opacity(0.24) : nil
+                            )
                     }
                     .buttonStyle(.plain)
                 }

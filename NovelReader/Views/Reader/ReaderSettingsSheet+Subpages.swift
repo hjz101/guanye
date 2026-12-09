@@ -355,7 +355,7 @@ extension ReaderSettingsSheet {
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
                                         .background(
-                                            selected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            selected ? palette.accent.opacity(0.14) : palette.inkPrimary.opacity(0.06),
                                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         )
                                 }
@@ -384,7 +384,7 @@ extension ReaderSettingsSheet {
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 6)
                                         .background(
-                                            selected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                            selected ? palette.accent.opacity(0.14) : palette.inkPrimary.opacity(0.06),
                                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         )
                                 }

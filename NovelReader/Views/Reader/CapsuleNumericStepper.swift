@@ -43,8 +43,7 @@ struct CapsuleNumericStepper: View {
                     .font(.system(size: compact ? 12 : 13, weight: .bold))
                     .foregroundStyle(canDecrease ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
                     .frame(width: sideWidth, height: height)
-                    .background(palette.cardElevated, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: max(0.5, palette.cardBorderWidth)))
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: canDecrease)
             }
             .buttonStyle(.plain)
             .frame(minHeight: 44)
@@ -73,7 +72,7 @@ struct CapsuleNumericStepper: View {
                     .padding(.horizontal, 10)
                     .frame(minWidth: compact ? 64 : 76)
                     .frame(height: height)
-                    .background(palette.accent.opacity(0.12), in: Capsule())
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true, tintOverride: palette.accent.opacity(0.14))
                     .overlay(Capsule().strokeBorder(palette.accent, lineWidth: 1.2))
                 } else {
                     Button {
@@ -96,8 +95,7 @@ struct CapsuleNumericStepper: View {
                         .padding(.horizontal, compact ? 12 : 16)
                         .frame(minWidth: compact ? 64 : 76)
                         .frame(height: height)
-                        .background(palette.cardElevated, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: max(0.5, palette.cardBorderWidth)))
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .frame(minHeight: 44)
@@ -113,8 +111,7 @@ struct CapsuleNumericStepper: View {
                     .font(.system(size: compact ? 12 : 13, weight: .bold))
                     .foregroundStyle(canIncrease ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
                     .frame(width: sideWidth, height: height)
-                    .background(palette.cardElevated, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: max(0.5, palette.cardBorderWidth)))
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: canIncrease)
             }
             .buttonStyle(.plain)
             .frame(minHeight: 44)

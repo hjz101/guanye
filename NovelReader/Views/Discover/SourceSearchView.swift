@@ -300,12 +300,14 @@ struct SourceSearchView: View {
             .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(
-                selected ? palette.accent.opacity(0.14) : palette.cardSurface,
-                in: Capsule()
+            .liquidGlassSurface(
+                palette,
+                in: Capsule(),
+                interactive: true,
+                tintOverride: selected ? palette.accent.opacity(0.16) : nil
             )
             .overlay(
-                Capsule().strokeBorder(selected ? palette.accent.opacity(0.65) : palette.cardBorder, lineWidth: 0.85)
+                Capsule().strokeBorder(selected ? palette.accent.opacity(0.65) : .clear, lineWidth: 0.9)
             )
         }
         .buttonStyle(.plain)
@@ -492,8 +494,17 @@ struct SourceSearchView: View {
                 .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 7.5)
-                .background(selected ? palette.primaryButtonBg : palette.cardSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? .clear : palette.cardBorder, lineWidth: 0.8))
+                .background {
+                    if selected {
+                        Capsule().fill(palette.primaryButtonBg)
+                    }
+                }
+                .liquidGlassSurface(
+                    palette,
+                    in: Capsule(),
+                    interactive: true,
+                    tintOverride: selected ? palette.primaryButtonBg.opacity(0.24) : nil
+                )
         }
         .buttonStyle(.plain)
     }

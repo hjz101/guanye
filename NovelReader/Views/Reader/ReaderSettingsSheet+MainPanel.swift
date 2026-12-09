@@ -48,9 +48,8 @@ extension ReaderSettingsSheet {
                     palette: palette,
                     onChanged: { onTypographyChanged() }
                 )
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .studyCard(palette, cornerRadius: 22)
+
+                Spacer(minLength: 4)
 
                 Button {
                     subpage = .fonts
@@ -65,8 +64,8 @@ extension ReaderSettingsSheet {
                             .foregroundStyle(palette.inkMuted)
                     }
                     .padding(.horizontal, 14)
-                    .frame(height: 46)
-                    .studyCard(palette, cornerRadius: 16)
+                    .frame(height: 44)
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
                 .buttonStyle(.plain)
             }
@@ -285,13 +284,15 @@ extension ReaderSettingsSheet {
                                 .foregroundStyle(activeCount > 0 ? palette.accent : palette.inkSecondary)
                         }
                         .frame(width: 62, height: 52)
-                        .background(
-                            activeCount > 0 ? palette.accent.opacity(0.14) : palette.cardElevated,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .liquidGlassSurface(
+                            palette,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                            interactive: true,
+                            tintOverride: activeCount > 0 ? palette.accent.opacity(0.16) : nil
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(activeCount > 0 ? palette.accent : palette.cardBorder, lineWidth: activeCount > 0 ? 1.5 : 0.9)
+                                .strokeBorder(activeCount > 0 ? palette.accent : .clear, lineWidth: 1.4)
                         )
                     }
                     .buttonStyle(.plain)
@@ -318,11 +319,7 @@ extension ReaderSettingsSheet {
                                 .foregroundStyle(palette.inkSecondary)
                         }
                         .frame(width: 62, height: 52)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(palette.cardBorder, lineWidth: 0.9)
-                        )
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -354,16 +351,15 @@ extension ReaderSettingsSheet {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(
-                            selected ? palette.accent.opacity(0.12) : palette.cardSurface,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .liquidGlassSurface(
+                            palette,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                            interactive: true,
+                            tintOverride: selected ? palette.accent.opacity(0.16) : nil
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(
-                                    selected ? palette.accent : palette.cardBorder,
-                                    lineWidth: selected ? 1.4 : palette.cardBorderWidth
-                                )
+                                .strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.4)
                         )
                     }
                     .buttonStyle(.plain)
@@ -389,16 +385,15 @@ extension ReaderSettingsSheet {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(
-                        isCustomSpacing ? palette.accent.opacity(0.12) : palette.cardSurface,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .liquidGlassSurface(
+                        palette,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                        interactive: true,
+                        tintOverride: isCustomSpacing ? palette.accent.opacity(0.16) : nil
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(
-                                isCustomSpacing ? palette.accent : palette.cardBorder,
-                                lineWidth: isCustomSpacing ? 1.4 : palette.cardBorderWidth
-                            )
+                            .strokeBorder(isCustomSpacing ? palette.accent : .clear, lineWidth: 1.4)
                     )
                 }
                 .buttonStyle(.plain)
@@ -439,15 +434,16 @@ extension ReaderSettingsSheet {
                                         .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 7.5)
-                                        .background(
-                                            selected ? palette.primaryButtonBg : palette.cardSurface,
-                                            in: Capsule()
-                                        )
-                                        .overlay(
-                                            Capsule().strokeBorder(
-                                                selected ? .clear : palette.cardBorder,
-                                                lineWidth: 0.7
-                                            )
+                                        .background {
+                                            if selected {
+                                                Capsule().fill(palette.primaryButtonBg)
+                                            }
+                                        }
+                                        .liquidGlassSurface(
+                                            palette,
+                                            in: Capsule(),
+                                            interactive: true,
+                                            tintOverride: selected ? palette.primaryButtonBg.opacity(0.28) : nil
                                         )
                                     }
                                     .buttonStyle(.plain)
@@ -468,7 +464,7 @@ extension ReaderSettingsSheet {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
-                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .studyCard(palette, cornerRadius: 14)
 
                 if onOpenInBookSearch != nil || onToggleAutoPaging != nil || canBatchCache {
                     HStack(spacing: 8) {
@@ -503,16 +499,10 @@ extension ReaderSettingsSheet {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 11)
-                                .background(
-                                    isAutoPaging ? palette.accent.opacity(0.12) : palette.cardSurface,
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                )
+                                .studyCard(palette, cornerRadius: 14)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(
-                                            isAutoPaging ? palette.accent : palette.cardBorder,
-                                            lineWidth: isAutoPaging ? 1.4 : palette.cardBorderWidth
-                                        )
+                                        .strokeBorder(isAutoPaging ? palette.accent : .clear, lineWidth: 1.4)
                                 )
                             }
                             .buttonStyle(.plain)

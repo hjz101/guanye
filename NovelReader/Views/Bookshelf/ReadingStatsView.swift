@@ -77,7 +77,7 @@ struct ReadingStatsView: View {
         }
         .navigationTitle("阅读手账")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: isRootTab ? .navigationBar : .automatic)
+        .toolbar(isRootTab ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             if !isRootTab {
                 ToolbarItem(placement: .topBarTrailing) {

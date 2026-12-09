@@ -14,7 +14,46 @@ final class ThemeEditingSession {
     @ObservationIgnored private var tokens: [PhotoTarget: UUID] = [:]
     @ObservationIgnored private var createdAssets: Set<String> = []
 
-    init(pack: ThemePack) { initial = pack; draft = pack }
+    init(pack: ThemePack) {
+        let sanitized = Self.sanitizeForEditor(pack)
+        initial = sanitized
+        draft = sanitized
+    }
+
+    /// Clamps non-finite or out-of-range numeric values from imported `.qtheme`/JSON packs so
+    /// SwiftUI Sliders and CoreGraphics layout never trap when opening ThemeEditorView.
+    private static func sanitizeForEditor(_ raw: ThemePack) -> ThemePack {
+        func clamp(_ value: Double, _ range: ClosedRange<Double>, fallback: Double) -> Double {
+            guard value.isFinite else { return fallback }
+            return min(max(value, range.lowerBound), range.upperBound)
+        }
+        var p = raw
+        p.chrome.backgroundBlur = clamp(p.chrome.backgroundBlur, 0...24, fallback: 0)
+        p.chrome.backgroundOverlayOpacity = clamp(p.chrome.backgroundOverlayOpacity, 0.15...0.90, fallback: 0.35)
+        p.chrome.glassTintOpacity = clamp(p.chrome.glassTintOpacity, 0...0.45, fallback: 0)
+        p.chrome.cardCornerRadius = clamp(p.chrome.cardCornerRadius, 8...26, fallback: 20)
+        p.chrome.cardOpacity = clamp(p.chrome.cardOpacity, 0.55...1.0, fallback: 1.0)
+        if p.readerPaper.texture != .none {
+            p.readerPaper.textureIntensity = clamp(p.readerPaper.textureIntensity, 0.15...1.0, fallback: 0.25)
+        } else {
+            p.readerPaper.textureIntensity = clamp(p.readerPaper.textureIntensity, 0.0...1.0, fallback: 0.0)
+        }
+        p.readerPaper.backgroundOverlayOpacity = clamp(p.readerPaper.backgroundOverlayOpacity, 0.15...0.92, fallback: 0.45)
+        p.readerPaper.backgroundBlur = clamp(p.readerPaper.backgroundBlur, 0...20, fallback: 0)
+        p.headerFooter.fontSize = clamp(p.headerFooter.fontSize, 9...15, fallback: 11)
+        p.headerFooter.opacity = clamp(p.headerFooter.opacity, 0.20...0.95, fallback: 0.50)
+        if var preset = p.typographyPreset {
+            preset.fontSize = clamp(preset.fontSize, 14...30, fallback: 18)
+            preset.lineSpacing = clamp(preset.lineSpacing, 4...22, fallback: 12)
+            preset.paragraphSpacing = clamp(preset.paragraphSpacing, 6...28, fallback: 16)
+            preset.letterSpacing = clamp(preset.letterSpacing, -0.5...4.0, fallback: 0)
+            preset.horizontalMargin = clamp(preset.horizontalMargin, 12...40, fallback: 22)
+            preset.verticalMarginTop = clamp(preset.verticalMarginTop, 4...44, fallback: 14)
+            preset.verticalMarginBottom = clamp(preset.verticalMarginBottom, 4...44, fallback: 14)
+            p.typographyPreset = preset
+        }
+        return p
+    }
 
     func recordCreatedAsset(_ filename: String) { createdAssets.insert(filename) }
 

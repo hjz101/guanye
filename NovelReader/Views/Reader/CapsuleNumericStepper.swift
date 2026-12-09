@@ -10,6 +10,7 @@ struct CapsuleNumericStepper: View {
     var decimals: Int = 0
     let palette: AppSkinPalette
     var compact: Bool = false
+    var gridCompact: Bool = false
     var onChanged: (() -> Void)? = nil
 
     @State private var isEditingText = false
@@ -32,45 +33,50 @@ struct CapsuleNumericStepper: View {
     }
 
     var body: some View {
-        let sideWidth: CGFloat = compact ? 38 : 44
-        let height: CGFloat = compact ? 34 : 38
+        let sideWidth: CGFloat = gridCompact ? 30 : (compact ? 38 : 44)
+        let centerMinWidth: CGFloat = gridCompact ? 50 : (compact ? 64 : 76)
+        let height: CGFloat = gridCompact ? 30 : (compact ? 34 : 38)
+        let hitMinHeight: CGFloat = gridCompact ? 38 : 44
+        let iconSize: CGFloat = gridCompact ? 11 : (compact ? 12 : 13)
+        let numberSize: CGFloat = gridCompact ? 12.5 : (compact ? 13.5 : 15)
+        let innerHPad: CGFloat = gridCompact ? 7 : (compact ? 12 : 16)
 
-        HStack(spacing: 6) {
+        HStack(spacing: gridCompact ? 4 : 6) {
             Button {
                 adjust(by: -step)
             } label: {
                 Image(systemName: "minus")
-                    .font(.system(size: compact ? 12 : 13, weight: .bold))
+                    .font(.system(size: iconSize, weight: .bold))
                     .foregroundStyle(canDecrease ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
                     .frame(width: sideWidth, height: height)
                     .liquidGlassSurface(palette, in: Capsule(), interactive: canDecrease)
             }
             .buttonStyle(.plain)
-            .frame(minHeight: 44)
+            .frame(minHeight: hitMinHeight)
             .contentShape(Rectangle())
             .disabled(!canDecrease)
             .accessibilityLabel("减少\(unit)")
 
             Group {
                 if isEditingText {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 2) {
                         TextField("", text: $draftText)
                             .keyboardType(decimals > 0 || step < 1 ? .decimalPad : .numberPad)
                             .multilineTextAlignment(.center)
-                            .font(.system(size: compact ? 13 : 14, weight: .semibold, design: .monospaced))
+                            .font(.system(size: numberSize, weight: .semibold, design: .monospaced))
                             .foregroundStyle(palette.inkPrimary)
                             .focused($isFieldFocused)
                             .submitLabel(.done)
                             .onSubmit { commitDraft() }
-                            .frame(minWidth: 32)
+                            .frame(minWidth: gridCompact ? 26 : 32)
                         if !unit.isEmpty {
                             Text(unit)
-                                .font(.caption2)
+                                .font(.system(size: gridCompact ? 9.5 : 11))
                                 .foregroundStyle(palette.inkMuted)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: compact ? 64 : 76)
+                    .padding(.horizontal, gridCompact ? 6 : 10)
+                    .frame(minWidth: centerMinWidth)
                     .frame(height: height)
                     .liquidGlassSurface(palette, in: Capsule(), interactive: true, tintOverride: palette.accent.opacity(0.14))
                     .overlay(Capsule().strokeBorder(palette.accent, lineWidth: 1.2))
@@ -84,21 +90,21 @@ struct CapsuleNumericStepper: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(formattedNumber)
-                                .font(.system(size: compact ? 13.5 : 15, weight: .semibold, design: .monospaced))
+                                .font(.system(size: numberSize, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(palette.inkPrimary)
                             if !unit.isEmpty {
                                 Text(unit)
-                                    .font(.caption2)
+                                    .font(.system(size: gridCompact ? 9.5 : 11))
                                     .foregroundStyle(palette.inkMuted)
                             }
                         }
-                        .padding(.horizontal, compact ? 12 : 16)
-                        .frame(minWidth: compact ? 64 : 76)
+                        .padding(.horizontal, innerHPad)
+                        .frame(minWidth: centerMinWidth)
                         .frame(height: height)
                         .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .frame(minHeight: 44)
+                    .frame(minHeight: hitMinHeight)
                     .contentShape(Rectangle())
                     .accessibilityLabel("直接输入数值，当前 \(formattedNumber)\(unit)")
                 }
@@ -108,13 +114,13 @@ struct CapsuleNumericStepper: View {
                 adjust(by: step)
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: compact ? 12 : 13, weight: .bold))
+                    .font(.system(size: iconSize, weight: .bold))
                     .foregroundStyle(canIncrease ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
                     .frame(width: sideWidth, height: height)
                     .liquidGlassSurface(palette, in: Capsule(), interactive: canIncrease)
             }
             .buttonStyle(.plain)
-            .frame(minHeight: 44)
+            .frame(minHeight: hitMinHeight)
             .contentShape(Rectangle())
             .disabled(!canIncrease)
             .accessibilityLabel("增加\(unit)")

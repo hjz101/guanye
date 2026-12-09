@@ -1,5 +1,6 @@
 import CoreImage
 import Foundation
+import ImageIO
 import UIKit
 
 // MARK: - Downsampled Image Asset Cache (120Hz Safe)
@@ -84,6 +85,11 @@ final class ThemeAssetStore: @unchecked Sendable {
             return cached
         }
         let fileURL = directoryURL.appendingPathComponent(filename)
+        // Decode with ImageIO thumbnail cap (2048px) so legacy full-res wallpapers never blow up RAM.
+        if let img = Self.downsampledImage(at: fileURL, maxPixelSize: 2048) {
+            cache.setObject(img, forKey: filename as NSString)
+            return img
+        }
         guard let data = try? Data(contentsOf: fileURL),
               let img = UIImage(data: data) else {
             return nil
@@ -101,7 +107,9 @@ final class ThemeAssetStore: @unchecked Sendable {
         if let cached = cache.object(forKey: cacheKey) {
             return cached
         }
-        guard let raw = image(named: filename), let ciInput = CIImage(image: raw) else {
+        let fileURL = directoryURL.appendingPathComponent(filename)
+        guard let raw = Self.downsampledImage(at: fileURL, maxPixelSize: 900) ?? image(named: filename),
+              let ciInput = CIImage(image: raw) else {
             return image(named: filename)
         }
         let clamped = ciInput.clampedToExtent()
@@ -115,6 +123,23 @@ final class ThemeAssetStore: @unchecked Sendable {
         let blurred = UIImage(cgImage: cg, scale: raw.scale, orientation: raw.imageOrientation)
         cache.setObject(blurred, forKey: cacheKey)
         return blurred
+    }
+
+    private static func downsampledImage(at url: URL, maxPixelSize: Int) -> UIImage? {
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOpts as CFDictionary) else {
+            return nil
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
     }
 
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])

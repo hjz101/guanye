@@ -203,47 +203,48 @@ extension ReaderSettingsSheet {
 
     var fineTypographySubpage: some View {
         @Bindable var settings = settings
+        let twoColumns = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ]
 
         return ScrollView {
             VStack(spacing: 12) {
-                VStack(spacing: 10) {
-                    capsuleStepperRow(title: "字号") {
+                LazyVGrid(columns: twoColumns, spacing: 10) {
+                    compactGridStepperCell(title: "字号") {
                         CapsuleNumericStepper(
                             value: $settings.fontSize,
                             range: 14...32,
                             step: 1,
                             unit: "pt",
                             palette: palette,
-                            compact: true,
+                            gridCompact: true,
                             onChanged: onTypographyChanged
                         )
                     }
-                    Divider().opacity(0.35)
-                    capsuleStepperRow(title: "行距") {
+                    compactGridStepperCell(title: "行距") {
                         CapsuleNumericStepper(
                             value: $settings.lineSpacing,
                             range: 4...24,
                             step: 1,
                             unit: "pt",
                             palette: palette,
-                            compact: true,
+                            gridCompact: true,
                             onChanged: onTypographyChanged
                         )
                     }
-                    Divider().opacity(0.35)
-                    capsuleStepperRow(title: "段距") {
+                    compactGridStepperCell(title: "段距") {
                         CapsuleNumericStepper(
                             value: $settings.paragraphSpacing,
                             range: 4...28,
                             step: 2,
                             unit: "pt",
                             palette: palette,
-                            compact: true,
+                            gridCompact: true,
                             onChanged: onTypographyChanged
                         )
                     }
-                    Divider().opacity(0.35)
-                    capsuleStepperRow(title: "字距") {
+                    compactGridStepperCell(title: "字距") {
                         CapsuleNumericStepper(
                             value: $settings.letterSpacing,
                             range: -1...6,
@@ -251,12 +252,12 @@ extension ReaderSettingsSheet {
                             unit: "pt",
                             decimals: 1,
                             palette: palette,
-                            compact: true,
+                            gridCompact: true,
                             onChanged: onTypographyChanged
                         )
                     }
                 }
-                .padding(14)
+                .padding(12)
                 .studyCard(palette, cornerRadius: 16)
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -277,55 +278,54 @@ extension ReaderSettingsSheet {
                         .buttonStyle(.plain)
                     }
 
-                    capsuleStepperRow(title: "上边距") {
-                        CapsuleNumericStepper(
-                            value: $settings.topMargin,
-                            range: 0...60,
-                            step: 2,
-                            unit: "pt",
-                            palette: palette,
-                            compact: true,
-                            onChanged: onTypographyChanged
-                        )
-                    }
-                    Divider().opacity(0.35)
-                    capsuleStepperRow(title: "下边距") {
-                        CapsuleNumericStepper(
-                            value: $settings.bottomMargin,
-                            range: 0...60,
-                            step: 2,
-                            unit: "pt",
-                            palette: palette,
-                            compact: true,
-                            onChanged: onTypographyChanged
-                        )
-                    }
-                    Divider().opacity(0.35)
-                    capsuleStepperRow(title: "左边距") {
-                        CapsuleNumericStepper(
-                            value: $settings.leftMargin,
-                            range: 8...60,
-                            step: 2,
-                            unit: "pt",
-                            palette: palette,
-                            compact: true,
-                            onChanged: onTypographyChanged
-                        )
-                    }
-                    Divider().opacity(0.35)
-                    capsuleStepperRow(title: "右边距") {
-                        CapsuleNumericStepper(
-                            value: $settings.rightMargin,
-                            range: 8...60,
-                            step: 2,
-                            unit: "pt",
-                            palette: palette,
-                            compact: true,
-                            onChanged: onTypographyChanged
-                        )
+                    LazyVGrid(columns: twoColumns, spacing: 10) {
+                        compactGridStepperCell(title: "上边距") {
+                            CapsuleNumericStepper(
+                                value: $settings.topMargin,
+                                range: 0...60,
+                                step: 2,
+                                unit: "pt",
+                                palette: palette,
+                                gridCompact: true,
+                                onChanged: onTypographyChanged
+                            )
+                        }
+                        compactGridStepperCell(title: "下边距") {
+                            CapsuleNumericStepper(
+                                value: $settings.bottomMargin,
+                                range: 0...60,
+                                step: 2,
+                                unit: "pt",
+                                palette: palette,
+                                gridCompact: true,
+                                onChanged: onTypographyChanged
+                            )
+                        }
+                        compactGridStepperCell(title: "左边距") {
+                            CapsuleNumericStepper(
+                                value: $settings.leftMargin,
+                                range: 8...60,
+                                step: 2,
+                                unit: "pt",
+                                palette: palette,
+                                gridCompact: true,
+                                onChanged: onTypographyChanged
+                            )
+                        }
+                        compactGridStepperCell(title: "右边距") {
+                            CapsuleNumericStepper(
+                                value: $settings.rightMargin,
+                                range: 8...60,
+                                step: 2,
+                                unit: "pt",
+                                palette: palette,
+                                gridCompact: true,
+                                onChanged: onTypographyChanged
+                            )
+                        }
                     }
                 }
-                .padding(14)
+                .padding(12)
                 .studyCard(palette, cornerRadius: 16)
 
                 VStack(spacing: 12) {
@@ -399,6 +399,24 @@ extension ReaderSettingsSheet {
             .padding(.horizontal, 18)
             .padding(.bottom, 18)
         }
+    }
+
+    private func compactGridStepperCell<Control: View>(
+        title: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+            control()
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(palette.inkPrimary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Subpage 4: Reading Ergonomics & Comments Toggle

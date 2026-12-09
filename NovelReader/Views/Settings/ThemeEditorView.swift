@@ -38,7 +38,7 @@ struct ThemeEditorView: View {
         pack: ThemePack, session: ThemeEditingSession, initialSection: EditorSection = .chrome,
         previewAppearance: ColorScheme? = nil, showFullscreenPreview: Bool = false
     ) {
-        self.initialSnapshot = pack
+        self.initialSnapshot = session.initial
         _session = State(initialValue: session)
         _activeSection = State(initialValue: initialSection)
         _previewMode = State(initialValue: initialSection == .chrome ? .chrome : .reader)

@@ -51,6 +51,11 @@ extension ReaderSettingsSheet {
 
                 Spacer(minLength: 4)
 
+                Text("字体")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize()
+
                 Button {
                     subpage = .fonts
                 } label: {

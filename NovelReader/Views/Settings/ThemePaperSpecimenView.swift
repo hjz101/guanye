@@ -50,9 +50,13 @@ struct ThemePaperSpecimenView: View {
             paperBackground
 
             if let img = assetStore.image(named: bgFilename) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
+                Color.clear
+                    .overlay {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
                     .opacity(1.0 - min(max(pack.readerPaper.backgroundOverlayOpacity * 0.65, 0.12), 0.72))
             }
 

@@ -65,7 +65,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 11) {
                     // 1. Minimal Header + Quick Appearance Orb
                     HStack(alignment: .center) {
                         Text("设置")
@@ -156,7 +156,7 @@ struct SettingsView: View {
                     }
 
                     // 4. Group 1: Book Sources & Interfaces
-                    settingsGroupSection("书源与接口") {
+                    settingsGroupCard {
                         NavigationLink {
                             BookSourceManagerView()
                         } label: {
@@ -201,7 +201,7 @@ struct SettingsView: View {
                     }
 
                     // 5. Group 2: Reading, TTS, AI & Notes
-                    settingsGroupSection("阅读与伴读") {
+                    settingsGroupCard {
                         Button {
                             showTypographySheet = true
                         } label: {
@@ -261,7 +261,7 @@ struct SettingsView: View {
                     }
 
                     // 6. Group 3: Text Rules
-                    settingsGroupSection("正文规则") {
+                    settingsGroupCard {
                         NavigationLink {
                             ReplaceRulesView()
                         } label: {
@@ -292,7 +292,7 @@ struct SettingsView: View {
                     }
 
                     // 7. Group 4: Sync, Transfer & Storage
-                    settingsGroupSection("同步与存储") {
+                    settingsGroupCard {
                         NavigationLink {
                             WebDAVSettingsView()
                         } label: {
@@ -350,7 +350,7 @@ struct SettingsView: View {
                     }
 
                     // 8. Group 5: Privacy & Diagnostics
-                    settingsGroupSection("隐私与诊断") {
+                    settingsGroupCard {
                         HStack(spacing: 12) {
                             ThemeSlotIconView(slot: .settingsPrivacy, size: 14, weight: .semibold)
                                 .foregroundStyle(palette.accent)
@@ -403,7 +403,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .padding(.bottom, 36)
+                .padding(.bottom, 96)
             }
             .trackDockScrollCollapse()
             .groupedStudyCanvas(palette)
@@ -574,22 +574,14 @@ struct SettingsView: View {
         .groupedStudyCard(palette)
     }
 
-    private func settingsGroupSection<Content: View>(
-        _ title: String,
+    private func settingsGroupCard<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(palette.inkMuted)
-                .padding(.horizontal, 6)
-
-            VStack(spacing: 0) {
-                content()
-            }
-            .padding(.horizontal, 14)
-            .groupedStudyCard(palette)
+        VStack(spacing: 0) {
+            content()
         }
+        .padding(.horizontal, 14)
+        .groupedStudyCard(palette)
     }
 }
 

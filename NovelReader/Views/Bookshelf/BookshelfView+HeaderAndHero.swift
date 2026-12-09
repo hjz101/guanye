@@ -184,12 +184,22 @@ extension BookshelfView {
                         Label(showSearchBar ? "收起书架搜索" : "搜索书架", systemImage: "magnifyingglass")
                     }
 
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            settings.shelfIsGrid.toggle()
+                    Menu {
+                        ForEach(BookshelfLayoutMode.allCases) { mode in
+                            Button {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    settings.shelfLayoutMode = mode
+                                }
+                            } label: {
+                                if settings.shelfLayoutMode == mode {
+                                    Label(mode.displayName, systemImage: "checkmark")
+                                } else {
+                                    Label(mode.displayName, systemImage: mode.systemImage)
+                                }
+                            }
                         }
                     } label: {
-                        Label(settings.shelfIsGrid ? "切换为列表视图" : "切换为封面网格", systemImage: settings.shelfIsGrid ? "list.bullet" : "square.grid.2x2")
+                        Label("书架视图（\(settings.shelfLayoutMode.displayName)）", systemImage: settings.shelfLayoutMode.systemImage)
                     }
 
                     Menu {

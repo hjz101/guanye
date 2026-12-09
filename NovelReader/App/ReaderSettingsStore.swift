@@ -3,6 +3,30 @@ import Observation
 import SwiftUI
 import UIKit
 
+enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case spine3D = "spine3d"
+    case grid = "grid"
+    case list = "list"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .spine3D: return "立体书脊"
+        case .grid: return "封面网格"
+        case .list: return "精简列表"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .spine3D: return "books.vertical"
+        case .grid: return "square.grid.2x2"
+        case .list: return "list.bullet"
+        }
+    }
+}
+
 enum ShelfSortOrder: String, CaseIterable, Identifiable, Sendable {
     case recentRead = "recentRead"
     case recentUpdate = "recentUpdate"
@@ -69,6 +93,7 @@ final class ReaderSettingsStore {
         static let textAlignment = "reader.textAlignment"
         static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
+        static let shelfLayoutMode = "shelf.layoutMode"
         static let shelfSortOrder = "shelf.sortOrder"
         static let shelfPrecacheLatestChapter = "shelf.precacheLatestChapter"
         static let volumeKeyPaging = "reader.volumeKeyPaging"
@@ -160,8 +185,15 @@ final class ReaderSettingsStore {
     var chineseScriptMode: ChineseScriptMode {
         didSet { defaults.set(chineseScriptMode.rawValue, forKey: Keys.chineseScriptMode) }
     }
+    var shelfLayoutMode: BookshelfLayoutMode {
+        didSet {
+            defaults.set(shelfLayoutMode.rawValue, forKey: Keys.shelfLayoutMode)
+            defaults.set(shelfLayoutMode != .list, forKey: Keys.shelfIsGrid)
+        }
+    }
     var shelfIsGrid: Bool {
-        didSet { defaults.set(shelfIsGrid, forKey: Keys.shelfIsGrid) }
+        get { shelfLayoutMode != .list }
+        set { shelfLayoutMode = newValue ? .grid : .list }
     }
     var shelfSortOrder: ShelfSortOrder {
         didSet { defaults.set(shelfSortOrder.rawValue, forKey: Keys.shelfSortOrder) }
@@ -256,7 +288,14 @@ final class ReaderSettingsStore {
         self.firstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
         self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
         self.chineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
-        self.shelfIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool ?? true
+        if let storedLayout = defaults.string(forKey: Keys.shelfLayoutMode),
+           let parsedLayout = BookshelfLayoutMode(rawValue: storedLayout) {
+            self.shelfLayoutMode = parsedLayout
+        } else if let legacyIsGrid = defaults.object(forKey: Keys.shelfIsGrid) as? Bool {
+            self.shelfLayoutMode = legacyIsGrid ? .spine3D : .list
+        } else {
+            self.shelfLayoutMode = .spine3D
+        }
         self.shelfSortOrder = ShelfSortOrder(rawValue: defaults.string(forKey: Keys.shelfSortOrder) ?? "") ?? .recentRead
         self.shelfPrecacheLatestChapter = defaults.bool(forKey: Keys.shelfPrecacheLatestChapter)
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false

@@ -27,6 +27,7 @@ struct BookshelfView: View {
     @State var activeVideoBook: Book?
     @State var showAudioPlayer = false
     @State var activeZoomSourceID: String = ""
+    @State var openingBookRequest: BookOpeningRequest? = nil
     @State var errorMessage: String?
     @State var isProcessingImport = false
     @State var searchText = ""
@@ -177,14 +178,47 @@ struct BookshelfView: View {
                                 batchEditToolbar
                             }
 
-                            if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = orderedBooks.first {
-                                heroReadingCard(book: heroBook)
-                            }
+                            if settings.shelfLayoutMode == .spine3D && !isBatchEditing {
+                                if filteredBooks.isEmpty {
+                                    emptyFilteredShelfView
+                                } else {
+                                    Bookshelf3DSpineCarouselView(
+                                        books: filteredBooks,
+                                        palette: palette,
+                                        shelfNamespace: shelfNamespace,
+                                        openingBookID: openingBookRequest?.book.id,
+                                        onOpenBook: { book in
+                                            openBook(book, zoomSourceID: "spine-\(book.id)")
+                                        },
+                                        contextMenuBuilder: { book in
+                                            bookContextMenu(for: book)
+                                        }
+                                    )
 
-                            if settings.shelfIsGrid {
-                                woodenShelfGrid
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        HStack(spacing: 8) {
+                                            Text("02 / ARCHIVE INDEX")
+                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                .tracking(1.1)
+                                                .foregroundStyle(palette.inkMuted)
+                                            Rectangle()
+                                                .fill(palette.cardBorder.opacity(0.6))
+                                                .frame(height: 0.7)
+                                        }
+                                        woodenShelfGrid
+                                    }
+                                    .padding(.top, 4)
+                                }
                             } else {
-                                linenListSection
+                                if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = orderedBooks.first {
+                                    heroReadingCard(book: heroBook)
+                                }
+
+                                if settings.shelfLayoutMode == .list && !isBatchEditing {
+                                    linenListSection
+                                } else {
+                                    woodenShelfGrid
+                                }
                             }
                         }
                         .padding(.horizontal, 18)
@@ -196,6 +230,34 @@ struct BookshelfView: View {
                     .refreshable {
                         await checkOnlineBooksForUpdates()
                     }
+                }
+            }
+            .overlay {
+                if let request = openingBookRequest {
+                    BookOpenTransitionOverlay(
+                        request: request,
+                        paperBackground: settings.effectiveBackgroundColor,
+                        paperInk: settings.effectiveTextColor,
+                        palette: palette,
+                        onPresentReader: {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                activeZoomSourceID = request.zoomSourceID
+                                if request.isManga {
+                                    activeMangaBook = request.book
+                                } else {
+                                    activeBook = request.book
+                                }
+                            }
+                        },
+                        onComplete: {
+                            if openingBookRequest?.id == request.id {
+                                openingBookRequest = nil
+                            }
+                        }
+                    )
+                    .zIndex(999)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)

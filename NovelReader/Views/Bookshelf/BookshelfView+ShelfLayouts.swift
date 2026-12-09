@@ -205,7 +205,7 @@ extension BookshelfView {
         .clipped()
     }
 
-    private var emptyFilteredShelfView: some View {
+    var emptyFilteredShelfView: some View {
         VStack(spacing: 12) {
             Text(selectedMediaFilter.map { "书架暂无「\($0.label)」藏品" } ?? "没有找到匹配的藏书")
                 .font(.subheadline)

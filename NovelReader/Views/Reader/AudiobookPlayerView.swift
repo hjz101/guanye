@@ -11,6 +11,11 @@ struct AudiobookPlayerView: View {
         case transcript = "文稿"
     }
 
+    enum AudioStreamPage: String, CaseIterable, Hashable {
+        case cover = "封面"
+        case comments = "评论"
+    }
+
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -23,6 +28,7 @@ struct AudiobookPlayerView: View {
     var onReadOriginal: (() -> Void)? = nil
 
     @State var stageMode: StageMode = .cover
+    @State var audioPage: AudioStreamPage = .cover
     @State var isScrubbing = false
     @State var scrubbingValue: Double = 0
     @State var showSpeedSheet = false
@@ -30,7 +36,6 @@ struct AudiobookPlayerView: View {
     @State var showTOCSheet = false
     @State var showAudioEnhancementsSheet = false
     @State var showAudioNotesSheet = false
-    @State var showAudioCommentsSheet = false
     @State var draftNoteText = ""
     @State var showSourceSwitch = false
     @State var showParsingLogs = false
@@ -84,28 +89,72 @@ struct AudiobookPlayerView: View {
                 .transition(.opacity)
             }
 
-            VStack(spacing: 0) {
-                topBar
+            if player.isAudioStreamMode {
+                // Full-screen horizontal paging: Cover (default) <- swipe left -> Full-screen Liquid Glass Comments
+                TabView(selection: $audioPage) {
+                    VStack(spacing: 0) {
+                        topBar
 
-                if let err = player.errorMessage {
-                    errorBanner(err)
-                } else if let notice = player.statusNotice {
-                    noticeBanner(notice)
-                }
+                        if let err = player.errorMessage {
+                            errorBanner(err)
+                        } else if let notice = player.statusNotice {
+                            noticeBanner(notice)
+                        }
 
-                // Fused Middle Stage: Style 1 (Cover Studio) <-> Style 2 (Synced Transcript Desk)
-                Group {
-                    if stageMode == .cover || player.isAudioStreamMode {
                         coverStudioStage
-                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                    } else {
-                        transcriptDeskStage
-                            .transition(.opacity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        bottomConsole
+                    }
+                    .tag(AudioStreamPage.cover)
+
+                    if let book = player.activeBook {
+                        let currentChapterURL: String? = player.chapters.indices.contains(player.currentChapterIndex)
+                            ? player.chapters[player.currentChapterIndex].url
+                            : nil
+                        AudiobookCommentsSheet(
+                            bookTitle: book.title,
+                            episodeTitle: player.currentChapterTitle,
+                            bookURL: book.bookURL,
+                            tocURL: book.tocURL,
+                            chapterURL: currentChapterURL,
+                            sourceIdentifier: book.sourceIdentifier,
+                            isActivePage: audioPage == .comments,
+                            onBackToCover: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                    audioPage = .cover
+                                }
+                            }
+                        )
+                        .tag(AudioStreamPage.comments)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: audioPage)
+            } else {
+                VStack(spacing: 0) {
+                    topBar
 
-                bottomConsole
+                    if let err = player.errorMessage {
+                        errorBanner(err)
+                    } else if let notice = player.statusNotice {
+                        noticeBanner(notice)
+                    }
+
+                    // Fused Middle Stage: Style 1 (Cover Studio) <-> Style 2 (Synced Transcript Desk)
+                    Group {
+                        if stageMode == .cover {
+                            coverStudioStage
+                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        } else {
+                            transcriptDeskStage
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    bottomConsole
+                }
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: stageMode)
@@ -152,24 +201,6 @@ struct AudiobookPlayerView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }
-        .sheet(isPresented: $showAudioCommentsSheet) {
-            if let book = player.activeBook {
-                let currentChapterURL: String? = player.chapters.indices.contains(player.currentChapterIndex)
-                    ? player.chapters[player.currentChapterIndex].url
-                    : nil
-                AudiobookCommentsSheet(
-                    bookTitle: book.title,
-                    episodeTitle: player.currentChapterTitle,
-                    bookURL: book.bookURL,
-                    tocURL: book.tocURL,
-                    chapterURL: currentChapterURL,
-                    sourceIdentifier: book.sourceIdentifier
-                )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(26)
-            }
-        }
         .sheet(isPresented: $showSourceSwitch) {
             if let book = player.activeBook {
                 SourceSwitchSheet(book: book, currentChapterTitle: player.currentChapterTitle, preserveAudio: true,
@@ -206,12 +237,11 @@ struct AudiobookPlayerView: View {
         }
     }
 
-    // MARK: - Top Bar
+    // MARK: - Top Bar (Clean 3-Control Liquid Glass Layout)
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            if canSwitchAudioSource || !uiBridge.recentLogs.isEmpty { sourceRecoveryMenu }
-            Button {
+            LiquidGlassIconOrb(palette: palette) {
                 if let book = player.activeBook, !book.isInBookshelf {
                     showPreviewShelfPrompt = true
                 } else {
@@ -221,78 +251,83 @@ struct AudiobookPlayerView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 36, height: 36)
-                    .background(palette.cardElevated, in: Circle())
-                    .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.6))
             }
-            .buttonStyle(.plain)
             .accessibilityLabel("收起到迷你播放器")
 
             Spacer()
 
             if player.isAudioStreamMode {
-                HStack(spacing: 6) {
-                    Image(systemName: "headphones")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                    Text(player.activeBook?.sourceType == .localAudio ? "本地有声书" : "真人有声书")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
+                // Sleek 2-Page Pill: 封面 <-> 评论 (tap or swipe horizontally)
+                HStack(spacing: 2) {
+                    ForEach(AudioStreamPage.allCases, id: \.self) { page in
+                        let isSelected = (audioPage == page)
+                        Button {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                audioPage = page
+                            }
+                        } label: {
+                            Text(page.rawValue)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6.5)
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(palette.cardSurface.opacity(0.92))
+                                            .shadow(color: palette.shelfShadow.opacity(0.55), radius: 4, y: 2)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(palette.cardElevated, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                .padding(3)
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
                 Spacer()
 
-                HStack(spacing: 8) {
-                    AirPlayRoutePickerButton(
-                        tintColor: UIColor(palette.inkPrimary),
-                        activeTintColor: UIColor(palette.accent)
-                    )
-                    .frame(width: 34, height: 34)
-                    .background(palette.cardElevated, in: Circle())
-                    .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.6))
-                    .accessibilityLabel("切换音频输出设备")
-
-                    Button {
-                        showAudioCommentsSheet = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "bubble.left.and.bubble.right.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("评论")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(palette.cardElevated, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("听友评论")
-
+                // Consolidated Level-2 Action Menu Orb (Notes, Enhancements & AirPlay, Source Switch, Logs)
+                Menu {
                     Button {
                         showAudioNotesSheet = true
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "bookmark.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(player.currentBookAudioNotes.isEmpty ? "笔记" : "\(player.currentBookAudioNotes.count)")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                        }
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
+                        let count = player.currentBookAudioNotes.count
+                        Label(count > 0 ? "声音时间点笔记（\(count)）" : "声音时间点笔记", systemImage: "bookmark.fill")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("声音时间点笔记")
+
+                    Button {
+                        showAudioEnhancementsSheet = true
+                    } label: {
+                        Label("跳过 · 增强与输出", systemImage: "slider.horizontal.3")
+                    }
+
+                    if canSwitchAudioSource {
+                        Divider()
+                        Button {
+                            showSourceSwitch = true
+                        } label: {
+                            Label("切换有声书源", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(player.isPrivacyLocked || appPrivacyLocked)
+                    }
+
+                    if !uiBridge.recentLogs.isEmpty {
+                        Button {
+                            showParsingLogs = true
+                        } label: {
+                            Label("最近解析日志", systemImage: "text.magnifyingglass")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
+                .accessibilityLabel("更多听书操作")
             } else {
                 // Segmented Pill: Style 1 (书封) <-> Style 2 (文稿)
                 HStack(spacing: 2) {
@@ -321,8 +356,7 @@ struct AudiobookPlayerView: View {
                     }
                 }
                 .padding(3)
-                .background(palette.cardElevated, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
                 Spacer()
 
@@ -336,17 +370,19 @@ struct AudiobookPlayerView: View {
                     Text("看原文")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 36)
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
                 .buttonStyle(.plain)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityLabel("回到原文阅读")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
     }
 
     private func noticeBanner(_ message: String) -> some View {
@@ -413,7 +449,7 @@ struct AudiobookPlayerView: View {
 }
 
 /// Native iOS AirPlay / Bluetooth / Speaker audio output route switcher (`AVRoutePickerView`).
-private struct AirPlayRoutePickerButton: UIViewRepresentable {
+struct AirPlayRoutePickerButton: UIViewRepresentable {
     let tintColor: UIColor
     let activeTintColor: UIColor
 

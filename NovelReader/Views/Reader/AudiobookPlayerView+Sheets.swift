@@ -61,6 +61,29 @@ extension AudiobookPlayerView {
                     .font(.bookSerif(size: 19, weight: .bold))
                     .foregroundStyle(palette.inkPrimary)
 
+                // AirPlay / Audio Output Device Picker (moved from top bar to keep player chrome uncluttered)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("投屏与音频输出")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("切换蓝牙耳机、HomePod 或 AirPlay 扬声器")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    AirPlayRoutePickerButton(
+                        tintColor: UIColor(palette.inkPrimary),
+                        activeTintColor: UIColor(palette.accent)
+                    )
+                    .frame(width: 40, height: 40)
+                    .background(palette.cardElevated, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                    .accessibilityLabel("切换音频输出设备")
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
                 // Skip Intro / Outro Card (per book)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {

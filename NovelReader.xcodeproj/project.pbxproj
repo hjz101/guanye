@@ -9,7 +9,6 @@
 /* Begin PBXBuildFile section */
 		AA0000010000000000000001 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000001 /* SwiftSoup */; };
 		AA0000010000000000000002 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000002 /* ZIPFoundation */; };
-		AA0000010000000000000004 /* KSPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000003 /* KSPlayer */; };
 		AA0000010000000000000005 /* PublicSuffixList in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000004 /* PublicSuffixList */; };
 		AA0000010000000000000006 /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000020000000000000005 /* SwiftDraw */; };
 		AA0000010000000000000003 /* NovelReaderWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FF0000010000000000000003 /* NovelReaderWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -113,7 +112,6 @@
 			files = (
 				AA0000010000000000000001 /* SwiftSoup in Frameworks */,
 				AA0000010000000000000002 /* ZIPFoundation in Frameworks */,
-				AA0000010000000000000004 /* KSPlayer in Frameworks */,
 				AA0000010000000000000005 /* PublicSuffixList in Frameworks */,
 				AA0000010000000000000006 /* SwiftDraw in Frameworks */,
 			);
@@ -191,7 +189,6 @@
 			packageProductDependencies = (
 				AA0000020000000000000001 /* SwiftSoup */,
 				AA0000020000000000000002 /* ZIPFoundation */,
-				AA0000020000000000000003 /* KSPlayer */,
 				AA0000020000000000000004 /* PublicSuffixList */,
 				AA0000020000000000000005 /* SwiftDraw */,
 			);
@@ -303,7 +300,6 @@
 			packageReferences = (
 				PK0000010000000000000001 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
 				PK0000010000000000000002 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
-				PK0000010000000000000003 /* XCRemoteSwiftPackageReference "KSPlayer" */,
 				PK0000010000000000000004 /* XCRemoteSwiftPackageReference "swift-psl" */,
 				PK0000010000000000000005 /* XCRemoteSwiftPackageReference "SwiftDraw" */,
 			);
@@ -686,14 +682,6 @@
 				minimumVersion = 0.9.9;
 			};
 		};
-		PK0000010000000000000003 /* XCRemoteSwiftPackageReference "KSPlayer" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/kingslay/KSPlayer.git";
-			requirement = {
-				kind = exactVersion;
-				version = 2.3.4;
-			};
-		};
 		PK0000010000000000000004 /* XCRemoteSwiftPackageReference "swift-psl" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ameshkov/swift-psl.git";
@@ -722,11 +710,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = PK0000010000000000000002 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
 			productName = ZIPFoundation;
-		};
-		AA0000020000000000000003 /* KSPlayer */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = PK0000010000000000000003 /* XCRemoteSwiftPackageReference "KSPlayer" */;
-			productName = KSPlayer;
 		};
 		AA0000020000000000000004 /* PublicSuffixList */ = {
 			isa = XCSwiftPackageProductDependency;

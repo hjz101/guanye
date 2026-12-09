@@ -13,6 +13,20 @@ struct ReadingStatsView: View {
     @Query(sort: \LocalReaderNote.createdAt, order: .reverse)
     private var notes: [LocalReaderNote]
 
+    private struct CachedJournalMetrics {
+        let signature: String
+        let snapshots: [ReadingSessionSnapshot]
+        let todayMins: Int
+        let totalMins: Int
+        let streak: Int
+        let weekPoints: [DailyReadingPoint]
+        let maxDayMins: Int
+        let rankings: [BookReadingRank]
+        let todayGoalMinutes: Int
+        let widgetSnapshot: JournalStatsSnapshot
+        let recentBooks: [Book]
+    }
+
     @State private var showMonthlyReport = false
     @State private var showWidgetGallery = false
     @State private var isEditingBoard = false
@@ -20,6 +34,7 @@ struct ReadingStatsView: View {
     @State private var editingBuiltInEntry: JournalBoardEntry?
     @State private var exportURL: URL?
     @State private var exportError: String?
+    @State private var cachedMetrics: CachedJournalMetrics?
     @State private var widgetStore = JournalWidgetStore.shared
     private let goals = ReadingGoalStore.shared
 
@@ -61,11 +76,14 @@ struct ReadingStatsView: View {
         return rows
     }
 
-    private var recentBooksSorted: [Book] {
-        books.sorted { $0.lastReadAt > $1.lastReadAt }
+    private var metricsSignature: String {
+        let todayGoalSec = goals.goal(on: ReadingStatsCalculator.dayKey(for: .now))?.readingSeconds ?? 1800
+        let s0 = sessions.first
+        let n0 = notes.first
+        return "\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(books.count)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSec)"
     }
 
-    var body: some View {
+    private func computeMetrics(signature: String) -> CachedJournalMetrics {
         let snapshots = sessions.map { $0.snapshot }
         let todayMins = ReadingStatsCalculator.todayMinutes(sessions: snapshots)
         let totalMins = ReadingStatsCalculator.totalMinutes(sessions: snapshots)
@@ -76,7 +94,7 @@ struct ReadingStatsView: View {
         let rankings = ReadingStatsCalculator.topBooks(sessions: snapshots)
         let todayGoalSeconds = goals.goal(on: ReadingStatsCalculator.dayKey(for: .now))?.readingSeconds
         let todayGoalMinutes = max(15, (todayGoalSeconds ?? 1800) / 60)
-        let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
+        let recent = books.sorted { $0.lastReadAt > $1.lastReadAt }
         let widgetSnapshot = buildWidgetSnapshot(
             snapshots: snapshots,
             todayMins: todayMins,
@@ -84,14 +102,44 @@ struct ReadingStatsView: View {
             totalMins: totalMins,
             streak: streak,
             longestStreak: longestStreak,
-            weekPoints: weekPoints
+            weekPoints: weekPoints,
+            recentBooks: recent
         )
+        return CachedJournalMetrics(
+            signature: signature,
+            snapshots: snapshots,
+            todayMins: todayMins,
+            totalMins: totalMins,
+            streak: streak,
+            weekPoints: weekPoints,
+            maxDayMins: maxDayMins,
+            rankings: rankings,
+            todayGoalMinutes: todayGoalMinutes,
+            widgetSnapshot: widgetSnapshot,
+            recentBooks: recent
+        )
+    }
+
+    var body: some View {
+        let sig = metricsSignature
+        let metrics = (cachedMetrics?.signature == sig ? cachedMetrics : nil) ?? computeMetrics(signature: sig)
+        let snapshots = metrics.snapshots
+        let todayMins = metrics.todayMins
+        let totalMins = metrics.totalMins
+        let streak = metrics.streak
+        let weekPoints = metrics.weekPoints
+        let maxDayMins = metrics.maxDayMins
+        let rankings = metrics.rankings
+        let todayGoalMinutes = metrics.todayGoalMinutes
+        let widgetSnapshot = metrics.widgetSnapshot
+        let recentBooks = metrics.recentBooks
+        let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
 
         ZStack {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if isRootTab {
                         rootHeaderBar(calendarDiaryOn: calendarDiaryOn)
                     }
@@ -191,7 +239,7 @@ struct ReadingStatsView: View {
             JournalWidgetGallerySheet(
                 widgetStore: widgetStore,
                 snapshot: widgetSnapshot,
-                recentBooks: recentBooksSorted,
+                recentBooks: recentBooks,
                 palette: palette
             )
         }
@@ -200,9 +248,14 @@ struct ReadingStatsView: View {
                 initialWidget: widget,
                 widgetStore: widgetStore,
                 snapshot: widgetSnapshot,
-                recentBooks: recentBooksSorted,
+                recentBooks: recentBooks,
                 palette: palette
             ) { _ in }
+        }
+        .task(id: sig) {
+            if cachedMetrics?.signature != sig {
+                cachedMetrics = metrics
+            }
         }
         .sheet(item: $editingBuiltInEntry) { entry in
             JournalBuiltInConfigSheet(
@@ -596,7 +649,7 @@ struct ReadingStatsView: View {
                 definition: customDef,
                 size: entry.size,
                 snapshot: widgetSnapshot,
-                recentBooks: recentBooksSorted,
+                recentBooks: cachedMetrics?.recentBooks ?? books,
                 palette: palette,
                 customTitleOverride: entry.customTitle
             )
@@ -900,7 +953,8 @@ struct ReadingStatsView: View {
         totalMins: Int,
         streak: Int,
         longestStreak: Int,
-        weekPoints: [DailyReadingPoint]
+        weekPoints: [DailyReadingPoint],
+        recentBooks: [Book]
     ) -> JournalStatsSnapshot {
         let calDays = ReadingStatsCalculator.calendarHeatmap(sessions: snapshots, weeks: 4)
         let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: books)
@@ -922,7 +976,7 @@ struct ReadingStatsView: View {
             heatmapLevels: calDays.map(\.level),
             booksCount: books.count,
             notesCount: notes.count,
-            recentBookTitle: recentBooksSorted.first?.title ?? "",
+            recentBookTitle: recentBooks.first?.title ?? "",
             latestQuote: latestNoteText,
             topMediaLabel: topMedia?.category.label ?? "小说",
             topMediaPercent: Int(((topMedia?.share ?? 0) * 100).rounded()),

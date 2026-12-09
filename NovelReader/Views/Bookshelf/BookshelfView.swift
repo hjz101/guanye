@@ -269,6 +269,10 @@ struct BookshelfView: View {
                        let uiImage = UIImage(data: data),
                        let jpeg = uiImage.jpegData(compressionQuality: 0.82),
                        let relPath = try? LocalFileStorage.saveCustomCover(jpeg, for: targetBook.id) {
+                        if let oldRel = targetBook.coverLocalPath {
+                            LocalCoverImageCache.invalidate(bookID: targetBook.id, relativePath: oldRel)
+                        }
+                        LocalCoverImageCache.invalidate(bookID: targetBook.id, relativePath: relPath)
                         targetBook.coverLocalPath = relPath
                         try? modelContext.save()
                     }

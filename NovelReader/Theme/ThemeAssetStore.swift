@@ -15,6 +15,7 @@ final class ThemeAssetStore: @unchecked Sendable {
     let fileManager = FileManager.default
     let directoryURL: URL
     let libraryLock = NSLock()
+    var cachedLibraryManifest: [ThemeLibraryAsset]? = nil
 
     init(directoryURL: URL? = nil) {
         if let directoryURL {
@@ -126,6 +127,28 @@ final class ThemeAssetStore: @unchecked Sendable {
         return blurred
     }
 
+    /// Pre-decodes and blurs a theme pack's light/dark global & reader wallpapers off the main thread
+    /// so theme switching and first-frame reader rendering never stall on CoreImage or disk decode.
+    func prewarmWallpapers(for pack: ThemePack) {
+        let targets: [(filename: String?, blurRadius: Double)] = [
+            (pack.chrome.backgroundImageFilename, pack.chrome.backgroundBlur),
+            (pack.chrome.darkBackgroundImageFilename, pack.chrome.backgroundBlur),
+            (pack.readerPaper.backgroundImageFilename, pack.readerPaper.backgroundBlur),
+            (pack.readerPaper.darkBackgroundImageFilename, pack.readerPaper.backgroundBlur)
+        ].filter { $0.filename?.isEmpty == false }
+        guard !targets.isEmpty else { return }
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            for item in targets {
+                _ = self.image(named: item.filename)
+                if item.blurRadius >= 0.5 {
+                    _ = self.blurredImage(named: item.filename, radius: item.blurRadius)
+                }
+            }
+        }
+    }
+
     private static func downsampledImage(at url: URL, maxPixelSize: Int) -> UIImage? {
         let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOpts as CFDictionary) else {
@@ -152,6 +175,9 @@ final class ThemeAssetStore: @unchecked Sendable {
         tabBarCache.removeObject(forKey: "\(filename)_tmpl" as NSString)
         let fileURL = directoryURL.appendingPathComponent(filename)
         try? fileManager.removeItem(at: fileURL)
+        libraryLock.lock()
+        cachedLibraryManifest = nil
+        libraryLock.unlock()
     }
 
     /// Creates an independent on-disk copy of an asset file so duplicated themes never share mutable files.

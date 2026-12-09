@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 
 /// 3D isometric archive-box bookshelf carousel ("立体书脊书架").
-/// Books stand tightly shoulder-to-shoulder as tactile 3D archival slipcases; dragging horizontally
-/// (or tapping any spine / `< 06 / 10 >`) glides the row smoothly and lifts the centered book upward
-/// while parting neighboring books to reveal its full angled cover.
+/// Books stand shoulder-to-shoulder as solid matte 3D archival slipcases; dragging horizontally
+/// (or tapping any spine / `< 06 / 10 >`) glides the row smoothly with calibrated inertia and
+/// lifts the centered book upward while parting neighboring books to reveal its full angled cover.
 struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
@@ -15,15 +15,21 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// Continuous scroll position in book-index units (can go negative/past count when looping).
+    /// Continuous scroll position in book-index units (can move past bounds when looping).
     @State private var scrollPosition: CGFloat = 0
     @State private var dragStartPosition: CGFloat? = nil
     @State private var lastHapticIndex: Int = 0
 
     private let maxFeaturedCount = 12
     private let baseStepX: CGFloat = 29
-    private let extraRightSpread: CGFloat = 92
-    private let liftHeight: CGFloat = 64
+    /// Slightly wider than projected cover width (~102.5pt) so the right neighbor frames the lifted
+    /// book's edge cleanly without ever clipping its cover.
+    private let extraRightSpread: CGFloat = 104
+    private let liftHeight: CGFloat = 56
+    /// Baseline Y offset places tucked books comfortably low so the lifted book's top-right isometric
+    /// corner (`-108 - 37 - 2 = -147pt`) has >26pt of headroom inside the 348pt stage.
+    private let baselineYOffset: CGFloat = 54
+    private let dragPointsPerBook: CGFloat = 78
 
     private var featuredBooks: [Book] {
         Array(books.prefix(maxFeaturedCount))
@@ -57,7 +63,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
         guard count > 0 else { return [] }
         if isLooping {
             let center = Int(scrollPosition.rounded())
-            return Array((center - 6)...(center + 6))
+            return Array((center - 7)...(center + 7))
         } else {
             return Array(0..<count)
         }
@@ -66,7 +72,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     var body: some View {
         let count = featuredBooks.count
         VStack(alignment: .leading, spacing: 14) {
-            // 3D Isometric Archive Shelf Stage
+            // 3D Isometric Archive Shelf Stage (edge-to-edge with soft horizontal mask, generous top headroom)
             ZStack {
                 ForEach(visibleSlots, id: \.self) { slot in
                     let bookIdx = isLooping ? wrappedIndex(slot) : slot
@@ -76,29 +82,24 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                     let liftFactor: CGFloat = absDelta < 1.0 ? 0.5 * (1.0 + cos(absDelta * .pi)) : 0.0
                     let rightT = min(max(signedDelta, 0), 1)
                     let smoothRight = rightT * rightT * (3 - 2 * rightT)
-                    let xOffset = signedDelta * baseStepX + smoothRight * extraRightSpread - 44
-                    let yOffset = -liftFactor * liftHeight + 28
+                    let xOffset = signedDelta * baseStepX + smoothRight * extraRightSpread - 52
+                    let yOffset = baselineYOffset - liftFactor * liftHeight
                     let isCenter = absDelta < 0.35
-                    let edgeFade = max(0, min(1, 1.0 - max(0, absDelta - 4.8) * 0.55))
-
                     let isOpeningThis = isCenter && openingBookID == book.id
-                    let extraLift: CGFloat = isOpeningThis ? 18 : 0
+                    let extraLift: CGFloat = isOpeningThis ? 16 : 0
 
                     Archive3DBookBox(
                         book: book,
                         displayNumber: bookIdx + 1,
                         isLifted: isCenter,
-                        liftProgress: liftFactor,
                         palette: palette,
                         isDark: colorScheme == .dark
                     )
-                    .matchedTransitionSource(
-                        id: isCenter ? "spine-\(book.id)" : "spine-slot-\(slot)",
-                        in: shelfNamespace
-                    )
-                    .opacity(isOpeningThis ? 0.0 : edgeFade)
+                    .opacity(isOpeningThis ? 0.0 : 1.0)
                     .offset(x: xOffset, y: yOffset - extraLift)
-                    .zIndex(liftFactor > 0.45 ? 100 + Double(liftFactor) : Double(slot))
+                    // Strict monotonic painter's order (left -> right): every book sits cleanly in front of
+                    // the book to its left, while `extraRightSpread` parts the right neighbor past the cover.
+                    .zIndex(Double(slot))
                     .animation(.easeOut(duration: 0.14), value: isOpeningThis)
                     .onTapGesture {
                         if isCenter {
@@ -113,20 +114,34 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 326)
+            .frame(height: 348)
+            .mask {
+                // Fade only the far left/right stage edges cleanly so solid boxes never x-ray through each other
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black, location: 0.06),
+                        .init(color: .black, location: 0.94),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            }
             .contentShape(Rectangle())
-            .clipped()
+            .padding(.horizontal, -18)
             .highPriorityGesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
                         guard count > 1 else { return }
-                        // Only capture predominantly horizontal drags so vertical ScrollView scrolling stays natural
                         if dragStartPosition == nil {
                             guard abs(value.translation.width) >= abs(value.translation.height) * 0.85 else { return }
                             dragStartPosition = scrollPosition
                         }
                         guard let start = dragStartPosition else { return }
-                        let deltaBooks = -value.translation.width / 54.0
+                        let rawDelta = -value.translation.width / dragPointsPerBook
+                        // Cap single continuous drag to prevent rapid multi-lap jumps that disorient the eye
+                        let deltaBooks = min(max(rawDelta, -4.5), 4.5)
                         var nextPos = start + deltaBooks
                         if !isLooping {
                             let maxIdx = CGFloat(max(0, count - 1))
@@ -140,9 +155,11 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         guard let start = dragStartPosition else { return }
                         dragStartPosition = nil
                         guard count > 1 else { return }
-                        let predictedDelta = -value.predictedEndTranslation.width / 54.0
-                        let clampedBoost = min(max(predictedDelta - (-value.translation.width / 54.0), -2.5), 2.5)
-                        let rawTarget = (start + (-value.translation.width / 54.0) + clampedBoost * 0.55).rounded()
+                        let currentDelta = min(max(-value.translation.width / dragPointsPerBook, -4.5), 4.5)
+                        let velocityDelta = (-value.predictedEndTranslation.width / dragPointsPerBook) - (-value.translation.width / dragPointsPerBook)
+                        // Gentle, predictable flick momentum (at most ±1.5 extra books) for crisp control
+                        let clampedBoost = min(max(velocityDelta * 0.35, -1.5), 1.5)
+                        let rawTarget = (start + currentDelta + clampedBoost).rounded()
                         let target: CGFloat = isLooping
                             ? rawTarget
                             : min(max(0, rawTarget), CGFloat(count - 1))
@@ -202,6 +219,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("打开阅读《\(book.title)》")
                     }
+                    .matchedTransitionSource(id: "spine-\(book.id)", in: shelfNamespace)
                     .contextMenu {
                         contextMenuBuilder(book)
                     }
@@ -263,7 +281,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     }
 
     private func snap(to target: CGFloat) {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             scrollPosition = target
         }
         fireHapticIfIndexChanged()
@@ -283,7 +301,6 @@ private struct Archive3DBookBox: View {
     let book: Book
     let displayNumber: Int
     let isLifted: Bool
-    let liftProgress: CGFloat
     let palette: AppSkinPalette
     let isDark: Bool
 
@@ -296,13 +313,13 @@ private struct Archive3DBookBox: View {
     private var projectedCoverWidth: CGFloat { coverRawWidth * shearXScale }
     private var projectedRiseY: CGFloat { coverRawWidth * abs(shearYSlope) }
 
-    /// Matte archival box fills strictly derived from `AppSkinPalette` & current Light/Dark mode.
+    /// Solid matte archival box fills derived from `AppSkinPalette` & current Light/Dark mode.
     private var spineFill: Color {
-        isDark ? palette.cardSurface.opacity(0.96) : palette.cardSurface
+        palette.cardSurface
     }
 
     private var coverFrameFill: Color {
-        isDark ? palette.canvasTop.opacity(0.96) : palette.cardElevated
+        isDark ? palette.canvasTop : palette.cardElevated
     }
 
     private var topCapFill: Color {
@@ -374,10 +391,10 @@ private struct Archive3DBookBox: View {
         }
         .frame(width: spineWidth + projectedCoverWidth, height: boxHeight, alignment: .topLeading)
         .shadow(
-            color: palette.shelfShadow.opacity(isLifted ? 0.42 : 0.22),
-            radius: isLifted ? 16 : 6,
-            x: isLifted ? 4 : 2,
-            y: isLifted ? 14 : 5
+            color: isLifted ? palette.shelfShadow.opacity(0.32) : .clear,
+            radius: isLifted ? 14 : 0,
+            x: isLifted ? 3 : 0,
+            y: isLifted ? 12 : 0
         )
     }
 
@@ -429,7 +446,7 @@ private struct Archive3DBookBox: View {
                 }
             }
 
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3)
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false)
                 .padding(.trailing, -4.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))

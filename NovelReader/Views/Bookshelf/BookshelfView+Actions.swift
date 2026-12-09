@@ -4,7 +4,11 @@ import UniformTypeIdentifiers
 
 extension BookshelfView {
     func openBook(_ book: Book, zoomSourceID: String) {
-        let firstChapterURL = book.sortedChapters.first?.url ?? ""
+        let firstChapterURL: String = {
+            guard book.sourceType.isLegadoBacked,
+                  !book.isAudioBook, !book.isMangaBook, !book.isVideoBook else { return "" }
+            return book.chapters.min(by: { $0.index < $1.index })?.url ?? ""
+        }()
         let isAudio = book.isAudioBook
             || LegadoProvider.isAudioBookURL(book.bookURL)
             || LegadoProvider.isAudioBookURL(book.tocURL)

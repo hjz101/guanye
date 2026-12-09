@@ -319,7 +319,7 @@ extension BookshelfView {
     }
 
     var linenListSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             shelfSectionHeader
 
             if filteredBooks.isEmpty {

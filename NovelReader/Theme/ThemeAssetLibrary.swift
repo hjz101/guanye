@@ -157,17 +157,23 @@ extension ThemeAssetStore {
     }
 
     private func loadManifestLocked() -> [ThemeLibraryAsset] {
+        if let cached = cachedLibraryManifest {
+            return cached
+        }
         guard let data = try? Data(contentsOf: manifestURL),
               let decoded = try? JSONDecoder().decode([ThemeLibraryAsset].self, from: data) else {
+            cachedLibraryManifest = []
             return []
         }
-        return decoded.filter { asset in
+        let filtered = decoded.filter { asset in
             if asset.kind == .svg {
                 return !(asset.svgContent?.isEmpty ?? true)
             }
             guard let name = asset.filename else { return false }
             return fileManager.fileExists(atPath: directoryURL.appendingPathComponent(name).path)
         }
+        cachedLibraryManifest = filtered
+        return filtered
     }
 
     private func saveManifestLocked(_ assets: [ThemeLibraryAsset]) throws {
@@ -175,6 +181,7 @@ extension ThemeAssetStore {
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(assets)
         try data.write(to: manifestURL, options: .atomic)
+        cachedLibraryManifest = assets
     }
 
     /// Filenames currently protected by the shared asset library manifest.

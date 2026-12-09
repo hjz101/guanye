@@ -100,7 +100,9 @@ struct ReadingStatsView: View {
             MonthlyReportSheet(report: MonthlyReportCalculator.report(
                 monthKey: MonthlyReportCalculator.monthKey(for: .now),
                 sessions: snapshots,
-                noteContents: notes.map(\.content)
+                noteContents: notes
+                    .filter { MonthlyReportCalculator.monthKey(for: $0.createdAt) == MonthlyReportCalculator.monthKey(for: .now) }
+                    .map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt }
             ))
         }
     }

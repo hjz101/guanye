@@ -376,17 +376,17 @@ final class ReaderPageContentViewController: UIViewController {
 
         if let v = headerLeftView {
             let s = v.bounds.size
-            let w = min(s.width, contentW * (headerRightView != nil ? 0.62 : 1.0))
+            let w = min(s.width, contentW * (headerCenterView != nil ? 0.32 : (headerRightView != nil ? 0.62 : 1.0)))
             v.frame = CGRect(x: leftMargin, y: headerY, width: w, height: s.height)
         }
         if let v = headerCenterView {
             let s = v.bounds.size
-            let w = min(s.width, bounds.width * 0.52)
-            v.frame = CGRect(x: (bounds.width - w) * 0.5, y: headerY, width: w, height: s.height)
+            let w = min(s.width, contentW * 0.52)
+            v.frame = CGRect(x: leftMargin + (contentW - w) * 0.5, y: headerY, width: w, height: s.height)
         }
         if let v = headerRightView {
             let s = v.bounds.size
-            let w = min(s.width, contentW * (headerLeftView != nil ? 0.36 : 1.0))
+            let w = min(s.width, contentW * (headerCenterView != nil ? 0.32 : (headerLeftView != nil ? 0.36 : 1.0)))
             v.frame = CGRect(x: bounds.width - rightMargin - w, y: headerY, width: w, height: s.height)
         }
         if let divider = headerDividerView {
@@ -396,16 +396,16 @@ final class ReaderPageContentViewController: UIViewController {
 
         if let v = footerLeftView {
             let s = v.bounds.size
-            v.frame = CGRect(x: leftMargin, y: footerBottom - s.height, width: min(s.width, contentW * 0.45), height: s.height)
+            v.frame = CGRect(x: leftMargin, y: footerBottom - s.height, width: min(s.width, contentW * (footerCenterView != nil ? 0.32 : 0.45)), height: s.height)
         }
         if let v = footerCenterView {
             let s = v.bounds.size
             let w = min(s.width, contentW * 0.45)
-            v.frame = CGRect(x: (bounds.width - w) * 0.5, y: footerBottom - s.height, width: w, height: s.height)
+            v.frame = CGRect(x: leftMargin + (contentW - w) * 0.5, y: footerBottom - s.height, width: w, height: s.height)
         }
         if let v = footerRightView {
             let s = v.bounds.size
-            let w = min(s.width, contentW * 0.45)
+            let w = min(s.width, contentW * (footerCenterView != nil ? 0.32 : 0.45))
             v.frame = CGRect(x: bounds.width - rightMargin - w, y: footerBottom - s.height, width: w, height: s.height)
         }
         if let track = footerProgressTrackView, let fill = footerProgressFillView {

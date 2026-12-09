@@ -8,6 +8,12 @@ extension AIReadingCompanionStore {
         resolveEndpointURL(from: rawBaseURL, protocol: .openAIChatCompletions, modelName: "gpt-4o-mini")
     }
 
+    private static func hasAllowedScheme(_ raw: String) -> Bool {
+        guard let r = raw.range(of: "://") else { return true }
+        let scheme = raw[..<r.lowerBound].lowercased()
+        return scheme == "http" || scheme == "https"
+    }
+
     /// Resolves the final request URL cleanly across all 4 supported protocols.
     static func resolveEndpointURL(
         from rawBaseURL: String,
@@ -15,7 +21,7 @@ extension AIReadingCompanionStore {
         modelName: String
     ) -> URL? {
         let trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty, Self.hasAllowedScheme(trimmed) else { return nil }
         let clean = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
         let lower = clean.lowercased()
         let versionedSuffixes = ["/v1", "/v2", "/v3", "/v4", "/openai"]
@@ -60,7 +66,7 @@ extension AIReadingCompanionStore {
 
     static func resolveModelsListURL(from rawBaseURL: String, protocol proto: AICompanionProtocol) -> URL? {
         let trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty, Self.hasAllowedScheme(trimmed) else { return nil }
         var clean = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
         for suffix in ["/chat/completions", "/responses", "/messages"] {
             if clean.lowercased().hasSuffix(suffix) {
@@ -213,6 +219,7 @@ extension AIReadingCompanionStore {
            let content = candidates.first?["content"] as? [String: Any],
            let parts = content["parts"] as? [[String: Any]] {
             let joined = parts
+                .filter { ($0["thought"] as? Bool) != true }
                 .compactMap { $0["text"] as? String }
                 .joined(separator: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)

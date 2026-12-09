@@ -133,6 +133,13 @@ struct ReaderView: View {
             .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
                 if let vm = viewModel { syncVolumeMonitor(vm: vm) }
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { volumeMonitor.stop() }
+                else if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+            }
+            .onChange(of: ttsPlayer.isActive) { _, _ in
+                if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+            }
             .onChange(of: settings.typographyConfig(forBookTitle: book.title)) { _, _ in
                 viewModel?.applyTypographyChange()
             }
@@ -335,7 +342,7 @@ struct ReaderView: View {
 
                 GeometryReader { geo in
                     let hasWallpaper = themeManager
-                        .effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                        .effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
                         .readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark) != nil
                     let bgFill: Color = hasWallpaper ? .clear : settings.effectiveBackgroundColor
 

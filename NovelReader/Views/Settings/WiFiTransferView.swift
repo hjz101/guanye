@@ -257,7 +257,9 @@ struct WiFiTransferView: View {
 
             case "json":
                 let data = try Data(contentsOf: uploaded.tempFileURL)
-                if uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil {
+                let isLegadoSources = !uploaded.fileName.lowercased().contains(".qtheme")
+                    && ((try? LegadoBookSource.decodeSources(from: data))?.isEmpty == false)
+                if !isLegadoSources && (uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil) {
                     let imported = try themeManager.importPackJSON(data)
                     settings.appSkin = imported.baseSkin
                     let msg = "已导入并启用主题「\(imported.name)」"

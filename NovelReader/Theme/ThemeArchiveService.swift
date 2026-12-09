@@ -89,7 +89,7 @@ enum ThemeArchiveService {
         let isZIP = rawData.count >= 4 && rawData[0] == 0x50 && rawData[1] == 0x4B
         if !isZIP {
             let decoded = try JSONDecoder().decode(ThemePack.self, from: rawData)
-            return sanitizeImportedPack(decoded, remapAsset: { _ in nil })
+            return sanitizeImportedPack(decoded, remapAsset: { _, _ in nil })
         }
 
         let extractDir = fm.temporaryDirectory.appendingPathComponent("qtheme_import_\(UUID().uuidString)", isDirectory: true)
@@ -118,41 +118,42 @@ enum ThemeArchiveService {
         let decoded = try JSONDecoder().decode(ThemePack.self, from: manifestData)
 
         var importedFilenameMap: [String: String] = [:]
-        func importAsset(_ ref: String?) -> String? {
+        func importAsset(_ ref: String?, isIcon: Bool) -> String? {
             guard let ref, !ref.isEmpty else { return nil }
             let cleanName = URL(fileURLWithPath: ref).lastPathComponent
-            if let already = importedFilenameMap[cleanName] { return already }
+            let cacheKey = (isIcon ? "i:" : "w:") + cleanName
+            if let already = importedFilenameMap[cacheKey] { return already }
 
-            let candidate = assetsBaseDir.appendingPathComponent(cleanName).standardizedFileURL
-            guard candidate.path.hasPrefix(extractDir.standardizedFileURL.path),
-                  fm.fileExists(atPath: candidate.path),
+            let candidate = assetsBaseDir.appendingPathComponent(cleanName)
+            let rootPath = extractDir.resolvingSymlinksInPath().path
+            let resolved = candidate.resolvingSymlinksInPath().path
+            guard resolved.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/"),
+                  let rv = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  rv.isRegularFile == true, rv.isSymbolicLink != true,
                   let bytes = try? Data(contentsOf: candidate) else {
                 return nil
             }
-            let ext = candidate.pathExtension
-            if let savedName = try? assetStore.saveRawAssetData(bytes, preferredExtension: ext) {
-                importedFilenameMap[cleanName] = savedName
-                return savedName
-            }
-            return nil
+            let saved = isIcon ? try? assetStore.saveIconImage(from: bytes) : try? assetStore.saveImage(from: bytes)
+            if let saved { importedFilenameMap[cacheKey] = saved }
+            return saved
         }
 
         return sanitizeImportedPack(decoded, remapAsset: importAsset)
     }
 
-    private static func sanitizeImportedPack(_ decoded: ThemePack, remapAsset: (String?) -> String?) -> ThemePack {
+    private static func sanitizeImportedPack(_ decoded: ThemePack, remapAsset: (String?, Bool) -> String?) -> ThemePack {
         var chrome = decoded.chrome
-        chrome.backgroundImageFilename = remapAsset(chrome.backgroundImageFilename)
-        chrome.darkBackgroundImageFilename = remapAsset(chrome.darkBackgroundImageFilename)
+        chrome.backgroundImageFilename = remapAsset(chrome.backgroundImageFilename, false)
+        chrome.darkBackgroundImageFilename = remapAsset(chrome.darkBackgroundImageFilename, false)
 
         var paper = decoded.readerPaper
-        paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename)
-        paper.darkBackgroundImageFilename = remapAsset(paper.darkBackgroundImageFilename)
+        paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename, false)
+        paper.darkBackgroundImageFilename = remapAsset(paper.darkBackgroundImageFilename, false)
 
         var remappedIcons: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in decoded.iconOverrides {
             var copy = ov
-            copy.imageFilename = remapAsset(ov.imageFilename)
+            copy.imageFilename = remapAsset(ov.imageFilename, true)
             if copy.imageFilename != nil || (copy.symbolName?.isEmpty == false) {
                 remappedIcons[slotKey] = copy
             }
@@ -194,8 +195,12 @@ enum ThemeArchiveService {
             if entry.path.hasPrefix("/") || entry.path.contains("..") {
                 throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
             }
-            totalBytes &+= entry.uncompressedSize
-            if totalBytes > maxTotalUncompressedBytes {
+            if entry.type == .symlink {
+                throw NSError(domain: "ThemeArchiveService", code: 5, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的符号链接"])
+            }
+            let (nextTotal, overflow) = totalBytes.addingReportingOverflow(entry.uncompressedSize)
+            totalBytes = nextTotal
+            if overflow || totalBytes > maxTotalUncompressedBytes {
                 throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 30 MB 限制"])
             }
         }

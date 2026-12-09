@@ -389,6 +389,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func putMemory(key: String, value: String) {
         lock.lock()
         defer { lock.unlock() }
+        if memoryCache.count >= 512, memoryCache[key] == nil { memoryCache.removeAll(keepingCapacity: true) }
         memoryCache[key] = value
     }
 
@@ -404,16 +405,31 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         memoryCache.removeValue(forKey: key)
     }
 
-    func putDiskCache(key: String, value: String) {
+    private static let ttlMarker = "\u{1}exp:"
+
+    /// `ttlSeconds <= 0` means no expiry. Expiring entries are stored as `\u{1}exp:<epoch>\u{1}<value>`.
+    func putDiskCache(key: String, value: String, ttlSeconds: Int = 0) {
         lock.lock()
         defer { lock.unlock() }
-        defaults.set(value, forKey: Prefix.diskCache + normalizedKey(key))
+        let stored = ttlSeconds > 0
+            ? "\(Self.ttlMarker)\(Int(Date().timeIntervalSince1970) + ttlSeconds)\u{1}\(value)"
+            : value
+        defaults.set(stored, forKey: Prefix.diskCache + normalizedKey(key))
     }
 
     func getDiskCache(key: String) -> String {
         lock.lock()
         defer { lock.unlock() }
-        return defaults.string(forKey: Prefix.diskCache + normalizedKey(key)) ?? ""
+        let storeKey = Prefix.diskCache + normalizedKey(key)
+        guard let raw = defaults.string(forKey: storeKey) else { return "" }
+        guard raw.hasPrefix(Self.ttlMarker) else { return raw }
+        let body = raw.dropFirst(Self.ttlMarker.count)
+        guard let sep = body.firstIndex(of: "\u{1}"), let expiry = Int(body[..<sep]) else { return raw }
+        if Int(Date().timeIntervalSince1970) >= expiry {
+            defaults.removeObject(forKey: storeKey)
+            return ""
+        }
+        return String(body[body.index(after: sep)...])
     }
 
     func deleteDiskCache(key: String) {

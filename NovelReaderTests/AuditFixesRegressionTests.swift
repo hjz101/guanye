@@ -1,0 +1,162 @@
+import Foundation
+import XCTest
+import ZIPFoundation
+@testable import NovelReader
+
+/// Regression coverage for the 20-finding codebase audit fixes.
+@MainActor
+final class AuditFixesRegressionTests: XCTestCase {
+
+    // MARK: - 1. .qtheme symlink rejection
+
+    func testQThemeArchiveWithSymlinkIsRejected() throws {
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appendingPathComponent("audit-qtheme-\(UUID().uuidString)", isDirectory: true)
+        let assets = staging.appendingPathComponent("assets", isDirectory: true)
+        try fm.createDirectory(at: assets, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+
+        let manifest = try JSONEncoder().encode(ThemePack.builtInPacks[0])
+        try manifest.write(to: staging.appendingPathComponent("theme.json"))
+        try fm.createSymbolicLink(at: assets.appendingPathComponent("bg.png"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+
+        let archive = fm.temporaryDirectory.appendingPathComponent("audit-\(UUID().uuidString).qtheme")
+        try fm.zipItem(at: staging, to: archive, shouldKeepParent: false)
+        defer { try? fm.removeItem(at: archive) }
+
+        XCTAssertThrowsError(try ThemeArchiveService.importArchive(from: archive))
+    }
+
+    // MARK: - 2. Custom HTTP TTS template: prose is never evaluated as JS
+
+    func testTTSTemplateNeverEvaluatesBookProseAsJS() async throws {
+        let config = LegadoJSContextConfig(baseUrl: "https://t.test")
+        let prose = try await TTSRemoteSynthesizer.renderTemplateWithJS(
+            #"{"text":"{{speakText}}"}"#, text: "hello {{1+1}} \"q\"", rateMultiplier: 1, voice: "v",
+            forURL: false, escapeJSON: true, jsConfig: config
+        )
+        XCTAssertEqual(prose, #"{"text":"hello {{1+1}} \"q\""}"#)
+
+        let evaluated = try await TTSRemoteSynthesizer.renderTemplateWithJS(
+            "n={{1+2}}", text: "x", rateMultiplier: 1, voice: "v", forURL: false, jsConfig: config
+        )
+        XCTAssertEqual(evaluated, "n=3")
+    }
+
+    // MARK: - 3. CSS / SVG hardening
+
+    func testCSSNonFiniteLengthsDoNotCrashAndSVGRejectsNonFiniteSize() {
+        let css = ".title { background-size: 1e400px 99999999px; background-position: nan% 50%; }"
+        let resolved = ReaderCSSStyleSheet.resolve(
+            titleCSS: css, bubbleCSS: nil, godCSS: nil,
+            legacyTitle: .default, legacyComments: .default, isDark: false
+        )
+        _ = resolved
+
+        let tokens = ReaderSVGRenderer.ColorTokens(
+            currentColorHex: "#000000", accentHex: "#111111", inkHex: "#222222", secondaryInkHex: "#333333", paperHex: "#FFFFFF"
+        )
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='currentColor'/></svg>"
+        XCTAssertNil(ReaderSVGRenderer.shared.rasterize(xml: svg, size: CGSize(width: CGFloat.infinity, height: 10), tokens: tokens))
+        XCTAssertNotNil(ReaderSVGRenderer.shared.rasterize(xml: svg, size: CGSize(width: 99_999, height: 12), tokens: tokens))
+    }
+
+    // MARK: - 4. Redirect credential stripping
+
+    func testRedirectCredentialStrippingRules() {
+        let a = URL(string: "https://api.example.com/v1")
+        XCTAssertTrue(SameOriginAuthRedirectDelegate.shouldStripCredentials(from: a, to: URL(string: "https://evil.test/x")))
+        XCTAssertTrue(SameOriginAuthRedirectDelegate.shouldStripCredentials(from: a, to: URL(string: "http://api.example.com/v1")))
+        XCTAssertFalse(SameOriginAuthRedirectDelegate.shouldStripCredentials(from: a, to: URL(string: "https://api.example.com/other")))
+        XCTAssertFalse(SameOriginAuthRedirectDelegate.shouldStripCredentials(
+            from: URL(string: "http://127.0.0.1:8080/a"), to: URL(string: "http://127.0.0.1:8080/b")))
+    }
+
+    // MARK: - 5. Diagnostic log redaction
+
+    func testDiagnosticLogRedactsFullBearerAndBasicCredentials() {
+        let bearer = AppDiagnosticLog.sanitize("Authorization: Bearer secret-token-123 next")
+        XCTAssertFalse(bearer.contains("secret-token-123"))
+        let basic = AppDiagnosticLog.sanitize("authorization: Basic dXNlcjpwYXNz")
+        XCTAssertFalse(basic.contains("dXNlcjpwYXNz"))
+    }
+
+    // MARK: - 6. Legado cache TTL
+
+    func testLegadoDiskCacheTTLAndLegacyValues() async throws {
+        let suite = "audit.legado.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+
+        store.putDiskCache(key: "plain", value: "v")
+        XCTAssertEqual(store.getDiskCache(key: "plain"), "v")
+
+        store.putDiskCache(key: "ttl", value: "v", ttlSeconds: 1)
+        XCTAssertEqual(store.getDiskCache(key: "ttl"), "v")
+        try await Task.sleep(for: .milliseconds(2200))
+        XCTAssertEqual(store.getDiskCache(key: "ttl"), "")
+    }
+
+    // MARK: - 7. ThemePack strict decoding
+
+    func testThemePackRejectsLegadoBookSourceJSON() {
+        let json = #"{"bookSourceName":"X","bookSourceUrl":"https://a.com"}"#
+        XCTAssertThrowsError(try JSONDecoder().decode(ThemePack.self, from: Data(json.utf8)))
+    }
+
+    // MARK: - 8. Legado replaceRegex forms
+
+    func testApplyReplaceRegexSupportsAllForms() {
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(baseUrl: "https://t.test"))
+        XCTAssertEqual(LegadoProvider.applyReplaceRegex("##foo##bar", using: engine, to: "a foo b"), "a bar b")
+        XCTAssertEqual(LegadoProvider.applyReplaceRegex("foo##bar", using: engine, to: "a foo b"), "a bar b")
+        XCTAssertEqual(LegadoProvider.applyReplaceRegex("##foo\n##b##X", using: engine, to: "foo b"), " X")
+    }
+
+    // MARK: - 9. AI companion
+
+    func testConversationMergesConsecutiveUserTurnsAndParserSkipsThoughts() {
+        var conversation = AICompanionConversation()
+        conversation.beginTurn(displayText: "a", wireText: "a")
+        conversation.failCurrentReply()
+        conversation.beginTurn(displayText: "b", wireText: "b")
+        let messages = conversation.requestMessages
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages.first?.content, "a\n\nb")
+
+        let thought = #"{"candidates":[{"content":{"parts":[{"text":"hidden","thought":true},{"text":"shown"}]}}]}"#
+        XCTAssertEqual(AICompanionSSEParser.deltaText(fromJSON: Data(thought.utf8)), "shown")
+
+        var parser = AICompanionSSEParser()
+        XCTAssertNil(parser.consume(line: "data: [DONE]"))
+        XCTAssertTrue(parser.isDone)
+    }
+
+    // MARK: - 10. WebDAV theme merge keeps readerPackID
+
+    func testMergeSnapshotsKeepsReaderPackID() throws {
+        func payload(readerPackID: String?) -> NovelReaderBackupPayload {
+            NovelReaderBackupPayload(
+                schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now,
+                books: [], bookSources: [], replaceRules: [],
+                themes: ThemeBackupDTO(customPacks: [], activePackID: nil, readerPackID: readerPackID, bookThemeBindings: nil, assetsBase64: nil)
+            )
+        }
+        let merged = try WebDAVSyncService.mergeSnapshots(local: payload(readerPackID: nil), remote: payload(readerPackID: "reader.pack"))
+        XCTAssertEqual(merged.themes?.readerPackID, "reader.pack")
+    }
+
+    // MARK: - 11. Dock visibility is tab-scoped
+
+    func testDockHiddenStateIsScopedPerTab() {
+        let dock = DockVisibilityStore()
+        let token = UUID()
+        dock.hide(token: token, in: .settings)
+        XCTAssertTrue(dock.isHidden(for: .settings))
+        XCTAssertFalse(dock.isHidden(for: .bookshelf))
+        dock.show(token: token, in: .settings)
+        XCTAssertFalse(dock.isHidden(for: .settings))
+        XCTAssertFalse(dock.isHidden)
+    }
+}

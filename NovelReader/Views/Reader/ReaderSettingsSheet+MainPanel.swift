@@ -299,11 +299,11 @@ extension ReaderSettingsSheet {
 
                     // Direct shortcut to customize reader wallpaper, chapter title, bubbles & header/footer
                     Button {
-                        let current = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                        let current = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
                         if current.isBuiltIn {
                             do {
-                                let cloned = try themeManager.duplicatePack(current, name: "\(current.name) · 定制")
-                                settings.appSkin = cloned.baseSkin
+                                let cloned = try themeManager.duplicatePack(current, name: "\(current.name) · 定制", activateGlobal: false)
+                                themeManager.selectReaderPack(cloned.id)
                                 openThemeEditor(cloned)
                             } catch { themeSaveError = error.localizedDescription }
                         } else {
@@ -623,7 +623,8 @@ extension ReaderSettingsSheet {
                 .foregroundStyle(settings.effectiveTextColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, min(settings.horizontalMargin, 24))
+        .padding(.leading, min(settings.leftMargin, 24))
+        .padding(.trailing, min(settings.rightMargin, 24))
         .padding(.vertical, 12)
         .background(settings.effectiveBackgroundColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(

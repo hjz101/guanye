@@ -8,6 +8,12 @@ struct MonthlyReportSheet: View {
 
     let report: MonthlyReadingReport
     @State private var exportMessage: String?
+    @State private var shareItem: ShareItem?
+
+    private struct ShareItem: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -22,6 +28,9 @@ struct MonthlyReportSheet: View {
             .studyCanvas(palette)
             .navigationTitle("书房月报")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $shareItem) { item in
+                BookExportShareSheet(url: item.url, onComplete: { shareItem = nil })
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }.foregroundStyle(palette.accent)
@@ -120,8 +129,8 @@ struct MonthlyReportSheet: View {
 
     @MainActor
     private func export() {
-        let renderer = ImageRenderer(content: reportCard)
-        renderer.proposedSize = .init(width: 390, height: 900)
+        let renderer = ImageRenderer(content: reportCard.frame(width: 390))
+        renderer.scale = 3.0
         guard let image = renderer.uiImage else {
             exportMessage = "图片生成失败"
             return
@@ -133,6 +142,7 @@ struct MonthlyReportSheet: View {
             exportMessage = "图片保存失败"
             return
         }
-        exportMessage = "已保存月报长图"
+        exportMessage = nil
+        shareItem = ShareItem(url: url)
     }
 }

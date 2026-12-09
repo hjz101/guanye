@@ -62,6 +62,11 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let identifying: [CodingKeys] = [.baseSkin, .chrome, .readerPaper, .chapterTitle, .commentStyle, .headerFooter,
+                                         .typographyPreset, .iconOverrides, .chapterTitleCSS, .commentBubbleCSS, .godCommentCSS]
+        guard identifying.contains(where: { c.contains($0) }) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "JSON 不含任何主题包字段"))
+        }
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? ThemePack.schemaVersion
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "自定义主题"

@@ -103,7 +103,8 @@ struct ReaderSettingsSheet: View {
         SpacingPreset.allCases.first { preset in
             Int(settings.lineSpacing) == Int(preset.lineSpacing) &&
             Int(settings.paragraphSpacing) == Int(preset.paragraphSpacing) &&
-            Int(settings.horizontalMargin) == Int(preset.horizontalMargin)
+            abs(settings.leftMargin - preset.horizontalMargin) < 0.5 &&
+            abs(settings.rightMargin - preset.horizontalMargin) < 0.5
         }
     }
 

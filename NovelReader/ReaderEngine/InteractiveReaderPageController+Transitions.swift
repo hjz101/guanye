@@ -422,9 +422,15 @@ extension InteractiveReaderPageContainerController {
                     }
                     state.onPageChanged(targetVC.pageIndex)
                 case .nextChapter:
-                    state.onRequestNextChapter()
+                    if requestedBoundaryRenderToken != state.renderToken {
+                        requestedBoundaryRenderToken = state.renderToken
+                        state.onRequestNextChapter()
+                    }
                 case .previousChapter:
-                    state.onRequestPreviousChapter()
+                    if requestedBoundaryRenderToken != state.renderToken {
+                        requestedBoundaryRenderToken = state.renderToken
+                        state.onRequestPreviousChapter()
+                    }
                 }
             } else if targetVC.boundaryRole == .current {
                 lastDisplayedPage = targetVC.pageIndex

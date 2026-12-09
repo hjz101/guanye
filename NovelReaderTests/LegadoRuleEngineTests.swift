@@ -195,7 +195,7 @@ final class LegadoRuleEngineTests: XCTestCase {
             ),
             "abc123"
         )
-        XCTAssertFalse(isolatedStore.getDiskCache(key: "token_enc").isEmpty)
+        XCTAssertFalse(isolatedStore.getDiskCache(key: "\(source.bookSourceUrl)::token_enc").isEmpty)
 
         // Verify `data:;base64,...,{"type":"qingtian"}` -> hex -> `java.hexDecodeToString(result)` -> suffix `$.content`
         let payloadJSON = #"{"book_id":"42","title":"第一章"}"#

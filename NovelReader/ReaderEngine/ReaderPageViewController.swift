@@ -328,7 +328,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         chapterProgressText: parent.chapterProgressText,
                         pageAttributedText: loadingAttr,
                         config: parent.config,
-                        boundaryRole: .nextChapter
+                        boundaryRole: .nextChapter,
+                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
                     )
                 }
 
@@ -361,7 +362,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         chapterProgressText: parent.chapterProgressText,
                         pageAttributedText: loadingAttr,
                         config: parent.config,
-                        boundaryRole: .previousChapter
+                        boundaryRole: .previousChapter,
+                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
                     )
                 }
             }
@@ -657,7 +659,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
 
             let previousFront = pvc.viewControllers?.first as? ReaderPageContentViewController
             let backSource: ReaderPageContentViewController? = direction == .forward
-                ? previousFront
+                ? (previousFront ?? (targetVC as? ReaderPageContentViewController))
                 : (targetVC as? ReaderPageContentViewController)
 
             let controllers: [UIViewController]
@@ -666,6 +668,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             } else {
                 controllers = [targetVC]
             }
+
+            // Double-sided curl raises NSInvalidArgumentException when animated with a single VC.
+            let animated = animated && !(parent.transitionStyle == .pageCurl && pvc.isDoubleSided && controllers.count < 2)
 
             if animated {
                 isTransitioning = true

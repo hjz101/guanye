@@ -69,3 +69,29 @@ final class ProviderRequestLifetime: @unchecked Sendable {
         }
     }
 }
+
+/// Drops credential headers when a redirect leaves the original origin or downgrades https to http.
+final class SameOriginAuthRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let credentialHeaders = ["Authorization", "x-api-key", "x-goog-api-key", "Proxy-Authorization"]
+    private let extraHeaders: [String]
+    init(extraStrippedHeaders: [String] = []) { self.extraHeaders = extraStrippedHeaders }
+
+    private static func origin(_ url: URL?) -> (String, String, Int)? {
+        guard let url, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
+        return (scheme, host, url.port ?? (scheme == "https" ? 443 : 80))
+    }
+
+    static func shouldStripCredentials(from: URL?, to: URL?) -> Bool {
+        guard let a = origin(from), let b = origin(to) else { return true }
+        if a.0 == "https" && b.0 != "https" { return true }
+        return a != b
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        var redirected = request
+        if Self.shouldStripCredentials(from: task.originalRequest?.url, to: request.url) {
+            for name in Self.credentialHeaders + extraHeaders { redirected.setValue(nil, forHTTPHeaderField: name) }
+        }
+        completionHandler(redirected)
+    }
+}

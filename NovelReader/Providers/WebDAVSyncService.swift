@@ -47,7 +47,7 @@ struct WebDAVSyncService: Sendable {
         let url = try folderURL()
         var req = authorizedRequest(url: url, method: "PROPFIND")
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, response) = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的服务器响应")
         }
@@ -68,7 +68,7 @@ struct WebDAVSyncService: Sendable {
         guard !config.remoteFolder.isEmpty else { return }
         let dirURL = try folderURL()
         let req = authorizedRequest(url: dirURL, method: "MKCOL")
-        let (_, response) = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的目录响应")
         }
@@ -111,7 +111,7 @@ struct WebDAVSyncService: Sendable {
 
         var req = authorizedRequest(url: fileURL, method: "GET")
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, response) = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
@@ -131,7 +131,7 @@ struct WebDAVSyncService: Sendable {
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
 
-        let (_, putResponse) = try await session.data(for: req)
+        let (_, putResponse) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let putHTTP = putResponse as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
@@ -201,6 +201,7 @@ struct WebDAVSyncService: Sendable {
             for pack in other.customPacks where !packs.contains(where: { $0.id == pack.id }) { packs.append(pack) }
             themes = ThemeBackupDTO(
                 customPacks: packs, activePackID: current.activePackID,
+                readerPackID: current.readerPackID ?? other.readerPackID,
                 bookThemeBindings: (other.bookThemeBindings ?? [:]).merging(current.bookThemeBindings ?? [:]) { _, local in local },
                 assetsBase64: (other.assetsBase64 ?? [:]).merging(current.assetsBase64 ?? [:]) { _, local in local }
             )
@@ -232,7 +233,7 @@ struct WebDAVSyncService: Sendable {
         let scope = versionScope(for: fileURL)
         let base = await versionStore.version(for: scope)
         let req = authorizedRequest(url: fileURL, method: "GET")
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的下载响应")
         }

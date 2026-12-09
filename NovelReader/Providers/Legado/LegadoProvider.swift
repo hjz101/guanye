@@ -493,6 +493,35 @@ struct LegadoProvider: BookContentProvider, Sendable {
     /// Extracts both clean chapter prose and structured Paragraph/God/Chapter comments
     /// emitted by Legado 3.0 book sources (e.g. `<div rs-native>...<comment>`, SVG god-comment cards, `本章说`).
     func fetchStructuredContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ParsedStructuredChapter {
+        let (text, _) = try await fetchRawChapterContent(for: book, chapter: chapter)
+        let parsed = ChapterCommentParser.parse(text, sourceBaseURL: source.bookSourceUrl)
+        let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if cleanProse.isEmpty {
+            throw BookProviderError.parseError("未从页面提取到正文内容")
+        }
+
+        return ParsedStructuredChapter(plainText: cleanProse, comments: parsed.comments)
+    }
+
+    /// Legado `replaceRegex` supports `##pattern##replacement` and bare `pattern##replacement`, one rule per line.
+    static func applyReplaceRegex(_ replaceRegex: String, using engine: LegadoRuleEngine, to raw: String) -> String {
+        var text = raw
+        for line in replaceRegex.split(whereSeparator: \.isNewline) {
+            var rule = String(line).trimmingCharacters(in: .whitespaces)
+            if rule.isEmpty { continue }
+            if rule.hasPrefix("##") { rule.removeFirst(2) }
+            let parts = rule.components(separatedBy: "##")
+            let pattern = parts[0]
+            guard !pattern.isEmpty else { continue }
+            let replacement = parts.count > 1 ? parts[1...].joined(separator: "##") : ""
+            text = engine.applyRegex(pattern: pattern, replacement: replacement, to: text)
+        }
+        return text
+    }
+
+    /// Fetches chapter text after `ruleContent` + `replaceRegex`, before comment parsing strips HTML (manga needs `<img>`).
+    func fetchRawChapterContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> (rawText: String, resolvedHeader: String?) {
         guard let ruleContent = source.ruleContent else {
             throw BookProviderError.notConfigured("书源未配置 ruleContent")
         }
@@ -533,9 +562,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
 
         func cleanFragment(_ raw: String, engine: LegadoRuleEngine) -> String {
             guard let replaceRegex = ruleContent.replaceRegex, !replaceRegex.isEmpty else { return raw }
-            let parts = replaceRegex.components(separatedBy: "##")
-            guard parts.count >= 2 else { return raw }
-            return engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: raw)
+            return Self.applyReplaceRegex(replaceRegex, using: engine, to: raw)
         }
 
         var fragments = [cleanFragment(try await engine.evaluateStringAsync(rule: ruleContent.content, in: resp.body), engine: engine)]
@@ -604,13 +631,6 @@ struct LegadoProvider: BookContentProvider, Sendable {
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
 
-        let parsed = ChapterCommentParser.parse(text, sourceBaseURL: source.bookSourceUrl)
-        let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if cleanProse.isEmpty {
-            throw BookProviderError.parseError("未从页面提取到正文内容")
-        }
-
-        return ParsedStructuredChapter(plainText: cleanProse, comments: parsed.comments)
+        return (text, resolvedHeader)
     }
 }

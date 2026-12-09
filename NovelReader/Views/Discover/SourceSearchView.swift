@@ -9,6 +9,10 @@ enum SourceSearchMediaFilter {
         if source.bookSourceType != 0 {
             return source.preferredBookSourceType.mediaCategory
         }
+        // Multi-mode aggregate sources report type 0 but may be switched to a media mode.
+        if LegadoProvider.isSourceInVideoMode(sourceURL: source.bookSourceUrl) { return .video }
+        if LegadoProvider.isSourceInMangaMode(sourceURL: source.bookSourceUrl) { return .manga }
+        if LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl) { return .audio }
         let hint = "\(source.bookSourceName) \(source.bookSourceGroup ?? "")".lowercased()
         if hint.contains("短剧") || hint.contains("影视") || hint.contains("视频") || hint.contains("drama") {
             return .video
@@ -648,37 +652,41 @@ struct SourceSearchView: View {
         let apiSnapshot = apiConfig.snapshot
         let activeCategory = selectedMediaCategory
 
-        await withTaskGroup(of: (String, Result<[SearchBookResult], Error>).self) { group in
+        await withTaskGroup(of: (String, BookMediaCategory?, Result<[SearchBookResult], Error>).self) { group in
             if shouldSearchAPI && !trimmedKey.isEmpty {
                 group.addTask {
                     do {
                         let items = try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
-                        return ("自有 API", .success(items))
+                        return ("自有 API", nil, .success(items))
                     } catch {
-                        return ("自有 API", .failure(error))
+                        return ("自有 API", nil, .failure(error))
                     }
                 }
             }
 
             if !trimmedKey.isEmpty {
                 for source in targetLegadoSources {
+                    let sourceCategory = SourceSearchMediaFilter.category(for: source)
                     group.addTask {
                         do {
                             let items = try await LegadoProvider(source: source).search(keyword: trimmedKey)
-                            return (source.bookSourceName, .success(items))
+                            return (source.bookSourceName, sourceCategory, .success(items))
                         } catch {
-                            return (source.bookSourceName, .failure(error))
+                            return (source.bookSourceName, sourceCategory, .failure(error))
                         }
                     }
                 }
             }
 
-            for await (name, outcome) in group {
+            for await (name, sourceCategory, outcome) in group {
                 if Task.isCancelled { break }
                 completedSourceCount += 1
                 switch outcome {
                 case .success(let items):
-                    let matching = items.filter { SourceSearchMediaFilter.matches($0, category: activeCategory) }
+                    let matching = items.filter {
+                        SourceSearchMediaFilter.matches($0, category: activeCategory)
+                            || ($0.sourceType == .legadoSource && sourceCategory != nil && sourceCategory == activeCategory)
+                    }
                     if !matching.isEmpty {
                         collected.append(contentsOf: matching)
                         rawResults = collected

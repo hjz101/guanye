@@ -80,7 +80,7 @@ extension BookshelfView {
     }
     var studyHeader: some View {
         let activeScopeLabel: String = {
-            if let media = selectedMediaFilter { return media.rawValue }
+            if let media = selectedMediaFilter { return media.label }
             return selectedGroup == "全部" ? "\(books.count) 册" : selectedGroup
         }()
 
@@ -123,7 +123,7 @@ extension BookshelfView {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.18)) { selectedMediaFilter = category }
                                 } label: {
-                                    let title = "\(category.rawValue) (\(count))"
+                                    let title = "\(category.label) (\(count))"
                                     if selectedMediaFilter == category {
                                         Label(title, systemImage: "checkmark")
                                     } else {

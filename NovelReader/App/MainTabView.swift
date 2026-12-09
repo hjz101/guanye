@@ -7,18 +7,22 @@ import SwiftUI
 @Observable
 @MainActor
 final class DockVisibilityStore {
-    private var hiddenTokens: Set<UUID> = []
+    private var hiddenTokens: [MainTabView.RootTab: Set<UUID>] = [:]
     private var lastScrollOffsetY: CGFloat = 0
 
-    var isHidden: Bool { !hiddenTokens.isEmpty }
+    var isHidden: Bool { !hiddenTokens.values.allSatisfy(\.isEmpty) }
     var isDockCollapsed: Bool = false
 
-    func hide(token: UUID) {
-        hiddenTokens.insert(token)
+    func isHidden(for tab: MainTabView.RootTab) -> Bool {
+        !(hiddenTokens[tab]?.isEmpty ?? true)
     }
 
-    func show(token: UUID) {
-        hiddenTokens.remove(token)
+    func hide(token: UUID, in tab: MainTabView.RootTab) {
+        hiddenTokens[tab, default: []].insert(token)
+    }
+
+    func show(token: UUID, in tab: MainTabView.RootTab) {
+        hiddenTokens[tab]?.remove(token)
     }
 
     func setCollapsed(_ collapsed: Bool) {
@@ -55,21 +59,35 @@ final class DockVisibilityStore {
 
 private struct HideMainDockModifier: ViewModifier {
     @Environment(DockVisibilityStore.self) private var dockVisibility: DockVisibilityStore?
+    @Environment(\.dockOwnerTab) private var ownerTab: MainTabView.RootTab?
     @State private var token = UUID()
     let active: Bool
 
     func body(content: Content) -> some View {
         content
             .onAppear {
-                if active { dockVisibility?.hide(token: token) }
+                if active, let ownerTab { dockVisibility?.hide(token: token, in: ownerTab) }
             }
             .onDisappear {
-                if active { dockVisibility?.show(token: token) }
+                // Always release: `active` may have flipped while the view was being torn down.
+                if let ownerTab { dockVisibility?.show(token: token, in: ownerTab) }
             }
             .onChange(of: active) { _, newValue in
-                if newValue { dockVisibility?.hide(token: token) }
-                else { dockVisibility?.show(token: token) }
+                guard let ownerTab else { return }
+                if newValue { dockVisibility?.hide(token: token, in: ownerTab) }
+                else { dockVisibility?.show(token: token, in: ownerTab) }
             }
+    }
+}
+
+private struct DockOwnerTabKey: EnvironmentKey {
+    static let defaultValue: MainTabView.RootTab? = nil
+}
+
+extension EnvironmentValues {
+    var dockOwnerTab: MainTabView.RootTab? {
+        get { self[DockOwnerTabKey.self] }
+        set { self[DockOwnerTabKey.self] = newValue }
     }
 }
 
@@ -148,6 +166,7 @@ struct MainTabView: View {
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
     @State private var lastPrimaryTab: RootTab = .bookshelf
+    @State private var visitedTabs: Set<RootTab> = [.bookshelf]
     @State private var searchQuery = ""
     @State private var searchSubmitToken = UUID()
     @State private var searchFocusToken = UUID()
@@ -211,7 +230,7 @@ struct MainTabView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !dockVisibility.isHidden {
+                if !dockVisibility.isHidden(for: selectedTab) {
                     VStack(spacing: 8) {
                         if ttsPlayer.isActive && selectedTab != .search {
                             TTSMiniPlayerBar(
@@ -232,7 +251,7 @@ struct MainTabView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if !dockVisibility.isHidden {
+                if !dockVisibility.isHidden(for: selectedTab) {
                     floatingMorphTabDock(
                         primaryTabs: primaryTabs,
                         activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf
@@ -248,6 +267,7 @@ struct MainTabView: View {
                 if newValue != .search {
                     lastPrimaryTab = newValue
                 }
+                visitedTabs.insert(newValue)
                 dockVisibility.resetScroll()
             }
             .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
@@ -498,12 +518,15 @@ struct MainTabView: View {
         active: Bool,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        content()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(active ? 1 : 0)
-            .allowsHitTesting(active)
-            .accessibilityHidden(!active)
-            .zIndex(active ? 1 : 0)
+        if active || visitedTabs.contains(tab) {
+            content()
+                .environment(\.dockOwnerTab, tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
+                .accessibilityHidden(!active)
+                .zIndex(active ? 1 : 0)
+        }
     }
 
     private func floatingMorphTabDock(primaryTabs: [RootTab], activeDockTab: RootTab) -> some View {

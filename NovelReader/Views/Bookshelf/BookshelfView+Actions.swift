@@ -170,12 +170,12 @@ extension BookshelfView {
     }
 
     func deleteBook(_ book: Book) {
-        if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.sourceType == .localAudio || book.coverLocalPath != nil {
-            LocalFileStorage.deleteBookFiles(for: book.id)
-        }
-        if book.sourceType == .legadoAudio {
-            AudioEpisodeCache.shared.clearCache(for: book.id)
-        }
+        if ttsPlayer.activeBook?.id == book.id { ttsPlayer.stop() }
+        OfflineDownloadManager.shared.cancelDownloads(for: book.id)
+        LocalFileStorage.deleteBookFiles(for: book.id)
+        AudioEpisodeCache.shared.clearCache(for: book.id)
+        MangaImageCache.shared.clearCache(for: book.id)
+        themeManager.bindTheme(nil, for: book.id)
         try? BookCharacterStore.deleteAll(bookID: book.id, in: modelContext)
         modelContext.delete(book)
         try? modelContext.save()

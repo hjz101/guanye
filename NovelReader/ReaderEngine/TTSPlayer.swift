@@ -175,15 +175,6 @@ final class TTSPlayer: NSObject {
         }
     }
 
-    /// Legacy raw `AVSpeechUtterance.rate` bridge for backward compatibility.
-    var speechRate: Double {
-        get { Self.utteranceRate(forMultiplier: rateMultiplier) }
-        set {
-            let defaultRate = Double(AVSpeechUtteranceDefaultSpeechRate)
-            rateMultiplier = min(max(newValue / max(0.1, defaultRate), 0.5), 2.0)
-        }
-    }
-
     var selectedVoiceIdentifier: String {
         didSet {
             defaults.set(selectedVoiceIdentifier, forKey: Keys.voiceID)
@@ -471,25 +462,6 @@ final class TTSPlayer: NSObject {
         speakParagraph(at: currentParagraphIndex)
     }
 
-    func syncExternalChapter(chapterIndex: Int, chapterTitle: String, text: String) {
-        guard isActive else { return }
-        chapterLoadTask?.cancel()
-        chapterLoadEpoch &+= 1
-        cancelActiveSpeechOutputs()
-        currentChapterIndex = chapterIndex
-        currentChapterTitle = chapterTitle
-        errorMessage = nil
-        paragraphs = Self.splitSpeakableChunks(title: chapterTitle, text: text)
-        guard !paragraphs.isEmpty else { return }
-        currentParagraphIndex = 0
-        if wantsPlayback && previewToken == nil {
-            speakParagraph(at: 0)
-        } else {
-            currentExcerpt = paragraphs[0]
-            updateNowPlayingInfo()
-        }
-    }
-
     // MARK: - Transport Controls
 
     /// Unlocking never recreates old intent; the next explicit Play request owns it.
@@ -717,7 +689,8 @@ final class TTSPlayer: NSObject {
                 )
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
 
-                let replaced = self.applyReplaceRules(to: rawText, bookTitle: book.title, modelContext: modelContext)
+                let strippedText = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: targetChapter.title, content: rawText)
+                let replaced = self.applyReplaceRules(to: strippedText, bookTitle: book.title, modelContext: modelContext)
                 let finalText = settings?.chineseScriptMode.convert(replaced) ?? replaced
 
                 book.currentChapterIndex = targetIndex

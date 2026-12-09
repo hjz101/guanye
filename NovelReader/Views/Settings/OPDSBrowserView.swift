@@ -17,6 +17,7 @@ struct OPDSBrowserView: View {
     @State private var errorMessage: String?
     @State private var searchText = ""
     @State private var importMessage: String?
+    @State private var downloadingEntryIDs: Set<String> = []
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -155,9 +156,10 @@ struct OPDSBrowserView: View {
                 }
                 if let link = downloadLink,
                    let url = link.absolute(relativeTo: feedURL) {
-                    Button("下载入架") {
+                    Button(downloadingEntryIDs.contains(entry.id) ? "下载中…" : "下载入架") {
                         Task { await download(entry: entry, url: url, mediaType: link.mediaType) }
                     }
+                    .disabled(downloadingEntryIDs.contains(entry.id))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.primaryButtonFg)
                     .padding(.horizontal, 10)
@@ -187,6 +189,8 @@ struct OPDSBrowserView: View {
     }
 
     private func download(entry: OPDSEntry, url: URL, mediaType: String?) async {
+        guard downloadingEntryIDs.insert(entry.id).inserted else { return }
+        defer { downloadingEntryIDs.remove(entry.id) }
         importMessage = "正在下载《\(entry.title)》…"
         do {
             let credentials = try OPDSCredentials.read(for: catalog)
@@ -266,12 +270,27 @@ struct OPDSCatalogListView: View {
                                                     .lineLimit(1)
                                             }
                                             Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(palette.inkMuted)
                                         }
                                         .padding(13)
+                                        .padding(.trailing, 44)
                                         .studyCard(palette, cornerRadius: 12)
                                     }
                                     .buttonStyle(.plain)
-                                    .swipeActions {
+                                    .overlay(alignment: .trailing) {
+                                        Button(role: .destructive) { store.remove(id: catalog.id) } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .frame(width: 44, height: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("删除书库")
+                                    }
+                                    .contextMenu {
                                         Button(role: .destructive) { store.remove(id: catalog.id) } label: {
                                             Label("删除", systemImage: "trash")
                                         }

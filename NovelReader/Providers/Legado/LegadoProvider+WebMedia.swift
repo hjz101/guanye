@@ -21,6 +21,13 @@ extension LegadoProvider {
                 return stream
             }
 
+            if contentRule.isEmpty,
+               let mediaURL = await LegadoNetwork.probeMediaResponse(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
+                                                                     sourceHeaderJSON: header, store: store, session: session,
+                                                                     sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar) {
+                return ResolvedAudioStream(url: mediaURL, headers: baseHeaders)
+            }
+
             let response = try await LegadoNetwork.fetch(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
                                                         sourceHeaderJSON: header, store: store, session: session,
                                                         sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
@@ -35,10 +42,7 @@ extension LegadoProvider {
             do {
                 if !contentRule.isEmpty { extracted = try await engine.evaluateStringAsync(rule: contentRule, in: response.body) }
                 if let replacement = rule?.replaceRegex, !replacement.isEmpty {
-                    let parts = replacement.components(separatedBy: "##")
-                    if parts.count >= 2 {
-                        extracted = engine.applyRegex(pattern: parts[1], replacement: parts.count >= 3 ? parts[2] : "", to: extracted)
-                    }
+                    extracted = Self.applyReplaceRegex(replacement, using: engine, to: extracted)
                 }
             } catch {
                 try Task.checkCancellation()

@@ -82,12 +82,18 @@ struct AICompanionConversation {
 
     /// Messages to send, in wire order. The in-flight placeholder is never included.
     var requestMessages: [(role: String, content: String)] {
-        turns.compactMap { turn in
-            guard !turn.isStreaming else { return nil }
+        var merged: [(role: String, content: String)] = []
+        for turn in turns where !turn.isStreaming {
             let text = turn.wireText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
-            return (turn.role.rawValue, text)
+            guard !text.isEmpty else { continue }
+            // Anthropic rejects consecutive same-role turns (e.g. a question retried after a failed reply).
+            if let last = merged.last, last.role == turn.role.rawValue {
+                merged[merged.count - 1].content = last.content + "\n\n" + text
+            } else {
+                merged.append((turn.role.rawValue, text))
+            }
         }
+        return merged
     }
 
     private mutating func trim() {

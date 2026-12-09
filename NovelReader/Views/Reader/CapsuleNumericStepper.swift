@@ -119,6 +119,9 @@ struct CapsuleNumericStepper: View {
             .disabled(!canIncrease)
             .accessibilityLabel("增加\(unit)")
         }
+        .onDisappear {
+            if isEditingText { commitDraft() }
+        }
         .onChange(of: isFieldFocused) { _, focused in
             if !focused && isEditingText {
                 commitDraft()
@@ -127,6 +130,11 @@ struct CapsuleNumericStepper: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 if isFieldFocused {
+                    if range.lowerBound < 0 {
+                        Button("±") {
+                            draftText = draftText.hasPrefix("-") ? String(draftText.dropFirst()) : "-" + draftText
+                        }
+                    }
                     Spacer()
                     Button("确定") {
                         commitDraft()

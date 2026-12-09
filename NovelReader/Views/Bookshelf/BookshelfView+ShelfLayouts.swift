@@ -270,7 +270,7 @@ extension BookshelfView {
             Array(filteredBooks[start..<min(start + 3, filteredBooks.count)])
         }
 
-        return VStack(alignment: .leading, spacing: 14) {
+        return LazyVStack(alignment: .leading, spacing: 14) {
             shelfSectionHeader
 
             if chunked.isEmpty {

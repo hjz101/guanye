@@ -112,7 +112,7 @@ extension InteractiveReaderPageContainerController {
             if let active = activeTransition {
                 // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
                 pendingPageIndex = nil
-                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: true)
+                finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
             }
             if abs(axisDelta) > 2 || abs(axisVelocity) > 20 {
                 let dir: TurnDirection = (axisDelta != 0 ? axisDelta < 0 : axisVelocity < 0) ? .forward : .reverse

@@ -65,7 +65,10 @@ struct ToggleAppearanceIntent: AppIntent {
         if let target {
             isDark = (target == ToggleAppearanceIntent.AppearanceTarget.dark)
         } else {
-            isDark = UITraitCollection.current.userInterfaceStyle == UIUserInterfaceStyle.dark
+            // Toggle: switch to the opposite of the appearance the reader is currently using.
+            let storedTheme = UserDefaults.standard.string(forKey: "reader.theme").flatMap(ReaderTheme.init(rawValue:))
+            let currentlyDark = storedTheme?.isDark ?? (UITraitCollection.current.userInterfaceStyle == UIUserInterfaceStyle.dark)
+            isDark = !currentlyDark
         }
         try? await OpenURLIntent(AppIntentRoute.toggleAppearance(isDark: isDark)).perform()
         return .result(dialog: isDark ? "已切换到胡桃木外观" : "已切换到暖亚麻外观")

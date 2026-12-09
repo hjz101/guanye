@@ -462,22 +462,23 @@ extension LegadoJSSandbox {
 
             // 5. Bind `cache` bridge
             let cachePutMemFn: @convention(block) (String, JSValue?) -> Void = { k, v in
-                config.store.putMemory(key: k, value: LegadoJSSandbox.jsValueToString(v))
+                config.store.putMemory(key: "\(sourceKey)::\(k)", value: LegadoJSSandbox.jsValueToString(v))
             }
             let cacheGetMemFn: @convention(block) (String) -> String = { k in
-                config.store.getFromMemory(key: k)
+                config.store.getFromMemory(key: "\(sourceKey)::\(k)")
             }
             let cacheDelMemFn: @convention(block) (String) -> Void = { k in
-                config.store.deleteMemory(key: k)
+                config.store.deleteMemory(key: "\(sourceKey)::\(k)")
             }
-            let cachePutFn: @convention(block) (String, JSValue?, JSValue?) -> Void = { k, v, _ in
-                config.store.putDiskCache(key: k, value: LegadoJSSandbox.jsValueToString(v))
+            let cachePutFn: @convention(block) (String, JSValue?, JSValue?) -> Void = { k, v, t in
+                let ttl = Int(LegadoJSSandbox.jsValueToString(t)) ?? 0
+                config.store.putDiskCache(key: "\(sourceKey)::\(k)", value: LegadoJSSandbox.jsValueToString(v), ttlSeconds: ttl)
             }
             let cacheGetFn: @convention(block) (String) -> String = { k in
-                config.store.getDiskCache(key: k)
+                config.store.getDiskCache(key: "\(sourceKey)::\(k)")
             }
             let cacheDelFn: @convention(block) (String) -> Void = { k in
-                config.store.deleteDiskCache(key: k)
+                config.store.deleteDiskCache(key: "\(sourceKey)::\(k)")
             }
             let cacheObj: [String: Any] = [
                 "putMemory": cachePutMemFn,

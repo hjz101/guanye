@@ -96,7 +96,9 @@ extension ReaderViewModel {
     }
 
     func localNotes(for paragraphIndex: Int) -> [LocalReaderNote] {
-        currentChapterLocalNotes.filter { $0.paragraphIndex == paragraphIndex }
+        currentChapterLocalNotes.filter {
+            $0.paragraphIndex == paragraphIndex && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     var tocNotes: [LocalReaderNote] {
@@ -213,7 +215,11 @@ extension ReaderViewModel {
 
     func deleteLocalNote(_ note: LocalReaderNote) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), note.bookID == book.id else { return }
-        modelContext.delete(note)
+        if note.highlightColorHex.isEmpty {
+            modelContext.delete(note)
+        } else {
+            note.content = "" // keep the highlight; only the comment is removed
+        }
         try? modelContext.save()
         reloadLocalNotesAndMergeComments()
         repaginate(preservingOffset: true)
@@ -266,7 +272,10 @@ extension ReaderViewModel {
             }
         }
         var mergedAnchors = baseComments.anchors
-        let notesByPara = Dictionary(grouping: notes, by: \.paragraphIndex)
+        let notesByPara = Dictionary(
+            grouping: notes.filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+            by: \.paragraphIndex
+        )
 
         for (paraIdx, paraNotes) in notesByPara {
             guard !paraNotes.isEmpty else { continue }

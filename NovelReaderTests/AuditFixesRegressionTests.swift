@@ -411,4 +411,73 @@ final class AuditFixesRegressionTests: XCTestCase {
         player.rateMultiplier = 0.8
         XCTAssertEqual(clip.rate, 0.8, accuracy: 0.01)
     }
+
+    func testAudioCommentsServiceExtractsIDsAndParsesAlbumAndTrackPayloads() throws {
+        let qimoIDs = AudioCommentsService.extractIdentifiers(
+            bookURL: "https://qdgo.qimo.host/api/xmly/album?id=3595841",
+            tocURL: "https://qdgo.qimo.host/api/xmly/album?albumId=3595841",
+            chapterURL: "https://qdgo.qimo.host/api/xmly/detail?id=1039368168",
+            sourceIdentifier: "https://qdgo.qimo.host/api/xmly"
+        )
+        XCTAssertEqual(qimoIDs.albumID, "3595841")
+        XCTAssertEqual(qimoIDs.trackID, "1039368168")
+
+        let albumJSON = Data(#"""
+        {
+          "ret": 0,
+          "data": {
+            "albumScore": 4.9,
+            "allCommentsCount": 24704,
+            "labelList": [{"id": 16, "tag": "音色好美", "count": 153}],
+            "comments": {
+              "pageId": 1,
+              "maxPageId": 12,
+              "totalCount": 24704,
+              "list": [{
+                "commentId": 88991,
+                "nickname": "听友A",
+                "content": "演播很带感",
+                "likes": 1437,
+                "createdAt": 1700000000000,
+                "isHighQuality": true,
+                "anchorLiked": true,
+                "replyCount": 2,
+                "replies": [{"id": 1, "nickname": "主播", "content": "谢谢支持", "likes": 12}]
+              }]
+            }
+          }
+        }
+        """#.utf8)
+        let albumPage = try XCTUnwrap(AudioCommentsService.parseGenericOrXimalayaPayload(albumJSON, page: 1, providerLabel: "喜马拉雅专辑"))
+        XCTAssertEqual(albumPage.totalCount, 24704)
+        XCTAssertEqual(albumPage.albumScore ?? 0, 4.9, accuracy: 0.01)
+        XCTAssertEqual(albumPage.tags.first?.tag, "音色好美")
+        XCTAssertEqual(albumPage.items.first?.nickname, "听友A")
+        XCTAssertEqual(albumPage.items.first?.isHighQuality, true)
+        XCTAssertEqual(albumPage.items.first?.anchorLiked, true)
+        XCTAssertEqual(albumPage.items.first?.replies.first?.content, "谢谢支持")
+        XCTAssertTrue(albumPage.hasMore)
+
+        let trackJSON = Data(#"""
+        {
+          "ret": 0,
+          "totalCount": 3,
+          "maxPageId": 1,
+          "list": [{
+            "id": 1077969431,
+            "nickname": "勿忘初心mx",
+            "content": "每天听都已成习惯",
+            "likes": 3,
+            "createdAt": 1796772844000,
+            "isTop": true,
+            "region": "浙江"
+          }]
+        }
+        """#.utf8)
+        let trackPage = try XCTUnwrap(AudioCommentsService.parseGenericOrXimalayaPayload(trackJSON, page: 1, providerLabel: "喜马拉雅单集"))
+        XCTAssertEqual(trackPage.totalCount, 3)
+        XCTAssertEqual(trackPage.items.first?.region, "浙江")
+        XCTAssertEqual(trackPage.items.first?.isPinned, true)
+        XCTAssertFalse(trackPage.hasMore)
+    }
 }

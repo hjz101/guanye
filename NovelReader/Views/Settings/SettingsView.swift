@@ -5,6 +5,7 @@ import SwiftUI
 /// so related settings live together cleanly instead of 17 flat rows on one page.
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Query private var bookSources: [BookSourceRecord]
@@ -135,25 +136,68 @@ struct SettingsView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .groupedStudyCard(palette)
 
-                        Divider().opacity(0.3).padding(.leading, 47)
+                    // 2B. Standalone Book Sources & Library Interfaces
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("书源与书库接口")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(palette.inkMuted)
+                            .padding(.horizontal, 6)
 
-                        NavigationLink {
-                            SettingsSourcesHubView()
-                        } label: {
-                            SettingsHubRow(
-                                palette: palette,
-                                slot: .settingsSources,
-                                title: "书源与书库接口",
-                                subtitle: "开源书源 3.0 · 自有后端 API · 私有书库 OPDS",
-                                badge: "\(enabledSourcesCount) 源",
-                                accentBadge: enabledSourcesCount > 0
-                            )
+                        VStack(spacing: 0) {
+                            NavigationLink {
+                                BookSourceManagerView()
+                            } label: {
+                                SettingsHubRow(
+                                    palette: palette,
+                                    slot: .settingsSources,
+                                    title: "开源书源 3.0",
+                                    subtitle: "书源导入、登录配置与单源调试",
+                                    badge: "\(enabledSourcesCount) 启用",
+                                    accentBadge: enabledSourcesCount > 0
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.3).padding(.leading, 47)
+
+                            NavigationLink {
+                                CustomAPISettingsView()
+                            } label: {
+                                SettingsHubRow(
+                                    palette: palette,
+                                    slot: .settingsAPI,
+                                    title: "自有后端 API",
+                                    subtitle: apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL,
+                                    badge: apiConfig.baseURL.isEmpty ? "未配置" : "已连接"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().opacity(0.3).padding(.leading, 47)
+
+                            NavigationLink {
+                                OPDSCatalogListView()
+                            } label: {
+                                SettingsHubRow(
+                                    palette: palette,
+                                    systemImage: "books.vertical.circle",
+                                    title: "私有书库 OPDS",
+                                    subtitle: "Calibre-Web / Komga / Kavita 直连",
+                                    badge: "HTTPS"
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .groupedStudyCard(palette)
+                    }
 
-                        Divider().opacity(0.3).padding(.leading, 47)
-
+                    // 2C. Text Rules & Data Maintenance
+                    VStack(spacing: 0) {
                         NavigationLink {
                             SettingsTextRulesHubView()
                         } label: {

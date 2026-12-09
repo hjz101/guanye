@@ -80,7 +80,7 @@ extension BookshelfView {
     }
     var studyHeader: some View {
         let activeScopeLabel: String = {
-            if let media = selectedMediaFilter { return media.rawValue }
+            if let media = selectedMediaFilter { return media.label }
             return selectedGroup == "全部" ? "\(books.count) 册" : selectedGroup
         }()
 
@@ -123,7 +123,7 @@ extension BookshelfView {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.18)) { selectedMediaFilter = category }
                                 } label: {
-                                    let title = "\(category.rawValue) (\(count))"
+                                    let title = "\(category.label) (\(count))"
                                     if selectedMediaFilter == category {
                                         Label(title, systemImage: "checkmark")
                                     } else {
@@ -348,8 +348,15 @@ extension BookshelfView {
                             .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkSecondary)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 6)
-                            .background(isSelected ? palette.primaryButtonBg : palette.cardSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: isSelected ? 0 : 0.8))
+                            .background {
+                                if isSelected { Capsule().fill(palette.primaryButtonBg) }
+                            }
+                            .liquidGlassSurface(
+                                palette,
+                                in: Capsule(),
+                                interactive: true,
+                                tintOverride: isSelected ? palette.primaryButtonBg.opacity(0.24) : nil
+                            )
                     }
                     .buttonStyle(.plain)
                 }

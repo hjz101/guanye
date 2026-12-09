@@ -90,7 +90,7 @@ extension AIReadingCompanionStore {
         }
 
         try Task.checkCancellation()
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: SameOriginAuthRedirectDelegate())
         try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: key, operation: "获取模型列表失败")
@@ -208,10 +208,14 @@ extension AIReadingCompanionStore {
         // Gemini streams from a sibling method; the other three flip a `stream` flag on the same URL.
         let url: URL = {
             guard streaming, proto == .geminiNative,
-                  let streamingURL = URL(string: base.absoluteString.replacingOccurrences(
-                      of: ":generateContent", with: ":streamGenerateContent"
-                  ) + "?alt=sse") else { return base }
-            return streamingURL
+                  var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return base }
+            components.path = components.path.replacingOccurrences(
+                of: ":generateContent", with: ":streamGenerateContent", options: .caseInsensitive
+            )
+            var items = components.queryItems ?? []
+            if !items.contains(where: { $0.name == "alt" }) { items.append(URLQueryItem(name: "alt", value: "sse")) }
+            components.queryItems = items
+            return components.url ?? base
         }()
 
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -290,7 +294,7 @@ extension AIReadingCompanionStore {
         )
 
         try Task.checkCancellation()
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: SameOriginAuthRedirectDelegate())
         try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AICompanionHTTPError(statusCode: http.statusCode, data: data, apiKey: apiKey, operation: "接口返回错误")
@@ -383,7 +387,7 @@ extension AIReadingCompanionStore {
         )
 
         try Task.checkCancellation()
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request, delegate: SameOriginAuthRedirectDelegate())
         try Task.checkCancellation()
 
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -400,9 +404,11 @@ extension AIReadingCompanionStore {
         var reply = ""
         for try await line in bytes.lines {
             try Task.checkCancellation()
-            guard let delta = parser.consume(line: line), !delta.isEmpty else { continue }
-            reply += delta
-            onDelta(delta)
+            let delta = parser.consume(line: line)
+            if let delta, !delta.isEmpty {
+                reply += delta
+                onDelta(delta)
+            }
             if parser.isDone { break }
         }
 

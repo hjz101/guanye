@@ -175,15 +175,6 @@ final class TTSPlayer: NSObject {
         }
     }
 
-    /// Legacy raw `AVSpeechUtterance.rate` bridge for backward compatibility.
-    var speechRate: Double {
-        get { Self.utteranceRate(forMultiplier: rateMultiplier) }
-        set {
-            let defaultRate = Double(AVSpeechUtteranceDefaultSpeechRate)
-            rateMultiplier = min(max(newValue / max(0.1, defaultRate), 0.5), 2.0)
-        }
-    }
-
     var selectedVoiceIdentifier: String {
         didSet {
             defaults.set(selectedVoiceIdentifier, forKey: Keys.voiceID)
@@ -237,7 +228,7 @@ final class TTSPlayer: NSObject {
 
     // MARK: - Derived UI Helpers
 
-    var availableVoices: [TTSVoiceOption] {
+    private static let cachedSystemVoices: [TTSVoiceOption] = {
         let all = AVSpeechSynthesisVoice.speechVoices()
         let chinese = all.filter { $0.language.lowercased().hasPrefix("zh") }
         let pool = chinese.isEmpty ? all : chinese
@@ -260,6 +251,10 @@ final class TTSPlayer: NSObject {
                     qualityLabel: qLabel
                 )
             }
+    }()
+
+    var availableVoices: [TTSVoiceOption] {
+        Self.cachedSystemVoices
     }
 
     var selectedSystemVoiceName: String {
@@ -469,25 +464,6 @@ final class TTSPlayer: NSObject {
         isPaused = false
         currentParagraphIndex = min(max(0, paragraphIndex), paragraphs.count - 1)
         speakParagraph(at: currentParagraphIndex)
-    }
-
-    func syncExternalChapter(chapterIndex: Int, chapterTitle: String, text: String) {
-        guard isActive else { return }
-        chapterLoadTask?.cancel()
-        chapterLoadEpoch &+= 1
-        cancelActiveSpeechOutputs()
-        currentChapterIndex = chapterIndex
-        currentChapterTitle = chapterTitle
-        errorMessage = nil
-        paragraphs = Self.splitSpeakableChunks(title: chapterTitle, text: text)
-        guard !paragraphs.isEmpty else { return }
-        currentParagraphIndex = 0
-        if wantsPlayback && previewToken == nil {
-            speakParagraph(at: 0)
-        } else {
-            currentExcerpt = paragraphs[0]
-            updateNowPlayingInfo()
-        }
     }
 
     // MARK: - Transport Controls
@@ -702,7 +678,7 @@ final class TTSPlayer: NSObject {
 
         let modelContext = boundModelContext
         let settings = boundSettings
-        let apiConfig = boundAPIConfig ?? CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        let apiConfig = boundAPIConfig ?? CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true)
 
         chapterLoadTask = Task { [weak self] in
             guard let self else { return }
@@ -717,7 +693,8 @@ final class TTSPlayer: NSObject {
                 )
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
 
-                let replaced = self.applyReplaceRules(to: rawText, bookTitle: book.title, modelContext: modelContext)
+                let strippedText = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: targetChapter.title, content: rawText)
+                let replaced = self.applyReplaceRules(to: strippedText, bookTitle: book.title, modelContext: modelContext)
                 let finalText = settings?.chineseScriptMode.convert(replaced) ?? replaced
 
                 book.currentChapterIndex = targetIndex

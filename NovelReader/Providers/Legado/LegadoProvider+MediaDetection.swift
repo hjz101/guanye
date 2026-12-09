@@ -615,8 +615,8 @@ extension LegadoProvider {
 
     /// Fetches and extracts manga page images for a Legado manga chapter.
     func fetchMangaImages(for book: BookDescriptor, chapter: ChapterMeta) async throws -> [ResolvedMangaImage] {
-        let raw = try await fetchContent(for: book, chapter: chapter)
-        let fallbackHeaders = Self.decodeHeaderJSON(source.header)
+        let (raw, resolvedHeader) = try await fetchRawChapterContent(for: book, chapter: chapter)
+        let fallbackHeaders = Self.decodeHeaderJSON(resolvedHeader ?? source.header)
         let images = Self.detectMangaImageURLs(
             raw,
             baseUrl: source.bookSourceUrl,

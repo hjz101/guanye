@@ -40,6 +40,7 @@ struct WebDAVSettingsView: View {
             } footer: {
                 Text("兼容坚果云、群晖 NAS、Nextcloud 等标准 WebDAV 服务。密码仅加密保存在本机系统钥匙串中。")
             }
+            .listRowBackground(palette.cardSurface)
 
             Section {
                 Toggle(isOn: $configStore.autoSyncEnabled) {
@@ -54,6 +55,7 @@ struct WebDAVSettingsView: View {
             } header: {
                 Text("自动同步")
             }
+            .listRowBackground(palette.cardSurface)
 
             Section("云端同步操作") {
                 NavigationLink("待恢复的 TXT 定位", destination: PendingTXTRecoveryView())
@@ -78,6 +80,7 @@ struct WebDAVSettingsView: View {
                 }
                 .disabled(isBusy)
             }
+            .listRowBackground(palette.cardSurface)
 
             if isBusy || statusMessage != nil || configStore.lastBackupDate != nil {
                 Section("状态") {
@@ -103,6 +106,7 @@ struct WebDAVSettingsView: View {
                             .foregroundStyle(palette.inkMuted)
                     }
                 }
+                .listRowBackground(palette.cardSurface)
             }
         }
         .tint(palette.accent)

@@ -148,10 +148,11 @@ struct InBookSearchSheet: View {
         defer { isSearching = false }
 
         let descriptor = BookDescriptor(book: book)
-        let chapterPayload: [(meta: ChapterMeta, cached: String?)] = chapters.map {
+        let chapterPayload: [(position: Int, meta: ChapterMeta, cached: String?)] = chapters.enumerated().map { position, ch in
             (
-                ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength),
-                $0.cachedContent
+                position,
+                ChapterMeta(index: ch.index, title: ch.title, url: ch.url, byteOffset: ch.byteOffset, byteLength: ch.byteLength),
+                ch.cachedContent
             )
         }
 
@@ -174,7 +175,7 @@ struct InBookSearchSheet: View {
                 }
 
                 results.append(contentsOf: ChapterBodyText.searchMatches(
-                    chapterIndex: entry.meta.index, chapterTitle: entry.meta.title,
+                    chapterIndex: entry.position, chapterTitle: entry.meta.title,
                     content: text, needle: needle, limit: min(4, 120 - results.count)
                 ))
             }

@@ -114,7 +114,9 @@ final class NativeTTSAudioClip: NSObject, TTSAudioClip, AVAudioPlayerDelegate {
 struct TTSAudioSession: Sendable {
     let activate: @Sendable () async throws -> Void
     let deactivate: @Sendable () async -> Void
-    private static let queue = DispatchQueue(label: "com.novelreader.tts.audiosession", qos: .userInitiated)
+    /// Shared with `VolumeKeyMonitor` so AVAudioSession category changes never interleave.
+    static let sharedQueue = DispatchQueue(label: "com.novelreader.tts.audiosession", qos: .userInitiated)
+    private static var queue: DispatchQueue { sharedQueue }
 
     static let live = TTSAudioSession(activate: {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

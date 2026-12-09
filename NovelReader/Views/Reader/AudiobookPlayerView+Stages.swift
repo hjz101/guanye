@@ -1,38 +1,6 @@
 import SwiftUI
 
 extension AudiobookPlayerView {
-    private var vinylDiscDecoration: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.16, green: 0.15, blue: 0.14),
-                            Color(red: 0.08, green: 0.075, blue: 0.07),
-                            Color(red: 0.14, green: 0.135, blue: 0.13),
-                            Color(red: 0.06, green: 0.055, blue: 0.05)
-                        ],
-                        center: .center,
-                        startRadius: 24,
-                        endRadius: 108
-                    )
-                )
-            ForEach([48.0, 64.0, 80.0, 96.0], id: \.self) { radius in
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
-                    .frame(width: radius * 2, height: radius * 2)
-            }
-            Circle()
-                .fill(palette.accent)
-                .frame(width: 62, height: 62)
-            Circle()
-                .fill(palette.canvasTop)
-                .frame(width: 14, height: 14)
-        }
-        .frame(width: 214, height: 214)
-        .shadow(color: palette.shelfShadow.opacity(0.65), radius: 14, x: 4, y: 8)
-    }
-
     // MARK: - Stage 1 (Default): Cover Studio
 
     var coverStudioStage: some View {

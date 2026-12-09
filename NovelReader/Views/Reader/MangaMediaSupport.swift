@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -77,7 +78,11 @@ final class MangaImageCache: @unchecked Sendable {
         memory.totalCostLimit = 128 * 1024 * 1024
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        disk = MediaDiskStore(directory: directory ?? caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true)) { $0.pathExtension == "img" }
+        disk = MediaDiskStore(
+            directory: directory ?? caches.appendingPathComponent("NovelReader/MangaCache", isDirectory: true),
+            byteLimit: 1024 * 1024 * 1024,
+            fileLimit: 6_000
+        ) { $0.pathExtension == "img" }
         if let data = try? Data(contentsOf: ownershipURL),
            let saved = try? JSONDecoder().decode([String: Set<String>].self, from: data) { owners = saved }
         if let data = try? Data(contentsOf: chaptersURL),
@@ -117,13 +122,13 @@ final class MangaImageCache: @unchecked Sendable {
                 guard let image = Self.decode(data) else {
                     throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
                 }
-                try token.commit { memory.setObject(image, forKey: key as NSString, cost: data.count) }
+                try token.commit { memory.setObject(image, forKey: key as NSString, cost: Self.memoryCost(for: image)) }
                 return image
             }
             let file = disk.directory.appendingPathComponent(key + ".img")
             if let data = disk.read(file) {
                 if let image = Self.decode(data) {
-                    try token.commit { memory.setObject(image, forKey: key as NSString, cost: data.count) }
+                    try token.commit { memory.setObject(image, forKey: key as NSString, cost: Self.memoryCost(for: image)) }
                     return image
                 }
                 try token.commit { disk.remove(file) }
@@ -136,18 +141,19 @@ final class MangaImageCache: @unchecked Sendable {
             guard let image = Self.decode(data) else {
                 throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
             }
+            let imageCost = Self.memoryCost(for: image)
             if let beforeCommit {
                 try await MainActor.run {
                     try beforeCommit()
                     try token.commit {
                         _ = try disk.write(data, to: file)
-                        memory.setObject(image, forKey: key as NSString, cost: data.count)
+                        memory.setObject(image, forKey: key as NSString, cost: imageCost)
                     }
                 }
             } else {
                 try token.commit {
                     _ = try? disk.write(data, to: file)
-                    memory.setObject(image, forKey: key as NSString, cost: data.count)
+                    memory.setObject(image, forKey: key as NSString, cost: imageCost)
                 }
             }
             return image
@@ -155,8 +161,29 @@ final class MangaImageCache: @unchecked Sendable {
     }
 
     private static func decode(_ data: Data) -> UIImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2400
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let thumb = UIImage(cgImage: cg)
+                return thumb.preparingForDisplay() ?? thumb
+            }
+        }
         guard let image = UIImage(data: data) else { return nil }
         return image.preparingForDisplay() ?? image
+    }
+
+    static func memoryCost(for image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        let width = Int((image.size.width * image.scale).rounded())
+        let height = Int((image.size.height * image.scale).rounded())
+        return max(1, width * height * 4)
     }
 
     func clearCache() {
@@ -304,6 +331,8 @@ struct MangaPageTileView: View {
             _ = loads.begin()
             retryTask?.cancel()
             retryTask = nil
+            loadedImage = nil
+            loadedKey = nil
         }
     }
 

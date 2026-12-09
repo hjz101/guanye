@@ -21,6 +21,10 @@ final class OPDSCatalogStore: ObservableObject {
     }
 
     func remove(id: UUID) {
+        if let catalog = catalogs.first(where: { $0.id == id }) {
+            // An empty value deletes the Keychain item so removed catalogs leave no credentials behind.
+            _ = KeychainHelper.save("", account: catalog.keychainAccount)
+        }
         catalogs.removeAll { $0.id == id }
         persist()
     }

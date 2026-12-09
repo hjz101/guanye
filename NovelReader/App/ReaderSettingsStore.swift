@@ -60,6 +60,11 @@ final class ReaderSettingsStore {
         static let lineSpacing = "reader.lineSpacing"
         static let paragraphSpacing = "reader.paragraphSpacing"
         static let horizontalMargin = "reader.horizontalMargin"
+        static let topMargin = "reader.topMargin"
+        static let bottomMargin = "reader.bottomMargin"
+        static let leftMargin = "reader.leftMargin"
+        static let rightMargin = "reader.rightMargin"
+        static let letterSpacing = "reader.letterSpacing"
         static let firstLineIndent = "reader.firstLineIndent"
         static let textAlignment = "reader.textAlignment"
         static let chineseScriptMode = "reader.chineseScriptMode"
@@ -79,6 +84,7 @@ final class ReaderSettingsStore {
         static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
         static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
         static let followThemePaperColors = "reader.followThemePaperColors"
+        static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
     }
 
     private let defaults: UserDefaults
@@ -116,8 +122,34 @@ final class ReaderSettingsStore {
     var paragraphSpacing: Double {
         didSet { defaults.set(paragraphSpacing, forKey: Keys.paragraphSpacing) }
     }
+    var topMargin: Double {
+        didSet { defaults.set(topMargin, forKey: Keys.topMargin) }
+    }
+    var bottomMargin: Double {
+        didSet { defaults.set(bottomMargin, forKey: Keys.bottomMargin) }
+    }
+    var leftMargin: Double {
+        didSet {
+            defaults.set(leftMargin, forKey: Keys.leftMargin)
+            defaults.set((leftMargin + rightMargin) * 0.5, forKey: Keys.horizontalMargin)
+        }
+    }
+    var rightMargin: Double {
+        didSet {
+            defaults.set(rightMargin, forKey: Keys.rightMargin)
+            defaults.set((leftMargin + rightMargin) * 0.5, forKey: Keys.horizontalMargin)
+        }
+    }
     var horizontalMargin: Double {
-        didSet { defaults.set(horizontalMargin, forKey: Keys.horizontalMargin) }
+        get { (leftMargin + rightMargin) * 0.5 }
+        set {
+            leftMargin = newValue
+            rightMargin = newValue
+            defaults.set(newValue, forKey: Keys.horizontalMargin)
+        }
+    }
+    var letterSpacing: Double {
+        didSet { defaults.set(letterSpacing, forKey: Keys.letterSpacing) }
     }
     var firstLineIndentEnabled: Bool {
         didSet { defaults.set(firstLineIndentEnabled, forKey: Keys.firstLineIndent) }
@@ -187,6 +219,9 @@ final class ReaderSettingsStore {
     var followThemePaperColors: Bool {
         didSet { defaults.set(followThemePaperColors, forKey: Keys.followThemePaperColors) }
     }
+    var tabBarFourPlusOneEnabled: Bool {
+        didSet { defaults.set(tabBarFourPlusOneEnabled, forKey: Keys.tabBarFourPlusOneEnabled) }
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -207,8 +242,17 @@ final class ReaderSettingsStore {
         self.lineSpacing = storedLine ?? 10
         let storedPara = defaults.object(forKey: Keys.paragraphSpacing) as? Double
         self.paragraphSpacing = storedPara ?? 14
-        let storedMargin = defaults.object(forKey: Keys.horizontalMargin) as? Double
-        self.horizontalMargin = storedMargin ?? 22
+        let storedMargin = defaults.object(forKey: Keys.horizontalMargin) as? Double ?? 22
+        let storedLeft = defaults.object(forKey: Keys.leftMargin) as? Double
+        let storedRight = defaults.object(forKey: Keys.rightMargin) as? Double
+        self.leftMargin = storedLeft ?? storedMargin
+        self.rightMargin = storedRight ?? storedMargin
+        let storedTop = defaults.object(forKey: Keys.topMargin) as? Double
+        let storedBottom = defaults.object(forKey: Keys.bottomMargin) as? Double
+        self.topMargin = storedTop ?? 14
+        self.bottomMargin = storedBottom ?? 14
+        let storedLetter = defaults.object(forKey: Keys.letterSpacing) as? Double
+        self.letterSpacing = storedLetter ?? 0.3
         self.firstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
         self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
         self.chineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
@@ -252,6 +296,7 @@ final class ReaderSettingsStore {
         self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
         self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
         self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
+        self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 
@@ -348,16 +393,18 @@ final class ReaderSettingsStore {
         let pack = readerActivePack
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
         let preset = pack.typographyPreset
-        let topInset = CGFloat(min(max(38 + (preset?.verticalMarginTop ?? 14), 38), 100))
-        let bottomInset = CGFloat(min(max(30 + (preset?.verticalMarginBottom ?? 14), 30), 96))
-        let resolvedLetterSpacing = CGFloat(preset?.letterSpacing ?? 0.3)
+        let topInset = CGFloat(min(max(36 + topMargin, 36), 110))
+        let bottomInset = CGFloat(min(max(28 + bottomMargin, 28), 104))
+        let resolvedLetterSpacing = CGFloat(letterSpacing)
         return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
             fontSize: CGFloat(fontSize),
             lineSpacing: CGFloat(lineSpacing),
             paragraphSpacing: CGFloat(paragraphSpacing),
-            horizontalMargin: CGFloat(horizontalMargin),
+            horizontalMargin: CGFloat((leftMargin + rightMargin) * 0.5),
+            leftMargin: CGFloat(leftMargin),
+            rightMargin: CGFloat(rightMargin),
             verticalInsetTop: topInset,
             verticalInsetBottom: bottomInset,
             letterSpacing: resolvedLetterSpacing,
@@ -390,17 +437,16 @@ final class ReaderSettingsStore {
     }
 
     func currentTypographyPreset() -> ThemeTypographyPreset {
-        let active = readerActivePack.typographyPreset
-        return ThemeTypographyPreset(
+        ThemeTypographyPreset(
             fontFamily: fontFamily,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
             paragraphSpacing: paragraphSpacing,
             horizontalMargin: horizontalMargin,
             firstLineIndentEnabled: firstLineIndentEnabled,
-            letterSpacing: active?.letterSpacing ?? 0.3,
-            verticalMarginTop: active?.verticalMarginTop ?? 14,
-            verticalMarginBottom: active?.verticalMarginBottom ?? 14,
+            letterSpacing: letterSpacing,
+            verticalMarginTop: topMargin,
+            verticalMarginBottom: bottomMargin,
             textAlignment: textAlignment == .left ? .leading : .justified
         )
     }
@@ -411,7 +457,11 @@ final class ReaderSettingsStore {
         fontSize = min(max(preset.fontSize, 13), 32)
         lineSpacing = min(max(preset.lineSpacing, 4), 24)
         paragraphSpacing = min(max(preset.paragraphSpacing, 6), 32)
-        horizontalMargin = min(max(preset.horizontalMargin, 12), 40)
+        leftMargin = min(max(preset.horizontalMargin, 8), 60)
+        rightMargin = min(max(preset.horizontalMargin, 8), 60)
+        topMargin = min(max(preset.verticalMarginTop, 0), 60)
+        bottomMargin = min(max(preset.verticalMarginBottom, 0), 60)
+        letterSpacing = min(max(preset.letterSpacing, -1), 6)
         firstLineIndentEnabled = preset.firstLineIndentEnabled
         textAlignment = (preset.textAlignment == .leading) ? .left : .justified
     }

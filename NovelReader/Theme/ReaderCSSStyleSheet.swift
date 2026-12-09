@@ -920,14 +920,14 @@ enum ReaderCSSStyleSheet {
             .replacingOccurrences(of: "px", with: "")
             .replacingOccurrences(of: "pt", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let v = Double(stripped) else { return nil }
-        return CGFloat(v)
+        guard let v = Double(stripped), v.isFinite else { return nil }
+        return CGFloat(min(max(v, -2048), 2048))
     }
 
     private static func parseLength(_ raw: String) -> CSSLength? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if s.hasSuffix("%"), let v = Double(s.dropLast()) {
-            return .percent(CGFloat(v))
+        if s.hasSuffix("%"), let v = Double(s.dropLast()), v.isFinite {
+            return .percent(CGFloat(min(max(v, -1000), 1000)))
         }
         if let pts = parseNumericPoints(s) {
             return .points(pts)

@@ -410,7 +410,8 @@ extension ThemeStudioView {
         do {
             let created = try themeManager.duplicatePack(
                 focusedPack,
-                name: "我的主题 \(themeManager.customPacks.count + 1)"
+                name: "我的主题 \(themeManager.customPacks.count + 1)",
+                activateGlobal: selectedScope != .reader
             )
             if selectedScope == .reader {
                 themeManager.selectReaderPack(created.id)
@@ -426,7 +427,7 @@ extension ThemeStudioView {
 
     func cloneAndEdit(_ pack: ThemePack) {
         do {
-            let cloned = try themeManager.duplicatePack(pack)
+            let cloned = try themeManager.duplicatePack(pack, activateGlobal: selectedScope != .reader)
             if selectedScope == .reader {
                 themeManager.selectReaderPack(cloned.id)
             } else {
@@ -483,11 +484,15 @@ extension ThemeStudioView {
                 let imported: ThemePack
                 if url.pathExtension.lowercased() == "json" {
                     let data = try Data(contentsOf: url)
-                    imported = try themeManager.importPackJSON(data)
+                    imported = try themeManager.importPackJSON(data, activateGlobal: selectedScope != .reader)
                 } else {
-                    imported = try themeManager.importPackArchive(from: url)
+                    imported = try themeManager.importPackArchive(from: url, activateGlobal: selectedScope != .reader)
                 }
-                settings.appSkin = imported.baseSkin
+                if selectedScope == .reader {
+                    themeManager.selectReaderPack(imported.id)
+                } else {
+                    settings.appSkin = imported.baseSkin
+                }
                 storageBytes = themeManager.assetStorageBytes()
                 statusBanner = "已导入主题「\(imported.name)」"
             } catch {

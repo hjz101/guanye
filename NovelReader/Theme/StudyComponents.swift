@@ -99,26 +99,23 @@ extension View {
         background(StudyCanvasBackgroundView(palette: palette).ignoresSafeArea())
     }
 
-    /// Unified iOS 27 card surface: clean borderless grouped fill on solid canvas, or crisp
-    /// contrast-protected translucent glass surface when a custom wallpaper is active.
+    /// Unified iOS 27 card surface: clean borderless grouped fill on solid canvas, or authentic
+    /// native `.glassEffect` Liquid Glass surface whenever a custom wallpaper is active.
+    @ViewBuilder
     func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat? = nil, elevated: Bool = false) -> some View {
         let radius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
-        return background {
-            if palette.hasCustomWallpaper {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill((elevated ? palette.cardElevated : palette.cardSurface).opacity(max(0.62, palette.cardOpacity * 0.78)))
-                    )
-            } else {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
+            self.liquidGlassSurface(palette, in: shape, interactive: false)
+        } else {
+            self.background {
+                shape
                     .fill((elevated ? palette.cardElevated : palette.cardSurface).opacity(palette.cardOpacity))
             }
+            .overlay(
+                shape
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+            )
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
     }
 }

@@ -19,27 +19,24 @@ struct CustomAPISettingsView: View {
         Form {
             Section {
                 Toggle("启用自有 API 搜索", isOn: $apiConfig.isEnabled)
-                Toggle("使用内置 Mock 示例数据", isOn: $apiConfig.useMockMode)
             } footer: {
-                Text("开启 Mock 模式后无需真实服务器即可在「发现」页完整体验搜索、详情、入架与在线阅读。")
+                Text("配置自建书库服务地址后，可在「发现」与「搜索」页检索自有书库。")
                     .foregroundStyle(palette.inkSecondary)
             }
             .listRowBackground(palette.cardSurface)
 
-            if !apiConfig.useMockMode {
-                Section("服务器配置") {
-                    TextField("Base URL（如 https://api.example.com）", text: $apiConfig.baseURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+            Section("服务器配置") {
+                TextField("Base URL（如 https://api.example.com）", text: $apiConfig.baseURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
 
-                    SecureField("Bearer Token（可选，存于系统钥匙串）", text: $apiConfig.bearerToken)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    CredentialStatusView(state: apiConfig.credentialState, palette: palette, retry: apiConfig.retryCredential)
-                }
-                .listRowBackground(palette.cardSurface)
+                SecureField("Bearer Token（可选，存于系统钥匙串）", text: $apiConfig.bearerToken)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                CredentialStatusView(state: apiConfig.credentialState, palette: palette, retry: apiConfig.retryCredential)
             }
+            .listRowBackground(palette.cardSurface)
 
             Section("连通性测试") {
                 Button {

@@ -88,7 +88,7 @@ struct SettingsView: View {
                                 palette: palette,
                                 slot: .settingsTheme,
                                 title: "外观与自定义主题",
-                                subtitle: "液态玻璃 · 双模壁纸 · 主题工坊与图标",
+                                subtitle: "液态玻璃 · 3+1/4+1 底栏 · 主题工坊与图标",
                                 badge: themeManager.effectivePack(for: colorScheme).name,
                                 accentBadge: true
                             )
@@ -160,6 +160,7 @@ struct SettingsView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
+            .trackDockScrollCollapse()
             .groupedStudyCanvas(palette)
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {

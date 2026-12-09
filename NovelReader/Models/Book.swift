@@ -29,6 +29,13 @@ enum BookSourceType: String, Codable, CaseIterable, Sendable {
         self == .legadoSource || self == .legadoAudio || self == .legadoManga || self == .legadoVideo
     }
 
+    var mediaCategory: BookMediaCategory {
+        if isAudio { return .audio }
+        if isManga { return .manga }
+        if isVideo { return .video }
+        return .novel
+    }
+
     var displayName: String {
         switch self {
         case .localTXT: return "本地 TXT"

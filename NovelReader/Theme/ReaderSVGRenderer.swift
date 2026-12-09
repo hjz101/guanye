@@ -118,10 +118,11 @@ final class ReaderSVGRenderer: @unchecked Sendable {
         capInsets: CSSEdgeInsets? = nil,
         scale: CGFloat = 3.0
     ) -> UIImage? {
-        let w = max(1, Int(ceil(size.width)))
-        let h = max(1, Int(ceil(size.height)))
+        guard size.width.isFinite, size.height.isFinite else { return nil }
+        let w = min(max(1, Int(ceil(size.width))), 2048)
+        let h = min(max(1, Int(ceil(size.height))), 2048)
         let capKey = capInsets.map { "\($0.top),\($0.left),\($0.bottom),\($0.right)" } ?? "none"
-        let key = "img|\(xml.hashValue)|\(w)x\(h)@\(Int(scale))|\(capKey)|\(tokens.currentColorHex)|\(tokens.accentHex)|\(tokens.inkHex)|\(tokens.paperHex)" as NSString
+        let key = "img|\(xml.hashValue)|\(w)x\(h)@\(Int(scale))|\(capKey)|\(tokens.currentColorHex)|\(tokens.accentHex)|\(tokens.inkHex)|\(tokens.paperHex)|\(tokens.secondaryInkHex)" as NSString
         if let cached = imageCache.object(forKey: key) {
             return cached
         }

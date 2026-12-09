@@ -59,7 +59,31 @@ enum LegadoNetwork {
         let request = prepared.request
         let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
         let (data, response) = try await ProviderRequestLifetime.data(for: request, session: session, delegate: delegate)
+        if data.count > maxResponseBytes {
+            throw BookProviderError.networkError("响应体积超出 16 MB 限制")
+        }
         return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar)
+    }
+
+    static let maxResponseBytes = 16 * 1024 * 1024
+
+    /// Reads only response headers; returns the final URL when the body is an audio/video stream so it is never buffered.
+    static func probeMediaResponse(
+        urlSpec: String, baseUrl: String, sourceHeaderJSON: String?, store: LegadoRuntimeStore,
+        session: URLSession, sourceKey: String, enabledCookieJar: Bool
+    ) async -> URL? {
+        let (rawURL, option) = parseURLSpec(urlSpec)
+        guard !rawURL.lowercased().hasPrefix("data:"),
+              let prepared = try? buildURLRequest(rawURL: rawURL, option: option, baseUrl: baseUrl, sourceHeaderJSON: sourceHeaderJSON,
+                                                  keyword: "", page: 1, store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar),
+              let initialURL = prepared.request.url else { return nil }
+        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: initialURL, explicitCookie: prepared.explicitCookie)
+        guard let (bytes, response) = try? await session.bytes(for: prepared.request, delegate: delegate) else { return nil }
+        bytes.task.cancel()
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+        let mime = (http.mimeType ?? "").lowercased()
+        guard mime.hasPrefix("audio/") || mime.hasPrefix("video/") || mime.contains("mpegurl") else { return nil }
+        return http.url
     }
 
     /// Synchronous bridge for `java.ajax()` / `java.connect()` invoked on background JS worker threads.
@@ -289,6 +313,9 @@ enum LegadoNetwork {
                 let targetPort = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
                 let sameOrigin = initialURL.scheme?.lowercased() == url.scheme?.lowercased()
                     && initialURL.host?.lowercased() == url.host?.lowercased() && initialPort == targetPort
+                if !sameOrigin || (initialURL.scheme?.lowercased() == "https" && url.scheme?.lowercased() != "https") {
+                    for name in SameOriginAuthRedirectDelegate.credentialHeaders { redirected.setValue(nil, forHTTPHeaderField: name) }
+                }
                 let value = sameOrigin ? explicitCookie : nil
                 let cookie = value ?? (enabled ? store.requestCookieHeader(for: url.absoluteString, sourceKey: sourceKey) : "")
                 if !cookie.isEmpty { redirected.setValue(cookie, forHTTPHeaderField: "Cookie") }

@@ -11,14 +11,60 @@ struct OfflineChapterTarget: Equatable, Sendable {
     let sourceIdentifier: String
     let bookURL: String
     let tocURL: String
-    let directoryIDs: [UUID]
+    let directoryHash: String
+
+    init(
+        chapterID: UUID,
+        position: Int,
+        meta: ChapterMeta,
+        sourceType: BookSourceType,
+        sourceIdentifier: String,
+        bookURL: String,
+        tocURL: String,
+        directoryHash: String
+    ) {
+        self.chapterID = chapterID
+        self.position = position
+        self.meta = meta
+        self.sourceType = sourceType
+        self.sourceIdentifier = sourceIdentifier
+        self.bookURL = bookURL
+        self.tocURL = tocURL
+        self.directoryHash = directoryHash
+    }
+
+    init(
+        chapterID: UUID,
+        position: Int,
+        meta: ChapterMeta,
+        sourceType: BookSourceType,
+        sourceIdentifier: String,
+        bookURL: String,
+        tocURL: String,
+        directoryIDs: [UUID]
+    ) {
+        self.init(
+            chapterID: chapterID,
+            position: position,
+            meta: meta,
+            sourceType: sourceType,
+            sourceIdentifier: sourceIdentifier,
+            bookURL: bookURL,
+            tocURL: tocURL,
+            directoryHash: Self.hash(directoryIDs)
+        )
+    }
+
+    static func hash(_ ids: [UUID]) -> String {
+        SHA256.hash(data: Data(ids.map(\.uuidString).joined().utf8)).description
+    }
 
     @MainActor
     func matches(_ book: Book) -> Bool {
         let ordered = book.sortedChapters
         return book.sourceType == sourceType && book.sourceIdentifier == sourceIdentifier
             && book.bookURL == bookURL && book.tocURL == tocURL
-            && ordered.map(\.id) == directoryIDs && ordered.indices.contains(position)
+            && Self.hash(ordered.map(\.id)) == directoryHash && ordered.indices.contains(position)
             && ordered[position].id == chapterID && ordered[position].meta == meta
     }
 }
@@ -27,8 +73,7 @@ extension OfflineDownloadTask {
     @MainActor
     static func chapterTasks(for book: Book, positions: [Int], kind requestedKind: OfflineDownloadKind? = nil) -> [Self] {
         let chapters = book.sortedChapters
-        let directoryIDs = chapters.map(\.id)
-        let directoryKey = SHA256.hash(data: Data(directoryIDs.map(\.uuidString).joined().utf8)).description
+        let directoryKey = OfflineChapterTarget.hash(chapters.map(\.id))
         let kind: OfflineDownloadKind = requestedKind ?? (book.isAudioBook ? .audioEpisode : (book.isMangaBook ? .mangaPage : .chapter))
         return positions.compactMap { position in
             guard chapters.indices.contains(position) else { return nil }
@@ -36,7 +81,7 @@ extension OfflineDownloadTask {
             if kind == .chapter, chapter.cachedContent?.isEmpty == false { return nil }
             let target = OfflineChapterTarget(chapterID: chapter.id, position: position, meta: chapter.meta,
                 sourceType: book.sourceType, sourceIdentifier: book.sourceIdentifier,
-                bookURL: book.bookURL, tocURL: book.tocURL, directoryIDs: directoryIDs)
+                bookURL: book.bookURL, tocURL: book.tocURL, directoryHash: directoryKey)
             // A changed source/metadata gets a distinct ID; duplicate chapter titles never collide.
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
@@ -142,10 +187,9 @@ final class OfflineDownloadExecutor {
             for image in images {
                 try validate()
                 _ = try await MangaImageCache.shared.fetchImage(image, beforeCommit: validate)
-                try validate()
-                MangaImageCache.shared.register([image], for: id)
             }
             try validate()
+            MangaImageCache.shared.register(images, for: id)
             try MangaImageCache.shared.registerChapter(images, for: descriptor, chapter: target.meta)
             return MangaImageCache.shared.diskCacheSizeBytes(for: images)
         }

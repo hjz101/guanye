@@ -130,21 +130,27 @@ final class ReadingWidgetSnapshotPublisher {
 /// Shared by the real bookshelf and its mounted observation regression test.
 struct ReadingWidgetSnapshotModifier: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     let books: [Book]
     let publisher: ReadingWidgetSnapshotPublisher
+    var redactForPrivacyLock: Bool = false
+
+    private var currentInputs: [ReadingWidgetBookInput] {
+        (redactForPrivacyLock || appPrivacyLocked) ? [] : ReadingWidgetBookInput.recent(from: books)
+    }
 
     func body(content: Content) -> some View {
-        let inputs = ReadingWidgetBookInput.recent(from: books)
+        let inputs = currentInputs
         content
             .onChange(of: inputs, initial: true) { _, latest in publisher.update(latest) }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
-                    let latest = ReadingWidgetBookInput.recent(from: books)
+                    let latest = currentInputs
                     Task { await publisher.flush(latest) }
                 }
             }
             .onDisappear {
-                let latest = ReadingWidgetBookInput.recent(from: books)
+                let latest = currentInputs
                 Task { await publisher.flush(latest) }
             }
     }

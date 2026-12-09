@@ -18,6 +18,7 @@ final class BugReviewLibraryRadarRegressionTests: XCTestCase {
             ChapterMeta(index: 1, title: "甲章", url: "https://book.test/a"),
             ChapterMeta(index: 2, title: "乙章", url: "https://book.test/b")
         ], in: context, discoveredAt: Date())
+        book.sortedChapters[0].cachedContent = "全新公告正文"
         try context.save()
         XCTAssertEqual(book.sortedChapters.map(\.title), ["新公告", "甲章", "乙章"])
         XCTAssertEqual(book.sortedChapters[0].url, "https://book.test/notice")
@@ -25,7 +26,7 @@ final class BugReviewLibraryRadarRegressionTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults),
-            apiConfigSnapshot: .init(baseURL: "https://book.test", bearerToken: "", useMockMode: true, isEnabled: true))
+            apiConfigSnapshot: .init(baseURL: "https://book.test", bearerToken: "", isEnabled: true))
         defer { vm.setPrivacyLocked(true) }
         await vm.loadChapter(at: 0)
         XCTAssertEqual(vm.currentChapterTitle, "新公告", "前置：实际加载了更新后的目录项")

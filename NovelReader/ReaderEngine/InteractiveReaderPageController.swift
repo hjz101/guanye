@@ -98,6 +98,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     /// the hand-off must stay instant.
     var lastBoundaryShowedPlaceholder = false
     var lastBoundaryDirection: TurnDirection?
+    /// renderToken a chapter hand-off was already requested for; blocks duplicate boundary swipes.
+    var requestedBoundaryRenderToken: UUID?
     nonisolated(unsafe) var displayLink: CADisplayLink?
     var notifyOnCompletion: Bool = true
     var panRecognizer: UIPanGestureRecognizer?
@@ -222,6 +224,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             lastBoundaryShowedPlaceholder = false
             lastBoundaryDirection = nil
             lastRenderToken = newState.renderToken
+            requestedBoundaryRenderToken = nil
             lastObservedSwiftUIPage = safePage
             // Continue the curl from the loading placeholder into the real page so the crossing
             // stays animated instead of snapping.
@@ -384,6 +387,13 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         }
         switch direction {
         case .forward:
+            if currentVC?.boundaryRole == .previousChapter {
+                // Reversing out of the previous-chapter placeholder returns to the page we left.
+                requestedBoundaryRenderToken = nil
+                lastBoundaryShowedPlaceholder = false
+                return makePageVC(at: lastDisplayedPage, state: state)
+            }
+            if currentVC?.boundaryRole == .nextChapter { return nil }
             let nextIndex = lastDisplayedPage + 1
             if nextIndex < state.slices.count {
                 return makePageVC(at: nextIndex, state: state)
@@ -392,6 +402,12 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             lastBoundaryDirection = .forward
             return makeAdjacentBoundaryVC(role: .nextChapter, state: state)
         case .reverse:
+            if currentVC?.boundaryRole == .nextChapter {
+                requestedBoundaryRenderToken = nil
+                lastBoundaryShowedPlaceholder = false
+                return makePageVC(at: lastDisplayedPage, state: state)
+            }
+            if currentVC?.boundaryRole == .previousChapter { return nil }
             if lastDisplayedPage > 0 {
                 return makePageVC(at: lastDisplayedPage - 1, state: state)
             }

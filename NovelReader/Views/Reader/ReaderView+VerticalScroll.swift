@@ -126,7 +126,10 @@ extension ReaderView {
                 }
                 .padding(.vertical, 20)
             }
-            .padding(.horizontal, settings.horizontalMargin)
+            .padding(.leading, CGFloat(settings.leftMargin))
+            .padding(.trailing, CGFloat(settings.rightMargin))
+            .padding(.top, CGFloat(settings.topMargin))
+            .padding(.bottom, CGFloat(settings.bottomMargin))
         }
         .id(vm.currentChapterIndex)
         .onChange(of: scrollAnchor) { _, anchor in

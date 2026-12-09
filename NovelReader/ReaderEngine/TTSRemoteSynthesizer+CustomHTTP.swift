@@ -210,29 +210,55 @@ extension TTSRemoteSynthesizer {
         escapeJSON: Bool = false,
         jsConfig: LegadoJSContextConfig
     ) async throws -> String {
-        var rendered = renderTemplate(
-            template,
-            text: text,
-            rateMultiplier: rateMultiplier,
-            voice: voice,
-            forURL: forURL,
-            escapeJSON: escapeJSON
-        )
-        guard rendered.contains("{{") && rendered.contains("}}") else {
-            return rendered
-        }
+        // Scan the ORIGINAL template so book prose substituted for {{text}} is never re-scanned as JS.
+        let matches = extractBalancedTemplates(in: template)
+        guard !matches.isEmpty else { return template }
 
-        let matches = extractBalancedTemplates(in: rendered)
-        guard !matches.isEmpty else { return rendered }
+        let clamped = min(max(rateMultiplier, 0.5), 2.0)
+        let ratePct = Int(((clamped - 1.0) * 100.0).rounded())
+        var strictQuery = CharacterSet.urlQueryAllowed
+        strictQuery.remove(charactersIn: "&=+?#/")
+        let encodedText = text.addingPercentEncoding(withAllowedCharacters: strictQuery) ?? text
+        let encodedVoice = voice.addingPercentEncoding(withAllowedCharacters: strictQuery) ?? voice
+        let textReplacement = forURL ? encodedText : (escapeJSON ? escapeJSONString(text) : text)
+        let voiceReplacement = forURL ? encodedVoice : (escapeJSON ? escapeJSONString(voice) : voice)
+        let builtins: [String: String] = [
+            "urlEncode(speakText)": encodedText,
+            "java.encodeURI(speakText)": encodedText,
+            "speakText": textReplacement,
+            "text": textReplacement,
+            "speakSpeed": String(format: "%.2f", clamped),
+            "legadoSpeed": String(Int((clamped * 10.0).rounded())),
+            "ratePercent": ratePct >= 0 ? "+\(ratePct)%" : "\(ratePct)%",
+            "voice": voiceReplacement
+        ]
+        var urlSafe = CharacterSet.urlQueryAllowed
+        urlSafe.insert(charactersIn: "%&=+?#/:")
 
-        let session = try LegadoJSSandbox.LegadoJSSession(config: jsConfig)
-        for match in matches.reversed() {
+        var session: LegadoJSSandbox.LegadoJSSession?
+        var out = ""
+        var cursor = template.startIndex
+        for match in matches {
+            out += template[cursor..<match.range.lowerBound]
+            cursor = match.range.upperBound
             let expr = match.expr.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !expr.isEmpty else { continue }
-            let val = try session.evaluate(script: expr, result: text, parseResultAsJSON: false)
-            rendered.replaceSubrange(match.range, with: val)
+            if expr.isEmpty { continue }
+            if let built = builtins[expr] {
+                out += built
+                continue
+            }
+            if session == nil { session = try LegadoJSSandbox.LegadoJSSession(config: jsConfig) }
+            let val = try session!.evaluate(script: expr, result: text, parseResultAsJSON: false)
+            if escapeJSON {
+                out += escapeJSONString(val)
+            } else if forURL {
+                out += val.addingPercentEncoding(withAllowedCharacters: urlSafe) ?? val
+            } else {
+                out += val
+            }
         }
-        return rendered
+        out += template[cursor...]
+        return out
     }
 
     private static func extractBalancedTemplates(in template: String) -> [(range: Range<String.Index>, expr: String)] {

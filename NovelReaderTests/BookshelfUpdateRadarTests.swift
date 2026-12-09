@@ -17,7 +17,7 @@ final class BookshelfUpdateRadarTests: XCTestCase {
                                        rawJSON: #"{"bookSourceUrl":"enabled","bookSourceName":"启用"}"#)]
         let jobs = BookshelfUpdateRadar.jobs(books: fixture.books + [local, audio, disabled, missing, online], sources: sources, api: Self.api)
         XCTAssertEqual(Set(jobs.map { $0.book.id }), Set([fixture.books[0].id, online.id]))
-        let noAPI = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: false, isEnabled: false)
+        let noAPI = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: false)
         XCTAssertTrue(BookshelfUpdateRadar.jobs(books: fixture.books, sources: [], api: noAPI).isEmpty)
     }
 
@@ -363,7 +363,7 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertEqual(f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id), order)
     }
 
-    private static let api = CustomAPISettingsSnapshot(baseURL: "https://example.invalid", bearerToken: "", useMockMode: false, isEnabled: true)
+    private static let api = CustomAPISettingsSnapshot(baseURL: "https://example.invalid", bearerToken: "", isEnabled: true)
     private static func directory(_ count: Int) -> [ChapterMeta] {
         (0..<count).map { ChapterMeta(index: $0, title: "第\($0 + 1)章", url: "https://example.invalid/\($0)") }
     }

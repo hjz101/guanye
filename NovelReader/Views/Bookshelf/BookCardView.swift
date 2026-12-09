@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -110,70 +111,6 @@ struct HardcoverBookView: View {
         modernEditorialCover
     }
 
-    private var threadBoundAncientCover: some View {
-        let indigoTop = AppSkinPalette.covers.threadTop
-        let indigoBottom = AppSkinPalette.covers.threadBottom
-        let slipBg = AppSkinPalette.covers.threadPaper
-        let inkColor = AppSkinPalette.covers.threadInk
-
-        return ZStack(alignment: .leading) {
-            LinearGradient(colors: [indigoTop, indigoBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-
-            // 4 traditional white thread-binding stitches along left spine
-            VStack(spacing: 0) {
-                Spacer(minLength: 10)
-                ForEach(0..<4, id: \.self) { idx in
-                    HStack(spacing: 0) {
-                        Rectangle()
-                            .fill(AppSkinPalette.covers.highlight.opacity(0.65))
-                            .frame(width: 11, height: 1.2)
-                        Circle()
-                            .fill(AppSkinPalette.covers.highlight.opacity(0.82))
-                            .frame(width: 2.5, height: 2.5)
-                    }
-                    if idx < 3 {
-                        Spacer(minLength: 8)
-                    }
-                }
-                Spacer(minLength: 10)
-            }
-            .padding(.leading, 2)
-
-            // Vertical paper stitch seam line
-            Rectangle()
-                .fill(AppSkinPalette.covers.highlight.opacity(0.32))
-                .frame(width: 0.9)
-                .padding(.leading, 13.5)
-                .padding(.vertical, 6)
-
-            // Classic ivory title slip (`签条`) on upper-right
-            HStack {
-                Spacer()
-                VStack(spacing: 4) {
-                    VStack(spacing: 1.5) {
-                        let chars = Array(book.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(6))
-                        ForEach(Array(chars.enumerated()), id: \.offset) { _, ch in
-                            Text(String(ch))
-                                .font(.bookSerif(size: chars.count > 4 ? 10.5 : 12, weight: .bold))
-                                .foregroundStyle(inkColor)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 8)
-                    .background(slipBg, in: RoundedRectangle(cornerRadius: 2))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 2)
-                            .strokeBorder(inkColor.opacity(0.45), lineWidth: 0.7)
-                            .padding(2)
-                    )
-                    Spacer()
-                }
-                .padding(.top, 11)
-                .padding(.trailing, 10)
-            }
-        }
-    }
-
     private var modernEditorialCover: some View {
         let style = clothPalette(for: book.title)
         let paperBg = AppSkinPalette.covers.modernPaper
@@ -223,88 +160,6 @@ struct HardcoverBookView: View {
         }
     }
 
-    private var classicClothCover: some View {
-        let style = clothPalette(for: book.title)
-        let sealChar = String(book.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
-
-        return ZStack {
-            LinearGradient(
-                colors: [style.top, style.bottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            // Subtle diagonal sheen evoking woven bookcloth
-            LinearGradient(
-                colors: [AppSkinPalette.covers.highlight.opacity(0.08), Color.clear, AppSkinPalette.covers.shade.opacity(0.12)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            VStack(spacing: 0) {
-                // Top metadata & cinnabar seal
-                HStack(alignment: .top) {
-                    Text(shortSourceBadge)
-                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.82))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(AppSkinPalette.covers.highlight.opacity(0.14), in: Capsule())
-
-                    Spacer(minLength: 2)
-
-                    Text(sealChar.isEmpty ? "书" : sealChar)
-                        .font(.bookSerif(size: 9.5, weight: .bold))
-                        .foregroundStyle(AppSkinPalette.covers.sealInk)
-                        .frame(width: 17, height: 17)
-                        .background(AppSkinPalette.covers.sealFill, in: RoundedRectangle(cornerRadius: 2.5))
-                }
-                .padding(.top, 9)
-                .padding(.leading, 14)
-                .padding(.trailing, 8)
-
-                Spacer(minLength: 4)
-
-                // Classic vertical Chinese title layout
-                VerticalChineseTitle(title: book.title)
-                    .padding(.leading, 10)
-                    .padding(.trailing, 4)
-
-                Spacer(minLength: 4)
-
-                // Ivory paper belly-band (书腰) showing reading percentage
-                if showBellyBand {
-                    VStack(spacing: 3) {
-                        HStack {
-                            Text("\(Int(book.readingProgress * 100))%")
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(AppSkinPalette.covers.bandInk)
-                            Spacer(minLength: 4)
-                            Text(book.author)
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(AppSkinPalette.covers.bandMuted)
-                                .lineLimit(1)
-                        }
-                        GeometryReader { barGeo in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(AppSkinPalette.covers.bandInk.opacity(0.14))
-                                Capsule()
-                                    .fill(style.accent)
-                                    .frame(width: max(3, barGeo.size.width * book.readingProgress))
-                            }
-                        }
-                        .frame(height: 2.5)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .padding(.leading, 4)
-                    .background(AppSkinPalette.covers.bandPaper.opacity(0.94))
-                }
-            }
-        }
-    }
-
     private var mediaOverlayIcon: String? {
         switch book.resolvedMediaCategory {
         case .novel: return nil
@@ -331,45 +186,18 @@ struct HardcoverBookView: View {
 
     private func loadLocalCover(bookID: UUID, relativePath: String) -> UIImage? {
         let dir = LocalFileStorage.booksRootDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
-        let url = dir.appendingPathComponent(relativePath)
-        return UIImage(contentsOfFile: url.path)
+        var url = dir.appendingPathComponent(relativePath)
+        // Older CBZ imports stored the cover relative to the `cbz/` extract folder.
+        if !FileManager.default.fileExists(atPath: url.path), book.sourceType == .localCBZ {
+            url = dir.appendingPathComponent("cbz", isDirectory: true).appendingPathComponent(relativePath)
+        }
+        return LocalCoverImageCache.image(at: url)
     }
 
     private func clothPalette(for seed: String) -> (top: Color, bottom: Color, accent: Color) {
         AppSkinPalette.covers.cloth(for: seed)
     }
 
-}
-
-/// Renders up to 7 characters vertically in classic Chinese book spine rhythm, falling back cleanly for English titles.
-private struct VerticalChineseTitle: View {
-    let title: String
-
-    private var containsCJK: Bool {
-        title.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
-    }
-
-    var body: some View {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if containsCJK {
-            let chars = Array(trimmed.prefix(7))
-            VStack(spacing: chars.count > 5 ? 1 : 2) {
-                ForEach(Array(chars.enumerated()), id: \.offset) { _, ch in
-                    Text(String(ch))
-                        .font(.bookSerif(size: chars.count > 5 ? 12.5 : 14.5, weight: .semibold))
-                        .foregroundStyle(AppSkinPalette.covers.titleInk)
-                        .shadow(color: AppSkinPalette.covers.shade.opacity(0.32), radius: 1, y: 1)
-                }
-            }
-        } else {
-            Text(trimmed)
-                .font(.bookSerif(size: 13, weight: .semibold))
-                .foregroundStyle(AppSkinPalette.covers.titleInk)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 6)
-        }
-    }
 }
 
 struct BookCardView: View {
@@ -470,5 +298,31 @@ struct BookListRowView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(palette.cardBorder, lineWidth: 0.8)
         )
+    }
+}
+
+
+/// Downsampled, memory-cached local covers so shelf scrolling never re-decodes full-resolution files.
+private enum LocalCoverImageCache {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 120
+        return cache
+    }()
+
+    static func image(at url: URL) -> UIImage? {
+        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.path)|\(mtime)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 540
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: key)
+        return image
     }
 }

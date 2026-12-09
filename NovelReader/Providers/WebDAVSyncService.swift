@@ -47,7 +47,7 @@ struct WebDAVSyncService: Sendable {
         let url = try folderURL()
         var req = authorizedRequest(url: url, method: "PROPFIND")
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, response) = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的服务器响应")
         }
@@ -68,7 +68,7 @@ struct WebDAVSyncService: Sendable {
         guard !config.remoteFolder.isEmpty else { return }
         let dirURL = try folderURL()
         let req = authorizedRequest(url: dirURL, method: "MKCOL")
-        let (_, response) = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的目录响应")
         }
@@ -97,6 +97,46 @@ struct WebDAVSyncService: Sendable {
         }
     }
 
+    /// Automatic multi-device sync: uploads directly when remote is unchanged; on remote version conflict,
+    /// downloads & merges remote into local before retrying upload once, and writes a rotating history slot.
+    @MainActor
+    func syncCurrentSnapshotWithMerge(
+        from context: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) async throws -> NovelReaderBackupPayload {
+        do {
+            let payload = try await uploadCurrentSnapshot(from: context, themeManager: themeManager)
+            await writeRotatingHistorySnapshot(payload)
+            return payload
+        } catch {
+            // Only attempt merge-retry when remote already exists with a newer/unknown version.
+            let msg = error.localizedDescription
+            guard msg.contains("云端") || msg.contains("412") || msg.contains("变更") else { throw error }
+            _ = try await restoreBackup(into: context, themeManager: themeManager)
+            let mergedPayload = try await uploadCurrentSnapshot(from: context, themeManager: themeManager)
+            await writeRotatingHistorySnapshot(mergedPayload)
+            return mergedPayload
+        }
+    }
+
+    private func writeRotatingHistorySnapshot(_ payload: NovelReaderBackupPayload) async {
+        guard let backupURL = try? backupFileURL() else { return }
+        let dirURL = backupURL.deletingLastPathComponent()
+        let slotKey = "webdav.historySlot"
+        let slot = UserDefaults.standard.integer(forKey: slotKey) % 5
+        let historyURL = dirURL.appendingPathComponent("history-\(slot).json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(payload) else { return }
+        var req = authorizedRequest(url: historyURL, method: "PUT")
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        if let (_, resp) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
+           let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+            UserDefaults.standard.set((slot + 1) % 5, forKey: slotKey)
+        }
+    }
+
     func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
         try payload.validateVersion()
         try await ensureRemoteDirectory()
@@ -111,7 +151,7 @@ struct WebDAVSyncService: Sendable {
 
         var req = authorizedRequest(url: fileURL, method: "GET")
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, response) = try await session.data(for: req)
+        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
@@ -131,7 +171,7 @@ struct WebDAVSyncService: Sendable {
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
 
-        let (_, putResponse) = try await session.data(for: req)
+        let (_, putResponse) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let putHTTP = putResponse as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
@@ -201,6 +241,7 @@ struct WebDAVSyncService: Sendable {
             for pack in other.customPacks where !packs.contains(where: { $0.id == pack.id }) { packs.append(pack) }
             themes = ThemeBackupDTO(
                 customPacks: packs, activePackID: current.activePackID,
+                readerPackID: current.readerPackID ?? other.readerPackID,
                 bookThemeBindings: (other.bookThemeBindings ?? [:]).merging(current.bookThemeBindings ?? [:]) { _, local in local },
                 assetsBase64: (other.assetsBase64 ?? [:]).merging(current.assetsBase64 ?? [:]) { _, local in local }
             )
@@ -232,7 +273,7 @@ struct WebDAVSyncService: Sendable {
         let scope = versionScope(for: fileURL)
         let base = await versionStore.version(for: scope)
         let req = authorizedRequest(url: fileURL, method: "GET")
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的下载响应")
         }

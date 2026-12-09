@@ -103,6 +103,8 @@ struct TTSMiniPlayerBar: View {
                 }
                 .frame(width: 34, height: 34)
                 .background(palette.accent, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "暂停听书" : "继续听书")
@@ -113,6 +115,8 @@ struct TTSMiniPlayerBar: View {
                     .foregroundStyle(palette.inkSecondary)
                     .frame(width: 26, height: 26)
                     .background(palette.cardElevated, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("关闭听书")

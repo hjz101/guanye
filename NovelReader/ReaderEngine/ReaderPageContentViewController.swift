@@ -368,49 +368,50 @@ final class ReaderPageContentViewController: UIViewController {
         let bounds = view.bounds
         guard bounds.width > 20, bounds.height > 40 else { return }
         let (safeTop, safeBottom) = resolvedSafeInsets()
-        let margin = config.horizontalMargin
-        let contentW = max(20, bounds.width - margin * 2)
+        let leftMargin = config.leftMargin
+        let rightMargin = config.rightMargin
+        let contentW = max(20, bounds.width - leftMargin - rightMargin)
         let headerY = safeTop + 6
         let footerBottom = bounds.height - safeBottom - 6
 
         if let v = headerLeftView {
             let s = v.bounds.size
-            let w = min(s.width, contentW * (headerRightView != nil ? 0.62 : 1.0))
-            v.frame = CGRect(x: margin, y: headerY, width: w, height: s.height)
+            let w = min(s.width, contentW * (headerCenterView != nil ? 0.32 : (headerRightView != nil ? 0.62 : 1.0)))
+            v.frame = CGRect(x: leftMargin, y: headerY, width: w, height: s.height)
         }
         if let v = headerCenterView {
             let s = v.bounds.size
-            let w = min(s.width, bounds.width * 0.52)
-            v.frame = CGRect(x: (bounds.width - w) * 0.5, y: headerY, width: w, height: s.height)
+            let w = min(s.width, contentW * 0.52)
+            v.frame = CGRect(x: leftMargin + (contentW - w) * 0.5, y: headerY, width: w, height: s.height)
         }
         if let v = headerRightView {
             let s = v.bounds.size
-            let w = min(s.width, contentW * (headerLeftView != nil ? 0.36 : 1.0))
-            v.frame = CGRect(x: bounds.width - margin - w, y: headerY, width: w, height: s.height)
+            let w = min(s.width, contentW * (headerCenterView != nil ? 0.32 : (headerLeftView != nil ? 0.36 : 1.0)))
+            v.frame = CGRect(x: bounds.width - rightMargin - w, y: headerY, width: w, height: s.height)
         }
         if let divider = headerDividerView {
             let marginFontSize = CGFloat(min(max(config.headerFooterStyle.fontSize, 9), 15))
-            divider.frame = CGRect(x: margin, y: safeTop + marginFontSize + 15, width: contentW, height: 0.6)
+            divider.frame = CGRect(x: leftMargin, y: safeTop + marginFontSize + 15, width: contentW, height: 0.6)
         }
 
         if let v = footerLeftView {
             let s = v.bounds.size
-            v.frame = CGRect(x: margin, y: footerBottom - s.height, width: min(s.width, contentW * 0.45), height: s.height)
+            v.frame = CGRect(x: leftMargin, y: footerBottom - s.height, width: min(s.width, contentW * (footerCenterView != nil ? 0.32 : 0.45)), height: s.height)
         }
         if let v = footerCenterView {
             let s = v.bounds.size
             let w = min(s.width, contentW * 0.45)
-            v.frame = CGRect(x: (bounds.width - w) * 0.5, y: footerBottom - s.height, width: w, height: s.height)
+            v.frame = CGRect(x: leftMargin + (contentW - w) * 0.5, y: footerBottom - s.height, width: w, height: s.height)
         }
         if let v = footerRightView {
             let s = v.bounds.size
-            let w = min(s.width, contentW * 0.45)
-            v.frame = CGRect(x: bounds.width - margin - w, y: footerBottom - s.height, width: w, height: s.height)
+            let w = min(s.width, contentW * (footerCenterView != nil ? 0.32 : 0.45))
+            v.frame = CGRect(x: bounds.width - rightMargin - w, y: footerBottom - s.height, width: w, height: s.height)
         }
         if let track = footerProgressTrackView, let fill = footerProgressFillView {
             let trackH: CGFloat = config.headerFooterStyle.progressBarStyle == .chapterTicks ? 2.0 : 1.5
             let trackY = min(bounds.height - max(4, safeBottom * 0.45), footerBottom + 4)
-            track.frame = CGRect(x: margin, y: trackY, width: contentW, height: trackH)
+            track.frame = CGRect(x: leftMargin, y: trackY, width: contentW, height: trackH)
             let progressFraction = CGFloat(pageIndex + 1) / CGFloat(max(1, pageCount))
             fill.frame = CGRect(x: 0, y: 0, width: max(4, contentW * min(1, max(0, progressFraction))), height: trackH)
         }

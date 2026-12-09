@@ -18,6 +18,7 @@ struct DiscoverView: View {
         let sources: [BookSourceRuleSignature]
         let hasCustomAPI: Bool
         let cacheRevision: Int
+        let isPrivacyLocked: Bool
     }
 
     enum AggregatedMediaMode: String, CaseIterable, Identifiable {
@@ -47,6 +48,7 @@ struct DiscoverView: View {
     }
 
     @Environment(\.colorScheme) var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) var apiConfig
     @Environment(ThemeManager.self) private var themeManager
@@ -99,7 +101,6 @@ struct DiscoverView: View {
     /// (never show the built-in mock/sample book source in Discover).
     var hasRealCustomAPI: Bool {
         apiConfig.isEnabled
-            && !apiConfig.useMockMode
             && !apiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -142,7 +143,8 @@ struct DiscoverView: View {
                 return $0.rawJSON < $1.rawJSON
             },
             hasCustomAPI: hasRealCustomAPI,
-            cacheRevision: exploreCache.revision
+            cacheRevision: exploreCache.revision,
+            isPrivacyLocked: appPrivacyLocked
         )
     }
 
@@ -189,12 +191,15 @@ struct DiscoverView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 34)
                 }
+                .trackDockScrollCollapse()
                 .refreshable {
+                    guard !appPrivacyLocked else { return }
                     await triggerReload(forceRefresh: true)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
             .task(id: loadTaskSignature) {
+                guard !appPrivacyLocked else { return }
                 let changedSources = exploreCache.synchronizeSources(loadTaskSignature.sources)
                 if case .singleSource(let url) = selection, changedSources.contains(url) {
                     focusedKind = nil

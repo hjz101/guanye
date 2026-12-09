@@ -205,6 +205,22 @@ extension WebDAVSyncService {
                     existing.audioResumeSeconds = dto.restoredAudioResumeSeconds
                     existing.audioProgressVersion = 1
                     existing.lastReadAt = dto.lastReadAt
+                    let onlineTypes: Set<String> = [BookSourceType.customAPI.rawValue, BookSourceType.legadoSource.rawValue,
+                                                    BookSourceType.legadoAudio.rawValue, BookSourceType.legadoManga.rawValue,
+                                                    BookSourceType.legadoVideo.rawValue]
+                    if onlineTypes.contains(existing.sourceTypeRaw), onlineTypes.contains(dto.sourceTypeRaw),
+                       existing.sourceTypeRaw != dto.sourceTypeRaw || existing.sourceIdentifier != dto.sourceIdentifier
+                        || existing.bookURL != dto.bookURL || existing.tocURL != dto.tocURL {
+                        // Source switched on another device: drop the stale TOC so it re-fetches from the new source.
+                        existing.sourceTypeRaw = dto.sourceTypeRaw
+                        existing.sourceIdentifier = dto.sourceIdentifier
+                        existing.bookURL = dto.bookURL
+                        existing.tocURL = dto.tocURL
+                        existing.coverRemoteURL = dto.coverRemoteURL
+                        existing.totalChapters = dto.totalChapters
+                        for chapter in existing.chapters { modelContext.delete(chapter) }
+                        existing.chapters.removeAll()
+                    }
                     if existing.sourceType == .localTXT, let configuration = dto.txtChapterConfiguration {
                         existing.txtChapterConfigurationData = try JSONEncoder().encode(configuration)
                     }

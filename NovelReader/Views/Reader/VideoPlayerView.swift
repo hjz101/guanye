@@ -64,6 +64,7 @@ struct VideoPlayerView: View {
     @State var privacyRequiresPlay = false
     @State var privacyResumeSeconds: Double?
     @State var loadPrivacyGeneration: UInt64?
+    @State private var watchRecorder = ReadingIntervalRecorder()
 
     private let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
@@ -232,7 +233,7 @@ struct VideoPlayerView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .allowsHitTesting(false)
             }
 
@@ -284,21 +285,36 @@ struct VideoPlayerView: View {
         .task {
             guard !Task.isCancelled else { return }
             isVisible = true
+            if ttsPlayer.isPlaying { ttsPlayer.togglePlayPause() }
             guard !isPrivacyLocked else {
                 privacyRequiresPlay = true
                 isBuffering = false
                 return
             }
+            watchRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
             await bootstrap()
         }
         .onChange(of: isPrivacyLocked, initial: true) { _, locked in
-            if locked { pauseForPrivacyLock() }
+            if locked {
+                watchRecorder.suspend(at: .now)
+                pauseForPrivacyLock()
+            } else if isVisible {
+                watchRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
         }
         .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
             pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
+            for interval in watchRecorder.finish(at: .now, minimumSeconds: 5) {
+                modelContext.insert(ReadingSession(
+                    bookID: interval.bookID, bookTitle: interval.bookTitle,
+                    dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
+                    startedAt: interval.startedAt, activityKind: .reading
+                ))
+            }
+            try? modelContext.save()
             _ = loads.begin()
             reloadToken = UUID()
             activeStream = nil
@@ -322,7 +338,7 @@ struct VideoPlayerView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AppSkinPalette.media.ink)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .background(AppSkinPalette.media.scrim.opacity(0.42), in: Circle())
             }
             .buttonStyle(.plain)

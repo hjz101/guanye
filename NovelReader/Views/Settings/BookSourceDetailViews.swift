@@ -62,6 +62,7 @@ struct BookSourceDetailDebugView: View {
     @State private var debugSteps: [LegadoDebugStep] = []
     @State private var isDebugging = false
     @State private var jsonError: String?
+    @State private var draftJSON = ""
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -144,7 +145,7 @@ struct BookSourceDetailDebugView: View {
 
             Section("原始书源配置") {
                 DisclosureGroup("展开查看 / 编辑 JSON（\(record.rawJSON.count) 字符）") {
-                    TextEditor(text: $record.rawJSON)
+                    TextEditor(text: $draftJSON)
                         .font(.caption.monospaced())
                         .frame(minHeight: 240)
 
@@ -167,6 +168,7 @@ struct BookSourceDetailDebugView: View {
         .navigationTitle("书源详情与调试")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onAppear { if draftJSON.isEmpty { draftJSON = record.rawJSON } }
     }
 
     private func runDebug() async {
@@ -182,16 +184,18 @@ struct BookSourceDetailDebugView: View {
     }
 
     private func saveEditedJSON() {
-        guard let data = record.rawJSON.data(using: .utf8),
+        guard let data = draftJSON.data(using: .utf8),
               let parsed = try? JSONDecoder().decode(LegadoBookSource.self, from: data) else {
             jsonError = "JSON 格式无效或缺少 bookSourceUrl / bookSourceName"
             return
         }
         jsonError = nil
+        record.sourceURL = parsed.bookSourceUrl
         record.name = parsed.bookSourceName
         record.groupName = parsed.bookSourceGroup ?? ""
         record.enabled = parsed.enabled
         record.rawJSON = parsed.toPrettyJSONString()
+        draftJSON = record.rawJSON
         record.updatedAt = .now
         try? modelContext.save()
     }

@@ -18,15 +18,16 @@ final class OfflineDownloadManager {
     var activePlaybackBookID: UUID?
     private(set) var isPrivacyLocked = false
     private(set) var privacyGeneration: UInt64 = 0
+    let maxConcurrent: Int
 
     @ObservationIgnored private var network: OfflineNetworkMonitor
-    @ObservationIgnored private var runTask: Task<Void, Never>?
+    @ObservationIgnored private var activeTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var runner: (@MainActor (OfflineDownloadTask) async throws -> Int64)?
     @ObservationIgnored private var mirroredRunners: [String: @MainActor @Sendable (OfflineDownloadTask) async throws -> Int64] = [:]
-    @ObservationIgnored private var executionID = UUID()
 
-    init(network: OfflineNetworkMonitor = OfflineNetworkMonitor()) {
+    init(network: OfflineNetworkMonitor = OfflineNetworkMonitor(), maxConcurrent: Int = 3) {
         self.network = network
+        self.maxConcurrent = max(1, min(maxConcurrent, 4))
         network.onChange = { [weak self] in self?.networkDidChange() }
     }
 
@@ -65,8 +66,9 @@ final class OfflineDownloadManager {
     }
 
     func cancel(id: String) {
-        if activeTaskID == id {
-            stopExecution()
+        if let entry = activeTasks.removeValue(forKey: id) {
+            entry.task.cancel()
+            activeTaskID = activeTasks.keys.first
         }
         tasks.removeAll { $0.id == id }
         mirroredRunners.removeValue(forKey: id)
@@ -82,7 +84,13 @@ final class OfflineDownloadManager {
     }
 
     func cancelDownloads(for bookID: UUID) {
-        if tasks.contains(where: { $0.bookID == bookID && $0.id == activeTaskID }) { stopExecution() }
+        let doomedIDs = Set(tasks.filter { $0.bookID == bookID && !$0.state.isTerminal }.map(\.id))
+        for id in doomedIDs {
+            if let entry = activeTasks.removeValue(forKey: id) {
+                entry.task.cancel()
+            }
+        }
+        activeTaskID = activeTasks.keys.first
         tasks.removeAll { $0.bookID == bookID && !$0.state.isTerminal }
         let activeIDs = Set(tasks.map(\.id))
         mirroredRunners = mirroredRunners.filter { activeIDs.contains($0.key) }
@@ -126,64 +134,70 @@ final class OfflineDownloadManager {
     // MARK: - Execution
 
     private func pump() {
-        guard runTask == nil, !isPaused, !isPrivacyLocked else { return }
-        let nextIndex = tasks.firstIndex {
-            if case .queued = $0.state { return true }
-            return false
-        }
-        guard let nextIndex else { return }
-
-        let work = tasks[nextIndex]
-        let taskID = work.id
-        guard let taskRunner = mirroredRunners[taskID] ?? runner else { return }
+        guard !isPaused, !isPrivacyLocked else { return }
         guard OfflineDownloadPolicy.mayStart(
             wifiOnly: wifiOnly,
             isOnWiFi: network.isOnWiFi,
             hasWiFi: network.hasWiFi
         ) else { return }
 
-        activeTaskID = taskID
-        let token = UUID()
-        executionID = token
-        runTask = Task { [weak self] in
-            guard let self, self.executionID == token, !Task.isCancelled else { return }
-            guard let index = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
-            self.tasks[index].state = .running(progress: 0)
-            defer {
-                if self.executionID == token {
-                    self.runTask = nil
-                    self.activeTaskID = nil
-                    self.pump()
+        while activeTasks.count < maxConcurrent {
+            guard let nextIndex = tasks.firstIndex(where: { task in
+                if case .queued = task.state { return activeTasks[task.id] == nil }
+                return false
+            }) else { break }
+
+            let work = tasks[nextIndex]
+            let taskID = work.id
+            guard let taskRunner = mirroredRunners[taskID] ?? runner else { break }
+
+            let token = UUID()
+            let handle = Task { [weak self] in
+                guard let self, self.activeTasks[taskID]?.token == token, !Task.isCancelled else { return }
+                guard let startIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
+                self.tasks[startIndex].state = .running(progress: 0)
+                defer {
+                    if self.activeTasks[taskID]?.token == token {
+                        self.activeTasks.removeValue(forKey: taskID)
+                        self.activeTaskID = self.activeTasks.keys.first
+                        self.pump()
+                    }
+                }
+                do {
+                    let bytes = try await taskRunner(work)
+                    try Task.checkCancellation()
+                    guard self.activeTasks[taskID]?.token == token else { return }
+                    guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
+                    self.tasks[currentIndex].bytesDownloaded = bytes
+                    self.tasks[currentIndex].state = .succeeded
+                    AppDiagnosticLog.shared.debug(.download, "任务完成 kind=\(work.kind.rawValue) bytes=\(bytes)")
+                } catch {
+                    guard self.activeTasks[taskID]?.token == token, !Task.isCancelled else { return }
+                    guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
+                    self.tasks[currentIndex].state = .failed(error.localizedDescription)
+                    AppDiagnosticLog.shared.error(.download, "任务失败 kind=\(work.kind.rawValue): \(error.localizedDescription)")
                 }
             }
-            do {
-                let bytes = try await taskRunner(work)
-                try Task.checkCancellation()
-                guard self.executionID == token else { return }
-                guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
-                self.tasks[currentIndex].bytesDownloaded = bytes
-                self.tasks[currentIndex].state = .succeeded
-                AppDiagnosticLog.shared.debug(.download, "任务完成 kind=\(work.kind.rawValue) bytes=\(bytes)")
-            } catch {
-                guard self.executionID == token, !Task.isCancelled else { return }
-                guard let currentIndex = self.tasks.firstIndex(where: { $0.id == taskID }) else { return }
-                self.tasks[currentIndex].state = .failed(error.localizedDescription)
-                AppDiagnosticLog.shared.error(.download, "任务失败 kind=\(work.kind.rawValue): \(error.localizedDescription)")
-            }
+            activeTasks[taskID] = (token, handle)
+            activeTaskID = activeTasks.keys.first
         }
     }
 
     private func stopExecution() {
-        executionID = UUID()
-        runTask?.cancel()
-        runTask = nil
+        let running = activeTasks
+        activeTasks.removeAll()
         activeTaskID = nil
+        for (_, entry) in running {
+            entry.task.cancel()
+        }
     }
 
     private func requeueActiveExecution() {
-        let id = activeTaskID
+        let ids = Set(activeTasks.keys)
         stopExecution()
-        if let index = tasks.firstIndex(where: { $0.id == id }) { tasks[index].state = .queued }
+        for index in tasks.indices where ids.contains(tasks[index].id) {
+            tasks[index].state = .queued
+        }
     }
 
     private func networkDidChange() {

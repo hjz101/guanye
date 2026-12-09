@@ -6,6 +6,7 @@ struct WiFiTransferView: View {
     private let startsServer: Bool
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
@@ -118,9 +119,20 @@ struct WiFiTransferView: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .onAppear {
-            guard startsServer else { return }
+            guard startsServer, !appPrivacyLocked else { return }
             UIApplication.shared.isIdleTimerDisabled = true
             startServer()
+        }
+        .onChange(of: appPrivacyLocked) { _, locked in
+            if locked {
+                UIApplication.shared.isIdleTimerDisabled = false
+                server?.stop()
+                server = nil
+                serverURL = nil
+            } else if startsServer, server == nil {
+                UIApplication.shared.isIdleTimerDisabled = true
+                startServer()
+            }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -257,7 +269,9 @@ struct WiFiTransferView: View {
 
             case "json":
                 let data = try Data(contentsOf: uploaded.tempFileURL)
-                if uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil {
+                let isLegadoSources = !uploaded.fileName.lowercased().contains(".qtheme")
+                    && ((try? LegadoBookSource.decodeSources(from: data))?.isEmpty == false)
+                if !isLegadoSources && (uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil) {
                     let imported = try themeManager.importPackJSON(data)
                     settings.appSkin = imported.baseSkin
                     let msg = "已导入并启用主题「\(imported.name)」"

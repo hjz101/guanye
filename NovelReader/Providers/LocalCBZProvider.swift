@@ -78,7 +78,7 @@ struct LocalCBZProvider: Sendable {
             author: "",
             intro: "本地漫画 · \(ordered.count) 页",
             sourceType: .localCBZ,
-            coverLocalPath: ordered.first,
+            coverLocalPath: ordered.first.map { "cbz/\($0)" },
             chapters: [ChapterMeta(index: 0, title: "全一话", url: ordered.joined(separator: "\n"))]
         )
     }

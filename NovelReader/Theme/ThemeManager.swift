@@ -324,7 +324,7 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func duplicatePack(_ source: ThemePack, name: String? = nil) throws -> ThemePack {
+    func duplicatePack(_ source: ThemePack, name: String? = nil, activateGlobal: Bool = true) throws -> ThemePack {
         let baseName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = (baseName?.isEmpty == false) ? baseName! : "\(source.name) · 自定义"
 
@@ -375,7 +375,7 @@ final class ThemeManager {
             for filename in copiedMap.values { assetStore.deleteImage(named: filename) }
             throw persistenceFailure
         }
-        activePackID = copy.id
+        if activateGlobal { activePackID = copy.id }
         return copy
     }
 
@@ -531,7 +531,7 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func importPackJSON(_ data: Data) throws -> ThemePack {
+    func importPackJSON(_ data: Data, activateGlobal: Bool = true) throws -> ThemePack {
         let decoder = JSONDecoder()
         let decoded = try decoder.decode(ThemePack.self, from: data)
         var chrome = decoded.chrome
@@ -562,19 +562,19 @@ final class ThemeManager {
             godCommentCSS: decoded.godCommentCSS
         )
         guard persistCustomPacks([imported] + customPacks) else { throw persistenceFailure }
-        activePackID = imported.id
+        if activateGlobal { activePackID = imported.id }
         return imported
     }
 
     @discardableResult
-    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil) throws -> ThemePack {
+    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil, activateGlobal: Bool = true) throws -> ThemePack {
         let store = assetStore ?? self.assetStore
         let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: store)
         guard persistCustomPacks([imported] + customPacks) else {
             for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
             throw persistenceFailure
         }
-        activePackID = imported.id
+        if activateGlobal { activePackID = imported.id }
         return imported
     }
 

@@ -65,7 +65,7 @@ struct AICompanionSSEParser {
         if let candidates = json["candidates"] as? [[String: Any]],
            let content = candidates.first?["content"] as? [String: Any],
            let parts = content["parts"] as? [[String: Any]] {
-            return nonEmpty(parts.compactMap { $0["text"] as? String }.joined())
+            return nonEmpty(parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined())
         }
 
         return nil

@@ -20,7 +20,7 @@ final class AIReadingContextTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = ReaderSettingsStore(defaults: defaults)
         settings.pageTurnMode = .slide
-        let vm = ReaderViewModel(book: book, modelContext: context, settings: settings, apiConfigSnapshot: .init(baseURL: "", bearerToken: "", useMockMode: false, isEnabled: false))
+        let vm = ReaderViewModel(book: book, modelContext: context, settings: settings, apiConfigSnapshot: .init(baseURL: "", bearerToken: "", isEnabled: false))
         vm.updateViewportSize(CGSize(width: 320, height: 460))
         await vm.loadInitialChapter()
         XCTAssertGreaterThan(vm.pageSlices.count, 2)

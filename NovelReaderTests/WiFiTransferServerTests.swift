@@ -82,7 +82,7 @@ final class WiFiTransferServerTests: XCTestCase {
             let result = try response(port: server.boundPort, request: "POST /upload?t=\(server.token)&filename=bad.txt HTTP/1.1\r\nHost: 127.0.0.1:\(server.boundPort)\r\n\(framing)\r\n\r\nx")
             XCTAssertTrue(result.hasPrefix("HTTP/1.1 400"), "\(framing): \(result)")
         }
-        let oversized = try response(port: server.boundPort, request: "POST /upload?t=\(server.token) HTTP/1.1\r\nHost: 127.0.0.1:\(server.boundPort)\r\nContent-Length: 83886081\r\n\r\n")
+        let oversized = try response(port: server.boundPort, request: "POST /upload?t=\(server.token) HTTP/1.1\r\nHost: 127.0.0.1:\(server.boundPort)\r\nContent-Length: 536870913\r\n\r\n")
         XCTAssertTrue(oversized.hasPrefix("HTTP/1.1 413"))
         let headers = try response(port: server.boundPort, request: "GET /?t=\(server.token) HTTP/1.1\r\nHost: 127.0.0.1:\(server.boundPort)\r\nX-Large: " + String(repeating: "a", count: 17_000) + "\r\n\r\n")
         XCTAssertTrue(headers.hasPrefix("HTTP/1.1 431"))

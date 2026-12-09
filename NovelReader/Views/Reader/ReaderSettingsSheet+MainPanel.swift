@@ -35,56 +35,21 @@ extension ReaderSettingsSheet {
                 .studyCard(palette, cornerRadius: 14)
             }
 
-            // Row 1: Font Size Stepper + Font Selector Entry
+            // Row 1: Font Size Triple-Capsule Stepper + Font Selector Entry
             HStack(spacing: 10) {
-                HStack(spacing: 0) {
-                    Button {
-                        if settings.fontSize > 14 {
-                            settings.fontSize = max(14, settings.fontSize - 1)
-                            onTypographyChanged()
-                        }
-                    } label: {
-                        Text("A-")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(settings.fontSize <= 14 ? palette.inkMuted : palette.inkPrimary)
-                            .frame(width: 56, height: 38)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(settings.fontSize <= 14)
-                    .accessibilityLabel("减小字号")
+                CapsuleNumericStepper(
+                    value: Binding(
+                        get: { settings.fontSize },
+                        set: { settings.fontSize = $0 }
+                    ),
+                    range: 14...32,
+                    step: 1,
+                    unit: "pt",
+                    palette: palette,
+                    onChanged: { onTypographyChanged() }
+                )
 
-                    Spacer(minLength: 4)
-
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text("\(Int(settings.fontSize))")
-                            .font(.body.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text("pt")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        if settings.fontSize < 32 {
-                            settings.fontSize = min(32, settings.fontSize + 1)
-                            onTypographyChanged()
-                        }
-                    } label: {
-                        Text("A+")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(settings.fontSize >= 32 ? palette.inkMuted : palette.inkPrimary)
-                            .frame(width: 56, height: 38)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(settings.fontSize >= 32)
-                    .accessibilityLabel("增大字号")
-                }
-                .padding(4)
-                .studyCard(palette, cornerRadius: 16)
+                Spacer(minLength: 4)
 
                 Button {
                     subpage = .fonts
@@ -99,8 +64,8 @@ extension ReaderSettingsSheet {
                             .foregroundStyle(palette.inkMuted)
                     }
                     .padding(.horizontal, 14)
-                    .frame(height: 46)
-                    .studyCard(palette, cornerRadius: 16)
+                    .frame(height: 44)
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
                 .buttonStyle(.plain)
             }
@@ -319,24 +284,26 @@ extension ReaderSettingsSheet {
                                 .foregroundStyle(activeCount > 0 ? palette.accent : palette.inkSecondary)
                         }
                         .frame(width: 62, height: 52)
-                        .background(
-                            activeCount > 0 ? palette.accent.opacity(0.14) : palette.cardElevated,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .liquidGlassSurface(
+                            palette,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                            interactive: true,
+                            tintOverride: activeCount > 0 ? palette.accent.opacity(0.16) : nil
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(activeCount > 0 ? palette.accent : palette.cardBorder, lineWidth: activeCount > 0 ? 1.5 : 0.9)
+                                .strokeBorder(activeCount > 0 ? palette.accent : .clear, lineWidth: 1.4)
                         )
                     }
                     .buttonStyle(.plain)
 
                     // Direct shortcut to customize reader wallpaper, chapter title, bubbles & header/footer
                     Button {
-                        let current = themeManager.effectivePack(for: settings.effectiveIsDark ? .dark : .light)
+                        let current = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
                         if current.isBuiltIn {
                             do {
-                                let cloned = try themeManager.duplicatePack(current, name: "\(current.name) · 定制")
-                                settings.appSkin = cloned.baseSkin
+                                let cloned = try themeManager.duplicatePack(current, name: "\(current.name) · 定制", activateGlobal: false)
+                                themeManager.selectReaderPack(cloned.id)
                                 openThemeEditor(cloned)
                             } catch { themeSaveError = error.localizedDescription }
                         } else {
@@ -352,11 +319,7 @@ extension ReaderSettingsSheet {
                                 .foregroundStyle(palette.inkSecondary)
                         }
                         .frame(width: 62, height: 52)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(palette.cardBorder, lineWidth: 0.9)
-                        )
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -388,16 +351,15 @@ extension ReaderSettingsSheet {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(
-                            selected ? palette.accent.opacity(0.12) : palette.cardSurface,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .liquidGlassSurface(
+                            palette,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                            interactive: true,
+                            tintOverride: selected ? palette.accent.opacity(0.16) : nil
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(
-                                    selected ? palette.accent : palette.cardBorder,
-                                    lineWidth: selected ? 1.4 : palette.cardBorderWidth
-                                )
+                                .strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.4)
                         )
                     }
                     .buttonStyle(.plain)
@@ -423,16 +385,15 @@ extension ReaderSettingsSheet {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(
-                        isCustomSpacing ? palette.accent.opacity(0.12) : palette.cardSurface,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .liquidGlassSurface(
+                        palette,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                        interactive: true,
+                        tintOverride: isCustomSpacing ? palette.accent.opacity(0.16) : nil
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(
-                                isCustomSpacing ? palette.accent : palette.cardBorder,
-                                lineWidth: isCustomSpacing ? 1.4 : palette.cardBorderWidth
-                            )
+                            .strokeBorder(isCustomSpacing ? palette.accent : .clear, lineWidth: 1.4)
                     )
                 }
                 .buttonStyle(.plain)
@@ -473,15 +434,16 @@ extension ReaderSettingsSheet {
                                         .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 7.5)
-                                        .background(
-                                            selected ? palette.primaryButtonBg : palette.cardSurface,
-                                            in: Capsule()
-                                        )
-                                        .overlay(
-                                            Capsule().strokeBorder(
-                                                selected ? .clear : palette.cardBorder,
-                                                lineWidth: 0.7
-                                            )
+                                        .background {
+                                            if selected {
+                                                Capsule().fill(palette.primaryButtonBg)
+                                            }
+                                        }
+                                        .liquidGlassSurface(
+                                            palette,
+                                            in: Capsule(),
+                                            interactive: true,
+                                            tintOverride: selected ? palette.primaryButtonBg.opacity(0.28) : nil
                                         )
                                     }
                                     .buttonStyle(.plain)
@@ -502,7 +464,7 @@ extension ReaderSettingsSheet {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
-                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .studyCard(palette, cornerRadius: 14)
 
                 if onOpenInBookSearch != nil || onToggleAutoPaging != nil || canBatchCache {
                     HStack(spacing: 8) {
@@ -537,16 +499,10 @@ extension ReaderSettingsSheet {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 11)
-                                .background(
-                                    isAutoPaging ? palette.accent.opacity(0.12) : palette.cardSurface,
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                )
+                                .studyCard(palette, cornerRadius: 14)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(
-                                            isAutoPaging ? palette.accent : palette.cardBorder,
-                                            lineWidth: isAutoPaging ? 1.4 : palette.cardBorderWidth
-                                        )
+                                        .strokeBorder(isAutoPaging ? palette.accent : .clear, lineWidth: 1.4)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -667,7 +623,8 @@ extension ReaderSettingsSheet {
                 .foregroundStyle(settings.effectiveTextColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, min(settings.horizontalMargin, 24))
+        .padding(.leading, min(settings.leftMargin, 24))
+        .padding(.trailing, min(settings.rightMargin, 24))
         .padding(.vertical, 12)
         .background(settings.effectiveBackgroundColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(

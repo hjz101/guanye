@@ -100,7 +100,7 @@ final class TTSChapterIdentityRegressionTests: XCTestCase {
     }
 
     private var api: CustomAPISettingsSnapshot {
-        CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true)
     }
 
     private func makeContainer() throws -> ModelContainer {

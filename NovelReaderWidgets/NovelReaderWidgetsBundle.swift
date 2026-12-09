@@ -270,6 +270,7 @@ struct AudiobookLiveActivityWidget: Widget {
                 }
             }
             .padding(14)
+            .environment(\.colorScheme, .dark)
             .widgetURL(URL(string: "guanye://audio"))
             .activityBackgroundTint(Color(red: 0.13, green: 0.11, blue: 0.10))
             .activitySystemActionForegroundColor(Color(red: 0.94, green: 0.91, blue: 0.86))

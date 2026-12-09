@@ -79,7 +79,7 @@ final class BookshelfRadarRealPathTests: XCTestCase {
             configuration.protocolClasses = [RadarDirectoryProtocol.self]
             let session = URLSession(configuration: configuration)
             defer { session.invalidateAndCancel() }
-            let provider = CustomAPIProvider(config: .init(baseURL: "https://directory.test", bearerToken: "", useMockMode: false, isEnabled: true), session: session)
+            let provider = CustomAPIProvider(config: .init(baseURL: "https://directory.test", bearerToken: "", isEnabled: true), session: session)
             let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
             let settings = ReaderSettingsStore(defaults: defaults)
             let descriptor = BookDescriptor(book: book)

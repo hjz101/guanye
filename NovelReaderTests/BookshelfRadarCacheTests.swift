@@ -45,7 +45,7 @@ final class BookshelfRadarCacheTests: XCTestCase {
         RadarCacheProtocol.reset()
         let book = Book(title: "最新章预缓存", sourceType: .customAPI, sourceIdentifier: "cache")
         container.mainContext.insert(book)
-        let provider = CustomAPIProvider(config: .init(baseURL: "https://cache.test", bearerToken: "", useMockMode: false, isEnabled: true), session: session)
+        let provider = CustomAPIProvider(config: .init(baseURL: "https://cache.test", bearerToken: "", isEnabled: true), session: session)
         let coordinator = BookshelfUpdateCoordinator()
         let jobs = [BookshelfUpdateCoordinator.Job(book: book, provider: provider)]
         coordinator.start(jobs: jobs, context: container.mainContext, precacheLatestChapter: enabled)

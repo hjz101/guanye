@@ -73,7 +73,6 @@ final class BookshelfRadarRenderingTests: XCTestCase {
             settings.shelfSortOrder = .recentUpdate
             let api = CustomAPIConfigStore(defaults: defaults)
             api.baseURL = "https://radar-ui.test"
-            api.useMockMode = false
             api.isEnabled = true
             let manager = ThemeManager(defaults: defaults)
             let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])

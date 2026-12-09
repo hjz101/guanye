@@ -153,51 +153,12 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
     /// Metadata budgets prevent decompression bombs before ZIPFoundation writes any entry.
     private func preflightArchive(at source: URL, destination: URL) throws -> Archive {
         let archive = try Archive(url: source, accessMode: .read)
-        let maxFile: UInt64 = 64 * 1024 * 1024
-        let maxTotal: UInt64 = 256 * 1024 * 1024
-        var total: UInt64 = 0
-        var count = 0
-        for entry in archive {
-            count += 1
-            guard count <= 10_000, entry.type != .symlink,
-                  entry.uncompressedSize <= maxFile,
-                  entry.uncompressedSize <= maxTotal - total,
-                  entry.uncompressedSize <= 1024 * 1024 || Double(entry.uncompressedSize) <= Double(max(1, entry.compressedSize)) * 200 else {
-                throw BookProviderError.invalidEPUB("EPUB 解压资源超过安全限制或包含符号链接")
-            }
-            _ = try sandboxedURL(entry.path, relativeTo: destination, root: destination, percentEncoded: false, allowRoot: entry.type == .directory)
-            total += entry.uncompressedSize
-        }
+        try LocalArchiveSafety.preflight(archive, destination: destination)
         return archive
     }
 
-    /// ZIP metadata can lie. Bound each consumer before writing and verify both length and CRC32.
     private func extractArchive(_ archive: Archive, to root: URL) throws {
-        let manager = FileManager.default
-        for entry in archive {
-            let target = try sandboxedURL(entry.path, relativeTo: root, root: root, percentEncoded: false, allowRoot: entry.type == .directory)
-            if entry.type == .directory {
-                try manager.createDirectory(at: target, withIntermediateDirectories: true)
-                continue
-            }
-            try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard !manager.fileExists(atPath: target.path), manager.createFile(atPath: target.path, contents: nil) else {
-                throw BookProviderError.invalidEPUB("EPUB 包含重复或不可写文件")
-            }
-            let file = try FileHandle(forWritingTo: target)
-            defer { try? file.close() }
-            var written: UInt64 = 0
-            let checksum = try archive.extract(entry) { chunk in
-                guard UInt64(chunk.count) <= entry.uncompressedSize - written else {
-                    throw BookProviderError.invalidEPUB("EPUB 实际解压大小超过声明值")
-                }
-                written += UInt64(chunk.count)
-                try file.write(contentsOf: chunk)
-            }
-            guard written == entry.uncompressedSize, checksum == entry.checksum else {
-                throw BookProviderError.invalidEPUB("EPUB 文件长度或校验和无效")
-            }
-        }
+        try LocalArchiveSafety.extract(archive, to: root)
     }
 
     private func sandboxedURL(_ reference: String, relativeTo directory: URL, root: URL, percentEncoded: Bool = true, allowRoot: Bool = false) throws -> URL {

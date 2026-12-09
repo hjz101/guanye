@@ -200,7 +200,7 @@ final class AppDiagnosticLog: @unchecked Sendable {
 
     private static let queryStripRegex = try? NSRegularExpression(pattern: #"https?://[^\s"'<>]+"#, options: [.caseInsensitive])
     private static let secretPairRegex = try? NSRegularExpression(
-        pattern: #"(?i)\b(qttoken|sessionid|ssionid|access_token|refresh_token|token|password|passwd|secret|api_key|apikey|authorization|cookie)\s*([=:])\s*([^\s,;}"'&]+)"#
+        pattern: #"(?i)\b(qttoken|sessionid|ssionid|access_token|refresh_token|token|password|passwd|secret|api_key|apikey|authorization|cookie)\s*([=:])\s*((?:(?:Bearer|Basic)\s+)?[^\s,;}"'&]+)"#
     )
     private static let jsonSecretRegex = try? NSRegularExpression(
         pattern: #"(?i)"([^"]*(?:token|sessionid|ssionid|password|secret|cookie|authorization|密钥|密码)[^"]*)"\s*:\s*"([^"]*)""#

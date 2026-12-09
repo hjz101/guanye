@@ -1,8 +1,44 @@
 import SwiftData
 import SwiftUI
 
-/// Dedicated book-source search canvas driven directly by the expanded bottom search bar
-/// in `MainTabView`'s 3+1 morphing dock. Streams results concurrently and merges duplicate titles.
+/// Pure helper for routing and filtering search sources & results by media category.
+enum SourceSearchMediaFilter {
+    static let orderedCategories: [BookMediaCategory] = [.novel, .manga, .video, .audio]
+
+    static func category(for source: LegadoBookSource) -> BookMediaCategory {
+        if source.bookSourceType != 0 {
+            return source.preferredBookSourceType.mediaCategory
+        }
+        // Multi-mode aggregate sources report type 0 but may be switched to a media mode.
+        if LegadoProvider.isSourceInVideoMode(sourceURL: source.bookSourceUrl) { return .video }
+        if LegadoProvider.isSourceInMangaMode(sourceURL: source.bookSourceUrl) { return .manga }
+        if LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl) { return .audio }
+        let hint = "\(source.bookSourceName) \(source.bookSourceGroup ?? "")".lowercased()
+        if hint.contains("短剧") || hint.contains("影视") || hint.contains("视频") || hint.contains("drama") {
+            return .video
+        }
+        if hint.contains("漫画") || hint.contains("comic") || hint.contains("manga") {
+            return .manga
+        }
+        if hint.contains("听书") || hint.contains("有声") || hint.contains("audio") {
+            return .audio
+        }
+        return .novel
+    }
+
+    static func matches(_ source: LegadoBookSource, category target: BookMediaCategory?) -> Bool {
+        guard let target else { return true }
+        return category(for: source) == target
+    }
+
+    static func matches(_ result: SearchBookResult, category target: BookMediaCategory?) -> Bool {
+        guard let target else { return true }
+        return result.sourceType.mediaCategory == target
+    }
+}
+
+/// Dedicated book-source & local-library search canvas with an always-visible search field
+/// and media-type sub-bar (小说 / 漫画 / 短剧 / 听书).
 struct SourceSearchView: View {
     private enum HistoryKey {
         static let recentQueries = "search.recentQueries"
@@ -22,14 +58,17 @@ struct SourceSearchView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
     private var enabledBookSources: [BookSourceRecord]
+    @Query private var allLibraryBooks: [Book]
 
     @Binding var searchText: String
     let submitToken: UUID
+    var focusToken: UUID = UUID()
     var onSubmitSearch: (() -> Void)? = nil
     /// Opens a local book at a chapter/paragraph when the user taps a local hit.
     var onOpenLocalBook: ((Book, LocalLibraryReadingTarget) -> Void)? = nil
 
     @State private var scope: SearchScope = .all
+    @State private var selectedMediaCategory: BookMediaCategory? = nil
     @State private var rawResults: [SearchBookResult] = []
     @State private var aggregatedResults: [AggregatedSearchBook] = []
     @State private var isSearching = false
@@ -40,6 +79,7 @@ struct SourceSearchView: View {
     @State private var activeSearchTask: Task<Void, Never>?
     @State private var localService = LocalLibrarySearchService()
     @State private var localHits: [LocalLibraryHit] = []
+    @FocusState private var isSearchFieldFocused: Bool
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -49,8 +89,26 @@ struct SourceSearchView: View {
         enabledBookSources.compactMap(\.parsedSource)
     }
 
+    private var filteredParsedSources: [LegadoBookSource] {
+        parsedSources.filter { SourceSearchMediaFilter.matches($0, category: selectedMediaCategory) }
+    }
+
+    private var hasConfiguredCustomAPI: Bool {
+        apiConfig.isEnabled && !apiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var customAPIMatchesCategory: Bool {
+        hasConfiguredCustomAPI && (selectedMediaCategory == nil || selectedMediaCategory == .novel)
+    }
+
     private var totalActiveSourcesCount: Int {
-        parsedSources.count + (apiConfig.isEnabled ? 1 : 0)
+        filteredParsedSources.count + (customAPIMatchesCategory ? 1 : 0)
+    }
+
+    private var filteredLocalHits: [LocalLibraryHit] {
+        guard let cat = selectedMediaCategory else { return localHits }
+        let matchedBookIDs = Set(allLibraryBooks.filter { $0.resolvedMediaCategory == cat }.map(\.id))
+        return localHits.filter { matchedBookIDs.contains($0.bookID) }
     }
 
     var body: some View {
@@ -59,15 +117,15 @@ struct SourceSearchView: View {
                 StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if !palette.usesLiquidGlassChrome {
-                            StudyPageHeader(
-                                subtitle: "多源并发聚合 · 同名书籍自动合并去重",
-                                title: "搜索书源",
-                                palette: palette
-                            )
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("搜索")
+                            .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 2)
+                            .padding(.top, 4)
 
+                        searchInputBar
+                        mediaCategoryStrip
                         sourceScopeStrip
 
                         if isSearching {
@@ -146,6 +204,7 @@ struct SourceSearchView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
                 }
+                .trackDockScrollCollapse()
                 .scrollDismissesKeyboard(.interactively)
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -154,19 +213,134 @@ struct SourceSearchView: View {
             }
             .onDisappear {
                 activeSearchTask?.cancel()
+                localService.cancel()
             }
             .onChange(of: submitToken) { _, _ in
                 triggerSearch(keyword: searchText)
             }
+            .onChange(of: focusToken) { _, _ in
+                isSearchFieldFocused = true
+            }
+        }
+    }
+
+    // MARK: - Search Input & Media Filter Sub-bar
+
+    private var searchInputBar: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.accent)
+
+            TextField("搜书名、作者或本地藏书", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+                .focused($isSearchFieldFocused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .onSubmit {
+                    isSearchFieldFocused = false
+                    triggerSearch(keyword: searchText)
+                }
+                .accessibilityIdentifier("source-search-input")
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                    rawResults = []
+                    aggregatedResults = []
+                    statusMessage = nil
+                    localHits = []
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索关键词")
+            }
+
+            Button {
+                isSearchFieldFocused = false
+                triggerSearch(keyword: searchText)
+            } label: {
+                Text("搜索")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(palette.primaryButtonBg, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+    }
+
+    private var mediaCategoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                mediaChip(title: "全部", systemImage: "square.grid.2x2", selected: selectedMediaCategory == nil) {
+                    selectMediaCategory(nil)
+                }
+                ForEach(SourceSearchMediaFilter.orderedCategories) { cat in
+                    mediaChip(title: cat.label, systemImage: cat.systemImage, selected: selectedMediaCategory == cat) {
+                        selectMediaCategory(cat)
+                    }
+                }
+            }
+        }
+    }
+
+    private func mediaChip(title: String, systemImage: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+                Text(title)
+                    .font(.caption.weight(selected ? .semibold : .medium))
+            }
+            .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .liquidGlassSurface(
+                palette,
+                in: Capsule(),
+                interactive: true,
+                tintOverride: selected ? palette.accent.opacity(0.16) : nil
+            )
+            .overlay(
+                Capsule().strokeBorder(selected ? palette.accent.opacity(0.65) : .clear, lineWidth: 0.9)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func selectMediaCategory(_ category: BookMediaCategory?) {
+        guard selectedMediaCategory != category else { return }
+        selectedMediaCategory = category
+        if case .legadoSource(let url) = scope,
+           let src = parsedSources.first(where: { $0.bookSourceUrl == url }),
+           !SourceSearchMediaFilter.matches(src, category: category) {
+            scope = .all
+        } else if scope == .customAPI, category != nil && category != .novel {
+            scope = .all
+        }
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            triggerSearch(keyword: trimmed)
         }
     }
 
     // MARK: - Local Library Results
 
     private var localResultsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let displayedHits = filteredLocalHits
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(localHits.isEmpty ? "本地藏书" : "本地命中（\(localHits.count)）")
+                Text(displayedHits.isEmpty ? "本地藏书" : "本地命中（\(displayedHits.count)）")
                     .font(.bookSerif(size: 16, weight: .semibold))
                     .foregroundStyle(palette.inkSecondary)
                     .monospacedDigit()
@@ -182,12 +356,12 @@ struct SourceSearchView: View {
             }
             .padding(.horizontal, 2)
 
-            if localHits.isEmpty {
+            if displayedHits.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "books.vertical")
                         .font(.title2)
                         .foregroundStyle(palette.inkMuted)
-                    Text("在上方输入关键词，检索已缓存正文、书签与笔记")
+                    Text(localHits.isEmpty ? "在上方输入关键词，检索已缓存正文、书签与笔记" : "当前媒体分类下暂无本地命中结果")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .multilineTextAlignment(.center)
@@ -197,7 +371,7 @@ struct SourceSearchView: View {
                 .studyCard(palette)
             } else {
                 LazyVStack(spacing: 10) {
-                    ForEach(localHits) { hit in
+                    ForEach(displayedHits) { hit in
                         localHitRow(hit)
                     }
                 }
@@ -255,9 +429,12 @@ struct SourceSearchView: View {
     private var currentScopeLabel: String {
         switch scope {
         case .all:
+            if let cat = selectedMediaCategory {
+                return "「\(cat.label)」书源"
+            }
             return "全部已启用书源"
         case .customAPI:
-            return apiConfig.useMockMode ? "内置示例书库" : "自有 API"
+            return "自有 API"
         case .legadoSource(let url):
             return parsedSources.first(where: { $0.bookSourceUrl == url })?.bookSourceName ?? "指定书源"
         case .localLibrary:
@@ -288,9 +465,9 @@ struct SourceSearchView: View {
                     }
                 }
 
-                if apiConfig.isEnabled {
+                if customAPIMatchesCategory {
                     scopeChip(
-                        title: apiConfig.useMockMode ? "示例书库" : "自有 API",
+                        title: "自有 API",
                         selected: scope == .customAPI
                     ) {
                         scope = .customAPI
@@ -300,7 +477,7 @@ struct SourceSearchView: View {
                     }
                 }
 
-                ForEach(parsedSources, id: \.bookSourceUrl) { src in
+                ForEach(filteredParsedSources, id: \.bookSourceUrl) { src in
                     scopeChip(
                         title: src.bookSourceName,
                         selected: scope == .legadoSource(src.bookSourceUrl)
@@ -322,8 +499,17 @@ struct SourceSearchView: View {
                 .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 7.5)
-                .background(selected ? palette.primaryButtonBg : palette.cardSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? .clear : palette.cardBorder, lineWidth: 0.8))
+                .background {
+                    if selected {
+                        Capsule().fill(palette.primaryButtonBg)
+                    }
+                }
+                .liquidGlassSurface(
+                    palette,
+                    in: Capsule(),
+                    interactive: true,
+                    tintOverride: selected ? palette.primaryButtonBg.opacity(0.24) : nil
+                )
         }
         .buttonStyle(.plain)
     }
@@ -385,22 +571,10 @@ struct SourceSearchView: View {
                 .buttonStyle(.plain)
             }
 
-            Text("当前共 \(totalActiveSourcesCount) 个可用源（\(parsedSources.count) 个阅读 3.0 书源\(apiConfig.isEnabled ? " + 自有 API" : "")）。在下方搜索框输入书名或作者即可并发检索并自动按书名聚合，点进详情可自由切换候选书源。")
+            Text("当前共 \(totalActiveSourcesCount) 个可用源（\(filteredParsedSources.count) 个阅读 3.0 书源\(customAPIMatchesCategory ? " + 自有 API" : "")）。在上方搜索框输入书名或作者即可并发检索并按分类筛选。")
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .lineSpacing(3.5)
-
-            if apiConfig.isEnabled && apiConfig.useMockMode {
-                Button {
-                    searchText = ""
-                    scope = .customAPI
-                    triggerSearch(keyword: "")
-                } label: {
-                    Label("查看内置示例书库", systemImage: "sparkles")
-                }
-                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                .padding(.top, 2)
-            }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -437,7 +611,7 @@ struct SourceSearchView: View {
         }
 
         let shouldSearchAPI: Bool = {
-            guard apiConfig.isEnabled else { return false }
+            guard customAPIMatchesCategory else { return false }
             switch scope {
             case .all, .customAPI: return true
             case .legadoSource, .localLibrary: return false
@@ -446,14 +620,14 @@ struct SourceSearchView: View {
 
         let targetLegadoSources: [LegadoBookSource] = {
             switch scope {
-            case .all: return parsedSources
+            case .all: return filteredParsedSources
             case .customAPI: return []
-            case .legadoSource(let url): return parsedSources.filter { $0.bookSourceUrl == url }
+            case .legadoSource(let url): return filteredParsedSources.filter { $0.bookSourceUrl == url }
             case .localLibrary: return []
             }
         }()
 
-        let taskTotal = (shouldSearchAPI ? 1 : 0) + (trimmedKey.isEmpty ? 0 : targetLegadoSources.count)
+        let taskTotal = (shouldSearchAPI && !trimmedKey.isEmpty ? 1 : 0) + (trimmedKey.isEmpty ? 0 : targetLegadoSources.count)
 
         isSearching = true
         rawResults = []
@@ -464,46 +638,58 @@ struct SourceSearchView: View {
         defer { isSearching = false }
 
         if taskTotal == 0 {
-            statusMessage = trimmedKey.isEmpty ? "请在下方搜索框输入书名或作者关键词" : "暂无已启用的书源，请先到「设置 → 书源 3.0 管理」导入或启用书源。"
+            if trimmedKey.isEmpty {
+                statusMessage = "请在上方搜索框输入书名或作者关键词"
+            } else if let cat = selectedMediaCategory {
+                statusMessage = "暂无支持「\(cat.label)」的已启用书源，请切换分类或前往「设置 → 开源书源 3.0」导入启用。"
+            } else {
+                statusMessage = "暂无已启用的书源或 API，请先到「设置」导入书源或配置自有后端 API。"
+            }
             return
         }
 
         var collected: [SearchBookResult] = []
         var errors: [String] = []
         let apiSnapshot = apiConfig.snapshot
+        let activeCategory = selectedMediaCategory
 
-        await withTaskGroup(of: (String, Result<[SearchBookResult], Error>).self) { group in
-            if shouldSearchAPI {
+        await withTaskGroup(of: (String, BookMediaCategory?, Result<[SearchBookResult], Error>).self) { group in
+            if shouldSearchAPI && !trimmedKey.isEmpty {
                 group.addTask {
                     do {
                         let items = try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
-                        return ("自有 API", .success(items))
+                        return ("自有 API", nil, .success(items))
                     } catch {
-                        return ("自有 API", .failure(error))
+                        return ("自有 API", nil, .failure(error))
                     }
                 }
             }
 
             if !trimmedKey.isEmpty {
                 for source in targetLegadoSources {
+                    let sourceCategory = SourceSearchMediaFilter.category(for: source)
                     group.addTask {
                         do {
                             let items = try await LegadoProvider(source: source).search(keyword: trimmedKey)
-                            return (source.bookSourceName, .success(items))
+                            return (source.bookSourceName, sourceCategory, .success(items))
                         } catch {
-                            return (source.bookSourceName, .failure(error))
+                            return (source.bookSourceName, sourceCategory, .failure(error))
                         }
                     }
                 }
             }
 
-            for await (name, outcome) in group {
+            for await (name, sourceCategory, outcome) in group {
                 if Task.isCancelled { break }
                 completedSourceCount += 1
                 switch outcome {
                 case .success(let items):
-                    if !items.isEmpty {
-                        collected.append(contentsOf: items)
+                    let matching = items.filter {
+                        SourceSearchMediaFilter.matches($0, category: activeCategory)
+                            || ($0.sourceType == .legadoSource && sourceCategory != nil && sourceCategory == activeCategory)
+                    }
+                    if !matching.isEmpty {
+                        collected.append(contentsOf: matching)
                         rawResults = collected
                         aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
                     }

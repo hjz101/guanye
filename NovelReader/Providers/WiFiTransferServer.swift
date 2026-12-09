@@ -16,7 +16,7 @@ final class WiFiTransferServer: @unchecked Sendable {
     private let queueKey = DispatchSpecificKey<Bool>()
     private var listener: NWListener?
     private let uploadHandler: UploadHandler
-    private let maxUploadBytes = 80 * 1024 * 1024
+    private let maxUploadBytes = 512 * 1024 * 1024
     private let maxHeaderBytes = 16 * 1024
     private let maxConcurrentConnections = 8
     private let connectionTimeout: TimeInterval = 30
@@ -39,10 +39,24 @@ final class WiFiTransferServer: @unchecked Sendable {
         let connection: NWConnection
         var data = Data()
         var header: Header?
-        var headerEnd = 0
         var handled = false
         var timeout: DispatchWorkItem?
+        var tempDir: URL?
+        var tempURL: URL?
+        var safeFileName: String?
+        var fileHandle: FileHandle?
+        var bodyBytesReceived = 0
         init(_ connection: NWConnection) { self.connection = connection }
+
+        func closeAndCleanupTempFile() {
+            try? fileHandle?.close()
+            fileHandle = nil
+            if let dir = tempDir {
+                try? FileManager.default.removeItem(at: dir)
+                tempDir = nil
+                tempURL = nil
+            }
+        }
     }
 
     init(uploadHandler: @escaping UploadHandler) {
@@ -121,8 +135,20 @@ final class WiFiTransferServer: @unchecked Sendable {
         guard let buffer = connections.removeValue(forKey: ObjectIdentifier(connection)) else { return }
         buffer.timeout?.cancel()
         buffer.data.removeAll()
+        buffer.closeAndCleanupTempFile()
         connection.stateUpdateHandler = nil
         connection.cancel()
+    }
+
+    private func resetTimeout(for buffer: RequestBuffer) {
+        buffer.timeout?.cancel()
+        let connection = buffer.connection
+        let timeout = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.finish(connection)
+        }
+        buffer.timeout = timeout
+        queue.asyncAfter(deadline: .now() + connectionTimeout, execute: timeout)
     }
 
     private func handleConnection(_ connection: NWConnection) {
@@ -136,12 +162,7 @@ final class WiFiTransferServer: @unchecked Sendable {
             default: break
             }
         }
-        let timeout = DispatchWorkItem { [weak self, weak connection] in
-            guard let self, let connection else { return }
-            self.finish(connection)
-        }
-        buffer.timeout = timeout
-        queue.asyncAfter(deadline: .now() + connectionTimeout, execute: timeout)
+        resetTimeout(for: buffer)
         connection.start(queue: queue)
         receiveNext(buffer)
     }
@@ -150,8 +171,10 @@ final class WiFiTransferServer: @unchecked Sendable {
         let connection = buffer.connection
         connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] chunk, _, complete, error in
             guard let self, self.connections[ObjectIdentifier(connection)] === buffer, !buffer.handled else { return }
-            if let chunk { buffer.data.append(chunk) }
+            if chunk != nil { self.resetTimeout(for: buffer) }
+
             if buffer.header == nil {
+                if let chunk { buffer.data.append(chunk) }
                 if let separator = buffer.data.range(of: Data("\r\n\r\n".utf8)) {
                     guard separator.upperBound <= self.maxHeaderBytes else {
                         self.reject(buffer, status: "431 Request Header Fields Too Large"); return
@@ -173,24 +196,82 @@ final class WiFiTransferServer: @unchecked Sendable {
                         self.reject(buffer, status: "400 Bad Request"); return
                     }
                     buffer.header = header
-                    buffer.headerEnd = separator.upperBound
+                    let initialBody = Data(buffer.data[separator.upperBound...])
+                    buffer.data.removeAll()
+
+                    let route = URLComponents(string: header.target)?.path
+                    if header.method == "POST", route == "/upload" {
+                        guard let rawName = Self.extractFilenameQueryParam(from: header.target) else {
+                            self.reject(buffer, status: "400 Bad Request"); return
+                        }
+                        let safeName = URL(fileURLWithPath: rawName).lastPathComponent
+                        guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("\0") else {
+                            self.reject(buffer, status: "400 Bad Request"); return
+                        }
+                        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("wifi_\(UUID().uuidString)", isDirectory: true)
+                        let tempURL = tempDir.appendingPathComponent(safeName)
+                        do {
+                            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                            guard FileManager.default.createFile(atPath: tempURL.path, contents: nil) else {
+                                throw CocoaError(.fileWriteUnknown)
+                            }
+                            let handle = try FileHandle(forWritingTo: tempURL)
+                            buffer.tempDir = tempDir
+                            buffer.tempURL = tempURL
+                            buffer.safeFileName = safeName
+                            buffer.fileHandle = handle
+                            if !initialBody.isEmpty {
+                                guard initialBody.count <= header.contentLength else {
+                                    self.reject(buffer, status: "400 Bad Request"); return
+                                }
+                                try handle.write(contentsOf: initialBody)
+                                buffer.bodyBytesReceived = initialBody.count
+                            }
+                        } catch {
+                            buffer.closeAndCleanupTempFile()
+                            self.reject(buffer, status: "500 Internal Server Error"); return
+                        }
+                    } else if !initialBody.isEmpty {
+                        guard initialBody.count <= header.contentLength else {
+                            self.reject(buffer, status: "400 Bad Request"); return
+                        }
+                        buffer.bodyBytesReceived = initialBody.count
+                    }
                 } else if buffer.data.count >= self.maxHeaderBytes {
                     self.reject(buffer, status: "431 Request Header Fields Too Large"); return
                 }
-            }
-            if let header = buffer.header {
-                let received = buffer.data.count - buffer.headerEnd
-                guard received <= header.contentLength else {
+            } else if let chunk, !chunk.isEmpty, let header = buffer.header {
+                guard buffer.bodyBytesReceived + chunk.count <= header.contentLength else {
                     self.reject(buffer, status: "400 Bad Request"); return
                 }
-                if received == header.contentLength {
-                    buffer.handled = true
-                    buffer.timeout?.cancel()
-                    let body = Data(buffer.data[buffer.headerEnd...])
-                    buffer.data.removeAll()
-                    self.dispatchHTTPRequest(method: header.method, path: header.target, body: body, connection: connection)
-                    return
+                if let handle = buffer.fileHandle {
+                    do {
+                        try handle.write(contentsOf: chunk)
+                    } catch {
+                        self.reject(buffer, status: "500 Internal Server Error"); return
+                    }
                 }
+                buffer.bodyBytesReceived += chunk.count
+            }
+
+            if let header = buffer.header, buffer.bodyBytesReceived == header.contentLength {
+                buffer.handled = true
+                buffer.timeout?.cancel()
+                try? buffer.fileHandle?.close()
+                buffer.fileHandle = nil
+                let tempDir = buffer.tempDir
+                let tempURL = buffer.tempURL
+                let safeName = buffer.safeFileName
+                let byteCount = buffer.bodyBytesReceived
+                buffer.tempDir = nil
+                buffer.tempURL = nil
+                self.dispatchHTTPRequest(
+                    method: header.method,
+                    path: header.target,
+                    streamedFile: (tempDir != nil && tempURL != nil && safeName != nil) ? (tempDir!, tempURL!, safeName!, byteCount) : nil,
+                    connection: connection
+                )
+                return
             }
             if complete || error != nil {
                 self.reject(buffer, status: "400 Bad Request")
@@ -204,10 +285,16 @@ final class WiFiTransferServer: @unchecked Sendable {
         buffer.handled = true
         buffer.timeout?.cancel()
         buffer.data.removeAll()
+        buffer.closeAndCleanupTempFile()
         sendJSON(connection: buffer.connection, status: status, ok: false, message: "请求无效，请使用 App 显示的完整地址并重新上传")
     }
 
-    private func dispatchHTTPRequest(method: String, path: String, body: Data, connection: NWConnection) {
+    private func dispatchHTTPRequest(
+        method: String,
+        path: String,
+        streamedFile: (tempDir: URL, tempURL: URL, fileName: String, byteCount: Int)?,
+        connection: NWConnection
+    ) {
         let route = URLComponents(string: path)?.path
         if method == "GET", route == "/" {
             let html = Self.uploadPageHTML.replacingOccurrences(of: "__WIFI_TOKEN__", with: accessToken)
@@ -215,29 +302,16 @@ final class WiFiTransferServer: @unchecked Sendable {
             return
         }
         if method == "POST", route == "/upload" {
-            guard let rawName = Self.extractFilenameQueryParam(from: path) else {
-                sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "缺少文件名"); return
+            guard let file = streamedFile else {
+                sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "缺少文件名或上传体"); return
             }
-            let safeName = URL(fileURLWithPath: rawName).lastPathComponent
-            guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("\0") else {
-                sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "无效文件名"); return
-            }
-            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("wifi_\(UUID().uuidString)", isDirectory: true)
-            let tempURL = tempDir.appendingPathComponent(safeName)
-            do {
-                try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-                try body.write(to: tempURL, options: .atomic)
-            } catch {
-                try? FileManager.default.removeItem(at: tempDir)
-                sendJSON(connection: connection, status: "500 Internal Server Error", ok: false, message: "写入临时文件失败"); return
-            }
-            let uploaded = WiFiUploadedFile(fileName: safeName, tempFileURL: tempURL, byteCount: body.count)
+            let uploaded = WiFiUploadedFile(fileName: file.fileName, tempFileURL: file.tempURL, byteCount: file.byteCount)
             // 上传处理串行执行：并发拖入多个文件时，前一个请求仍在 await 中也不会让后一个请求读到陈旧的书籍状态。
             let previous = uploadTail
             uploadTail = Task {
                 _ = await previous?.value
                 let outcome = await self.uploadHandler(uploaded)
-                try? FileManager.default.removeItem(at: tempDir)
+                try? FileManager.default.removeItem(at: file.tempDir)
                 switch outcome {
                 case .success(let message):
                     self.sendJSON(connection: connection, status: "200 OK", ok: true, message: message)
@@ -246,6 +320,9 @@ final class WiFiTransferServer: @unchecked Sendable {
                 }
             }
             return
+        }
+        if let file = streamedFile {
+            try? FileManager.default.removeItem(at: file.tempDir)
         }
         sendResponse(connection: connection, status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8))
     }
@@ -322,12 +399,13 @@ final class WiFiTransferServer: @unchecked Sendable {
 
         for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
             let interface = ptr.pointee
-            let addrFamily = interface.ifa_addr.pointee.sa_family
+            guard let addr = interface.ifa_addr else { continue }
+            let addrFamily = addr.pointee.sa_family
             if addrFamily == UInt8(AF_INET) {
                 let name = String(cString: interface.ifa_name)
                 if name == "en0" || name == "en1" {
                     var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(interface.ifa_addr, socklen_t(interface.ifa_addr.pointee.sa_len),
+                    getnameinfo(addr, socklen_t(addr.pointee.sa_len),
                                 &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
                     let ip = String(cString: hostname)
                     if !ip.isEmpty && !ip.hasPrefix("169.254.") {
@@ -382,7 +460,11 @@ final class WiFiTransferServer: @unchecked Sendable {
           const ordered = Array.from(files).sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }));
           for (const f of ordered) {
             const li = document.createElement('li');
-            li.innerHTML = `<span>${f.name}</span><span>上传中...</span>`;
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = f.name;
+            const statusSpan = document.createElement('span');
+            statusSpan.textContent = '上传中...';
+            li.append(nameSpan, statusSpan);
             list.prepend(li);
             try {
               const res = await fetch('/upload?t=__WIFI_TOKEN__&filename=' + encodeURIComponent(f.name), { method: 'POST', body: f });

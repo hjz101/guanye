@@ -16,7 +16,7 @@ final class VolumeKeyMonitor: NSObject {
     var onVolumeUp: (() -> Void)?
     var onVolumeDown: (() -> Void)?
 
-    private static let audioSessionQueue = DispatchQueue(label: "com.novelreader.volume.audiosession", qos: .userInitiated)
+    private static var audioSessionQueue: DispatchQueue { TTSAudioSession.sharedQueue }
 
     func start() {
         guard !isActive else { return }
@@ -26,8 +26,11 @@ final class VolumeKeyMonitor: NSObject {
 
         Self.audioSessionQueue.async { [weak self] in
             let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.ambient, options: [.mixWithOthers])
-            try? session.setActive(true)
+            // Never downgrade the category while TTS owns the session (.playback).
+            if session.category != .playback {
+                try? session.setCategory(.ambient, options: [.mixWithOthers])
+                try? session.setActive(true)
+            }
             let current = session.outputVolume
 
             Task { @MainActor [weak self] in
@@ -60,7 +63,7 @@ final class VolumeKeyMonitor: NSObject {
     }
 
     private func handleVolumeChange(to newValue: Float) {
-        guard isActive, !isResetting else { return }
+        guard isActive, !isResetting, UIApplication.shared.applicationState == .active else { return }
         let delta = newValue - baselineVolume
         guard abs(delta) > 0.005 else { return }
 

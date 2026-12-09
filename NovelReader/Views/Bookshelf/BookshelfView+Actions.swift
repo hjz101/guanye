@@ -138,46 +138,69 @@ extension BookshelfView {
         isExportingBook = true
         defer { isExportingBook = false }
         let chapters = await BookExportService.collectChapters(for: book)
+        let title = book.title
+        let author = book.author
+        let intro = book.intro
+        let bookID = book.id
+        let coverRelPath = book.coverLocalPath
         do {
-            if asEPUB {
-                var coverData: Data? = nil
-                if let relPath = book.coverLocalPath {
-                    let coverURL = LocalFileStorage.booksRootDirectory
-                        .appendingPathComponent(book.id.uuidString, isDirectory: true)
-                        .appendingPathComponent(relPath)
-                    coverData = try? Data(contentsOf: coverURL)
+            let url = try await Task.detached(priority: .userInitiated) { () throws -> URL in
+                if asEPUB {
+                    var coverData: Data? = nil
+                    if let relPath = coverRelPath {
+                        let coverURL = LocalFileStorage.booksRootDirectory
+                            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+                            .appendingPathComponent(relPath)
+                        coverData = try? Data(contentsOf: coverURL)
+                    }
+                    return try BookExportService.exportEPUB(
+                        title: title,
+                        author: author,
+                        intro: intro,
+                        chapters: chapters,
+                        coverJPEGData: coverData
+                    )
+                } else {
+                    return try BookExportService.exportTXT(
+                        title: title,
+                        author: author,
+                        intro: intro,
+                        chapters: chapters
+                    )
                 }
-                let url = try BookExportService.exportEPUB(
-                    title: book.title,
-                    author: book.author,
-                    intro: book.intro,
-                    chapters: chapters,
-                    coverJPEGData: coverData
-                )
-                exportedFileItem = ExportedFileItem(url: url)
-            } else {
-                let url = try BookExportService.exportTXT(
-                    title: book.title,
-                    author: book.author,
-                    intro: book.intro,
-                    chapters: chapters
-                )
-                exportedFileItem = ExportedFileItem(url: url)
-            }
+            }.value
+            exportedFileItem = ExportedFileItem(url: url)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     func deleteBook(_ book: Book) {
-        if book.sourceType == .localTXT || book.sourceType == .localEPUB || book.sourceType == .localAudio || book.coverLocalPath != nil {
-            LocalFileStorage.deleteBookFiles(for: book.id)
+        deleteBooks([book])
+    }
+
+    func deleteBooks(_ targets: [Book]) {
+        guard !targets.isEmpty else { return }
+        let targetIDs = Set(targets.map(\.id))
+        if let activeID = ttsPlayer.activeBook?.id, targetIDs.contains(activeID) {
+            ttsPlayer.stop()
         }
-        if book.sourceType == .legadoAudio {
-            AudioEpisodeCache.shared.clearCache(for: book.id)
+        for book in targets {
+            let bookID = book.id
+            OfflineDownloadManager.shared.cancelDownloads(for: bookID)
+            LocalFileStorage.deleteBookFiles(for: bookID)
+            AudioEpisodeCache.shared.clearCache(for: bookID)
+            MangaImageCache.shared.clearCache(for: bookID)
+            themeManager.bindTheme(nil, for: bookID)
+            try? BookCharacterStore.deleteAll(bookID: bookID, in: modelContext)
+            if let notes = try? modelContext.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID })) {
+                for note in notes { modelContext.delete(note) }
+            }
+            if let recoveries = try? modelContext.fetch(FetchDescriptor<PendingTXTRecovery>(predicate: #Predicate { $0.bookID == bookID })) {
+                for recovery in recoveries { modelContext.delete(recovery) }
+            }
+            modelContext.delete(book)
         }
-        try? BookCharacterStore.deleteAll(bookID: book.id, in: modelContext)
-        modelContext.delete(book)
         try? modelContext.save()
     }
 

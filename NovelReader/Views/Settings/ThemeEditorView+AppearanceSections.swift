@@ -488,33 +488,17 @@ extension ThemeEditorView {
             .padding(14)
             .studyCard(editorChromePalette)
 
-            // Quick One-Tap Reader Styles (Zero Code Required for Everyday Users)
-            quickReaderStyleChipsCard
-
-            // Level-2 Hubs: Custom CSS/SVG Code & Reader Details
-            VStack(spacing: 10) {
-                NavigationLink {
-                    cssStudioDestination
-                } label: {
-                    editorHubRow(
-                        icon: "chevron.left.forwardslash.chevron.right",
-                        title: "自定义 CSS / SVG 样式代码",
-                        subtitle: cssSummarySubtitle
-                    )
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink {
-                    readerDetailsDestination
-                } label: {
-                    editorHubRow(
-                        icon: "textformat.size",
-                        title: "排版预设、页眉与听书高亮",
-                        subtitle: "\(session.draft.headerFooter.chromeStyle.displayName) · 进度条 \(session.draft.headerFooter.progressBarStyle.displayName)"
-                    )
-                }
-                .buttonStyle(.plain)
+            // Level-2 Hub: Reader Details
+            NavigationLink {
+                readerDetailsDestination
+            } label: {
+                editorHubRow(
+                    icon: "textformat.size",
+                    title: "排版预设、页眉与听书高亮",
+                    subtitle: "\(session.draft.headerFooter.chromeStyle.displayName) · 进度条 \(session.draft.headerFooter.progressBarStyle.displayName)"
+                )
             }
+            .buttonStyle(.plain)
         }
     }
 

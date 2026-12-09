@@ -31,6 +31,7 @@ struct ThemeEditorView: View {
     enum EditorSection: String, CaseIterable, Identifiable {
         case chrome = "外观"
         case paper = "阅读"
+        case style = "标题·评论"
         var id: String { rawValue }
     }
 
@@ -143,13 +144,14 @@ struct ThemeEditorView: View {
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 activeSection = sec
+                                previewMode = (sec == .chrome) ? .chrome : .reader
                             }
                         } label: {
                             Text(sec.rawValue)
                                 .font(.caption.weight(selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .contentShape(Capsule())
                                 .background(
                                     selected ? editorChromePalette.cardSurface : .clear,
                                     in: Capsule()
@@ -204,6 +206,8 @@ struct ThemeEditorView: View {
                         chromeControls
                     case .paper:
                         paperControls
+                    case .style:
+                        styleControls
                     }
                 }
                 .padding(.horizontal, 16)

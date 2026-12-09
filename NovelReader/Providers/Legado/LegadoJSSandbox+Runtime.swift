@@ -6,12 +6,15 @@ extension LegadoJSSandbox {
     final class Runtime {
         private let context: JSContext
         private var jsExceptionMessage: String?
+        private var activeContent: String = ""
+        private var activeBaseUrl: String
 
         init(config: LegadoJSContextConfig, extraPrelude: String? = nil) throws {
             guard let context = JSContext() else {
                 throw BookProviderError.parseError("无法创建 JavaScriptCore 执行环境")
             }
             self.context = context
+            self.activeBaseUrl = config.baseUrl
 
             context.exceptionHandler = { [weak self] _, exception in
                 self?.jsExceptionMessage = exception?.toString() ?? "JS 执行异常"
@@ -329,7 +332,108 @@ extension LegadoJSSandbox {
                 }
             }
 
+            // Legado AnalyzeRule bridge methods on `java` (`setContent`, `getString`, `getStringList`, `getElements`)
+            let makeRuleEngine: @Sendable (String) -> LegadoRuleEngine = { baseUrl in
+                let effectiveConfig = LegadoJSContextConfig(
+                    source: config.source,
+                    baseUrl: baseUrl.isEmpty ? config.baseUrl : baseUrl,
+                    keyword: config.keyword,
+                    page: config.page,
+                    book: config.book,
+                    speakText: config.speakText,
+                    speakSpeed: config.speakSpeed,
+                    resolvedHeaderJSON: sourceHeader,
+                    varBag: config.varBag,
+                    store: config.store,
+                    session: config.session
+                )
+                return LegadoRuleEngine(config: effectiveConfig)
+            }
+
+            let resolveRuleInput: (JSValue?, JSValue?) -> (content: String, isURL: Bool) = { [weak self, weak context] arg2, arg3 in
+                var explicitContent: String?
+                var isURL = false
+                if let arg2, !arg2.isUndefined, !arg2.isNull {
+                    if arg2.isBoolean {
+                        isURL = arg2.toBool()
+                    } else {
+                        explicitContent = LegadoJSSandbox.jsValueToString(arg2)
+                    }
+                }
+                if let arg3, !arg3.isUndefined, !arg3.isNull, arg3.isBoolean {
+                    isURL = arg3.toBool()
+                }
+                let content: String = {
+                    if let explicitContent { return explicitContent }
+                    if let current = self?.activeContent, !current.isEmpty { return current }
+                    if let srcVal = context?.objectForKeyedSubscript("src"), !srcVal.isUndefined, !srcVal.isNull {
+                        let s = LegadoJSSandbox.jsValueToString(srcVal)
+                        if !s.isEmpty { return s }
+                    }
+                    if let resVal = context?.objectForKeyedSubscript("result"), !resVal.isUndefined, !resVal.isNull {
+                        return LegadoJSSandbox.jsValueToString(resVal)
+                    }
+                    return ""
+                }()
+                return (content, isURL)
+            }
+
+            let setContentFn: @convention(block) (JSValue?, JSValue?) -> JSValue? = { [weak self, weak context] contentVal, baseUrlVal in
+                self?.activeContent = LegadoJSSandbox.jsValueToString(contentVal)
+                if let baseUrlVal, !baseUrlVal.isUndefined, !baseUrlVal.isNull {
+                    let b = LegadoJSSandbox.jsValueToString(baseUrlVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !b.isEmpty {
+                        self?.activeBaseUrl = b
+                    }
+                }
+                return context?.objectForKeyedSubscript("java")
+            }
+
+            let getStringFn: @convention(block) (JSValue?, JSValue?, JSValue?) -> String = { [weak self] ruleVal, arg2, arg3 in
+                let rule = LegadoJSSandbox.jsValueToString(ruleVal)
+                guard !rule.isEmpty else { return "" }
+                let (content, isURL) = resolveRuleInput(arg2, arg3)
+                let engine = makeRuleEngine(self?.activeBaseUrl ?? config.baseUrl)
+                return (try? engine.evaluateString(rule: rule, in: content, isURL: isURL)) ?? ""
+            }
+
+            let getStringListFn: @convention(block) (JSValue?, JSValue?, JSValue?) -> [String] = { [weak self] ruleVal, arg2, arg3 in
+                let rule = LegadoJSSandbox.jsValueToString(ruleVal)
+                guard !rule.isEmpty else { return [] }
+                let (content, isURL) = resolveRuleInput(arg2, arg3)
+                let engine = makeRuleEngine(self?.activeBaseUrl ?? config.baseUrl)
+                let raw = (try? engine.evaluateList(rule: rule, in: content)) ?? []
+                if isURL {
+                    return raw.map { engine.resolveURL($0) }
+                }
+                return raw
+            }
+
+            let getString0Fn: @convention(block) (JSValue?, JSValue?, JSValue?) -> String = { [weak self] ruleVal, arg2, arg3 in
+                let rule = LegadoJSSandbox.jsValueToString(ruleVal)
+                guard !rule.isEmpty else { return "" }
+                let (content, isURL) = resolveRuleInput(arg2, arg3)
+                let engine = makeRuleEngine(self?.activeBaseUrl ?? config.baseUrl)
+                if let list = try? engine.evaluateList(rule: rule, in: content), let first = list.first {
+                    return isURL ? engine.resolveURL(first) : first
+                }
+                return (try? engine.evaluateString(rule: rule, in: content, isURL: isURL)) ?? ""
+            }
+
+            let getElementsFn: @convention(block) (JSValue?) -> [String] = { [weak self] ruleVal in
+                let rule = LegadoJSSandbox.jsValueToString(ruleVal)
+                guard !rule.isEmpty else { return [] }
+                let (content, _) = resolveRuleInput(nil, nil)
+                let engine = makeRuleEngine(self?.activeBaseUrl ?? config.baseUrl)
+                return (try? engine.evaluateList(rule: rule, in: content)) ?? []
+            }
+
             let javaObj: [String: Any] = [
+                "setContent": setContentFn,
+                "getString": getStringFn,
+                "getString0": getString0Fn,
+                "getStringList": getStringListFn,
+                "getElements": getElementsFn,
                 "ajax": ajaxFn,
                 "connect": connectFn,
                 "post": postFn,
@@ -582,6 +686,7 @@ extension LegadoJSSandbox {
         }
 
         func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+            activeContent = result
             context.setObject(result, forKeyedSubscript: "src" as NSString)
             if parseResultAsJSON,
                let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
@@ -597,6 +702,13 @@ extension LegadoJSSandbox {
         }
 
         func evaluate(script: String, jsonObject: Any) throws -> String {
+            if JSONSerialization.isValidJSONObject(jsonObject),
+               let data = try? JSONSerialization.data(withJSONObject: jsonObject),
+               let jsonString = String(data: data, encoding: .utf8) {
+                activeContent = jsonString
+            } else {
+                activeContent = ""
+            }
             context.setObject(jsonObject, forKeyedSubscript: "result" as NSString)
             context.setObject(jsonObject, forKeyedSubscript: "src" as NSString)
             context.evaluateScript("__legadoAttachMapGet(result);")

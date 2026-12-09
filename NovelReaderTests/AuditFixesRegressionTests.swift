@@ -356,4 +356,59 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertTrue(finalBooks.contains(where: { $0.id == shelfBook.id }))
         XCTAssertTrue(finalBooks.contains(where: { $0.id == previewBook.id }))
     }
+
+    func testLegadoJavaGetStringAndSetContentWorkWithJSONPathAndHTML() throws {
+        let cfg = LegadoJSContextConfig(baseUrl: "https://fanqie.example.com")
+        let jsonBody = #"{"data":{"book":{"book_id":"7349981201","chapters":[{"title":"第1章"},{"title":"第2章"}]}}}"#
+
+        let bookID = try LegadoJSSandbox.evaluateSync(
+            script: "java.getString('$..book_id')",
+            result: jsonBody,
+            config: cfg
+        )
+        XCTAssertEqual(bookID, "7349981201")
+
+        let chained = try LegadoJSSandbox.evaluateSync(
+            script: "java.setContent('<div><a href=\"/chap/1\">第一章</a></div>').getString('a@href', true)",
+            result: "",
+            config: cfg
+        )
+        XCTAssertEqual(chained, "https://fanqie.example.com/chap/1")
+
+        let titles = try LegadoJSSandbox.evaluateSync(
+            script: "java.getStringList('$..chapters[*].title').join(',')",
+            result: jsonBody,
+            config: cfg
+        )
+        XCTAssertEqual(titles, "第1章,第2章")
+    }
+
+    func testTTSRateMultiplierChangesApplyLiveAndAcrossUtteranceScale() {
+        let rate10 = TTSPlayer.utteranceRate(forMultiplier: 1.0)
+        let rate15 = TTSPlayer.utteranceRate(forMultiplier: 1.5)
+        let rate18 = TTSPlayer.utteranceRate(forMultiplier: 1.8)
+        let rate07 = TTSPlayer.utteranceRate(forMultiplier: 0.7)
+        XCTAssertGreaterThan(rate15 - rate10, 0.12)
+        XCTAssertGreaterThan(rate18, rate15)
+        XCTAssertLessThan(rate07, rate10)
+
+        final class SpyClip: TTSAudioClip {
+            var rate: Float = 1.0
+            var volume: Float = 1.0
+            var onFinish: ((Bool) -> Void)?
+            func play() -> Bool { true }
+            func pause() {}
+            func stop() {}
+        }
+
+        let clip = SpyClip()
+        let player = TTSPlayer()
+        player.audioPlayer = clip
+        player.activeClipSynthesizedRate = 1.0
+        player.rateMultiplier = 1.5
+        XCTAssertEqual(clip.rate, 1.5, accuracy: 0.01)
+
+        player.rateMultiplier = 0.8
+        XCTAssertEqual(clip.rate, 0.8, accuracy: 0.01)
+    }
 }

@@ -165,14 +165,7 @@ final class TTSPlayer: NSObject {
                 return
             }
             defaults.set(clamped, forKey: Keys.rateMultiplier)
-            if isPlaying {
-                if isAudioStreamMode {
-                    streamPlayer?.rate = Float(clamped)
-                    updateNowPlayingInfo()
-                } else {
-                    restartCurrentParagraph()
-                }
-            }
+            applyRateMultiplierChange(clamped)
         }
     }
 
@@ -217,6 +210,10 @@ final class TTSPlayer: NSObject {
     /// the pipeline has exactly one shape and progress stays anchored to `currentParagraphIndex`.
     var currentSegments: [TTSDialogueSegment] = []
     var currentSegmentIndex: Int = 0
+    /// Synthesis speed baked into the currently playing `audioPlayer` clip (1.0 if server didn't scale speed).
+    var activeClipSynthesizedRate: Double = 1.0
+    /// Set when the user changes `rateMultiplier` while paused on `AVSpeechSynthesizer` so resume speaks at the new rate.
+    var needsRestartForRateOnResume: Bool = false
 
     // Lightweight in-memory LRU cache for recently synthesized remote audio chunks
     var audioCache: [String: Data] = [:]
@@ -569,8 +566,12 @@ final class TTSPlayer: NSObject {
                 stream.playImmediately(atRate: Float(self.rateMultiplier))
                 // timeControlStatus, rather than a play request, begins the listening window.
             } else if let clip = self.audioPlayer {
+                clip.rate = Float(min(max(self.rateMultiplier / max(0.25, self.activeClipSynthesizedRate), 0.5), 2.0))
                 if clip.play() { self.markOutputStarted(epoch: epoch) }
                 else { self.failPlayback("音频无法开始播放") }
+            } else if self.needsRestartForRateOnResume {
+                self.needsRestartForRateOnResume = false
+                self.speakCurrentSegment()
             } else if !self.synthesizer.resume() {
                 // Resume the exact segment that was paused, not the paragraph's first one.
                 if self.currentSegments.isEmpty { self.speakParagraph(at: self.currentParagraphIndex) }

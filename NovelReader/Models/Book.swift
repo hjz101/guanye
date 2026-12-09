@@ -146,6 +146,9 @@ final class Book {
     var lastChapterDiscoveredAt: Date? = nil
     var isPinned: Bool = false
     var shelfGroup: String = ""
+    /// `true` marks a temporary trial/preview book opened from search/discover before joining the bookshelf.
+    /// `nil` / `false` means the book is a normal bookshelf item (preserves lightweight migration for existing stores).
+    var isPreviewOnly: Bool? = nil
     var addedAt: Date
     var lastReadAt: Date
 
@@ -154,6 +157,10 @@ final class Book {
 
     @Relationship(deleteRule: .cascade, inverse: \Bookmark.book)
     var bookmarks: [Bookmark] = []
+
+    var isInBookshelf: Bool {
+        !(isPreviewOnly ?? false)
+    }
 
     var sourceType: BookSourceType {
         get { BookSourceType(rawValue: sourceTypeRaw) ?? .localTXT }
@@ -227,6 +234,7 @@ final class Book {
         audioResumeSeconds: Int = 0,
         audioProgressVersion: Int? = 1,
         totalChapters: Int = 0,
+        isPreviewOnly: Bool? = nil,
         addedAt: Date = .now,
         lastReadAt: Date = .now
     ) {
@@ -245,6 +253,7 @@ final class Book {
         self.audioResumeSeconds = audioResumeSeconds
         self.audioProgressVersion = audioProgressVersion
         self.totalChapters = totalChapters
+        self.isPreviewOnly = isPreviewOnly
         self.addedAt = addedAt
         self.lastReadAt = lastReadAt
     }

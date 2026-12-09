@@ -297,6 +297,11 @@ struct MainTabView: View {
             configurePrivacy(authenticate: true)
             OfflineDownloadManager.shared.configureProduction(modelContext: modelContext, apiSnapshot: { apiConfig.snapshot })
             syncOfflinePlaybackProtection()
+            BookshelfPreviewCoordinator.cleanupOrphanPreviewBooks(
+                in: modelContext,
+                excludingBookID: ttsPlayer.isActive ? ttsPlayer.activeBook?.id : nil,
+                themeManager: themeManager
+            )
         }
         .background {
             StudyPrivacyShield(locked: privacyLocked) { studyLockOverlay }

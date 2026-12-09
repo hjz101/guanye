@@ -165,9 +165,15 @@ extension TTSPlayer {
     func beginListeningSessionIfNeeded() {
         guard let book = activeBook, isPlaying else { return }
         listeningRecorder.begin(bookID: book.id, bookTitle: book.title, at: environment.now())
+        if let modelContext = boundModelContext, !book.isInBookshelf {
+            previewAutoAdd.start(book: book, modelContext: modelContext) { [weak self] notice in
+                self?.statusNotice = notice
+            }
+        }
     }
 
     func flushListeningSession() {
+        previewAutoAdd.pause()
         let now = environment.now()
         let records = listeningRecorder.finish(at: now, minimumSeconds: 15)
         guard let modelContext = boundModelContext, !records.isEmpty else { return }

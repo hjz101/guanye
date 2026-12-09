@@ -1,4 +1,5 @@
 import AVKit
+import SwiftData
 import SwiftUI
 
 /// Full-screen fused audiobook player combining:
@@ -12,6 +13,7 @@ struct AudiobookPlayerView: View {
 
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) var themeManager
     @Environment(TTSPlayer.self) var player
     @Environment(\.appPrivacyLocked) var appPrivacyLocked
@@ -31,6 +33,7 @@ struct AudiobookPlayerView: View {
     @State var draftNoteText = ""
     @State var showSourceSwitch = false
     @State var showParsingLogs = false
+    @State var showPreviewShelfPrompt = false
     @State var uiBridge = LegadoUIBridge.shared
 
     @Namespace private var modeNamespace
@@ -158,6 +161,30 @@ struct AudiobookPlayerView: View {
         .sheet(isPresented: $showParsingLogs) {
             parsingLogsSheet.presentationDetents([.medium, .large])
         }
+        .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
+            Button("加入书架") {
+                if let book = player.activeBook {
+                    player.previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                    BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
+                }
+                dismiss()
+            }
+            Button("不加入并退出", role: .destructive) {
+                if let book = player.activeBook {
+                    player.previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                    BookshelfPreviewCoordinator.discardPreviewBook(
+                        book,
+                        in: modelContext,
+                        ttsPlayer: player,
+                        themeManager: themeManager
+                    )
+                }
+                dismiss()
+            }
+            Button("继续收听", role: .cancel) {}
+        } message: {
+            Text("是否将《\(player.activeBook?.title ?? "")》加入书架，保留当前听书进度？")
+        }
     }
 
     // MARK: - Top Bar
@@ -166,7 +193,11 @@ struct AudiobookPlayerView: View {
         HStack(spacing: 12) {
             if canSwitchAudioSource || !uiBridge.recentLogs.isEmpty { sourceRecoveryMenu }
             Button {
-                dismiss()
+                if let book = player.activeBook, !book.isInBookshelf {
+                    showPreviewShelfPrompt = true
+                } else {
+                    dismiss()
+                }
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 15, weight: .semibold))

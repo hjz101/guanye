@@ -63,6 +63,7 @@ final class TTSPlayer: NSObject {
     var interruptedPlaybackEpoch: Int?
     var interruptionInProgress = false
     var listeningRecorder = ReadingIntervalRecorder()
+    var previewAutoAdd = PreviewAutoAddTimer()
     var cachedArtworkBookID: UUID? = nil
     var cachedNowPlayingArtwork: MPMediaItemArtwork? = nil
     var nextEpisodePrefetchTask: Task<Void, Never>? = nil

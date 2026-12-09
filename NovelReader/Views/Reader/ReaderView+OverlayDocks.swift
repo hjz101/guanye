@@ -12,7 +12,11 @@ extension ReaderView {
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     Button {
-                        dismiss()
+                        if !book.isInBookshelf {
+                            showPreviewShelfPrompt = true
+                        } else {
+                            dismiss()
+                        }
                     } label: {
                         HStack(spacing: 8) {
                             ThemeSlotIconView(slot: .readerBack, size: 15, weight: .semibold)

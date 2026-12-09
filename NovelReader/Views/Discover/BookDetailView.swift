@@ -51,12 +51,22 @@ struct BookDetailView: View {
 
     private var existingBook: Book? {
         shelfBooks.first {
-            let compatibleType = $0.sourceType == activeResult.sourceType
-                || ($0.sourceType.isLegadoBacked && activeResult.sourceType.isLegadoBacked)
-            return compatibleType
-                && $0.sourceIdentifier == activeResult.sourceIdentifier
-                && $0.bookURL == activeResult.bookURL
+            $0.isInBookshelf && matchesActiveResult($0)
         }
+    }
+
+    private var existingPreviewBook: Book? {
+        shelfBooks.first {
+            !$0.isInBookshelf && matchesActiveResult($0)
+        }
+    }
+
+    private func matchesActiveResult(_ book: Book) -> Bool {
+        let compatibleType = book.sourceType == activeResult.sourceType
+            || (book.sourceType.isLegadoBacked && activeResult.sourceType.isLegadoBacked)
+        return compatibleType
+            && book.sourceIdentifier == activeResult.sourceIdentifier
+            && book.bookURL == activeResult.bookURL
     }
 
     private var isAudioTarget: Bool {
@@ -205,7 +215,7 @@ struct BookDetailView: View {
 
                         HStack(spacing: 12) {
                             Button {
-                                if let book = ensureBookInShelf() {
+                                if let book = prepareBookForOpen() {
                                     if book.isAudioBook || isAudioTarget {
                                         ttsPlayer.startAudioBook(
                                             book: book,
@@ -487,7 +497,7 @@ struct BookDetailView: View {
     }
 
     private func openAtChapter(_ index: Int) {
-        guard let book = ensureBookInShelf() else { return }
+        guard let book = prepareBookForOpen() else { return }
         let safeIdx = max(0, min(index, max(0, book.totalChapters - 1)))
         book.currentChapterIndex = safeIdx
         book.currentCharOffset = 0
@@ -554,19 +564,45 @@ struct BookDetailView: View {
         }
     }
 
-    private func ensureBookInShelf() -> Book? {
+    /// Prepares a book for immediate reading/watching/listening without adding it to the bookshelf.
+    /// If already on the shelf, returns the existing shelf book; otherwise creates/reuses a preview-only book.
+    private func prepareBookForOpen() -> Book? {
         if let existing = existingBook {
-            let targetType = resolvedTargetSourceType
-            if targetType != existing.sourceType && targetType != .legadoSource {
-                existing.sourceType = targetType
-                try? modelContext.save()
-            }
-            if existing.chapters.isEmpty && !chapters.isEmpty {
-                attachChapters(chapters, to: existing)
-            }
+            syncMetadataIfNeeded(existing)
             return existing
         }
+        if let preview = existingPreviewBook {
+            syncMetadataIfNeeded(preview)
+            return preview
+        }
+        return createBookRecord(isPreviewOnly: true)
+    }
 
+    private func ensureBookInShelf() -> Book? {
+        if let existing = existingBook {
+            syncMetadataIfNeeded(existing)
+            return existing
+        }
+        if let preview = existingPreviewBook {
+            syncMetadataIfNeeded(preview)
+            BookshelfPreviewCoordinator.promoteToBookshelf(preview, in: modelContext)
+            return preview
+        }
+        return createBookRecord(isPreviewOnly: nil)
+    }
+
+    private func syncMetadataIfNeeded(_ book: Book) {
+        let targetType = resolvedTargetSourceType
+        if targetType != book.sourceType && targetType != .legadoSource {
+            book.sourceType = targetType
+            try? modelContext.save()
+        }
+        if book.chapters.isEmpty && !chapters.isEmpty {
+            attachChapters(chapters, to: book)
+        }
+    }
+
+    private func createBookRecord(isPreviewOnly: Bool?) -> Book? {
         let book = Book(
             title: activeResult.title,
             author: activeResult.author,
@@ -576,7 +612,8 @@ struct BookDetailView: View {
             bookURL: activeResult.bookURL,
             tocURL: activeResult.tocURL,
             coverRemoteURL: activeResult.coverURL,
-            totalChapters: chapters.count
+            totalChapters: chapters.count,
+            isPreviewOnly: isPreviewOnly
         )
         modelContext.insert(book)
         for meta in chapters {
@@ -594,7 +631,7 @@ struct BookDetailView: View {
             try modelContext.save()
             return book
         } catch {
-            shelfFeedback = "加入书架失败：\(error.localizedDescription)"
+            shelfFeedback = "打开书籍失败：\(error.localizedDescription)"
             return nil
         }
     }

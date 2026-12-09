@@ -11,6 +11,7 @@ import SwiftUI
 /// - iOS 27 Liquid Glass immersive HUD with clean-screen mode & episode drawer
 struct VideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appPrivacyLocked) var appPrivacyLocked
@@ -53,6 +54,8 @@ struct VideoPlayerView: View {
     @State var gestureToast: String?
     @State var toastTask: Task<Void, Never>?
     @State private var watchRecorder = ReadingIntervalRecorder()
+    @State private var previewAutoAdd = PreviewAutoAddTimer()
+    @State private var showPreviewShelfPrompt = false
 
     private let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
@@ -285,16 +288,26 @@ struct VideoPlayerView: View {
         .onChange(of: isPrivacyLocked, initial: true) { _, locked in
             if locked {
                 watchRecorder.suspend(at: .now)
+                previewAutoAdd.pause()
                 pauseForPrivacyLock()
             } else if isVisible {
                 watchRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+                syncVideoPreviewAutoAdd()
             }
         }
+        .onChange(of: engine.isPlaying) { _, _ in
+            syncVideoPreviewAutoAdd()
+        }
+        .onChange(of: scenePhase) { _, _ in
+            syncVideoPreviewAutoAdd()
+        }
         .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+            previewAutoAdd.pause()
             pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
+            previewAutoAdd.pause()
             for interval in watchRecorder.finish(at: .now, minimumSeconds: 5) {
                 modelContext.insert(ReadingSession(
                     bookID: interval.bookID, bookTitle: interval.bookTitle,
@@ -308,6 +321,39 @@ struct VideoPlayerView: View {
             toastTask?.cancel()
             engine.teardown()
         }
+        .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
+            Button("加入书架") {
+                previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
+                dismiss()
+            }
+            Button("不加入", role: .destructive) {
+                previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                engine.teardown()
+                BookshelfPreviewCoordinator.discardPreviewBook(
+                    book,
+                    in: modelContext,
+                    ttsPlayer: ttsPlayer,
+                    themeManager: themeManager
+                )
+                dismiss()
+            }
+            Button("继续观看", role: .cancel) {
+                engine.play()
+            }
+        } message: {
+            Text("是否将《\(book.title)》加入书架，保留当前观看进度？")
+        }
+    }
+
+    private func syncVideoPreviewAutoAdd() {
+        if isVisible && !isPrivacyLocked && scenePhase == .active && engine.isPlaying {
+            previewAutoAdd.start(book: book, modelContext: modelContext) { notice in
+                showToast(notice)
+            }
+        } else {
+            previewAutoAdd.pause()
+        }
     }
 
     // MARK: - Top Immersive Liquid Glass HUD
@@ -315,7 +361,12 @@ struct VideoPlayerView: View {
     private var topHUD: some View {
         HStack(spacing: 10) {
             LiquidGlassIconOrb(palette: palette) {
-                dismiss()
+                if !book.isInBookshelf {
+                    engine.pause()
+                    showPreviewShelfPrompt = true
+                } else {
+                    dismiss()
+                }
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))

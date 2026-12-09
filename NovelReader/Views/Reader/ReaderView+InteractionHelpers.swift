@@ -189,7 +189,11 @@ extension ReaderView {
     func updateReadingSession() {
         if shouldTrackReading {
             readingRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            previewAutoAdd.start(book: book, modelContext: modelContext) { notice in
+                showQuickToast(notice)
+            }
         } else {
+            previewAutoAdd.pause()
             viewModel?.flushProgressSave(updateLastReadAt: true)
             recordReadingSession()
         }

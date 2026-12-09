@@ -30,6 +30,7 @@ struct AudiobookPlayerView: View {
     @State var showTOCSheet = false
     @State var showAudioEnhancementsSheet = false
     @State var showAudioNotesSheet = false
+    @State var showAudioCommentsSheet = false
     @State var draftNoteText = ""
     @State var showSourceSwitch = false
     @State var showParsingLogs = false
@@ -151,6 +152,24 @@ struct AudiobookPlayerView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }
+        .sheet(isPresented: $showAudioCommentsSheet) {
+            if let book = player.activeBook {
+                let currentChapterURL: String? = player.chapters.indices.contains(player.currentChapterIndex)
+                    ? player.chapters[player.currentChapterIndex].url
+                    : nil
+                AudiobookCommentsSheet(
+                    bookTitle: book.title,
+                    episodeTitle: player.currentChapterTitle,
+                    bookURL: book.bookURL,
+                    tocURL: book.tocURL,
+                    chapterURL: currentChapterURL,
+                    sourceIdentifier: book.sourceIdentifier
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(26)
+            }
+        }
         .sheet(isPresented: $showSourceSwitch) {
             if let book = player.activeBook {
                 SourceSwitchSheet(book: book, currentChapterTitle: player.currentChapterTitle, preserveAudio: true,
@@ -236,6 +255,26 @@ struct AudiobookPlayerView: View {
                     .background(palette.cardElevated, in: Circle())
                     .overlay(Circle().strokeBorder(palette.cardBorder, lineWidth: 0.6))
                     .accessibilityLabel("切换音频输出设备")
+
+                    Button {
+                        showAudioCommentsSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bubble.left.and.bubble.right.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("评论")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(palette.cardElevated, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("听友评论")
 
                     Button {
                         showAudioNotesSheet = true

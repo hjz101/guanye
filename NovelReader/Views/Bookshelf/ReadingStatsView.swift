@@ -14,43 +14,55 @@ struct ReadingStatsView: View {
     private var notes: [LocalReaderNote]
 
     @State private var showMonthlyReport = false
-    @State private var showLayoutEditor = false
-    @State private var layoutStore = ReadingJournalLayoutStore.shared
+    @State private var showWidgetGallery = false
+    @State private var isEditingBoard = false
+    @State private var editingCustomWidget: JournalWidgetDefinition?
+    @State private var editingBuiltInEntry: JournalBoardEntry?
+    @State private var exportURL: URL?
+    @State private var exportError: String?
+    @State private var widgetStore = JournalWidgetStore.shared
     private let goals = ReadingGoalStore.shared
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private enum BentoRow: Identifiable {
-        case full(ReadingJournalModule)
-        case pair(ReadingJournalModule, ReadingJournalModule)
+    private enum BoardRow: Identifiable {
+        case full(JournalBoardEntry)
+        case pair(JournalBoardEntry, JournalBoardEntry?)
 
         var id: String {
             switch self {
-            case .full(let m): return "full-\(m.rawValue)"
-            case .pair(let a, let b): return "pair-\(a.rawValue)-\(b.rawValue)"
+            case .full(let e): return "full-\(e.id)"
+            case .pair(let a, let b): return "pair-\(a.id)-\(b?.id ?? "empty")"
             }
         }
     }
 
-    private var bentoRows: [BentoRow] {
-        let configs = layoutStore.enabledConfigs
-        var rows: [BentoRow] = []
+    private var boardRows: [BoardRow] {
+        let entries = widgetStore.boardEntries
+        var rows: [BoardRow] = []
         var idx = 0
-        while idx < configs.count {
-            let current = configs[idx]
-            if current.resolvedSize == .half,
-               idx + 1 < configs.count,
-               configs[idx + 1].resolvedSize == .half {
-                rows.append(.pair(current.id, configs[idx + 1].id))
-                idx += 2
+        while idx < entries.count {
+            let current = entries[idx]
+            if current.size.isHalfWidth {
+                if idx + 1 < entries.count, entries[idx + 1].size.isHalfWidth {
+                    rows.append(.pair(current, entries[idx + 1]))
+                    idx += 2
+                } else {
+                    rows.append(.pair(current, nil))
+                    idx += 1
+                }
             } else {
-                rows.append(.full(current.id))
+                rows.append(.full(current))
                 idx += 1
             }
         }
         return rows
+    }
+
+    private var recentBooksSorted: [Book] {
+        books.sorted { $0.lastReadAt > $1.lastReadAt }
     }
 
     var body: some View {
@@ -58,12 +70,22 @@ struct ReadingStatsView: View {
         let todayMins = ReadingStatsCalculator.todayMinutes(sessions: snapshots)
         let totalMins = ReadingStatsCalculator.totalMinutes(sessions: snapshots)
         let streak = ReadingStatsCalculator.streakDays(sessions: snapshots)
+        let longestStreak = ReadingStatsCalculator.longestStreakDays(sessions: snapshots)
         let weekPoints = ReadingStatsCalculator.last7Days(sessions: snapshots)
         let maxDayMins = max(1, weekPoints.map(\.minutes).max() ?? 1)
         let rankings = ReadingStatsCalculator.topBooks(sessions: snapshots)
         let todayGoalSeconds = goals.goal(on: ReadingStatsCalculator.dayKey(for: .now))?.readingSeconds
         let todayGoalMinutes = max(15, (todayGoalSeconds ?? 1800) / 60)
-        let calendarDiaryOn = layoutStore.isEnabled(.calendarDiary)
+        let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
+        let widgetSnapshot = buildWidgetSnapshot(
+            snapshots: snapshots,
+            todayMins: todayMins,
+            goalMins: todayGoalMinutes,
+            totalMins: totalMins,
+            streak: streak,
+            longestStreak: longestStreak,
+            weekPoints: weekPoints
+        )
 
         ZStack {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
@@ -71,69 +93,23 @@ struct ReadingStatsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if isRootTab {
-                        HStack(alignment: .center, spacing: 8) {
-                            Text("阅读手账")
-                                .font(.appTitle(size: 30, weight: .bold, palette: palette))
-                                .foregroundStyle(palette.inkPrimary)
-
-                            Spacer()
-
-                            Button {
-                                showLayoutEditor = true
-                            } label: {
-                                Label("布局", systemImage: "square.grid.2x2")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 36)
-                                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                    layoutStore.setEnabled(.calendarDiary, enabled: !calendarDiaryOn)
-                                }
-                            } label: {
-                                Image(systemName: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
-                                    .frame(width: 36, height: 36)
-                                    .liquidGlassSurface(
-                                        palette,
-                                        in: Circle(),
-                                        interactive: true,
-                                        tintOverride: calendarDiaryOn ? palette.accent.opacity(0.14) : nil
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(calendarDiaryOn ? "隐藏手账日历" : "显示手账日历")
-                        }
-                        .padding(.horizontal, 2)
-                        .padding(.top, 4)
+                        rootHeaderBar(calendarDiaryOn: calendarDiaryOn)
                     }
 
-                    ForEach(bentoRows) { row in
-                        switch row {
-                        case .full(let module):
-                            moduleView(
-                                module,
-                                isCompact: false,
-                                snapshots: snapshots,
-                                todayMins: todayMins,
-                                goalMins: todayGoalMinutes,
-                                totalMins: totalMins,
-                                streak: streak,
-                                weekPoints: weekPoints,
-                                maxDayMins: maxDayMins,
-                                rankings: rankings
-                            )
-                        case .pair(let left, let right):
-                            HStack(alignment: .top, spacing: 12) {
-                                moduleView(
-                                    left,
-                                    isCompact: true,
+                    if isEditingBoard {
+                        editModeHintBar
+                    }
+
+                    if boardRows.isEmpty {
+                        emptyBoardCard
+                    } else {
+                        ForEach(boardRows) { row in
+                            switch row {
+                            case .full(let entry):
+                                boardEntryContainer(
+                                    entry: entry,
                                     snapshots: snapshots,
+                                    widgetSnapshot: widgetSnapshot,
                                     todayMins: todayMins,
                                     goalMins: todayGoalMinutes,
                                     totalMins: totalMins,
@@ -142,18 +118,38 @@ struct ReadingStatsView: View {
                                     maxDayMins: maxDayMins,
                                     rankings: rankings
                                 )
-                                moduleView(
-                                    right,
-                                    isCompact: true,
-                                    snapshots: snapshots,
-                                    todayMins: todayMins,
-                                    goalMins: todayGoalMinutes,
-                                    totalMins: totalMins,
-                                    streak: streak,
-                                    weekPoints: weekPoints,
-                                    maxDayMins: maxDayMins,
-                                    rankings: rankings
-                                )
+                            case .pair(let left, let right):
+                                HStack(alignment: .top, spacing: 12) {
+                                    boardEntryContainer(
+                                        entry: left,
+                                        snapshots: snapshots,
+                                        widgetSnapshot: widgetSnapshot,
+                                        todayMins: todayMins,
+                                        goalMins: todayGoalMinutes,
+                                        totalMins: totalMins,
+                                        streak: streak,
+                                        weekPoints: weekPoints,
+                                        maxDayMins: maxDayMins,
+                                        rankings: rankings
+                                    )
+                                    if let right {
+                                        boardEntryContainer(
+                                            entry: right,
+                                            snapshots: snapshots,
+                                            widgetSnapshot: widgetSnapshot,
+                                            todayMins: todayMins,
+                                            goalMins: todayGoalMinutes,
+                                            totalMins: totalMins,
+                                            streak: streak,
+                                            weekPoints: weekPoints,
+                                            maxDayMins: maxDayMins,
+                                            rankings: rankings
+                                        )
+                                    } else {
+                                        Color.clear
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                }
                             }
                         }
                     }
@@ -164,34 +160,66 @@ struct ReadingStatsView: View {
             }
             .trackDockScrollCollapse()
         }
-        .navigationTitle("阅读手账")
+        .navigationTitle("阅读手帐")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isRootTab ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             if !isRootTab {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            layoutStore.setEnabled(.calendarDiary, enabled: !calendarDiaryOn)
-                        }
+                        showWidgetGallery = true
                     } label: {
-                        Image(systemName: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar")
-                            .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
+                        Image(systemName: "plus")
+                            .foregroundStyle(palette.inkPrimary)
                     }
-                    .accessibilityLabel(calendarDiaryOn ? "隐藏手账日历" : "显示手账日历")
+                    .accessibilityLabel("添加小组件")
 
                     Button {
-                        showLayoutEditor = true
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                            isEditingBoard.toggle()
+                        }
                     } label: {
-                        Label("自定义布局", systemImage: "square.grid.2x2")
+                        Text(isEditingBoard ? "完成" : "编辑")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.accent)
                     }
-                    .foregroundStyle(palette.accent)
                 }
             }
         }
         .hidesMainDock(when: !isRootTab)
-        .sheet(isPresented: $showLayoutEditor) {
-            ReadingJournalLayoutEditorSheet(layoutStore: layoutStore, palette: palette)
+        .sheet(isPresented: $showWidgetGallery) {
+            JournalWidgetGallerySheet(
+                widgetStore: widgetStore,
+                snapshot: widgetSnapshot,
+                recentBooks: recentBooksSorted,
+                palette: palette
+            )
+        }
+        .sheet(item: $editingCustomWidget) { widget in
+            JournalWidgetEditorSheet(
+                initialWidget: widget,
+                widgetStore: widgetStore,
+                snapshot: widgetSnapshot,
+                recentBooks: recentBooksSorted,
+                palette: palette
+            ) { _ in }
+        }
+        .sheet(item: $editingBuiltInEntry) { entry in
+            JournalBuiltInConfigSheet(
+                entry: entry,
+                widgetStore: widgetStore,
+                palette: palette
+            )
+        }
+        .sheet(isPresented: Binding(
+            get: { exportURL != nil },
+            set: { if !$0 { exportURL = nil } }
+        )) {
+            if let url = exportURL {
+                ShareActivitySheet(activityItems: [url]) {
+                    exportURL = nil
+                }
+            }
         }
         .sheet(isPresented: $showMonthlyReport) {
             MonthlyReportSheet(report: MonthlyReportCalculator.report(
@@ -202,12 +230,398 @@ struct ReadingStatsView: View {
                     .map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt }
             ))
         }
+        .alert("导出失败", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("知道了", role: .cancel) { exportError = nil }
+        } message: {
+            Text(exportError ?? "")
+        }
+    }
+
+    // MARK: - Top Header & Edit Bar
+
+    private func rootHeaderBar(calendarDiaryOn: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(isEditingBoard ? "编辑手帐" : "阅读手帐")
+                .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                .foregroundStyle(palette.inkPrimary)
+
+            Spacer()
+
+            Button {
+                showWidgetGallery = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加或导入小组件")
+
+            Button {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    isEditingBoard.toggle()
+                }
+            } label: {
+                Label(isEditingBoard ? "完成" : "编辑", systemImage: isEditingBoard ? "checkmark" : "square.grid.2x2")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isEditingBoard ? palette.primaryButtonFg : palette.inkPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background {
+                        if isEditingBoard {
+                            Capsule().fill(palette.primaryButtonBg)
+                        }
+                    }
+                    .liquidGlassSurface(
+                        palette,
+                        in: Capsule(),
+                        interactive: true,
+                        tintOverride: isEditingBoard ? palette.primaryButtonBg.opacity(0.24) : nil
+                    )
+            }
+            .buttonStyle(.plain)
+
+            if !isEditingBoard {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        widgetStore.toggleBuiltIn(.calendarDiary)
+                    }
+                } label: {
+                    Image(systemName: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
+                        .frame(width: 36, height: 36)
+                        .liquidGlassSurface(
+                            palette,
+                            in: Circle(),
+                            interactive: true,
+                            tintOverride: calendarDiaryOn ? palette.accent.opacity(0.14) : nil
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(calendarDiaryOn ? "隐藏手账日历" : "显示手账日历")
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.top, 4)
+    }
+
+    private var editModeHintBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.tap")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+            Text("点卡片右上角切换 小/中/大 尺寸、排序或编辑，点 + 添加第三方小组件")
+                .font(.caption2)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button("重置") {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    widgetStore.resetBoardToDefault()
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.accent)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var emptyBoardCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 34))
+                .foregroundStyle(palette.inkMuted)
+            Text("手帐面板还没有小组件")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+            Button {
+                showWidgetGallery = true
+            } label: {
+                Label("打开小组件库 / 导入第三方", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 42)
+                    .background(palette.primaryButtonBg, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+        .studyCard(palette, cornerRadius: 22)
+    }
+
+    // MARK: - Unified Board Entry Wrapper (Long-Press Context Menu + iOS Edit Mode Chrome)
+
+    @ViewBuilder
+    private func boardEntryContainer(
+        entry: JournalBoardEntry,
+        snapshots: [ReadingSessionSnapshot],
+        widgetSnapshot: JournalStatsSnapshot,
+        todayMins: Int,
+        goalMins: Int,
+        totalMins: Int,
+        streak: Int,
+        weekPoints: [DailyReadingPoint],
+        maxDayMins: Int,
+        rankings: [BookReadingRank]
+    ) -> some View {
+        let supportedSizes = widgetStore.supportedSizes(for: entry)
+        let customDef = entry.customWidgetID.flatMap { widgetStore.widget(for: $0) }
+        let entryIndex = widgetStore.boardEntries.firstIndex(where: { $0.id == entry.id }) ?? 0
+        let canMoveUp = entryIndex > 0
+        let canMoveDown = entryIndex + 1 < widgetStore.boardEntries.count
+
+        entryBodyView(
+            entry: entry,
+            customDef: customDef,
+            snapshots: snapshots,
+            widgetSnapshot: widgetSnapshot,
+            todayMins: todayMins,
+            goalMins: goalMins,
+            totalMins: totalMins,
+            streak: streak,
+            weekPoints: weekPoints,
+            maxDayMins: maxDayMins,
+            rankings: rankings
+        )
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(!isEditingBoard)
+        .overlay {
+            if isEditingBoard {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(palette.accent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if isEditingBoard {
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        widgetStore.removeEntry(id: entry.id)
+                    }
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 22))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(palette.primaryButtonFg, palette.inkSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .offset(x: -10, y: -10)
+                .accessibilityLabel("移出小组件")
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if isEditingBoard {
+                HStack(spacing: 4) {
+                    if supportedSizes.count > 1 {
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                widgetStore.cycleSize(entryID: entry.id)
+                            }
+                        } label: {
+                            Text(entry.size.shortGridLabel)
+                                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 8)
+                                .frame(minHeight: 28)
+                                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("切换小组件尺寸")
+                    }
+
+                    Button {
+                        openConfig(for: entry, customDef: customDef)
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(width: 28, height: 28)
+                            .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("编辑小组件内容")
+
+                    if canMoveUp {
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                widgetStore.moveEntryUp(id: entry.id)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 28, height: 28)
+                                .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if canMoveDown {
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                widgetStore.moveEntryDown(id: entry.id)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 28, height: 28)
+                                .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(6)
+            }
+        }
+        .contextMenu {
+            if supportedSizes.count > 1 {
+                Menu {
+                    ForEach(supportedSizes) { sz in
+                        Button {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                widgetStore.setSize(entryID: entry.id, size: sz)
+                            }
+                        } label: {
+                            HStack {
+                                Text(sz.badgeLabel)
+                                if entry.size == sz { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("调节尺寸（当前 \(entry.size.displayName)）", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+
+            Button {
+                openConfig(for: entry, customDef: customDef)
+            } label: {
+                Label("编辑小组件内容", systemImage: "slider.horizontal.3")
+            }
+
+            if canMoveUp {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                        widgetStore.moveEntryUp(id: entry.id)
+                    }
+                } label: {
+                    Label("上移一位", systemImage: "arrow.up")
+                }
+            }
+
+            if canMoveDown {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                        widgetStore.moveEntryDown(id: entry.id)
+                    }
+                } label: {
+                    Label("下移一位", systemImage: "arrow.down")
+                }
+            }
+
+            if let customDef {
+                Button {
+                    do {
+                        exportURL = try widgetStore.exportWidgetFile(customDef)
+                    } catch {
+                        exportError = error.localizedDescription
+                    }
+                } label: {
+                    Label("导出分享 (.guanyewidget.json)", systemImage: "square.and.arrow.up")
+                }
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                    isEditingBoard = true
+                }
+            } label: {
+                Label("编辑手帐布局", systemImage: "square.grid.2x2")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                    widgetStore.removeEntry(id: entry.id)
+                }
+            } label: {
+                Label("移出手帐", systemImage: "trash")
+            }
+        }
+    }
+
+    private func openConfig(for entry: JournalBoardEntry, customDef: JournalWidgetDefinition?) {
+        if let customDef {
+            editingCustomWidget = customDef.isBuiltInTemplate
+                ? widgetStore.duplicateWidget(customDef)
+                : customDef
+        } else {
+            editingBuiltInEntry = entry
+        }
+    }
+
+    // MARK: - Entry Body Dispatch (Built-In + Custom/Third-Party)
+
+    @ViewBuilder
+    private func entryBodyView(
+        entry: JournalBoardEntry,
+        customDef: JournalWidgetDefinition?,
+        snapshots: [ReadingSessionSnapshot],
+        widgetSnapshot: JournalStatsSnapshot,
+        todayMins: Int,
+        goalMins: Int,
+        totalMins: Int,
+        streak: Int,
+        weekPoints: [DailyReadingPoint],
+        maxDayMins: Int,
+        rankings: [BookReadingRank]
+    ) -> some View {
+        if let customDef {
+            JournalWidgetCardView(
+                definition: customDef,
+                size: entry.size,
+                snapshot: widgetSnapshot,
+                recentBooks: recentBooksSorted,
+                palette: palette,
+                customTitleOverride: entry.customTitle
+            )
+        } else if let module = entry.builtinModule {
+            builtInModuleView(
+                module,
+                size: entry.size,
+                customTitle: entry.customTitle,
+                snapshots: snapshots,
+                todayMins: todayMins,
+                goalMins: goalMins,
+                totalMins: totalMins,
+                streak: streak,
+                weekPoints: weekPoints,
+                maxDayMins: maxDayMins,
+                rankings: rankings
+            )
+        }
     }
 
     @ViewBuilder
-    private func moduleView(
+    private func builtInModuleView(
         _ module: ReadingJournalModule,
-        isCompact: Bool,
+        size: JournalWidgetSize,
+        customTitle: String?,
         snapshots: [ReadingSessionSnapshot],
         todayMins: Int,
         goalMins: Int,
@@ -217,16 +631,26 @@ struct ReadingStatsView: View {
         maxDayMins: Int,
         rankings: [BookReadingRank]
     ) -> some View {
+        let isCompact = (size == .small)
         switch module {
         case .kpiSummary:
-            ReadingJournalHeroRingCard(
-                todayMinutes: todayMins,
-                goalMinutes: goalMins,
-                streakDays: streak,
-                totalMinutes: totalMins,
-                palette: palette
-            ) {
-                showMonthlyReport = true
+            if size == .small {
+                compactHeroSmallCard(
+                    title: customTitle ?? "今日阅读",
+                    todayMins: todayMins,
+                    goalMins: goalMins,
+                    streak: streak
+                )
+            } else {
+                ReadingJournalHeroRingCard(
+                    todayMinutes: todayMins,
+                    goalMinutes: goalMins,
+                    streakDays: streak,
+                    totalMinutes: totalMins,
+                    palette: palette
+                ) {
+                    showMonthlyReport = true
+                }
             }
         case .calendarDiary:
             ReadingJournalCalendarDiaryCard(
@@ -255,12 +679,16 @@ struct ReadingStatsView: View {
                 palette: palette
             )
         case .quoteHighlight:
-            ReadingQuoteHighlightCard(
-                notes: notes,
-                palette: palette
-            )
+            if size == .small {
+                compactQuoteSmallCard(title: customTitle ?? "书房金句")
+            } else {
+                ReadingQuoteHighlightCard(
+                    notes: notes,
+                    palette: palette
+                )
+            }
         case .bookLeaderboard:
-            bookLeaderboardCard(rankings: rankings)
+            bookLeaderboardCard(title: customTitle ?? "阅读时长榜", rankings: rankings, limit: size == .medium ? 4 : 8)
         case .monthlyReport:
             Button {
                 showMonthlyReport = true
@@ -269,7 +697,7 @@ struct ReadingStatsView: View {
                     Image(systemName: "sparkles.rectangle.stack")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.accent)
-                    Text("生成书房月报长图")
+                    Text(customTitle ?? "生成书房月报长图")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
@@ -290,7 +718,7 @@ struct ReadingStatsView: View {
         case .sevenDayChart:
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("近七日阅读趋势")
+                    Text(customTitle ?? "近七日阅读趋势")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
@@ -307,7 +735,7 @@ struct ReadingStatsView: View {
                                 .frame(height: 14)
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(point.shortLabel == "今" ? palette.accent : palette.primaryButtonBg.opacity(0.65))
-                                .frame(height: max(6, CGFloat(point.minutes) / CGFloat(maxDayMins) * 110))
+                                .frame(height: max(6, CGFloat(point.minutes) / CGFloat(maxDayMins) * (size == .medium ? 78 : 110)))
                             Text(point.shortLabel)
                                 .font(.caption2.weight(point.shortLabel == "今" ? .bold : .regular))
                                 .foregroundStyle(point.shortLabel == "今" ? palette.accent : palette.inkSecondary)
@@ -315,7 +743,7 @@ struct ReadingStatsView: View {
                         .frame(maxWidth: .infinity)
                     }
                 }
-                .frame(height: 150, alignment: .bottom)
+                .frame(height: size == .medium ? 116 : 150, alignment: .bottom)
             }
             .padding(16)
             .studyCard(palette, cornerRadius: 22)
@@ -324,10 +752,89 @@ struct ReadingStatsView: View {
         }
     }
 
-    private func bookLeaderboardCard(rankings: [BookReadingRank]) -> some View {
+    // MARK: - 1×1 Small Adaptations for Built-In Cards
+
+    private func compactHeroSmallCard(title: String, todayMins: Int, goalMins: Int, streak: Int) -> some View {
+        let ratio = min(1.0, Double(todayMins) / Double(max(1, goalMins)))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                Text("连读 \(streak)天")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(palette.accent)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().stroke(palette.accent.opacity(0.16), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: ratio)
+                        .stroke(palette.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int((ratio * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .frame(width: 50, height: 50)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(todayMins)")
+                        .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("分钟 / 目标\(goalMins)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity)
+        .frame(height: JournalWidgetSize.small.preferredHeight)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func compactQuoteSmallCard(title: String) -> some View {
+        let quoteText = notes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt }
+            ?? "翻开书页，记下今天的心动一行。"
+        return NavigationLink {
+            ReadingNotesLibraryView()
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "quote.opening")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                }
+                Text(quoteText)
+                    .font(.bookSerif(size: 13, weight: .regular))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(4)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Text("\(notes.count) 条书房摘录")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .frame(height: JournalWidgetSize.small.preferredHeight)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func bookLeaderboardCard(title: String, rankings: [BookReadingRank], limit: Int) -> some View {
         let booksByTitle = Dictionary(grouping: books, by: \.title).compactMapValues(\.first)
         return VStack(alignment: .leading, spacing: 12) {
-            Text("阅读时长榜")
+            Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.inkPrimary)
 
@@ -338,7 +845,7 @@ struct ReadingStatsView: View {
                     .padding(.vertical, 8)
             } else {
                 let topMax = max(1, rankings.first?.minutes ?? 1)
-                ForEach(Array(rankings.prefix(8).enumerated()), id: \.element.id) { idx, item in
+                ForEach(Array(rankings.prefix(limit).enumerated()), id: \.element.id) { idx, item in
                     HStack(spacing: 10) {
                         if let book = booksByTitle[item.bookTitle] {
                             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 4)
@@ -382,5 +889,45 @@ struct ReadingStatsView: View {
         }
         .padding(16)
         .studyCard(palette, cornerRadius: 22)
+    }
+
+    // MARK: - Live Snapshot Builder for Custom & Third-Party Widgets
+
+    private func buildWidgetSnapshot(
+        snapshots: [ReadingSessionSnapshot],
+        todayMins: Int,
+        goalMins: Int,
+        totalMins: Int,
+        streak: Int,
+        longestStreak: Int,
+        weekPoints: [DailyReadingPoint]
+    ) -> JournalStatsSnapshot {
+        let calDays = ReadingStatsCalculator.calendarHeatmap(sessions: snapshots, weeks: 4)
+        let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: books)
+        let topMedia = media.first
+        let latestNoteText = notes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt } ?? ""
+        let cal = Calendar.current
+        let now = Date()
+        let month = cal.component(.month, from: now)
+        let day = cal.component(.day, from: now)
+        let year = cal.component(.year, from: now)
+
+        return JournalStatsSnapshot(
+            todayMinutes: todayMins,
+            goalMinutes: goalMins,
+            streakDays: streak,
+            longestStreakDays: longestStreak,
+            totalMinutes: totalMins,
+            weekDays: weekPoints.map(\.minutes),
+            heatmapLevels: calDays.map(\.level),
+            booksCount: books.count,
+            notesCount: notes.count,
+            recentBookTitle: recentBooksSorted.first?.title ?? "",
+            latestQuote: latestNoteText,
+            topMediaLabel: topMedia?.category.label ?? "小说",
+            topMediaPercent: Int(((topMedia?.share ?? 0) * 100).rounded()),
+            todayDateText: "\(month)月\(day)日",
+            monthLabel: "\(year).\(String(format: "%02d", month))"
+        )
     }
 }

@@ -252,9 +252,16 @@ struct MainTabView: View {
             }
             .overlay(alignment: .bottom) {
                 if !dockVisibility.isHidden(for: selectedTab) {
-                    floatingMorphTabDock(
+                    FloatingMorphTabDock(
+                        dockVisibility: dockVisibility,
                         primaryTabs: primaryTabs,
-                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf
+                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
+                        selectedTab: $selectedTab,
+                        palette: palette,
+                        onSelectSearch: {
+                            selectedTab = .search
+                            searchFocusToken = UUID()
+                        }
                     )
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -418,6 +425,7 @@ struct MainTabView: View {
             guard !ingress.isLocked else { return }
             withAnimation(.easeInOut(duration: 0.2)) {
                 settings.theme = isDark ? .dark : .paper
+                themeManager.appearanceMode = isDark ? .dark : .light
             }
             return
         }
@@ -460,34 +468,15 @@ struct MainTabView: View {
         case "json":
             let data = try SystemFilePicker.readFileData(from: url)
             if let decodedSources = try? LegadoBookSource.decodeSources(from: data), !decodedSources.isEmpty {
-                let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
-                var inserted = 0
-                var updated = 0
-                for src in decodedSources {
-                    let rawJSON = src.toPrettyJSONString()
-                    if let match = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
-                        match.name = src.bookSourceName
-                        match.groupName = src.bookSourceGroup ?? ""
-                        match.enabled = src.enabled
-                        match.rawJSON = rawJSON
-                        match.updatedAt = .now
-                        updated += 1
-                    } else {
-                        modelContext.insert(BookSourceRecord(
-                            sourceURL: src.bookSourceUrl,
-                            name: src.bookSourceName,
-                            groupName: src.bookSourceGroup ?? "",
-                            enabled: src.enabled,
-                            rawJSON: rawJSON
-                        ))
-                        inserted += 1
-                    }
-                }
-                try modelContext.save()
-                uiBridge.showToast("书源导入完成：新增 \(inserted) 条，更新 \(updated) 条")
+                // External book sources always import disabled so untrusted JS cannot auto-run.
+                let msg = try WiFiTransferView.importBookSources(decodedSources, into: modelContext)
+                uiBridge.showToast(msg)
             } else if let pack = try? themeManager.importPackArchive(from: url) {
                 settings.appSkin = pack.baseSkin
                 uiBridge.showToast("已导入并启用主题「\(pack.name)」")
+            } else if let rules = try? ReplaceRuleEngine.decodeLegadoRules(from: data), !rules.isEmpty {
+                let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
+                uiBridge.showToast(msg)
             } else {
                 uiBridge.showToast("无法识别 JSON 文件格式")
             }
@@ -497,7 +486,7 @@ struct MainTabView: View {
             settings.appSkin = pack.baseSkin
             uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
 
-        case "ttf", "otf":
+        case "ttf", "otf", "ttc":
             let font = try CustomFontManager.importFont(from: url)
             settings.refreshImportedFonts()
             settings.customFontPostScriptName = font.postScriptName
@@ -529,12 +518,29 @@ struct MainTabView: View {
         }
     }
 
-    private func floatingMorphTabDock(primaryTabs: [RootTab], activeDockTab: RootTab) -> some View {
+    // MARK: - Privacy Lock Overlay
+
+    private var studyLockOverlay: some View {
+        StudyAppLockView(manager: lockManager, palette: palette)
+    }
+}
+
+/// Isolated subview so scroll-driven `isDockCollapsed` updates only re-render the dock, not the 5 root tabs.
+private struct FloatingMorphTabDock: View {
+    let dockVisibility: DockVisibilityStore
+    let primaryTabs: [MainTabView.RootTab]
+    let activeDockTab: MainTabView.RootTab
+    @Binding var selectedTab: MainTabView.RootTab
+    let palette: AppSkinPalette
+    let onSelectSearch: () -> Void
+    @Namespace private var dockNamespace
+
+    var body: some View {
         let collapsed = dockVisibility.isDockCollapsed
         let displayedTabs = collapsed ? [activeDockTab] : primaryTabs
         let isFourPlusOne = primaryTabs.count >= 4
 
-        return GlassEffectContainer(spacing: 12) {
+        GlassEffectContainer(spacing: 12) {
             HStack(spacing: 10) {
                 HStack(spacing: isFourPlusOne ? 2 : 4) {
                     ForEach(displayedTabs) { tab in
@@ -542,10 +548,8 @@ struct MainTabView: View {
                         Button {
                             if collapsed {
                                 dockVisibility.setCollapsed(false)
-                                selectedTab = tab
-                            } else {
-                                selectedTab = tab
                             }
+                            selectedTab = tab
                         } label: {
                             Group {
                                 if collapsed {
@@ -595,8 +599,7 @@ struct MainTabView: View {
                     if collapsed {
                         dockVisibility.setCollapsed(false)
                     }
-                    selectedTab = .search
-                    searchFocusToken = UUID()
+                    onSelectSearch()
                 } label: {
                     ThemeSlotIconView(slot: .tabSearch, size: 20, weight: .semibold)
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
@@ -628,11 +631,5 @@ struct MainTabView: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: primaryTabs.count)
             .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
         }
-    }
-
-    // MARK: - Privacy Lock Overlay
-
-    private var studyLockOverlay: some View {
-        StudyAppLockView(manager: lockManager, palette: palette)
     }
 }

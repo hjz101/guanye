@@ -78,6 +78,37 @@ struct TXTRepairSnapshot: Equatable, Sendable {
     }
 }
 
+/// Builds `TXTSourceMap` lazily per chapter so repairing an 80 MB / 5,000-chapter TXT only maps touched chapters.
+final class TXTSourceMapCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let data: Data
+    private let chaptersByIndex: [Int: ChapterMeta]
+    private let rules: [ReplaceRuleSnapshot]
+    private let bookTitle: String
+    private let scriptMode: ChineseScriptMode
+    private var cache: [Int: TXTSourceMap] = [:]
+
+    init(data: Data, chapters: [ChapterMeta], rules: [ReplaceRuleSnapshot], bookTitle: String, scriptMode: ChineseScriptMode) {
+        self.data = data
+        self.chaptersByIndex = Dictionary(uniqueKeysWithValues: chapters.map { ($0.index, $0) })
+        self.rules = rules
+        self.bookTitle = bookTitle
+        self.scriptMode = scriptMode
+    }
+
+    subscript(_ index: Int) -> TXTSourceMap? {
+        lock.withLock {
+            if let hit = cache[index] { return hit }
+            guard let chapter = chaptersByIndex[index],
+                  let built = try? TXTSourceMap(data: data, chapter: chapter, rules: rules, bookTitle: bookTitle, scriptMode: scriptMode) else {
+                return nil
+            }
+            cache[index] = built
+            return built
+        }
+    }
+}
+
 struct TXTRepairPreview {
     typealias Destination = (chapter: ChapterMeta, paragraph: Int, offset: Int, anchor: TXTSourceAnchor)
     let snapshot: TXTRepairSnapshot
@@ -85,7 +116,7 @@ struct TXTRepairPreview {
     let rule: TXTChapterRule
     let chapters: [ChapterMeta]
     let issues: [TXTRepairIssue]
-    let sourceMaps: [Int: TXTSourceMap]
+    let sourceMaps: TXTSourceMapCache
     private(set) var resolutions: [String: TXTSourceAnchor]
 
     var records: [TXTRepairRecord] { snapshot.records }
@@ -189,7 +220,6 @@ enum TXTTOCRepair {
             let data = try Data(contentsOf: url)
             guard let text = String(data: data, encoding: .utf8) else { throw TXTRepairError.invalidDirectory }
             let chapters = try TXTChapterScanner.scan(text, rule: rule, cancellation: cancellation, timeout: deadline - ProcessInfo.processInfo.systemUptime)
-            var maps: [Int: TXTSourceMap] = [:]
             var oldMaps: [Int: TXTSourceMap] = [:]
             for index in Set(snapshot.records.map { $0.chapterIndex }) {
                 if let meta = snapshot.chapters.first(where: { $0.index == index }) {
@@ -197,10 +227,7 @@ enum TXTTOCRepair {
                         scriptMode: snapshot.scriptMode, cancellation: cancellation, deadline: deadline)
                 }
             }
-            for chapter in chapters {
-                maps[chapter.index] = try TXTSourceMap(data: data, chapter: chapter, rules: snapshot.rules, bookTitle: snapshot.title,
-                    scriptMode: snapshot.scriptMode, cancellation: cancellation, deadline: deadline)
-            }
+            let maps = TXTSourceMapCache(data: data, chapters: chapters, rules: snapshot.rules, bookTitle: snapshot.title, scriptMode: snapshot.scriptMode)
             return (data, chapters, maps, oldMaps)
         }
         let (data, chapters, maps, oldMaps) = try await withTaskCancellationHandler { try await task.value } onCancel: { cancellation.cancel(); task.cancel() }

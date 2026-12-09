@@ -46,6 +46,7 @@ struct MangaReaderView: View {
     @State private var showHUD = true
     @State private var showTOC = false
     @State private var showOfflineCache = false
+    @State private var mangaReadRecorder = ReadingIntervalRecorder()
     struct PageTarget: Hashable {
         let sectionID: UUID
         let pageIndex: Int
@@ -221,17 +222,30 @@ struct MangaReaderView: View {
             guard !Task.isCancelled else { return }
             isVisible = true
             guard !isPrivacyLocked else { privacyRequiresReload = true; return }
+            mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
             await bootstrap()
         }
         .onChange(of: isPrivacyLocked, initial: true) { _, locked in
-            guard locked else { return }
-            pauseForPrivacyLock()
+            if locked {
+                mangaReadRecorder.suspend(at: .now)
+                pauseForPrivacyLock()
+            } else if isVisible {
+                mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
         }
         .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
             pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
+            for interval in mangaReadRecorder.finish(at: .now, minimumSeconds: 5) {
+                modelContext.insert(ReadingSession(
+                    bookID: interval.bookID, bookTitle: interval.bookTitle,
+                    dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
+                    startedAt: interval.startedAt, activityKind: .reading
+                ))
+            }
+            try? modelContext.save()
             _ = loads.begin()
             loadingNextChapterIndex = nil
             resources.clear()
@@ -479,8 +493,7 @@ struct MangaReaderView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+        .liquidGlassSurface(palette, in: Capsule())
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
@@ -507,8 +520,7 @@ struct MangaReaderView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
-        .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(palette.cardBorder, lineWidth: 0.8))
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
     }
@@ -523,7 +535,8 @@ struct MangaReaderView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(currentChapterIndex > 0 ? palette.inkPrimary : palette.inkMuted)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .disabled(currentChapterIndex <= 0)
             .buttonStyle(.plain)

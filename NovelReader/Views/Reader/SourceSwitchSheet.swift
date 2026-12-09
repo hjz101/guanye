@@ -179,7 +179,7 @@ struct SourceSwitchSheet: View {
                 if isSwitching {
                     ProgressView("正在拉取新书源目录...")
                         .padding(20)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .navigationTitle("切换书源")

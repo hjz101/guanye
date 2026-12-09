@@ -70,6 +70,7 @@ struct ReaderView: View {
     @State var brightnessHideTask: Task<Void, Never>?
     @State var readingRecorder = ReadingIntervalRecorder()
     @State var isReaderVisible = false
+    @State var draggingChapterIndex: Double? = nil
     @State var verticalParagraphVisibility = ReaderVerticalParagraphVisibility()
 
     var palette: AppSkinPalette {
@@ -190,7 +191,7 @@ struct ReaderView: View {
             if vm.isLoading {
                 ProgressView()
                     .padding(18)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
         .overlay {

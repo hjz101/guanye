@@ -58,8 +58,7 @@ extension ReaderView {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                        .liquidGlassSurface(palette, in: Capsule())
                         .shadow(color: palette.shelfShadow, radius: 10, y: 4)
                         .padding(.bottom, 22)
                     }
@@ -96,8 +95,7 @@ extension ReaderView {
                             .foregroundStyle(palette.inkPrimary)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 9)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                            .liquidGlassSurface(palette, in: Capsule())
                             .shadow(color: palette.shelfShadow, radius: 10, y: 4)
                             .padding(.top, 56)
                         Spacer()
@@ -123,7 +121,7 @@ extension ReaderView {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .liquidGlassSurface(palette, in: Capsule())
                         .shadow(color: palette.shelfShadow.opacity(0.14), radius: 10, y: 4)
                         .padding(.top, 56)
                         Spacer()

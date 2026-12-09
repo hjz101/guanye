@@ -125,18 +125,27 @@ struct TXTSourceMap: Sendable {
             body = replacedBody as String
         }
         let converted = scriptMode.convert(body)
-        if scriptMode != .original {
+        if scriptMode != .original && converted != body {
+            var charCache: [Character: String] = [:]
             var convertedMap: [Int] = []
+            convertedMap.reserveCapacity(converted.utf16.count)
             var pieces = ""
+            pieces.reserveCapacity(converted.utf8.count)
             var utf16 = 0
-            for character in body {
-                try check()
-                let piece = String(character)
-                let output = scriptMode.convert(piece)
+            for (idx, character) in body.enumerated() {
+                if idx.isMultiple(of: 1024) { try check() }
+                let output: String
+                if let cached = charCache[character] {
+                    output = cached
+                } else {
+                    let convertedChar = scriptMode.convert(String(character))
+                    charCache[character] = convertedChar
+                    output = convertedChar
+                }
                 pieces += output
                 let origin = utf16 < map.count ? map[utf16] : -1
                 convertedMap.append(contentsOf: repeatElement(origin, count: output.utf16.count))
-                utf16 += piece.utf16.count
+                utf16 += character.utf16.count
             }
             // Context-dependent transliteration cannot be inverted by guessing.
             map = pieces == converted ? convertedMap : Array(repeating: -1, count: converted.utf16.count)

@@ -178,9 +178,11 @@ private struct AddReplaceRuleSheet: View {
                         .autocorrectionDisabled()
                     Toggle("使用正则表达式", isOn: $isRegex)
                 }
+                .listRowBackground(palette.cardSurface)
                 Section("作用范围（可选）") {
                     TextField("留空作用于全部书籍，或填书名（逗号分隔）", text: $scope)
                 }
+                .listRowBackground(palette.cardSurface)
             }
             .scrollContentBackground(.hidden)
             .studyCanvas(palette)

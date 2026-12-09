@@ -107,8 +107,9 @@ struct PDFReaderView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
 
@@ -127,7 +128,7 @@ struct PDFReaderView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
+            .liquidGlassSurface(palette, in: Capsule())
             .padding(.horizontal, 14)
             .padding(.top, 6)
 
@@ -146,7 +147,8 @@ struct PDFReaderView: View {
                     Image(systemName: readingMode == .verticalContinuous ? "scroll" : "book.pages")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("翻页方式：\(readingMode.label)")
                 Menu {
@@ -157,12 +159,13 @@ struct PDFReaderView: View {
                     Image(systemName: tintMode == .night ? "moon.fill" : "sun.max")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.accent)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("纸色：\(tintMode.label)")
             }
             .padding(.horizontal, 12)
-            .background(.ultraThinMaterial, in: Capsule())
+            .liquidGlassSurface(palette, in: Capsule())
             .padding(.bottom, 8)
 
             if pageCount > 1 {
@@ -177,7 +180,7 @@ struct PDFReaderView: View {
                 .tint(palette.accent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
+                .liquidGlassSurface(palette, in: Capsule())
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
             }
@@ -296,8 +299,9 @@ struct PDFReaderView: View {
     private func hudButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(palette.inkPrimary).frame(width: 36, height: 36)
-                .background(.ultraThinMaterial, in: Circle())
+                .foregroundStyle(palette.inkPrimary).frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .liquidGlassSurface(palette, in: Circle(), interactive: true)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -332,15 +336,28 @@ struct PDFReaderView: View {
         // Restore the saved position, unless an explicit jump was requested.
         let saved = min(max(0, book.currentChapterIndex), document.pageCount - 1)
         pageIndex = min(max(0, initialPageIndex ?? saved), document.pageCount - 1)
-        if book.sourceType == .localPDF, book.currentChapterIndex != pageIndex {
-            book.currentChapterIndex = pageIndex
-            book.lastReadAt = .now
-            try? modelContext.save()
+        if book.sourceType == .localPDF {
+            var changed = false
+            if book.totalChapters != document.pageCount {
+                book.totalChapters = document.pageCount
+                changed = true
+            }
+            if book.currentChapterIndex != pageIndex {
+                book.currentChapterIndex = pageIndex
+                changed = true
+            }
+            if changed {
+                book.lastReadAt = .now
+                try? modelContext.save()
+            }
         }
     }
 
     private func persistProgress() {
         guard loadError == nil, pageCount > 0 else { return }
+        if book.sourceType == .localPDF, book.totalChapters != pageCount {
+            book.totalChapters = pageCount
+        }
         book.currentChapterIndex = min(max(0, pageIndex), pageCount - 1)
         book.lastReadAt = .now
         try? modelContext.save()

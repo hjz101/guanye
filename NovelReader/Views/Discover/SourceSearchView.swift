@@ -213,6 +213,7 @@ struct SourceSearchView: View {
             }
             .onDisappear {
                 activeSearchTask?.cancel()
+                localService.cancel()
             }
             .onChange(of: submitToken) { _, _ in
                 triggerSearch(keyword: searchText)

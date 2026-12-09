@@ -69,6 +69,7 @@ struct ReadingGoalsJournal: View {
     @State private var month: Date
     @State private var selectedDay: ReadingGoalDay?
     @State private var showSettings = false
+    @State private var todayKey = ReadingStatsCalculator.dayKey(for: .now)
     @Environment(\.scenePhase) private var scenePhase
 
     init(sessions: [ReadingSessionSnapshot], store: ReadingGoalStore, palette: AppSkinPalette, initialMonth: Date = .now) {
@@ -79,11 +80,10 @@ struct ReadingGoalsJournal: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { timeline in
-            let today = ReadingStatsCalculator.dayKey(for: timeline.date)
-            let keys = monthKeys
-            let days = keys.map { ReadingGoalCalculator.day($0, sessions: sessions, goal: store.goal(on: $0), today: today) }
-            VStack(alignment: .leading, spacing: 18) {
+        let today = todayKey
+        let keys = monthKeys
+        let days = keys.map { ReadingGoalCalculator.day($0, sessions: sessions, goal: store.goal(on: $0), today: today) }
+        VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("今日读听").font(.bookSerif(size: 20, weight: .semibold))
@@ -103,12 +103,12 @@ struct ReadingGoalsJournal: View {
 
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 32, height: 32) }
+                        Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
                             .accessibilityLabel("上个月").accessibilityIdentifier("goals-previous-month")
                         Spacer()
                         Text(monthLabel).font(.bookSerif(size: 20, weight: .semibold)).monospacedDigit()
                         Spacer()
-                        Button { moveMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 32, height: 32) }
+                        Button { moveMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
                             .disabled(String(keys.first?.prefix(7) ?? "") >= String(today.prefix(7)))
                             .accessibilityLabel("下个月").accessibilityIdentifier("goals-next-month")
                     }
@@ -150,12 +150,19 @@ struct ReadingGoalsJournal: View {
                     if sessions.isEmpty { Text("还没有阅读足迹，开始看书或听书后会记录在这里。")
                             .font(.subheadline).foregroundStyle(palette.inkSecondary) }
                 }.padding(18).studyCard(palette)
-            }
         }
         .tint(palette.accent)
         .sheet(isPresented: $showSettings) { ReadingGoalSettingsView(store: store) }
         .sheet(item: $selectedDay) { day in ReadingGoalDayDetail(day: day, palette: palette) }
-        .onChange(of: scenePhase) { _, _ in selectedDay = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            todayKey = ReadingStatsCalculator.dayKey(for: .now)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            selectedDay = nil
+            if phase == .active {
+                todayKey = ReadingStatsCalculator.dayKey(for: .now)
+            }
+        }
     }
 
     private var monthKeys: [String] {

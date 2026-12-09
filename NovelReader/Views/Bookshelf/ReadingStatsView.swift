@@ -20,11 +20,8 @@ struct ReadingStatsView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private var snapshots: [ReadingSessionSnapshot] {
-        sessions.map { $0.snapshot }
-    }
-
     var body: some View {
+        let snapshots = sessions.map { $0.snapshot }
         let todayMins = ReadingStatsCalculator.todayMinutes(sessions: snapshots)
         let totalMins = ReadingStatsCalculator.totalMinutes(sessions: snapshots)
         let streak = ReadingStatsCalculator.streakDays(sessions: snapshots)
@@ -62,6 +59,7 @@ struct ReadingStatsView: View {
                     ForEach(layoutStore.enabledModules) { module in
                         moduleView(
                             module,
+                            snapshots: snapshots,
                             todayMins: todayMins,
                             totalMins: totalMins,
                             streak: streak,
@@ -110,6 +108,7 @@ struct ReadingStatsView: View {
     @ViewBuilder
     private func moduleView(
         _ module: ReadingJournalModule,
+        snapshots: [ReadingSessionSnapshot],
         todayMins: Int,
         totalMins: Int,
         streak: Int,

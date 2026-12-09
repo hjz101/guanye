@@ -44,28 +44,32 @@ enum BookExportService {
     /// Collects readable chapters for export from a SwiftData `Book` (works for both cached online books and local TXT/EPUB).
     @MainActor
     static func collectChapters(for book: Book) async -> [ExportChapter] {
-        let sorted = book.sortedChapters
         let descriptor = BookDescriptor(book: book)
-        var collected: [ExportChapter] = []
-
-        for ch in sorted {
-            if let cached = ch.cachedContent?.trimmingCharacters(in: .whitespacesAndNewlines), !cached.isEmpty {
-                collected.append(ExportChapter(index: ch.index, title: ch.title, content: cached))
-                continue
-            }
-            if book.sourceType == .localTXT {
-                let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url, byteOffset: ch.byteOffset, byteLength: ch.byteLength)
-                if let text = try? await LocalTXTProvider().fetchContent(for: descriptor, chapter: meta), !text.isEmpty {
-                    collected.append(ExportChapter(index: ch.index, title: ch.title, content: text))
-                }
-            } else if book.sourceType == .localEPUB {
-                let meta = ChapterMeta(index: ch.index, title: ch.title, url: ch.url)
-                if let text = try? await LocalEPUBProvider().fetchContent(for: descriptor, chapter: meta), !text.isEmpty {
-                    collected.append(ExportChapter(index: ch.index, title: ch.title, content: text))
-                }
-            }
+        let sourceType = book.sourceType
+        let entries: [(meta: ChapterMeta, cached: String?)] = book.sortedChapters.map { ch in
+            (ChapterMeta(index: ch.index, title: ch.title, url: ch.url, byteOffset: ch.byteOffset, byteLength: ch.byteLength), ch.cachedContent)
         }
-        return collected
+        return await Task.detached(priority: .userInitiated) {
+            var collected: [ExportChapter] = []
+            let txtProvider = LocalTXTProvider()
+            let epubProvider = LocalEPUBProvider()
+            for entry in entries {
+                if let cached = entry.cached?.trimmingCharacters(in: .whitespacesAndNewlines), !cached.isEmpty {
+                    collected.append(ExportChapter(index: entry.meta.index, title: entry.meta.title, content: cached))
+                    continue
+                }
+                if sourceType == .localTXT {
+                    if let text = try? await txtProvider.fetchContent(for: descriptor, chapter: entry.meta), !text.isEmpty {
+                        collected.append(ExportChapter(index: entry.meta.index, title: entry.meta.title, content: text))
+                    }
+                } else if sourceType == .localEPUB {
+                    if let text = try? await epubProvider.fetchContent(for: descriptor, chapter: entry.meta), !text.isEmpty {
+                        collected.append(ExportChapter(index: entry.meta.index, title: entry.meta.title, content: text))
+                    }
+                }
+            }
+            return collected
+        }.value
     }
 
     /// Exports chapters to a UTF-8 `.txt` file.

@@ -44,7 +44,13 @@ final class ReaderPageRenderCache {
     private let renderQueue = DispatchQueue(label: "com.novelreader.page-prerender", qos: .userInitiated)
 
     private init() {
-        cache.countLimit = 8
+        cache.countLimit = 5
+        cache.totalCostLimit = 48 * 1024 * 1024
+    }
+
+    private static func bitmapCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage { return max(1, cg.bytesPerRow * cg.height) }
+        return max(1, Int(image.size.width * image.scale) * Int(image.size.height * image.scale) * 4)
     }
 
     /// Order-independent signature of the persistent ink map (paragraph index + color), so a
@@ -187,7 +193,7 @@ final class ReaderPageRenderCache {
                 Task { @MainActor in
                     let store = ReaderPageRenderCache.shared
                     store.inFlightKeys.remove(key)
-                    store.cache.setObject(entry, forKey: key as NSString)
+                    store.cache.setObject(entry, forKey: key as NSString, cost: Self.bitmapCost(of: entry.image))
                 }
             }
         }
@@ -257,7 +263,8 @@ private final class ReaderPageBackdropCache {
     private let cache = NSCache<NSString, UIImage>()
 
     private init() {
-        cache.countLimit = 8
+        cache.countLimit = 2
+        cache.totalCostLimit = 24 * 1024 * 1024
     }
 
     func backdropImage(for config: ReaderTypographyConfig, size: CGSize, scale: CGFloat) -> UIImage {
@@ -340,7 +347,9 @@ private final class ReaderPageBackdropCache {
                 )
             }
         }
-        cache.setObject(image, forKey: key)
+        let cost = image.cgImage.map { max(1, $0.bytesPerRow * $0.height) }
+            ?? max(1, Int(image.size.width * image.scale) * Int(image.size.height * image.scale) * 4)
+        cache.setObject(image, forKey: key, cost: cost)
         return image
     }
 }

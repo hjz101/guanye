@@ -100,7 +100,8 @@ extension ReaderView {
 
                         if book.sourceType == .localEPUB {
                             Button {
-                                let chapter = book.sortedChapters.first(where: { $0.index == vm.currentChapterIndex })
+                                let sorted = book.sortedChapters
+                                let chapter = sorted.indices.contains(vm.currentChapterIndex) ? sorted[vm.currentChapterIndex] : nil
                                 illustrationURLs = chapter.map {
                                     LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
                                 } ?? []
@@ -160,7 +161,7 @@ extension ReaderView {
                             Image(systemName: "chevron.left")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -169,16 +170,19 @@ extension ReaderView {
 
                         Slider(
                             value: Binding(
-                                get: { Double(vm.currentChapterIndex) },
-                                set: { newVal in
-                                    let idx = Int(newVal.rounded())
-                                    if idx != vm.currentChapterIndex {
-                                        Task { await vm.loadChapter(at: idx) }
-                                    }
-                                }
+                                get: { draggingChapterIndex ?? Double(vm.currentChapterIndex) },
+                                set: { draggingChapterIndex = $0 }
                             ),
                             in: 0...Double(max(1, vm.chapters.count - 1)),
-                            step: 1
+                            step: 1,
+                            onEditingChanged: { editing in
+                                guard !editing, let pending = draggingChapterIndex else { return }
+                                let idx = Int(pending.rounded())
+                                draggingChapterIndex = nil
+                                if idx != vm.currentChapterIndex {
+                                    Task { await vm.loadChapter(at: idx) }
+                                }
+                            }
                         )
                         .tint(palette.accent)
 
@@ -188,7 +192,7 @@ extension ReaderView {
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -301,7 +305,7 @@ extension ReaderView {
                         } label: {
                             Circle()
                                 .fill(swatch)
-                                .frame(width: 22, height: 22)
+                                .frame(width: 24, height: 24)
                                 .overlay {
                                     if isActive {
                                         Image(systemName: "checkmark")
@@ -312,6 +316,8 @@ extension ReaderView {
                                 .overlay(
                                     Circle().strokeBorder(palette.cardBorder, lineWidth: isActive ? 1.5 : 0.6)
                                 )
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(ink.displayName)划线")
@@ -413,7 +419,7 @@ extension ReaderView {
                         showAICompanion = true
                     }
                     paragraphActionPill(title: "写摘录", icon: "square.and.pencil") {
-                        quoteCardParagraph = SelectedParagraph(index: 0, text: selection.text)
+                        quoteCardParagraph = SelectedParagraph(index: -1, text: selection.text)
                         selectedText = nil
                     }
                     paragraphActionPill(title: "复制", icon: "doc.on.doc") {

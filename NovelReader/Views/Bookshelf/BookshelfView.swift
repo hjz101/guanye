@@ -243,7 +243,11 @@ struct BookshelfView: View {
                     BookExportService.cleanupExportedFile(at: previous.url)
                 }
             }
-            .modifier(ReadingWidgetSnapshotModifier(books: books, publisher: widgetPublisher))
+            .modifier(ReadingWidgetSnapshotModifier(
+                books: books,
+                publisher: widgetPublisher,
+                redactForPrivacyLock: settings.appLockEnabled
+            ))
             .onChange(of: appPrivacyLocked, initial: true) { _, locked in
                 updateRadar.setPrivacyLocked(locked)
             }
@@ -263,7 +267,7 @@ struct BookshelfView: View {
                 if isProcessingImport {
                     ProgressView("正在装帧入架...")
                         .padding(22)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .alert("导入失败", isPresented: Binding(

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import UIKit
 
 struct WebDAVConfigSnapshot: Sendable {
     let serverURL: String
@@ -109,10 +110,23 @@ final class WebDAVAutoSyncCoordinator {
         let snapshot = store.snapshot
 
         activeTask = Task { [weak self] in
-            defer { self?.activeTask = nil }
+            var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+            bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "WebDAVAutoSync") {
+                if bgTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTaskID)
+                    bgTaskID = .invalid
+                }
+            }
+            defer {
+                self?.activeTask = nil
+                if bgTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTaskID)
+                    bgTaskID = .invalid
+                }
+            }
             let service = WebDAVSyncService(config: snapshot)
             do {
-                _ = try await service.uploadCurrentSnapshot(from: modelContext)
+                _ = try await service.syncCurrentSnapshotWithMerge(from: modelContext)
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
                 AppDiagnosticLog.shared.info(.sync, store.lastAutoSyncStatus)

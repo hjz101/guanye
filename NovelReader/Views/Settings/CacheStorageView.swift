@@ -5,36 +5,19 @@ struct CacheStorageView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
-    @Query private var chapters: [Chapter]
     @Query private var books: [Book]
 
     @State private var coverBytes: Int64 = 0
     @State private var audioCacheBytes: Int64 = 0
     @State private var localBooksBytes: Int64 = 0
+    @State private var cachedOnlineChapterCount = 0
+    @State private var textCacheBytes: Int64 = 0
     @State private var statusBanner: String?
     @State private var bookUsage: [BookCacheUsage] = []
     @State private var refreshTask: Task<Void, Never>?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
-    }
-
-    private var cachedOnlineChapters: [Chapter] {
-        chapters.filter { ch in
-            guard let book = ch.book, book.sourceType == .customAPI || book.sourceType.isLegadoBacked else { return false }
-            let hasContent = !(ch.cachedContent?.isEmpty ?? true)
-            let hasComments = !(ch.cachedCommentsJSON?.isEmpty ?? true)
-            return hasContent || hasComments
-        }
-    }
-
-    private var textCacheBytes: Int64 {
-        var total: Int64 = 0
-        for ch in cachedOnlineChapters {
-            if let text = ch.cachedContent { total += Int64(text.utf8.count) }
-            if let comments = ch.cachedCommentsJSON { total += Int64(comments.utf8.count) }
-        }
-        return total
     }
 
     var body: some View {
@@ -79,7 +62,7 @@ struct CacheStorageView: View {
                         Text("在线章节与段评缓存")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(palette.inkPrimary)
-                        Text("已缓存 \(cachedOnlineChapters.count) 章（清理不影响书架与阅读进度）")
+                        Text("已缓存 \(cachedOnlineChapterCount) 章（清理不影响书架与阅读进度）")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(palette.inkMuted)
                     }
@@ -95,7 +78,7 @@ struct CacheStorageView: View {
                     Label("清理正文与段评缓存", systemImage: "doc.text")
                         .foregroundStyle(palette.accent)
                 }
-                .disabled(cachedOnlineChapters.isEmpty)
+                .disabled(cachedOnlineChapterCount == 0)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
@@ -146,7 +129,7 @@ struct CacheStorageView: View {
                     }
                 }
                 .foregroundStyle(palette.accent)
-                .disabled(coverBytes == 0 && audioCacheBytes == 0 && cachedOnlineChapters.isEmpty && bookUsage.allSatisfy { $0.mangaBytes == 0 })
+                .disabled(coverBytes == 0 && audioCacheBytes == 0 && cachedOnlineChapterCount == 0 && bookUsage.allSatisfy { $0.mangaBytes == 0 })
             }
             .listRowBackground(palette.cardSurface)
 
@@ -185,7 +168,6 @@ struct CacheStorageView: View {
         .onAppear {
             refreshSizes()
         }
-        .onChange(of: textCacheBytes) { _, _ in refreshSizes() }
         .onChange(of: books.map(\.id)) { _, _ in refreshSizes() }
         .onReceive(NotificationCenter.default.publisher(for: AudioEpisodeCache.didChange)) { _ in refreshSizes() }
         .onDisappear { refreshTask?.cancel() }
@@ -255,39 +237,60 @@ struct CacheStorageView: View {
     }
 
     private func refreshSizes() {
-        coverBytes = CoverImageCache.shared.diskCacheSizeBytes()
-        audioCacheBytes = AudioEpisodeCache.shared.diskCacheSizeBytes()
-        localBooksBytes = LocalFileStorage.booksStorageSizeBytes()
-        let snapshots: [BookCacheUsage] = books.map {
-            BookCacheUsage(id: $0.id, title: $0.title, textBytes: BookCacheStorage.textBytes(for: $0),
-                           audioBytes: 0, mangaBytes: 0, localBytes: 0)
+        var chapterCount = 0
+        var onlineTextBytes: Int64 = 0
+        let snapshots: [BookCacheUsage] = books.map { book in
+            let textBytes = BookCacheStorage.textBytes(for: book)
+            if book.sourceType == .customAPI || book.sourceType.isLegadoBacked {
+                onlineTextBytes += textBytes
+                chapterCount += book.chapters.reduce(0) { acc, ch in
+                    let hasContent = !(ch.cachedContent?.isEmpty ?? true)
+                    let hasComments = !(ch.cachedCommentsJSON?.isEmpty ?? true)
+                    return acc + ((hasContent || hasComments) ? 1 : 0)
+                }
+            }
+            return BookCacheUsage(id: book.id, title: book.title, textBytes: textBytes,
+                                  audioBytes: 0, mangaBytes: 0, localBytes: 0)
         }
+        cachedOnlineChapterCount = chapterCount
+        textCacheBytes = onlineTextBytes
         let root = LocalFileStorage.booksRootDirectory
         refreshTask?.cancel()
         refreshTask = Task {
             let work = Task.detached(priority: .utility) {
+                let covers = CoverImageCache.shared.diskCacheSizeBytes()
+                let audio = AudioEpisodeCache.shared.diskCacheSizeBytes()
+                let local = LocalFileStorage.booksStorageSizeBytes()
                 let measured = snapshots.map { BookCacheStorage.measure($0, localRoot: root) }
-                return measured.sorted {
+                let sorted = measured.sorted {
                     if $0.totalBytes == $1.totalBytes { return $0.id.uuidString < $1.id.uuidString }
                     return $0.totalBytes > $1.totalBytes
                 }
+                return (covers, audio, local, sorted)
             }
             let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled else { return }
-            bookUsage = result
+            coverBytes = result.0
+            audioCacheBytes = result.1
+            localBooksBytes = result.2
+            bookUsage = result.3
         }
     }
 
     private func clearOnlineChapterCache() {
-        for book in books { OfflineDownloadManager.shared.cancelDownloads(for: book.id) }
-        let targets = cachedOnlineChapters
-        for ch in targets {
-            ch.cachedContent = nil
-            ch.cachedCommentsJSON = nil
+        var cleared = 0
+        for book in books {
+            OfflineDownloadManager.shared.cancelDownloads(for: book.id)
+            guard book.sourceType == .customAPI || book.sourceType.isLegadoBacked else { continue }
+            for ch in book.chapters where !(ch.cachedContent?.isEmpty ?? true) || !(ch.cachedCommentsJSON?.isEmpty ?? true) {
+                ch.cachedContent = nil
+                ch.cachedCommentsJSON = nil
+                cleared += 1
+            }
         }
         try? modelContext.save()
         refreshSizes()
-        statusBanner = "已释放 \(targets.count) 章在线正文与段评缓存。"
+        statusBanner = "已释放 \(cleared) 章在线正文与段评缓存。"
     }
 
     private func formatBytes(_ bytes: Int64) -> String {

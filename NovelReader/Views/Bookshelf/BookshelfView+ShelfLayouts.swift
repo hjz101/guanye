@@ -254,9 +254,7 @@ extension BookshelfView {
 
     func deleteSelectedBooks() {
         let targets = books.filter { selectedBookIDs.contains($0.id) }
-        for book in targets {
-            deleteBook(book)
-        }
+        deleteBooks(targets)
         withAnimation(.easeInOut(duration: 0.2)) {
             isBatchEditing = false
             selectedBookIDs.removeAll()

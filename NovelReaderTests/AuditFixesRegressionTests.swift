@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 import ZIPFoundation
 @testable import NovelReader
@@ -158,5 +159,100 @@ final class AuditFixesRegressionTests: XCTestCase {
         dock.show(token: token, in: .settings)
         XCTAssertFalse(dock.isHidden(for: .settings))
         XCTAssertFalse(dock.isHidden)
+    }
+
+    // MARK: - 12. LocalArchiveSafety rejects traversal & symlinks
+
+    func testLocalArchiveSafetyRejectsTraversalAndSymlink() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("archive-safety-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        XCTAssertThrowsError(try LocalArchiveSafety.sandboxedURL("../escape.txt", relativeTo: root, root: root, percentEncoded: false))
+
+        let staging = root.appendingPathComponent("src", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: staging.appendingPathComponent("link.txt"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+        let zipURL = root.appendingPathComponent("bad.zip")
+        try fm.zipItem(at: staging, to: zipURL, shouldKeepParent: false)
+        let archive = try Archive(url: zipURL, accessMode: .read)
+        XCTAssertThrowsError(try LocalArchiveSafety.preflight(archive, destination: root.appendingPathComponent("out", isDirectory: true)))
+    }
+
+    // MARK: - 13. MangaImageCache pixel memory cost
+
+    func testMangaImageCacheUsesDecodedPixelCost() {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 100))
+        let img = renderer.image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        }
+        let cost = MangaImageCache.memoryCost(for: img)
+        let minExpected = 200 * 100 * 4
+        XCTAssertGreaterThanOrEqual(cost, minExpected)
+    }
+
+    // MARK: - 14. LocalLibrarySearchService finds real local TXT body
+
+    func testLocalLibrarySearchFindsRealLocalTXTBody() async throws {
+        let fm = FileManager.default
+        let tempTXT = fm.temporaryDirectory.appendingPathComponent("search-test-\(UUID().uuidString).txt")
+        let content = "第一章 初见\n\n长安夜雨落青砖，少年独步孤灯下。\n\n第二章 远行\n\n天明云散。"
+        try content.write(to: tempTXT, atomically: true, encoding: .utf8)
+        defer { try? fm.removeItem(at: tempTXT) }
+
+        let imported = try LocalTXTProvider().importFile(from: tempTXT)
+        defer { LocalFileStorage.deleteBookFiles(for: imported.bookID) }
+
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let ctx = ModelContext(container)
+        try AppFileImport.commitBook(imported, originalURL: tempTXT, modelContext: ctx)
+
+        let service = LocalLibrarySearchService()
+        var hits: [LocalLibraryHit] = []
+        let done = expectation(description: "local search finished")
+        service.search(keyword: "长安夜雨", in: ctx, onBatch: { hits.append(contentsOf: $0) }, onFinish: { done.fulfill() })
+        await fulfillment(of: [done], timeout: 5)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertEqual(hits.first?.bookID, imported.bookID)
+    }
+
+    // MARK: - 15. OfflineDownloadManager concurrent slots + directoryHash
+
+    func testOfflineDownloadManagerSupportsMultiSlotConcurrency() async throws {
+        let manager = OfflineDownloadManager(network: OfflineNetworkMonitor(startsMonitoring: false), maxConcurrent: 3)
+        manager.setWiFiOnly(false)
+        var peak = 0
+        var active = 0
+        let finished = expectation(description: "3 tasks done")
+        var completed = 0
+        manager.configure { _ in
+            active += 1
+            peak = max(peak, active)
+            try await Task.sleep(for: .milliseconds(80))
+            active -= 1
+            completed += 1
+            if completed == 3 { finished.fulfill() }
+            return 100
+        }
+        let bookID = UUID()
+        manager.enqueue((0..<3).map {
+            OfflineDownloadTask(kind: .chapter, bookID: bookID, bookTitle: "Test", title: "Ch \($0)")
+        })
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertGreaterThanOrEqual(peak, 2)
+    }
+
+    // MARK: - 16. TXTSourceMapCache lazy on-demand build
+
+    func testTXTSourceMapCacheBuildsLazily() throws {
+        let raw = "第一章 开篇\n\n第一段文字。\n\n第二章 续篇\n\n第二段文字。"
+        let data = Data(raw.utf8)
+        let ch1 = ChapterMeta(index: 0, title: "第一章 开篇", url: "", byteOffset: 0, byteLength: data.count)
+        let cache = TXTSourceMapCache(data: data, chapters: [ch1], rules: [], bookTitle: "测试", scriptMode: .original)
+        XCTAssertNotNil(cache[0])
+        XCTAssertNil(cache[99])
     }
 }

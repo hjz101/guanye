@@ -97,6 +97,46 @@ struct WebDAVSyncService: Sendable {
         }
     }
 
+    /// Automatic multi-device sync: uploads directly when remote is unchanged; on remote version conflict,
+    /// downloads & merges remote into local before retrying upload once, and writes a rotating history slot.
+    @MainActor
+    func syncCurrentSnapshotWithMerge(
+        from context: ModelContext,
+        themeManager: ThemeManager = .shared
+    ) async throws -> NovelReaderBackupPayload {
+        do {
+            let payload = try await uploadCurrentSnapshot(from: context, themeManager: themeManager)
+            await writeRotatingHistorySnapshot(payload)
+            return payload
+        } catch {
+            // Only attempt merge-retry when remote already exists with a newer/unknown version.
+            let msg = error.localizedDescription
+            guard msg.contains("云端") || msg.contains("412") || msg.contains("变更") else { throw error }
+            _ = try await restoreBackup(into: context, themeManager: themeManager)
+            let mergedPayload = try await uploadCurrentSnapshot(from: context, themeManager: themeManager)
+            await writeRotatingHistorySnapshot(mergedPayload)
+            return mergedPayload
+        }
+    }
+
+    private func writeRotatingHistorySnapshot(_ payload: NovelReaderBackupPayload) async {
+        guard let backupURL = try? backupFileURL() else { return }
+        let dirURL = backupURL.deletingLastPathComponent()
+        let slotKey = "webdav.historySlot"
+        let slot = UserDefaults.standard.integer(forKey: slotKey) % 5
+        let historyURL = dirURL.appendingPathComponent("history-\(slot).json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(payload) else { return }
+        var req = authorizedRequest(url: historyURL, method: "PUT")
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        if let (_, resp) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
+           let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+            UserDefaults.standard.set((slot + 1) % 5, forKey: slotKey)
+        }
+    }
+
     func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
         try payload.validateVersion()
         try await ensureRemoteDirectory()

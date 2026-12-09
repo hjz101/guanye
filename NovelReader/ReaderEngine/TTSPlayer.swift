@@ -228,7 +228,7 @@ final class TTSPlayer: NSObject {
 
     // MARK: - Derived UI Helpers
 
-    var availableVoices: [TTSVoiceOption] {
+    private static let cachedSystemVoices: [TTSVoiceOption] = {
         let all = AVSpeechSynthesisVoice.speechVoices()
         let chinese = all.filter { $0.language.lowercased().hasPrefix("zh") }
         let pool = chinese.isEmpty ? all : chinese
@@ -251,6 +251,10 @@ final class TTSPlayer: NSObject {
                     qualityLabel: qLabel
                 )
             }
+    }()
+
+    var availableVoices: [TTSVoiceOption] {
+        Self.cachedSystemVoices
     }
 
     var selectedSystemVoiceName: String {

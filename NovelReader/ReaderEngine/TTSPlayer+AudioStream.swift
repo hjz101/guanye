@@ -329,13 +329,17 @@ extension TTSPlayer {
     func persistAudioProgress(force: Bool) {
         guard let book = activeBook else { return }
         let sec = Int(max(0, audioCurrentTime))
-        if !force && abs(sec - lastPersistedAudioSecond) < 5 {
+        let interval = force ? 0 : 30
+        if !force && abs(sec - lastPersistedAudioSecond) < interval && book.currentChapterIndex == currentChapterIndex {
             return
         }
+        let chapterChanged = book.currentChapterIndex != currentChapterIndex
         lastPersistedAudioSecond = sec
         book.currentChapterIndex = currentChapterIndex
         book.audioResumeSeconds = sec
-        book.lastReadAt = .now
+        if force || chapterChanged || Date().timeIntervalSince(book.lastReadAt) >= 60 {
+            book.lastReadAt = .now
+        }
         try? boundModelContext?.save()
     }
 

@@ -483,6 +483,7 @@ final class LegadoUIBridge {
     static let shared = LegadoUIBridge()
 
     var toastMessage: String?
+    var suppressToastOverlayCount: Int = 0
     var recentLogs: [String] = []
     var activeBrowserRequest: LegadoBrowserRequest?
     private(set) var exploreRefreshTokens: [String: UUID] = [:]
@@ -516,6 +517,12 @@ final class LegadoUIBridge {
                 toastMessage = nil
             }
         }
+    }
+
+    func dismissToast() {
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        toastMessage = nil
     }
 
     func appendLog(_ line: String) {

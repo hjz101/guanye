@@ -321,17 +321,58 @@ struct MainTabView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let toast = uiBridge.toastMessage {
-                Text(toast)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(palette.inkPrimary)
-                    .multilineTextAlignment(.center)
+            if uiBridge.suppressToastOverlayCount == 0, let toast = uiBridge.toastMessage {
+                let isMultiline = toast.contains("\n") || toast.count > 44
+                let isTabular = toast.contains("┌") || toast.contains("├") || toast.contains("└") || toast.contains("│")
+                if isMultiline {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("书源提示")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            Button {
+                                uiBridge.dismissToast()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(palette.inkMuted)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("关闭提示")
+                        }
+                        ScrollView([.vertical, .horizontal], showsIndicators: false) {
+                            Text(toast)
+                                .font(isTabular ? .caption.monospaced() : .footnote.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: isTabular, vertical: true)
+                                .frame(maxWidth: isTabular ? nil : .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 240)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .padding(.horizontal, 18)
-                    .padding(.vertical, 11)
-                    .liquidGlassSurface(palette, in: Capsule())
-                    .padding(.horizontal, 24)
                     .padding(.bottom, 86)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    Text(toast)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .liquidGlassSurface(palette, in: Capsule())
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 86)
+                        .onTapGesture { uiBridge.dismissToast() }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: uiBridge.toastMessage)

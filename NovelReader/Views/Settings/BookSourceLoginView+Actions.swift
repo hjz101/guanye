@@ -319,10 +319,19 @@ extension BookSourceLoginView {
             let provider = LegadoProvider(source: source)
             do {
                 let output = try await provider.executeLoginAction(action: "login()", formValues: formValues)
-                lastActionOutput = output.isEmpty ? "配置已保存" : output
+                let fallbackToast = uiBridge.toastMessage
+                if !output.isEmpty {
+                    lastActionOutput = output
+                } else if let toast = fallbackToast, !toast.isEmpty {
+                    lastActionOutput = toast
+                } else {
+                    lastActionOutput = "配置已保存"
+                }
+                uiBridge.dismissToast()
             } catch {
                 lastActionFailed = true
                 lastActionOutput = "配置已保存（login() 提示：\(error.localizedDescription)）"
+                uiBridge.dismissToast()
             }
             refreshPersistedStateAfterAction()
         } else {
@@ -355,9 +364,11 @@ extension BookSourceLoginView {
             } else {
                 lastActionOutput = "「\(label)」执行完成"
             }
+            uiBridge.dismissToast()
         } catch {
             lastActionFailed = true
             lastActionOutput = "「\(label)」执行失败：\(error.localizedDescription)"
+            uiBridge.dismissToast()
         }
         refreshPersistedStateAfterAction()
         if case .failure(let error) = credentialState {

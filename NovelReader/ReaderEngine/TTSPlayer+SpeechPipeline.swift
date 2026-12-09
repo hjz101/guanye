@@ -103,14 +103,44 @@ extension TTSPlayer {
         let defaultRate = Double(AVSpeechUtteranceDefaultSpeechRate)
         let mapped: Double
         if m <= 1.0 {
-            mapped = defaultRate * (0.5 + 0.5 * m)
+            mapped = defaultRate * (0.4 + 0.6 * m)
         } else {
-            mapped = defaultRate + (m - 1.0) * 0.16
+            mapped = defaultRate + (m - 1.0) * 0.30
         }
         return min(
             max(mapped, Double(AVSpeechUtteranceMinimumSpeechRate)),
             Double(AVSpeechUtteranceMaximumSpeechRate)
         )
+    }
+
+    func applyRateMultiplierChange(_ clamped: Double) {
+        if isAudioStreamMode {
+            if wantsPlayback {
+                streamPlayer?.rate = Float(clamped)
+            }
+            updateNowPlayingInfo()
+            return
+        }
+
+        // For remote synthesized clips (`AVAudioPlayer`), adjust playback rate live with zero stutter
+        // and re-prefetch the upcoming segment at the new native rate.
+        if let clip = audioPlayer {
+            let relative = min(max(clamped / max(0.25, activeClipSynthesizedRate), 0.5), 2.0)
+            clip.rate = Float(relative)
+            prefetchTask?.cancel()
+            prefetchTask = nil
+            scheduleNextParagraphPrefetch(after: currentSegmentIndex, snapshot: engineConfig.snapshot)
+            updateNowPlayingInfo()
+            return
+        }
+
+        if wantsPlayback {
+            // Covers both active `AVSpeechSynthesizer` speech and in-flight remote TTS synthesis (`isSynthesizingAudio`).
+            needsRestartForRateOnResume = false
+            restartCurrentParagraph()
+        } else if isPaused && isActive {
+            needsRestartForRateOnResume = true
+        }
     }
 
     // MARK: - Internal Multi-Engine Speech Pipeline
@@ -179,7 +209,7 @@ extension TTSPlayer {
                 self.storeInAudioCache(key: key, data: data)
                 self.isSynthesizingAudio = false
                 self.statusNotice = nil
-                self.playSynthesizedAudio(data, at: self.currentSegmentIndex, snapshot: snapshot)
+                self.playSynthesizedAudio(data, at: self.currentSegmentIndex, snapshot: snapshot, requestedRate: segmentRate)
             } catch {
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 self.isSynthesizingAudio = false
@@ -235,16 +265,32 @@ extension TTSPlayer {
         })
     }
 
-    private func playSynthesizedAudio(_ data: Data, at segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
+    private func playSynthesizedAudio(
+        _ data: Data,
+        at segmentIndex: Int,
+        snapshot: TTSEngineConfigSnapshot,
+        requestedRate: Double
+    ) {
         do {
             let player = try environment.makeClip(data)
+            let serverBakedRate: Double
             if snapshot.activeEngine == .customHTTP {
-                let usesSpeed = snapshot.customHTTP.urlTemplate.contains("Speed")
-                    || snapshot.customHTTP.urlTemplate.contains("ratePercent")
-                    || snapshot.customHTTP.bodyTemplate.contains("Speed")
-                    || snapshot.customHTTP.bodyTemplate.contains("ratePercent")
-                if !usesSpeed { player.rate = Float(min(max(rateMultiplier, 0.5), 2.0)) }
+                let urlLower = snapshot.customHTTP.urlTemplate.lowercased()
+                let bodyLower = snapshot.customHTTP.bodyTemplate.lowercased()
+                let usesSpeed = urlLower.contains("speakspeed")
+                    || urlLower.contains("ratepercent")
+                    || urlLower.contains("{{speed}}")
+                    || bodyLower.contains("speakspeed")
+                    || bodyLower.contains("ratepercent")
+                    || bodyLower.contains("{{speed}}")
+                serverBakedRate = usesSpeed ? requestedRate : 1.0
+            } else {
+                serverBakedRate = requestedRate
             }
+            activeClipSynthesizedRate = max(0.25, serverBakedRate)
+            let targetRole = currentSegments.indices.contains(segmentIndex) ? currentSegments[segmentIndex].role : .narration
+            let currentTargetRate = engineConfig.snapshot.rate(for: targetRole, base: rateMultiplier)
+            player.rate = Float(min(max(currentTargetRate / activeClipSynthesizedRate, 0.5), 2.0))
             let epoch = playbackEpoch
             let clipID = ObjectIdentifier(player)
             player.onFinish = { [weak self] success in

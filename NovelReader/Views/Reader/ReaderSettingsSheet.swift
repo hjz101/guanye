@@ -1,9 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Plan A: Compact half-sheet floating panel ("直视真实正文") that sits over the bottom ~44%
-/// without dimming the real book page above, offering 1-tap access to 90% of typography controls
-/// and clean in-place subpages for fonts, custom colors, fine spacing, and reading ergonomics.
+/// Bento Liquid Glass half-sheet panel ("Bento 灵动功能块") that keeps ~58% of the live
+/// reading canvas visible above, organizing settings into a brightness bar + 2×2 Bento grid
+/// with dedicated in-place subpages for typography, paper/theme, page-turn modes, and preferences.
 struct ReaderSettingsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
@@ -24,11 +24,13 @@ struct ReaderSettingsSheet: View {
     let onTypographyChanged: () -> Void
 
     @State var subpage: SettingsSubpage = .main
+    @State var fontBackTarget: SettingsSubpage = .main
     @State var fontImportMessage: String?
     @State var screenBrightness: Double = 0.5
     @State var themeEditorPresentation = ThemeEditorPresentation()
     @State var themeSaveError: String?
     @State var showHighlightRules = false
+    @State var showOfflineDownloads = false
     @State var highlightRuleStore = HighlightRuleStore.shared
     /// Cell being edited in the 3×3 tap grid; nil means the editor is closed.
     @State var editingTapCell: (row: Int, column: Int)? = nil
@@ -36,17 +38,19 @@ struct ReaderSettingsSheet: View {
     enum SettingsSubpage: Equatable {
         case main
         case fonts
-        case customColor
+        case appearance
         case fineTypography
+        case pageTurn
         case ergonomics
 
         var title: String {
             switch self {
-            case .main: return "阅读排版"
+            case .main: return "阅读设置"
             case .fonts: return "选择阅读字体"
-            case .customColor: return "自定义配色"
-            case .fineTypography: return "精细排版"
-            case .ergonomics: return "手感与段评"
+            case .appearance: return "纸色与主题"
+            case .fineTypography: return "字体与排版"
+            case .pageTurn: return "翻页方式"
+            case .ergonomics: return "阅读偏好"
             }
         }
     }
@@ -156,10 +160,12 @@ struct ReaderSettingsSheet: View {
                     mainPanel
                 case .fonts:
                     fontsSubpage
-                case .customColor:
-                    customColorSubpage
+                case .appearance:
+                    appearanceSubpage
                 case .fineTypography:
                     fineTypographySubpage
+                case .pageTurn:
+                    pageTurnSubpage
                 case .ergonomics:
                     ergonomicsSubpage
                 }
@@ -195,6 +201,11 @@ struct ReaderSettingsSheet: View {
         }) {
             HighlightRulesView(currentBookTitle: bookTitle, isSheet: true)
         }
+        .sheet(isPresented: $showOfflineDownloads) {
+            NavigationStack {
+                OfflineDownloadCenterView()
+            }
+        }
     }
 
     // MARK: - Subpage Top Bar
@@ -213,7 +224,7 @@ struct ReaderSettingsSheet: View {
     private var subpageHeader: some View {
         HStack {
             Button {
-                subpage = .main
+                subpage = (subpage == .fonts) ? fontBackTarget : .main
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "chevron.left")
@@ -222,6 +233,8 @@ struct ReaderSettingsSheet: View {
                         .font(.subheadline.weight(.medium))
                 }
                 .foregroundStyle(palette.accent)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -238,10 +251,12 @@ struct ReaderSettingsSheet: View {
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(palette.inkSecondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 }

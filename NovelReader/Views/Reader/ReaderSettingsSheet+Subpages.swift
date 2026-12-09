@@ -127,9 +127,12 @@ extension ReaderSettingsSheet {
         }
     }
 
-    // MARK: - Subpage 2: Custom Colors
+    // MARK: - Subpage 2: Paper Color, Theme Binding & Custom Colors
 
-    var customColorSubpage: some View {
+    var appearanceSubpage: some View {
+        let activePack = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
+        let dedicatedReaderPack = themeManager.readerPack
+        let boundName = bookID.flatMap { themeManager.boundThemePackName(for: $0) }
         let curatedSwatches: [(name: String, bg: String, fg: String)] = [
             ("古籍宣纸", "#F5EEDB", "#2C2218"),
             ("青瓷护眼", "#DCE9DD", "#1E3022"),
@@ -139,34 +142,189 @@ extension ReaderSettingsSheet {
 
         return ScrollView {
             VStack(spacing: 12) {
+                // Card 1: Paper Swatch Grid
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("阅读纸色")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3),
+                        spacing: 8
+                    ) {
+                        if let linkedHex = activePack.readerPaper.resolvedPaperHexPair(isDark: settings.effectiveIsDark),
+                           let linkedBg = UIColor(hexString: linkedHex.backgroundHex),
+                           let linkedText = UIColor(hexString: linkedHex.textHex) {
+                            let isLinked = settings.isUsingThemeLinkedPaperColors
+                            Button {
+                                settings.followThemePaperColors = true
+                                onTypographyChanged()
+                            } label: {
+                                paperSwatchCard(
+                                    label: "跟随主题",
+                                    background: Color(uiColor: linkedBg),
+                                    foreground: Color(uiColor: linkedText),
+                                    selected: isLinked
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(ReaderTheme.presetCases) { theme in
+                            let isSelected = !settings.isUsingThemeLinkedPaperColors && settings.theme == theme
+                            Button {
+                                settings.followThemePaperColors = false
+                                settings.theme = theme
+                                onTypographyChanged()
+                            } label: {
+                                paperSwatchCard(
+                                    label: theme.displayName,
+                                    background: theme.backgroundColor,
+                                    foreground: theme.textColor,
+                                    selected: isSelected
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                // Card 2: Theme Binding & Wallpaper Customization
                 VStack(spacing: 0) {
-                    ColorPicker("自定义背景色", selection: customBgColorBinding, supportsOpacity: false)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
+                    Menu {
+                        Button {
+                            themeManager.selectReaderPack(nil)
+                            onTypographyChanged()
+                        } label: {
+                            HStack {
+                                Text("跟随全局主题")
+                                if dedicatedReaderPack == nil { Image(systemName: "checkmark") }
+                            }
+                        }
+                        Divider()
+                        ForEach(themeManager.allPacks) { pack in
+                            Button {
+                                themeManager.selectReaderPack(pack.id)
+                                if pack.readerPaper.linkPaperColors {
+                                    settings.followThemePaperColors = true
+                                }
+                                if let preset = pack.typographyPreset {
+                                    settings.applyTypographyPreset(preset)
+                                }
+                                onTypographyChanged()
+                            } label: {
+                                HStack {
+                                    Text(pack.name)
+                                    if dedicatedReaderPack?.id == pack.id { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    } label: {
+                        appearanceActionRow(
+                            icon: dedicatedReaderPack == nil ? "paintpalette" : "paintpalette.fill",
+                            title: "阅读独立主题",
+                            value: dedicatedReaderPack?.name ?? "跟随全局主题"
+                        )
+                    }
+
+                    if let bookID {
+                        Divider().opacity(0.35).padding(.horizontal, 14)
+
+                        Menu {
+                            Button {
+                                themeManager.bindTheme(nil, for: bookID)
+                                onTypographyChanged()
+                            } label: {
+                                HStack {
+                                    Text(dedicatedReaderPack == nil ? "跟随全局主题" : "跟随阅读主题")
+                                    if boundName == nil { Image(systemName: "checkmark") }
+                                }
+                            }
+                            Divider()
+                            ForEach(themeManager.allPacks) { pack in
+                                Button {
+                                    themeManager.bindTheme(pack.id, for: bookID)
+                                    if pack.readerPaper.linkPaperColors {
+                                        settings.followThemePaperColors = true
+                                    }
+                                    if let preset = pack.typographyPreset {
+                                        settings.applyTypographyPreset(preset)
+                                    }
+                                    onTypographyChanged()
+                                } label: {
+                                    HStack {
+                                        Text(pack.name)
+                                        if themeManager.boundThemePackID(for: bookID) == pack.id {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            appearanceActionRow(
+                                icon: boundName == nil ? "book.pages" : "sparkles",
+                                title: "本书专属主题",
+                                value: boundName ?? "未单独绑定"
+                            )
+                        }
+                    }
 
                     Divider().opacity(0.35).padding(.horizontal, 14)
 
-                    ColorPicker("自定义文字色", selection: customTextColorBinding, supportsOpacity: false)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
+                    Button {
+                        if activePack.isBuiltIn {
+                            do {
+                                let cloned = try themeManager.duplicatePack(
+                                    activePack,
+                                    name: "\(activePack.name) · 定制",
+                                    activateGlobal: false
+                                )
+                                themeManager.selectReaderPack(cloned.id)
+                                openThemeEditor(cloned)
+                            } catch {
+                                themeSaveError = error.localizedDescription
+                            }
+                        } else {
+                            openThemeEditor(activePack)
+                        }
+                    } label: {
+                        appearanceActionRow(
+                            icon: "photo.on.rectangle.angled",
+                            title: "编辑壁纸与版式",
+                            value: activePack.name
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
                 .studyCard(palette, cornerRadius: 16)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("推荐配色组合")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.inkMuted)
-                        .padding(.horizontal, 2)
+                // Card 3: Custom Color Pickers & Curated Swatches
+                VStack(spacing: 10) {
+                    VStack(spacing: 0) {
+                        ColorPicker("自定义背景色", selection: customBgColorBinding, supportsOpacity: false)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+
+                        Divider().opacity(0.35).padding(.horizontal, 14)
+
+                        ColorPicker("自定义文字色", selection: customTextColorBinding, supportsOpacity: false)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                    }
+                    .studyCard(palette, cornerRadius: 16)
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                         ForEach(curatedSwatches, id: \.name) { swatch in
                             let bgCol = Color(uiColor: UIColor(hexString: swatch.bg) ?? .white)
                             let fgCol = Color(uiColor: UIColor(hexString: swatch.fg) ?? .black)
                             Button {
+                                settings.followThemePaperColors = false
                                 settings.customBackgroundHex = swatch.bg
                                 settings.customTextHex = swatch.fg
                                 settings.theme = .custom
@@ -199,6 +357,52 @@ extension ReaderSettingsSheet {
         }
     }
 
+    private func paperSwatchCard(
+        label: String,
+        background: Color,
+        foreground: Color,
+        selected: Bool
+    ) -> some View {
+        VStack(spacing: 3) {
+            Text("Aa")
+                .font(.bookSerif(size: 15, weight: .bold))
+                .foregroundStyle(foreground)
+            Text(label)
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .foregroundStyle(foreground.opacity(0.86))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, minHeight: 50)
+        .background(background, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(selected ? palette.accent : palette.cardBorder, lineWidth: selected ? 2.2 : 0.9)
+        )
+    }
+
+    private func appearanceActionRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(palette.accent)
+                .frame(width: 22)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(palette.inkMuted)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .contentShape(Rectangle())
+    }
+
     // MARK: - Subpage 3: Fine Typography Sliders & Script
 
     var fineTypographySubpage: some View {
@@ -210,6 +414,69 @@ extension ReaderSettingsSheet {
 
         return ScrollView {
             VStack(spacing: 12) {
+                // Font Selector & 3 Quick Spacing Presets
+                VStack(spacing: 10) {
+                    Button {
+                        fontBackTarget = .fineTypography
+                        subpage = .fonts
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("阅读字体")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            Text(settings.activeFontDisplayName)
+                                .font(Font(settings.typographyConfig.resolvedUIFont(size: 14, weight: .medium)))
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().opacity(0.35)
+
+                    HStack(spacing: 8) {
+                        ForEach(SpacingPreset.allCases) { preset in
+                            let selected = (activeSpacingPreset == preset)
+                            Button {
+                                settings.lineSpacing = preset.lineSpacing
+                                settings.paragraphSpacing = preset.paragraphSpacing
+                                settings.horizontalMargin = preset.horizontalMargin
+                                onTypographyChanged()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    VStack(alignment: .leading, spacing: preset.iconLineGap) {
+                                        Capsule().frame(width: 16, height: 1.5)
+                                        Capsule().frame(width: 16, height: 1.5)
+                                        Capsule().frame(width: 10, height: 1.5)
+                                    }
+                                    .foregroundStyle(selected ? palette.accent : palette.inkMuted)
+                                    Text(preset.rawValue)
+                                        .font(.caption.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(
+                                    selected ? palette.accent.opacity(0.14) : palette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.4)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
                 LazyVGrid(columns: twoColumns, spacing: 10) {
                     compactGridStepperCell(title: "字号") {
                         CapsuleNumericStepper(
@@ -518,11 +785,174 @@ extension ReaderSettingsSheet {
         }
     }
 
-    var ergonomicsSubpage: some View {
+    // MARK: - Subpage 4: Page Turn Modes & Auto-Paging
+
+    var pageTurnSubpage: some View {
         @Bindable var settings = settings
+        let twoColumns = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ]
 
         return ScrollView {
             VStack(spacing: 12) {
+                LazyVGrid(columns: twoColumns, spacing: 10) {
+                    ForEach(PageTurnMode.allCases) { mode in
+                        let selected = (settings.pageTurnMode == mode)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                settings.pageTurnMode = mode
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: mode.systemIcon)
+                                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mode.displayName)
+                                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
+                                        .lineLimit(1)
+                                    Text(mode.shortDescription)
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .background(
+                                selected ? palette.accent.opacity(0.14) : palette.cardElevated,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(selected ? palette.accent : palette.cardBorder, lineWidth: selected ? 1.5 : 0.8)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+                .studyCard(palette, cornerRadius: 16)
+
+                VStack(spacing: 10) {
+                    if let onToggleAutoPaging {
+                        Button(action: onToggleAutoPaging) {
+                            HStack(spacing: 8) {
+                                Image(systemName: isAutoPaging ? "pause.circle.fill" : "play.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(palette.accent)
+                                Text(isAutoPaging ? "停止自动翻页" : "开启自动翻页")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Spacer()
+                                Text(isAutoPaging ? "运行中" : "已关闭")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(isAutoPaging ? palette.accent : palette.inkMuted)
+                            }
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.35)
+                    }
+
+                    sliderRow(title: "自动翻页间隔", valueText: "\(Int(settings.autoPageIntervalSeconds)) 秒/页") {
+                        Slider(value: $settings.autoPageIntervalSeconds, in: 3...20, step: 1)
+                            .tint(palette.accent)
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
+        }
+    }
+
+    // MARK: - Subpage 5: Preferences, Utilities & Tap Zones
+
+    var ergonomicsSubpage: some View {
+        @Bindable var settings = settings
+        let activeHighlightCount = highlightRuleStore.enabledRules(forBookTitle: bookTitle).count
+
+        return ScrollView {
+            VStack(spacing: 12) {
+                // Utility Actions: Search, Highlight Rules, Offline Cache
+                VStack(spacing: 0) {
+                    if let onOpenInBookSearch {
+                        Button(action: onOpenInBookSearch) {
+                            appearanceActionRow(
+                                icon: "magnifyingglass",
+                                title: "书内全文搜索",
+                                value: "定位章节"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.35).padding(.horizontal, 14)
+                    }
+
+                    Button {
+                        showHighlightRules = true
+                    } label: {
+                        appearanceActionRow(
+                            icon: "highlighter",
+                            title: "正文高亮规则",
+                            value: activeHighlightCount > 0 ? "\(activeHighlightCount) 条启用" : "未启用"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    if canBatchCache {
+                        Divider().opacity(0.35).padding(.horizontal, 14)
+
+                        if isBatchCaching {
+                            Button {
+                                onCancelBatchCache?()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ProgressView()
+                                        .tint(palette.accent)
+                                        .scaleEffect(0.75)
+                                        .frame(width: 22)
+                                    Text("正在离线缓存（\(batchCacheCompleted)/\(batchCacheTotal)）")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.accent)
+                                    Spacer()
+                                    Text("停止")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 46)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Menu {
+                                Button("加入队列：后 50 章") { onBatchCache?(50) }
+                                Button("加入队列：后 100 章") { onBatchCache?(100) }
+                                Button("加入队列：全本剩余章节") { onBatchCache?(nil) }
+                                Divider()
+                                Button("查看离线下载中心") { showOfflineDownloads = true }
+                            } label: {
+                                appearanceActionRow(
+                                    icon: "arrow.down.circle",
+                                    title: "离线下载后续章节",
+                                    value: "选择范围"
+                                )
+                            }
+                        }
+                    }
+                }
+                .studyCard(palette, cornerRadius: 16)
+
                 VStack(spacing: 10) {
                     Toggle("页脚显示实时时间与电量", isOn: $settings.showFooterTimeAndBattery)
                         .onChange(of: settings.showFooterTimeAndBattery) { _, _ in onTypographyChanged() }
@@ -544,15 +974,7 @@ extension ReaderSettingsSheet {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
-                    tapZoneEditor
-                VStack(spacing: 6) {
-                    sliderRow(title: "自动翻页间隔", valueText: "\(Int(settings.autoPageIntervalSeconds)) 秒/页") {
-                        Slider(value: $settings.autoPageIntervalSeconds, in: 3...20, step: 1)
-                            .tint(palette.accent)
-                    }
-                }
-                .padding(14)
-                .studyCard(palette, cornerRadius: 16)
+                tapZoneEditor
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 18)

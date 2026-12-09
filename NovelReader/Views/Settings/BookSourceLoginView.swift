@@ -127,6 +127,19 @@ struct BookSourceLoginView: View {
         .task(id: uiBridge.loginRefreshTokens[source.bookSourceUrl]) {
             await initializeLoginUI()
         }
+        .onAppear {
+            uiBridge.suppressToastOverlayCount += 1
+        }
+        .onDisappear {
+            uiBridge.suppressToastOverlayCount = max(0, uiBridge.suppressToastOverlayCount - 1)
+            uiBridge.dismissToast()
+        }
+        .onChange(of: uiBridge.toastMessage) { _, newToast in
+            guard let newToast, !newToast.isEmpty, !isRunningAction else { return }
+            if lastActionOutput == nil || lastActionOutput != newToast {
+                lastActionOutput = newToast
+            }
+        }
     }
 
     // MARK: - Dynamic Select Options Card (e.g. 评论 / 作家说)
@@ -260,28 +273,47 @@ struct BookSourceLoginView: View {
                     .foregroundStyle(palette.inkSecondary)
                 Spacer()
             } else if let output = lastActionOutput {
-                Image(systemName: lastActionFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(lastActionFailed ? palette.inkSecondary : palette.accent)
-                    .padding(.top, 1)
-                Text(output)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(palette.inkPrimary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        lastActionOutput = nil
+                let isTabular = output.contains("┌") || output.contains("├") || output.contains("└") || output.contains("│")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: lastActionFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(lastActionFailed ? palette.inkSecondary : palette.accent)
+                        Text(lastActionFailed ? "执行异常" : "执行结果")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer(minLength: 4)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                lastActionOutput = nil
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(palette.inkMuted)
+                                .frame(width: 28, height: 28)
+                                .background(palette.cardElevated, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭结果")
                     }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(palette.inkMuted)
-                        .frame(width: 24, height: 24)
-                        .background(palette.cardElevated, in: Circle())
+
+                    if isTabular {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(output)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(palette.inkPrimary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: true, vertical: true)
+                        }
+                    } else {
+                        Text(output)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(palette.inkPrimary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(13)

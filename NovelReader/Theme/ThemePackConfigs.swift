@@ -160,44 +160,6 @@ enum TTSHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-enum ShelfPlankStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case warmWood
-    case darkWalnut
-    case minimalLine
-    case frostedGlass
-    case none
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .warmWood: return "暖木书板"
-        case .darkWalnut: return "深胡桃木"
-        case .minimalLine: return "极简细线"
-        case .frostedGlass: return "磨砂托板"
-        case .none: return "宣纸留白"
-        }
-    }
-}
-
-enum DockChromeStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case liquidGlass
-    case frostedCapsule
-    case solidPaper
-    case compactIcons
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .liquidGlass: return "iOS 27 液态玻璃"
-        case .frostedCapsule: return "磨砂胶囊"
-        case .solidPaper: return "纸卡实色"
-        case .compactIcons: return "极简纯图标"
-        }
-    }
-}
-
 enum LiquidGlassMaterialStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case clear
     case regular
@@ -286,20 +248,6 @@ enum ReaderProgressBarStyle: String, CaseIterable, Identifiable, Codable, Sendab
     }
 }
 
-enum ReaderHUDStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case liquidOrbs
-    case compactBar
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .liquidOrbs: return "独立液态浮球"
-        case .compactBar: return "贴边极简条"
-        }
-    }
-}
-
 enum ReaderTextAlignmentMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case justified
     case leading
@@ -315,60 +263,6 @@ enum ReaderTextAlignmentMode: String, CaseIterable, Identifiable, Codable, Senda
 
     var nsTextAlignment: NSTextAlignment {
         self == .leading ? .left : .justified
-    }
-}
-
-enum ReaderBackdropArtwork: String, CaseIterable, Identifiable, Codable, Sendable {
-    case none
-    case inkBamboo
-    case mistyMountains
-    case plumBlossom
-    case nightStardust
-    case classicDoubleFrame
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .none: return "无内置底图"
-        case .inkBamboo: return "淡墨竹影"
-        case .mistyMountains: return "远山青黛"
-        case .plumBlossom: return "梅枝宣纸"
-        case .nightStardust: return "暗夜星尘"
-        case .classicDoubleFrame: return "古籍页框"
-        }
-    }
-}
-
-enum CoverlessBookStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case clothHardcover
-    case threadBound
-    case modernMinimal
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .clothHardcover: return "布面精装竖排"
-        case .threadBound: return "线装古籍蓝皮"
-        case .modernMinimal: return "极简现代横排"
-        }
-    }
-}
-
-enum AudiobookStageStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case ambientGlow
-    case vinylStudio
-    case paperDesk
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .ambientGlow: return "书房柔光"
-        case .vinylStudio: return "黑胶唱片"
-        case .paperDesk: return "宣纸案头"
-        }
     }
 }
 
@@ -410,7 +304,6 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     var showHeaderDivider: Bool
     var chromeStyle: ReaderHeaderFooterStyle
     var progressBarStyle: ReaderProgressBarStyle
-    var hudStyle: ReaderHUDStyle
 
     init(
         headerLeft: ReaderMarginSlot = .chapterTitle,
@@ -423,8 +316,7 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         opacity: Double = 0.55,
         showHeaderDivider: Bool = false,
         chromeStyle: ReaderHeaderFooterStyle = .minimal,
-        progressBarStyle: ReaderProgressBarStyle = .hairline,
-        hudStyle: ReaderHUDStyle = .liquidOrbs
+        progressBarStyle: ReaderProgressBarStyle = .hairline
     ) {
         self.headerLeft = headerLeft
         self.headerCenter = headerCenter
@@ -437,7 +329,6 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         self.showHeaderDivider = showHeaderDivider
         self.chromeStyle = chromeStyle
         self.progressBarStyle = progressBarStyle
-        self.hudStyle = hudStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -453,7 +344,6 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         showHeaderDivider = try c.decodeIfPresent(Bool.self, forKey: .showHeaderDivider) ?? false
         chromeStyle = decodeLenientEnum(ReaderHeaderFooterStyle.self, c, key: .chromeStyle, fallback: .minimal)
         progressBarStyle = decodeLenientEnum(ReaderProgressBarStyle.self, c, key: .progressBarStyle, fallback: .hairline)
-        hudStyle = decodeLenientEnum(ReaderHUDStyle.self, c, key: .hudStyle, fallback: .liquidOrbs)
     }
 
     static let `default` = ReaderHeaderFooterConfig()
@@ -557,10 +447,6 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var backgroundOverlayOpacity: Double
     var cardCornerRadius: Double
     var cardOpacity: Double
-    var shelfPlankStyle: ShelfPlankStyle
-    var dockStyle: DockChromeStyle
-    var coverlessBookStyle: CoverlessBookStyle
-    var audiobookStageStyle: AudiobookStageStyle
     var glassStyle: LiquidGlassMaterialStyle
     var glassTintHex: String?
     var darkGlassTintHex: String?
@@ -577,17 +463,13 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkBackgroundImageFilename: String? = nil,
         backgroundBlur: Double = 0,
         backgroundOverlayOpacity: Double = 0.65,
-        cardCornerRadius: Double = 18,
+        cardCornerRadius: Double = 20,
         cardOpacity: Double = 1.0,
-        shelfPlankStyle: ShelfPlankStyle = .warmWood,
-        dockStyle: DockChromeStyle = .liquidGlass,
-        coverlessBookStyle: CoverlessBookStyle = .clothHardcover,
-        audiobookStageStyle: AudiobookStageStyle = .ambientGlow,
-        glassStyle: LiquidGlassMaterialStyle = .regular,
+        glassStyle: LiquidGlassMaterialStyle = .clear,
         glassTintHex: String? = nil,
         darkGlassTintHex: String? = nil,
         glassTintOpacity: Double = 0.0,
-        titleFontStyle: ThemeTitleFontStyle = .bookSerif,
+        titleFontStyle: ThemeTitleFontStyle = .systemModern,
         listDensity: ThemeListDensity = .standard
     ) {
         self.accentHex = accentHex
@@ -600,10 +482,6 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.cardCornerRadius = cardCornerRadius
         self.cardOpacity = cardOpacity
-        self.shelfPlankStyle = shelfPlankStyle
-        self.dockStyle = dockStyle
-        self.coverlessBookStyle = coverlessBookStyle
-        self.audiobookStageStyle = audiobookStageStyle
         self.glassStyle = glassStyle
         self.glassTintHex = glassTintHex
         self.darkGlassTintHex = darkGlassTintHex
@@ -622,17 +500,13 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
         backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)
         backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
-        cardCornerRadius = clampedThemeDouble(c, key: .cardCornerRadius, fallback: 18, max: 100)
+        cardCornerRadius = clampedThemeDouble(c, key: .cardCornerRadius, fallback: 20, max: 100)
         cardOpacity = clampedThemePercentage(c, key: .cardOpacity, fallback: 1.0)
-        shelfPlankStyle = decodeLenientEnum(ShelfPlankStyle.self, c, key: .shelfPlankStyle, fallback: .warmWood)
-        dockStyle = decodeLenientEnum(DockChromeStyle.self, c, key: .dockStyle, fallback: .frostedCapsule)
-        coverlessBookStyle = decodeLenientEnum(CoverlessBookStyle.self, c, key: .coverlessBookStyle, fallback: .clothHardcover)
-        audiobookStageStyle = decodeLenientEnum(AudiobookStageStyle.self, c, key: .audiobookStageStyle, fallback: .ambientGlow)
-        glassStyle = decodeLenientEnum(LiquidGlassMaterialStyle.self, c, key: .glassStyle, fallback: .regular)
+        glassStyle = decodeLenientEnum(LiquidGlassMaterialStyle.self, c, key: .glassStyle, fallback: .clear)
         glassTintHex = try c.decodeIfPresent(String.self, forKey: .glassTintHex)
         darkGlassTintHex = try c.decodeIfPresent(String.self, forKey: .darkGlassTintHex)
         glassTintOpacity = clampedThemePercentage(c, key: .glassTintOpacity, fallback: 0.0)
-        titleFontStyle = decodeLenientEnum(ThemeTitleFontStyle.self, c, key: .titleFontStyle, fallback: .bookSerif)
+        titleFontStyle = decodeLenientEnum(ThemeTitleFontStyle.self, c, key: .titleFontStyle, fallback: .systemModern)
         listDensity = decodeLenientEnum(ThemeListDensity.self, c, key: .listDensity, fallback: .standard)
     }
 
@@ -657,7 +531,6 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var backgroundOverlayOpacity: Double
     var texture: ReaderPaperTexture
     var textureIntensity: Double
-    var backdropArtwork: ReaderBackdropArtwork
     var linkPaperColors: Bool
     var lightBackgroundHex: String?
     var lightTextHex: String?
@@ -675,7 +548,6 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         backgroundOverlayOpacity: Double = 0.65,
         texture: ReaderPaperTexture = .none,
         textureIntensity: Double = 0.45,
-        backdropArtwork: ReaderBackdropArtwork = .none,
         linkPaperColors: Bool = false,
         lightBackgroundHex: String? = nil,
         lightTextHex: String? = nil,
@@ -692,7 +564,6 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.texture = texture
         self.textureIntensity = textureIntensity
-        self.backdropArtwork = backdropArtwork
         self.linkPaperColors = linkPaperColors
         self.lightBackgroundHex = lightBackgroundHex
         self.lightTextHex = lightTextHex
@@ -712,7 +583,6 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
         texture = decodeLenientEnum(ReaderPaperTexture.self, c, key: .texture, fallback: .none)
         textureIntensity = clampedThemePercentage(c, key: .textureIntensity, fallback: 0.45)
-        backdropArtwork = decodeLenientEnum(ReaderBackdropArtwork.self, c, key: .backdropArtwork, fallback: .none)
         linkPaperColors = try c.decodeIfPresent(Bool.self, forKey: .linkPaperColors) ?? false
         lightBackgroundHex = try c.decodeIfPresent(String.self, forKey: .lightBackgroundHex)
         lightTextHex = try c.decodeIfPresent(String.self, forKey: .lightTextHex)

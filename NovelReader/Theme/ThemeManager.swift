@@ -11,6 +11,7 @@ final class ThemeManager {
 
     private enum Keys {
         static let activePackID = "theme.activePackID"
+        static let readerPackID = "theme.readerPackID"
         static let appearanceMode = "theme.appearanceMode"
         static let autoSwitchDayNightPacks = "theme.autoSwitchDayNightPacks"
         static let dayPackID = "theme.dayPackID"
@@ -46,6 +47,16 @@ final class ThemeManager {
     var activePackID: String {
         didSet {
             defaults.set(activePackID, forKey: Keys.activePackID)
+        }
+    }
+    /// Optional independent theme pack dedicated to the Reader (`nil` = follow global theme).
+    var readerPackID: String? {
+        didSet {
+            if let readerPackID, !readerPackID.isEmpty {
+                defaults.set(readerPackID, forKey: Keys.readerPackID)
+            } else {
+                defaults.removeObject(forKey: Keys.readerPackID)
+            }
         }
     }
     var appearanceMode: AppAppearanceMode {
@@ -129,6 +140,8 @@ final class ThemeManager {
         let savedID = defaults.string(forKey: Keys.activePackID)
             ?? ThemePack.builtInID(for: .pureGlass)
         self.activePackID = savedID
+        let savedReaderID = defaults.string(forKey: Keys.readerPackID)
+        self.readerPackID = (savedReaderID?.isEmpty == false) ? savedReaderID : nil
         self.appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
         self.autoSwitchDayNightPacks = defaults.object(forKey: Keys.autoSwitchDayNightPacks) as? Bool ?? false
         self.dayPackID = defaults.string(forKey: Keys.dayPackID)
@@ -151,6 +164,9 @@ final class ThemeManager {
         if !validIDs.contains(activePackID) {
             activePackID = ThemePack.builtInID(for: .pureGlass)
         }
+        if let readerID = readerPackID, !validIDs.contains(readerID) {
+            readerPackID = nil
+        }
         if !validIDs.contains(dayPackID) {
             dayPackID = ThemePack.builtInID(for: .pureGlass)
         }
@@ -170,6 +186,12 @@ final class ThemeManager {
     var activePack: ThemePack {
         allPacks.first(where: { $0.id == activePackID })
             ?? ThemePack.builtInPacks[0]
+    }
+
+    /// Explicitly selected independent reader theme pack, or `nil` when following the global theme.
+    var readerPack: ThemePack? {
+        guard let readerPackID, !readerPackID.isEmpty else { return nil }
+        return allPacks.first(where: { $0.id == readerPackID })
     }
 
     /// Evaluates whether the given wall-clock date falls inside `[nightStartMinutes, nightEndMinutes)` (supports overnight wrap).
@@ -268,9 +290,33 @@ final class ThemeManager {
         return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }
 
+    /// Returns the active reader theme pack, honoring:
+    /// 1) per-book theme binding, 2) explicit independent `readerPackID`, 3) global `effectivePack`.
+    func effectiveReaderPack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
+        _ = scheduleTick
+        if let overrideBookID = activeBookOverrideID,
+           let boundID = bookThemeBindings[overrideBookID.uuidString],
+           let boundPack = allPacks.first(where: { $0.id == boundID }) {
+            return boundPack
+        }
+        if let dedicated = readerPack {
+            return dedicated
+        }
+        return effectivePack(for: colorScheme, at: date)
+    }
+
     func selectPack(_ id: String) {
         guard allPacks.contains(where: { $0.id == id }) else { return }
         activePackID = id
+    }
+
+    func selectReaderPack(_ id: String?) {
+        guard let id, !id.isEmpty else {
+            readerPackID = nil
+            return
+        }
+        guard allPacks.contains(where: { $0.id == id }) else { return }
+        readerPackID = id
     }
 
     func selectBuiltInSkin(_ skin: AppSkinKind) {
@@ -355,6 +401,9 @@ final class ThemeManager {
         guard persistCustomPacks(candidate) else { return false }
         if activePackID == id {
             activePackID = ThemePack.builtInID(for: removed.baseSkin)
+        }
+        if readerPackID == id {
+            readerPackID = nil
         }
         if dayPackID == id {
             dayPackID = ThemePack.builtInID(for: .pureGlass)
@@ -527,6 +576,10 @@ final class ThemeManager {
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
         AppSkinPalette.palette(for: effectivePack(for: colorScheme), colorScheme: colorScheme)
+    }
+
+    func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {
+        AppSkinPalette.palette(for: effectiveReaderPack(for: colorScheme), colorScheme: colorScheme)
     }
 
     // MARK: - Persistence

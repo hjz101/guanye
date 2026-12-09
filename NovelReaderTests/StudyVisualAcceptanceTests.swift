@@ -53,13 +53,8 @@ final class StudyVisualAcceptanceTests: XCTestCase {
             let content = VStack(spacing: 24) {
                 StudyPageHeader(subtitle: "本地 TXT 与已导入封面", title: "书封材质", palette: palette)
                 HStack(alignment: .top, spacing: 16) {
-                    ForEach(CoverlessBookStyle.allCases) { style in
-                        VStack {
-                            HardcoverBookView(book: fixture.book, explicitCoverStyle: style)
-                                .frame(width: 100, height: 153)
-                            Text(style.displayName).font(.caption2).foregroundStyle(palette.inkSecondary)
-                        }
-                    }
+                    HardcoverBookView(book: fixture.book)
+                        .frame(width: 100, height: 153)
                 }
                 HStack(alignment: .top, spacing: 24) {
                     HardcoverBookView(book: fixture.coveredBook).frame(width: 132, height: 198)

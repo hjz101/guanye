@@ -2,7 +2,148 @@ import SwiftUI
 
 extension ThemeEditorView {
 
-    // MARK: - Section 3: Chapter Title Customization
+    // MARK: - Section 3: Unified Reader Typography, Title, Comments & Margins
+
+    var typographyBundleSection: some View {
+        VStack(spacing: 12) {
+            // 1. Optional Bundled Typography Preset (including letterSpacing, vertical margins & alignment)
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: Binding(
+                    get: { session.draft.typographyPreset != nil },
+                    set: { enabled in
+                        session.draft.typographyPreset = enabled ? settings.currentTypographyPreset() : nil
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("内嵌推荐阅读排版")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Text("应用主题或分享 .qtheme 时一并还原字体、间距与页边距")
+                            .font(.caption2)
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                    }
+                }
+                .tint(editorChromePalette.accent)
+
+                if let preset = session.draft.typographyPreset {
+                    let presetBinding = Binding<ThemeTypographyPreset>(
+                        get: { session.draft.typographyPreset ?? preset },
+                        set: { session.draft.typographyPreset = $0 }
+                    )
+
+                    Divider().opacity(0.3)
+
+                    HStack {
+                        Text("排版参数")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                        Spacer()
+                        Button("采集当前阅读排版") {
+                            session.draft.typographyPreset = settings.currentTypographyPreset()
+                            feedbackNotice = "已捕获当前阅读排版参数"
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack {
+                        Text("正文字体")
+                            .font(.subheadline)
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Spacer()
+                        Picker("正文字体", selection: presetBinding.fontFamily) {
+                            ForEach(ReaderFontFamily.allCases) { family in
+                                Text(family.displayName).tag(family)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(editorChromePalette.accent)
+                    }
+
+                    HStack {
+                        Text("对齐方式")
+                            .font(.subheadline)
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Spacer()
+                        Picker("对齐方式", selection: presetBinding.textAlignment) {
+                            ForEach(ReaderTextAlignmentMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 176)
+                    }
+
+                    labeledSlider("正文字号", valueText: "\(themeSafeInt(preset.fontSize)) pt") {
+                        Slider(value: presetBinding.fontSize, in: 14...30, step: 1)
+                            .tint(editorChromePalette.accent)
+                    }
+                    labeledSlider("行间距", valueText: "\(themeSafeInt(preset.lineSpacing)) pt") {
+                        Slider(value: presetBinding.lineSpacing, in: 4...22, step: 1)
+                            .tint(editorChromePalette.accent)
+                    }
+                    labeledSlider("段落间距", valueText: "\(themeSafeInt(preset.paragraphSpacing)) pt") {
+                        Slider(value: presetBinding.paragraphSpacing, in: 6...28, step: 2)
+                            .tint(editorChromePalette.accent)
+                    }
+                    labeledSlider("字间距", valueText: String(format: "%.1f pt", preset.letterSpacing)) {
+                        Slider(value: presetBinding.letterSpacing, in: -0.5...4.0, step: 0.5)
+                            .tint(editorChromePalette.accent)
+                    }
+                    labeledSlider("左右页边距", valueText: "\(themeSafeInt(preset.horizontalMargin)) pt") {
+                        Slider(value: presetBinding.horizontalMargin, in: 12...40, step: 2)
+                            .tint(editorChromePalette.accent)
+                    }
+                    labeledSlider("顶部留白", valueText: "\(themeSafeInt(preset.verticalMarginTop)) pt") {
+                        Slider(value: presetBinding.verticalMarginTop, in: 4...44, step: 2)
+                            .tint(editorChromePalette.accent)
+                    }
+                    labeledSlider("底部留白", valueText: "\(themeSafeInt(preset.verticalMarginBottom)) pt") {
+                        Slider(value: presetBinding.verticalMarginBottom, in: 4...44, step: 2)
+                            .tint(editorChromePalette.accent)
+                    }
+
+                    Toggle("首行缩进两字符", isOn: presetBinding.firstLineIndentEnabled)
+                        .font(.subheadline)
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                        .tint(editorChromePalette.accent)
+                }
+            }
+            .padding(14)
+            .studyCard(editorChromePalette)
+
+            // 2. Collapsible Secondary Groups (Shallow Level 1, Deep Level 2)
+            DisclosureGroup("章节标题样式") {
+                chapterTitleControls
+                    .padding(.top, 8)
+            }
+            .font(.subheadline.weight(.semibold))
+            .tint(editorChromePalette.accent)
+            .padding(14)
+            .studyCard(editorChromePalette)
+
+            DisclosureGroup("段评与神评样式") {
+                commentStyleControls
+                    .padding(.top, 8)
+            }
+            .font(.subheadline.weight(.semibold))
+            .tint(editorChromePalette.accent)
+            .padding(14)
+            .studyCard(editorChromePalette)
+
+            DisclosureGroup("页眉页脚与进度条") {
+                headerFooterControls
+                    .padding(.top, 8)
+            }
+            .font(.subheadline.weight(.semibold))
+            .tint(editorChromePalette.accent)
+            .padding(14)
+            .studyCard(editorChromePalette)
+        }
+    }
+
+    // MARK: - Chapter Title Customization
 
     var chapterTitleControls: some View {
         VStack(spacing: 12) {
@@ -355,20 +496,6 @@ extension ThemeEditorView {
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 196)
-                }
-
-                HStack {
-                    Text("阅读器悬浮 HUD")
-                        .font(.subheadline)
-                        .foregroundStyle(editorChromePalette.inkPrimary)
-                    Spacer()
-                    Picker("HUD", selection: $session.draft.headerFooter.hudStyle) {
-                        ForEach(ReaderHUDStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 176)
                 }
             }
             .padding(14)

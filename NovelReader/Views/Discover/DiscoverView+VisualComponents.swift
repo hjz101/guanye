@@ -74,9 +74,9 @@ extension DiscoverView {
                         )
                         .shadow(
                             color: palette.shelfShadow,
-                            radius: palette.usesHardShadow ? 0 : 12,
-                            x: palette.usesHardShadow ? 2.5 : 0,
-                            y: palette.usesHardShadow ? 2.5 : 6
+                            radius: 12,
+                            x: 0,
+                            y: 6
                         )
                 }
                 .overlay(

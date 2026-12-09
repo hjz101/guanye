@@ -368,8 +368,7 @@ struct ThemePackTests {
         #expect(decoded.readerPaper.texture == .none)
         #expect(decoded.readerPaper.linkPaperColors == false)
         #expect(decoded.chrome.darkAccentHex == nil)
-        #expect(decoded.chrome.shelfPlankStyle == .warmWood)
-        #expect(decoded.chrome.dockStyle == .frostedCapsule)
+        #expect(decoded.chrome.glassStyle == .clear)
         #expect(decoded.headerFooter.headerLeft == .chapterTitle)
         #expect(decoded.commentStyle.minHotCommentCount == 1)
     }
@@ -458,10 +457,10 @@ struct ThemePackTests {
         #expect(!rendered.contains("✦3"))
         #expect(rendered.contains("✦15"))
 
-        // 5. Round-trip share code with new headerFooter, shelfPlankStyle, dockStyle, typographyPreset
+        // 5. Round-trip share code with headerFooter, glassStyle, and typographyPreset
         var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精装")
-        custom.chrome.shelfPlankStyle = .frostedGlass
-        custom.chrome.dockStyle = .compactIcons
+        custom.chrome.glassStyle = .frosted
+        custom.chrome.listDensity = .airy
         custom.headerFooter = ReaderHeaderFooterConfig(
             headerLeft: .bookTitle,
             headerCenter: .none,
@@ -478,8 +477,8 @@ struct ThemePackTests {
 
         let code = try manager.exportShareCode(custom)
         let imported = try manager.importShareCode(code)
-        #expect(imported.chrome.shelfPlankStyle == .frostedGlass)
-        #expect(imported.chrome.dockStyle == .compactIcons)
+        #expect(imported.chrome.glassStyle == .frosted)
+        #expect(imported.chrome.listDensity == .airy)
         #expect(imported.headerFooter.headerLeft == .bookTitle)
         #expect(imported.headerFooter.showHeaderDivider == true)
         #expect(imported.typographyPreset?.fontFamily == .kaiti)
@@ -498,23 +497,7 @@ struct ThemePackTests {
         let fixedDarkInk = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: "#181512")
         #expect(ThemeContrastAuditor.contrastRatio(foreground: UIColor(hexString: fixedDarkInk)!, background: UIColor(hexString: "#181512")!) >= 7.0)
 
-        // 2. Built-in vector backdrop & frame rendering across all cases
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 360))
-        for art in ReaderBackdropArtwork.allCases where art != .none {
-            let rendered = renderer.image { ctx in
-                ReaderBackdropArtworkRenderer.draw(
-                    art,
-                    accent: UIColor(red: 0.72, green: 0.24, blue: 0.17, alpha: 1),
-                    ink: UIColor(red: 0.16, green: 0.13, blue: 0.10, alpha: 1),
-                    isDark: false,
-                    in: CGRect(x: 0, y: 0, width: 240, height: 360),
-                    context: ctx.cgContext
-                )
-            }
-            #expect(rendered.size.width == 240)
-        }
-
-        // 3. Per-book theme override + WebDAV custom theme & asset backup/restore
+        // 2. Per-book theme override + independent reader pack + WebDAV custom theme & asset backup/restore
         let suiteA = "test.theme.davA.\(UUID().uuidString)"
         let suiteB = "test.theme.davB.\(UUID().uuidString)"
         let defaultsA = UserDefaults(suiteName: suiteA)!
@@ -532,24 +515,27 @@ struct ThemePackTests {
 
         let storeA = ThemeAssetStore(directoryURL: assetDirA)
         let managerA = ThemeManager(defaults: defaultsA, storageDirectory: dirA, assetStore: storeA)
-        var custom = try managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步古籍")
-        custom.readerPaper.backdropArtwork = .classicDoubleFrame
-        custom.chrome.coverlessBookStyle = .threadBound
-        custom.chrome.audiobookStageStyle = .vinylStudio
+        var custom = try managerA.duplicatePack(ThemePack.builtInPacks[0], name: "云端同步琉璃")
+        custom.chrome.glassStyle = .frosted
+        custom.chrome.titleFontStyle = .rounded
 
         let tinyPNG = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { ctx in
             UIColor.brown.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
         }.pngData()!
         let savedBg = try storeA.saveImage(from: tinyPNG)
+        let savedDarkChrome = try storeA.saveImage(from: tinyPNG)
+        custom.chrome.darkBackgroundImageFilename = savedDarkChrome
         custom.readerPaper.darkBackgroundImageFilename = savedBg
         managerA.updatePack(custom)
+        managerA.selectReaderPack(custom.id)
 
         let bookID = UUID()
         managerA.bindTheme(custom.id, for: bookID)
         managerA.activeBookOverrideID = bookID
         #expect(managerA.effectivePack(for: .light).id == custom.id)
         managerA.activeBookOverrideID = nil
+        #expect(managerA.effectiveReaderPack(for: .light).id == custom.id)
 
         let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self])
         let modelConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -558,7 +544,9 @@ struct ThemePackTests {
 
         let payload = try WebDAVSyncService.buildPayload(from: ctx, themeManager: managerA)
         #expect(payload.themes?.customPacks.count == 1)
+        #expect(payload.themes?.readerPackID == custom.id)
         #expect(payload.themes?.assetsBase64?[savedBg] != nil)
+        #expect(payload.themes?.assetsBase64?[savedDarkChrome] != nil)
         #expect(payload.themes?.bookThemeBindings?[bookID.uuidString] == custom.id)
 
         // Restore into a fresh ThemeManager + AssetStore (simulating a brand-new device!)
@@ -567,15 +555,17 @@ struct ThemePackTests {
         let summary = try WebDAVSyncService.mergeRestore(payload, into: ctx, themeManager: managerB)
         #expect(summary.themesMerged == 1)
         let restoredPack = managerB.customPacks.first(where: { $0.id == custom.id })
-        #expect(restoredPack?.readerPaper.backdropArtwork == .classicDoubleFrame)
-        #expect(restoredPack?.chrome.coverlessBookStyle == .threadBound)
-        #expect(restoredPack?.chrome.audiobookStageStyle == .vinylStudio)
+        #expect(restoredPack?.chrome.glassStyle == .frosted)
+        #expect(restoredPack?.chrome.titleFontStyle == .rounded)
+        #expect(storeB.image(named: restoredPack?.chrome.darkBackgroundImageFilename) != nil)
         #expect(storeB.image(named: restoredPack?.readerPaper.darkBackgroundImageFilename) != nil)
+        #expect(managerB.readerPackID == custom.id)
         #expect(managerB.boundThemePackID(for: bookID) == custom.id)
 
-        // Deleting bound theme must automatically clear stale per-book binding
+        // Deleting bound theme must automatically clear stale per-book & reader-pack bindings
         managerB.deletePack(custom.id)
         #expect(managerB.boundThemePackID(for: bookID) == nil)
+        #expect(managerB.readerPackID == nil)
     }
 
     @Test @MainActor func themePackV3LiquidGlassAndDualChromeWallpaperRoundTrip() throws {
@@ -598,7 +588,6 @@ struct ThemePackTests {
         custom.chrome.listDensity = .airy
         custom.headerFooter.chromeStyle = .glassCapsule
         custom.headerFooter.progressBarStyle = .chapterTicks
-        custom.headerFooter.hudStyle = .liquidOrbs
         custom.typographyPreset = ThemeTypographyPreset(
             fontFamily: .songti,
             fontSize: 18,
@@ -626,5 +615,41 @@ struct ThemePackTests {
         let lightPalette = reloaded.resolvedPalette(colorScheme: .light)
         #expect(lightPalette.glassMaterialStyle == .clear)
         #expect(lightPalette.skinKind == .pureGlass)
+    }
+
+    @Test @MainActor func independentReaderThemeSelectionAndAll28IconSlots() throws {
+        let suiteName = "test.theme.split.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeSplit-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        manager.selectPack(ThemePack.builtInID(for: .pureGlass))
+        #expect(manager.readerPack == nil)
+        #expect(manager.effectiveReaderPack(for: .light).id == ThemePack.builtInID(for: .pureGlass))
+
+        // Select an independent reader pack without changing global UI pack
+        manager.selectReaderPack("builtin.warmIvoryGlass")
+        #expect(manager.activePackID == ThemePack.builtInID(for: .pureGlass))
+        #expect(manager.effectivePack(for: .light).id == ThemePack.builtInID(for: .pureGlass))
+        #expect(manager.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
+
+        // Per-book binding still overrides independent reader pack
+        let bookID = UUID()
+        manager.bindTheme(ThemePack.builtInID(for: .midnightPrism), for: bookID)
+        manager.activeBookOverrideID = bookID
+        #expect(manager.effectiveReaderPack(for: .light).id == ThemePack.builtInID(for: .midnightPrism))
+        manager.activeBookOverrideID = nil
+
+        // Persists across reload
+        let reloaded = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
+        #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
+
+        // All 28 icon slots remain available
+        #expect(ThemeIconSlot.allCases.count == 28)
     }
 }

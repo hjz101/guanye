@@ -316,16 +316,6 @@ struct ThemeFullscreenReaderPreview: View {
                 .ignoresSafeArea()
             }
 
-            if pack.readerPaper.backdropArtwork != .none {
-                ReaderBackdropArtworkView(
-                    artwork: pack.readerPaper.backdropArtwork,
-                    accentColor: accent,
-                    inkColor: paperTextColor,
-                    isDark: isDark
-                )
-                .ignoresSafeArea()
-            }
-
             VStack(spacing: 0) {
                 // Header Margin
                 VStack(spacing: 4) {

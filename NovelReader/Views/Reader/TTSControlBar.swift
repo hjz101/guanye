@@ -122,15 +122,9 @@ struct TTSMiniPlayerBar: View {
         .padding(.vertical, embeddedInTabAccessory ? 4 : 8)
         .background {
             if !embeddedInTabAccessory {
-                if palette.usesHardShadow {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(palette.cardSurface)
-                        .shadow(color: palette.shelfShadow, radius: 0, x: 2.5, y: 2.5)
-                } else {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(.clear)
-                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                }
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(.clear)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))

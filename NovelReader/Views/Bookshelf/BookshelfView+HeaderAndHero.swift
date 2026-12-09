@@ -8,8 +8,12 @@ extension BookshelfView {
         @Bindable var settings = settings
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("追更雷达", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.bookSerif(size: 18, weight: .semibold))
+                HStack(spacing: 6) {
+                    ThemeSlotIconView(slot: .bookshelfRadar, size: 16, weight: .semibold)
+                        .foregroundStyle(palette.accent)
+                    Text("追更雷达")
+                        .font(.bookSerif(size: 18, weight: .semibold))
+                }
                 Spacer(minLength: 8)
                 Button(updateRadar.isRunning ? "取消检查" : "一键检查") {
                     if updateRadar.isRunning { updateRadar.cancel() }
@@ -218,7 +222,10 @@ extension BookshelfView {
                             showRadarPanel.toggle()
                         }
                     } label: {
-                        Label(showRadarPanel ? "隐藏追更雷达" : "打开追更雷达", systemImage: "dot.radiowaves.left.and.right")
+                        ThemeMenuLabel(
+                            title: showRadarPanel ? "隐藏追更雷达" : "打开追更雷达",
+                            slot: .bookshelfRadar
+                        )
                     }
                 } label: {
                     Image(systemName: "ellipsis")

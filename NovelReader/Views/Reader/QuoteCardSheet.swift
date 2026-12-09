@@ -30,14 +30,13 @@ struct QuoteCardSheet: View {
         let muted: Color
         let accent: Color
         let texture: ReaderPaperTexture
-        let artwork: ReaderBackdropArtwork
         let isDark: Bool
     }
 
     private func resolvedPalette(for style: CardStyle) -> ResolvedCardPalette {
         switch style {
         case .currentTheme:
-            let pack = themeManager.effectivePack(for: colorScheme)
+            let pack = themeManager.effectiveReaderPack(for: colorScheme)
             let isDark = (colorScheme == .dark)
             let linked = pack.readerPaper.resolvedPaperHexPair(isDark: isDark)
             let bg = linked.flatMap { UIColor(hexString: $0.backgroundHex) }.map { Color(uiColor: $0) }
@@ -51,21 +50,20 @@ struct QuoteCardSheet: View {
                 muted: ink.opacity(0.58),
                 accent: palette.accent,
                 texture: tex,
-                artwork: pack.readerPaper.backdropArtwork,
                 isDark: isDark
             )
         case .warmLinen:
             let material = AppSkinPalette.QuotePaperColors.warmLinen
-            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .xuanPaper, artwork: .none, isDark: false)
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .xuanPaper, isDark: false)
         case .parchment:
             let material = AppSkinPalette.QuotePaperColors.parchment
-            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .parchment, artwork: .none, isDark: false)
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .parchment, isDark: false)
         case .celadon:
             let material = AppSkinPalette.QuotePaperColors.celadon
-            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .xuanPaper, artwork: .none, isDark: false)
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .xuanPaper, isDark: false)
         case .walnutNight:
             let material = AppSkinPalette.QuotePaperColors.walnutNight
-            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .kraft, artwork: .none, isDark: true)
+            return ResolvedCardPalette(bg: material.paper, ink: material.ink, muted: material.ink.opacity(0.56), accent: material.accent, texture: .kraft, isDark: true)
         }
     }
 
@@ -186,14 +184,6 @@ struct QuoteCardSheet: View {
         return ZStack {
             resolved.bg
             ProceduralPaperTextureView(texture: resolved.texture, intensity: 0.55, isDark: resolved.isDark)
-            if resolved.artwork != .none {
-                ReaderBackdropArtworkView(
-                    artwork: resolved.artwork,
-                    accentColor: resolved.accent,
-                    inkColor: resolved.ink,
-                    isDark: resolved.isDark
-                )
-            }
 
             // Double classic bookcraft inner border
             RoundedRectangle(cornerRadius: 14, style: .continuous)

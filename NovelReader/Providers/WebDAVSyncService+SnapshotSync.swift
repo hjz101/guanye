@@ -75,7 +75,7 @@ extension WebDAVSyncService {
 
         let customPacks = themeManager.customPacks
         let themeDTO: ThemeBackupDTO?
-        if !customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty {
+        if !customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty || themeManager.readerPackID != nil {
             var assetsBase64: [String: String] = [:]
             var totalAssetBytes = 0
             let maxSingleFileBytes = 4 * 1024 * 1024
@@ -94,6 +94,7 @@ extension WebDAVSyncService {
             themeDTO = ThemeBackupDTO(
                 customPacks: customPacks,
                 activePackID: themeManager.activePackID,
+                readerPackID: themeManager.readerPackID,
                 bookThemeBindings: themeManager.bookThemeBindings.isEmpty ? nil : themeManager.bookThemeBindings,
                 assetsBase64: assetsBase64.isEmpty ? nil : assetsBase64
             )
@@ -382,6 +383,7 @@ extension WebDAVSyncService {
             for rawPack in themeBackup.customPacks where !rawPack.isBuiltIn {
                 var pack = rawPack
                 pack.chrome.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.backgroundImageFilename)
+                pack.chrome.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.chrome.darkBackgroundImageFilename)
                 pack.readerPaper.backgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.backgroundImageFilename)
                 pack.readerPaper.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.darkBackgroundImageFilename)
                 var icons: [String: ThemeIconOverride] = [:]
@@ -399,6 +401,9 @@ extension WebDAVSyncService {
                 themesMerged += 1
             }
 
+            if let readerID = themeBackup.readerPackID {
+                themeManager.selectReaderPack(readerID)
+            }
             if let bindings = themeBackup.bookThemeBindings {
                 for (bookKey, packID) in bindings {
                     if let uuid = UUID(uuidString: bookKey) {

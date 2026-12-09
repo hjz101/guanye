@@ -208,6 +208,7 @@ struct ReadingSessionBackupDTO: Codable, Sendable {
 struct ThemeBackupDTO: Codable, Sendable {
     let customPacks: [ThemePack]
     let activePackID: String?
+    var readerPackID: String? = nil
     let bookThemeBindings: [String: String]?
     /// Referenced custom wallpaper & icon files encoded as base64 (capped for fast JSON sync).
     let assetsBase64: [String: String]?

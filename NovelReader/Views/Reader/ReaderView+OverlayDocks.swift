@@ -60,31 +60,42 @@ extension ReaderView {
 
                     Menu {
                         Button {
+                            vm.toggleBookmark()
+                            showQuickToast(vm.isCurrentPositionBookmarked ? "已添加书签" : "已移除书签")
+                        } label: {
+                            ThemeMenuLabel(
+                                title: vm.isCurrentPositionBookmarked ? "取消本页书签" : "添加本页书签",
+                                slot: .readerBookmark,
+                                fallbackSymbol: vm.isCurrentPositionBookmarked ? "bookmark.fill" : "bookmark"
+                            )
+                        }
+
+                        Button {
                             aiCompanionInitialQuery = ""
                             showHUD = false
                             showAICompanion = true
                         } label: {
-                            Label("AI 伴读助手", systemImage: "sparkles")
+                            ThemeMenuLabel(title: "AI 伴读助手", slot: .readerAI)
                         }
 
                         Button {
                             showSourceSwitch = true
                         } label: {
-                            Label("切换书源", systemImage: "arrow.triangle.2.circlepath")
+                            ThemeMenuLabel(title: "切换书源", slot: .readerSourceSwitch)
                         }
 
                         Button {
                             showHUD = false
                             showInBookSearch = true
                         } label: {
-                            Label("书内搜索", systemImage: "magnifyingglass")
+                            ThemeMenuLabel(title: "书内搜索", slot: .readerSearch)
                         }
 
                         Button {
                             showHUD = false
                             showHighlightRules = true
                         } label: {
-                            Label("正文高亮规则", systemImage: "highlighter")
+                            ThemeMenuLabel(title: "正文高亮规则", slot: .readerHighlight)
                         }
 
                         if book.sourceType == .localEPUB {
@@ -112,7 +123,11 @@ extension ReaderView {
                                 startAutoPaging(vm: vm)
                             }
                         } label: {
-                            Label(isAutoPaging ? "停止自动翻页" : "开启自动翻页", systemImage: isAutoPaging ? "pause.circle" : "play.circle")
+                            ThemeMenuLabel(
+                                title: isAutoPaging ? "停止自动翻页" : "开启自动翻页",
+                                slot: .readerAutoPage,
+                                fallbackSymbol: isAutoPaging ? "pause.circle" : "play.circle"
+                            )
                         }
                     } label: {
                         Image(systemName: "ellipsis")

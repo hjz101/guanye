@@ -306,3 +306,27 @@ struct ThemeTabLabel: View {
         }
     }
 }
+
+/// Menu-friendly label supporting both custom SF Symbol and custom PNG/JPG overrides inside SwiftUI `Menu`.
+struct ThemeMenuLabel: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+
+    let title: String
+    let slot: ThemeIconSlot
+    var fallbackSymbol: String? = nil
+
+    var body: some View {
+        let ov = themeManager.effectivePack(for: colorScheme).iconOverrides[slot.rawValue]
+        if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
+            Label {
+                Text(title)
+            } icon: {
+                Image(uiImage: scaled)
+            }
+        } else {
+            let symbol = (ov?.symbolName?.isEmpty == false) ? ov!.symbolName! : (fallbackSymbol ?? slot.defaultSymbol)
+            Label(title, systemImage: symbol)
+        }
+    }
+}

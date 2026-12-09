@@ -4,7 +4,7 @@ import UIKit
 // MARK: - Miniature Paper & Title Specimen Thumbnail
 
 /// Visual book-page thumbnail showing a theme pack's actual paper color, texture,
-/// vector backdrop artwork, wallpaper, chapter title decoration, and ink contrast.
+/// wallpaper, chapter title decoration, and ink contrast.
 struct ThemePaperSpecimenView: View {
     let pack: ThemePack
     let colorScheme: ColorScheme
@@ -40,7 +40,7 @@ struct ThemePaperSpecimenView: View {
     var body: some View {
         let accent = previewPalette.accent
         let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
-            ?? pack.chrome.backgroundImageFilename
+            ?? pack.chrome.resolvedBackgroundImageFilename(isDark: isDark)
 
         ZStack {
             paperBackground
@@ -56,15 +56,6 @@ struct ThemePaperSpecimenView: View {
                 ProceduralPaperTextureView(
                     texture: pack.readerPaper.texture,
                     intensity: pack.readerPaper.textureIntensity,
-                    isDark: isDark
-                )
-            }
-
-            if pack.readerPaper.backdropArtwork != .none {
-                ReaderBackdropArtworkView(
-                    artwork: pack.readerPaper.backdropArtwork,
-                    accentColor: accent,
-                    inkColor: paperInk,
                     isDark: isDark
                 )
             }

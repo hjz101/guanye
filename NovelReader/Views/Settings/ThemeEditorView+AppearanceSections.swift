@@ -41,7 +41,7 @@ extension ThemeEditorView {
             // Curated Study Color Palettes
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("书房精选色板（一键配齐日/夜）")
+                    Text("精选双态色板（一键配齐日/夜）")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkMuted)
                     Spacer()
@@ -177,7 +177,7 @@ extension ThemeEditorView {
                     }
                 }
 
-                if let filename = session.draft.chrome.backgroundImageFilename,
+                if let filename = session.draft.chrome.resolvedBackgroundImageFilename(isDark: previewIsDark),
                    let img = themeManager.assetStore.image(named: filename) {
                     Button {
                         applyExtractedColors(from: img, sourceLabel: "全局壁纸")
@@ -246,6 +246,17 @@ extension ThemeEditorView {
                     }
                 }
 
+                optionalColorPickerRow(
+                    title: "浅色玻璃染色（可选）",
+                    hex: $session.draft.chrome.glassTintHex,
+                    fallbackColor: lightBase.accent
+                )
+                optionalColorPickerRow(
+                    title: "深色玻璃染色（可选）",
+                    hex: $session.draft.chrome.darkGlassTintHex,
+                    fallbackColor: darkBase.accent
+                )
+
                 labeledSlider("玻璃染色强度", valueText: "\(themeSafeInt(session.draft.chrome.glassTintOpacity * 100))%") {
                     Slider(value: $session.draft.chrome.glassTintOpacity, in: 0...0.45, step: 0.05)
                         .tint(editorChromePalette.accent)
@@ -279,172 +290,6 @@ extension ThemeEditorView {
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 170)
-                }
-            }
-            .padding(14)
-            .studyCard(editorChromePalette)
-
-            // Bookshelf Plank & Floating Dock Style
-            VStack(alignment: .leading, spacing: 12) {
-                Text("书架木板材质")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
-                    ForEach(ShelfPlankStyle.allCases) { plank in
-                        let selected = (session.draft.chrome.shelfPlankStyle == plank)
-                        Button {
-                            session.draft.chrome.shelfPlankStyle = plank
-                        } label: {
-                            Text(plank.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Divider().opacity(0.35)
-
-                Text("悬浮导航与阅读 HUD 风格")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-
-                HStack(spacing: 8) {
-                    ForEach(DockChromeStyle.allCases) { style in
-                        let selected = (session.draft.chrome.dockStyle == style)
-                        Button {
-                            session.draft.chrome.dockStyle = style
-                        } label: {
-                            Text(style.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Divider().opacity(0.35)
-
-                Text("无封面书默认装帧风格")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-
-                HStack(spacing: 8) {
-                    ForEach(CoverlessBookStyle.allCases) { style in
-                        let selected = (session.draft.chrome.coverlessBookStyle == style)
-                        Button {
-                            session.draft.chrome.coverlessBookStyle = style
-                        } label: {
-                            Text(style.displayName)
-                                .font(.caption2.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .padding(.horizontal, 4)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Divider().opacity(0.35)
-
-                Text("听书播放器舞台风格")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-
-                HStack(spacing: 8) {
-                    ForEach(AudiobookStageStyle.allCases) { style in
-                        let selected = (session.draft.chrome.audiobookStageStyle == style)
-                        Button {
-                            session.draft.chrome.audiobookStageStyle = style
-                        } label: {
-                            Text(style.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(14)
-            .studyCard(editorChromePalette)
-
-            // Optional Theme-Bundled Typography Preset
-            VStack(alignment: .leading, spacing: 10) {
-                Toggle(isOn: Binding(
-                    get: { session.draft.typographyPreset != nil },
-                    set: { enabled in
-                        session.draft.typographyPreset = enabled ? settings.currentTypographyPreset() : nil
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("绑定推荐阅读排版到主题")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(editorChromePalette.inkPrimary)
-                        Text("切换或分享本主题包时，一并应用字体、字号、行距与页边距")
-                            .font(.caption2)
-                            .foregroundStyle(editorChromePalette.inkMuted)
-                    }
-                }
-                .tint(editorChromePalette.accent)
-
-                if let preset = session.draft.typographyPreset {
-                    HStack {
-                        Text("\(preset.fontFamily.displayName) · \(Int(preset.fontSize))pt · 行距 \(Int(preset.lineSpacing)) · 边距 \(Int(preset.horizontalMargin))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(editorChromePalette.inkSecondary)
-                            .lineLimit(1)
-                        Spacer()
-                        Button("更新为当前排版") {
-                            session.draft.typographyPreset = settings.currentTypographyPreset()
-                            feedbackNotice = "已捕获当前阅读排版参数"
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.accent)
-                        .buttonStyle(.plain)
-                    }
-                    .padding(10)
-                    .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             .padding(14)
@@ -495,38 +340,6 @@ extension ThemeEditorView {
                     labeledSlider("纸纹清晰度", valueText: "\(themeSafeInt(session.draft.readerPaper.textureIntensity * 100))%") {
                         Slider(value: $session.draft.readerPaper.textureIntensity, in: 0.15...1.0, step: 0.05)
                             .tint(editorChromePalette.accent)
-                    }
-                }
-
-                Divider().opacity(0.35)
-
-                Text("内置书房矢量底图与古籍页框")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkMuted)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
-                    ForEach(ReaderBackdropArtwork.allCases) { art in
-                        let selected = (session.draft.readerPaper.backdropArtwork == art)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                session.draft.readerPaper.backdropArtwork = art
-                            }
-                        } label: {
-                            Text(art.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
                     }
                 }
             }

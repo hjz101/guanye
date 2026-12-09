@@ -92,14 +92,6 @@ extension ThemeEditorView {
                     isDark: previewIsDark
                 )
             }
-            if session.draft.readerPaper.backdropArtwork != .none {
-                ReaderBackdropArtworkView(
-                    artwork: session.draft.readerPaper.backdropArtwork,
-                    accentColor: defaultAccent,
-                    inkColor: paperTextColor,
-                    isDark: previewIsDark
-                )
-            }
 
             VStack(alignment: .leading, spacing: 6) {
                 // Live Header Margin Preview
@@ -229,25 +221,39 @@ extension ThemeEditorView {
                             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(bubbleText.opacity(0.32), lineWidth: 0.8))
                     }
                 }
-                // Live Footer Margin Preview
-                if hf.footerLeft != .none || hf.footerCenter != .none || hf.footerRight != .none {
-                    HStack {
-                        Text(previewMarginText(for: hf.footerLeft))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(previewMarginText(for: hf.footerCenter))
-                            .frame(maxWidth: .infinity, alignment: .center)
-                        Text(previewMarginText(for: hf.footerRight))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                // Live Footer Margin + Progress Bar Preview
+                VStack(spacing: 4) {
+                    if hf.footerLeft != .none || hf.footerCenter != .none || hf.footerRight != .none {
+                        HStack {
+                            Text(previewMarginText(for: hf.footerLeft))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(previewMarginText(for: hf.footerCenter))
+                                .frame(maxWidth: .infinity, alignment: .center)
+                            Text(previewMarginText(for: hf.footerRight))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .font(.system(size: min(10.5, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
+                        .foregroundStyle(marginTextColor)
+                        .lineLimit(1)
                     }
-                    .font(.system(size: min(10.5, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
-                    .foregroundStyle(marginTextColor)
-                    .lineLimit(1)
+
+                    if hf.progressBarStyle != .hidden {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(paperTextColor.opacity(0.14))
+                                Capsule()
+                                    .fill(defaultAccent.opacity(0.8))
+                                    .frame(width: geo.size.width * 0.38)
+                            }
+                        }
+                        .frame(height: hf.progressBarStyle == .chapterTicks ? 3 : 1.5)
+                    }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .frame(height: 168)
+        .frame(height: 172)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -259,30 +265,42 @@ extension ThemeEditorView {
         ZStack {
             StudyCanvasBackgroundView(palette: previewPalette)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(session.draft.name.isEmpty ? "我的书房" : session.draft.name)
-                        .font(.bookSerif(size: 18, weight: .bold))
+                    Text(session.draft.name.isEmpty ? "观页" : session.draft.name)
+                        .font(.appTitle(size: 19, weight: .bold, palette: previewPalette))
                         .foregroundStyle(previewPalette.inkPrimary)
+                        .lineLimit(1)
+
                     Spacer()
-                    StudyBadge(text: "强调色预览", palette: previewPalette)
+
+                    HStack(spacing: 8) {
+                        ThemeSlotIconView(slot: .bookshelfStats, size: 12, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .bookshelfImport, size: 12, explicitPack: session.draft)
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(previewPalette.inkPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .liquidGlassSurface(previewPalette, in: Capsule(), interactive: false)
                 }
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("卡片圆角 \(themeSafeInt(session.draft.chrome.cardCornerRadius))pt")
+                        Text("\(session.draft.chrome.glassStyle.displayName) · 圆角 \(themeSafeInt(session.draft.chrome.cardCornerRadius))pt")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(previewPalette.inkPrimary)
-                        Text("不透明度 \(themeSafeInt(session.draft.chrome.cardOpacity * 100))% · 图标 \(session.draft.iconOverrides.count) 处定制")
+                        Text("密度 \(session.draft.chrome.listDensity.displayName) · 图标 \(session.draft.iconOverrides.count)/\(ThemeIconSlot.allCases.count)")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(previewPalette.inkMuted)
                     }
                     Spacer()
-                    HStack(spacing: 12) {
-                        ThemeSlotIconView(slot: .tabBookshelf, size: 15, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .tabDiscover, size: 15, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .readerComments, size: 15, explicitPack: session.draft)
-                        ThemeSlotIconView(slot: .tabSettings, size: 15, explicitPack: session.draft)
+                    HStack(spacing: 10) {
+                        ThemeSlotIconView(slot: .tabBookshelf, size: 14, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .tabDiscover, size: 14, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .tabSettings, size: 14, explicitPack: session.draft)
+                        ThemeSlotIconView(slot: .tabSearch, size: 14, explicitPack: session.draft)
                     }
                     .foregroundStyle(previewPalette.accent)
                 }
@@ -291,7 +309,7 @@ extension ThemeEditorView {
             }
             .padding(14)
         }
-        .frame(height: 148)
+        .frame(height: 152)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)

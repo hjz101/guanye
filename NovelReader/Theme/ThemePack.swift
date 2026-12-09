@@ -5,7 +5,7 @@ import Foundation
 /// Unified theme package shared by built-in iOS 27 Liquid Glass presets and user-created custom themes.
 /// Supports JSON export/import and `.qtheme` archive sharing.
 struct ThemePack: Identifiable, Codable, Hashable, Sendable {
-    static let schemaVersion = 3
+    static let schemaVersion = 4
 
     let id: String
     var version: Int
@@ -95,9 +95,6 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             chrome: ChromeThemeConfig(
                 cardCornerRadius: 20,
                 cardOpacity: 1.0,
-                shelfPlankStyle: .none,
-                dockStyle: .liquidGlass,
-                coverlessBookStyle: .modernMinimal,
                 glassStyle: .clear,
                 titleFontStyle: .systemModern,
                 listDensity: .standard
@@ -136,8 +133,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 opacity: 0.45,
                 showHeaderDivider: false,
                 chromeStyle: .minimal,
-                progressBarStyle: .hairline,
-                hudStyle: .liquidOrbs
+                progressBarStyle: .hairline
             )
         ),
         ThemePack(
@@ -149,9 +145,6 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             chrome: ChromeThemeConfig(
                 cardCornerRadius: 20,
                 cardOpacity: 1.0,
-                shelfPlankStyle: .none,
-                dockStyle: .liquidGlass,
-                coverlessBookStyle: .modernMinimal,
                 glassStyle: .regular,
                 glassTintHex: "#0D9488",
                 darkGlassTintHex: "#2DD4BF",
@@ -193,8 +186,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 opacity: 0.48,
                 showHeaderDivider: false,
                 chromeStyle: .glassCapsule,
-                progressBarStyle: .hairline,
-                hudStyle: .liquidOrbs
+                progressBarStyle: .hairline
             )
         ),
         ThemePack(
@@ -206,9 +198,6 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             chrome: ChromeThemeConfig(
                 cardCornerRadius: 22,
                 cardOpacity: 1.0,
-                shelfPlankStyle: .none,
-                dockStyle: .liquidGlass,
-                coverlessBookStyle: .modernMinimal,
                 glassStyle: .regular,
                 glassTintHex: "#4F46E5",
                 darkGlassTintHex: "#38BDF8",
@@ -250,8 +239,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 opacity: 0.48,
                 showHeaderDivider: false,
                 chromeStyle: .glassCapsule,
-                progressBarStyle: .chapterTicks,
-                hudStyle: .liquidOrbs
+                progressBarStyle: .chapterTicks
             )
         ),
         ThemePack(
@@ -267,9 +255,6 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 darkCanvasTintHex: "#110F0D",
                 cardCornerRadius: 20,
                 cardOpacity: 1.0,
-                shelfPlankStyle: .none,
-                dockStyle: .liquidGlass,
-                coverlessBookStyle: .modernMinimal,
                 glassStyle: .clear,
                 titleFontStyle: .bookSerif,
                 listDensity: .standard
@@ -308,8 +293,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 opacity: 0.48,
                 showHeaderDivider: false,
                 chromeStyle: .minimal,
-                progressBarStyle: .hairline,
-                hudStyle: .liquidOrbs
+                progressBarStyle: .hairline
             )
         )
     ]

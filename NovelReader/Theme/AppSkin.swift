@@ -115,7 +115,6 @@ struct AppSkinPalette {
     let cardElevated: Color
     let cardBorder: Color
     let cardBorderWidth: CGFloat
-    let usesHardShadow: Bool
     let inkPrimary: Color
     let inkSecondary: Color
     let inkMuted: Color
@@ -131,10 +130,6 @@ struct AppSkinPalette {
     var darkBackgroundImageFilename: String? = nil
     var backgroundBlur: CGFloat = 0
     var backgroundOverlayOpacity: Double = 0.65
-    var shelfPlankStyle: ShelfPlankStyle = .none
-    var dockStyle: DockChromeStyle = .liquidGlass
-    var coverlessBookStyle: CoverlessBookStyle = .modernMinimal
-    var audiobookStageStyle: AudiobookStageStyle = .ambientGlow
     var glassMaterialStyle: LiquidGlassMaterialStyle = .clear
     var glassTintColor: Color? = nil
     var glassTintOpacity: Double = 0.0
@@ -258,7 +253,6 @@ struct AppSkinPalette {
             cardElevated: resolvedCardElevated,
             cardBorder: base.cardBorder,
             cardBorderWidth: base.cardBorderWidth,
-            usesHardShadow: false,
             inkPrimary: base.inkPrimary,
             inkSecondary: resolvedInkSecondary,
             inkMuted: resolvedInkMuted,
@@ -274,10 +268,6 @@ struct AppSkinPalette {
             darkBackgroundImageFilename: pack.chrome.darkBackgroundImageFilename,
             backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
             backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92),
-            shelfPlankStyle: pack.chrome.shelfPlankStyle,
-            dockStyle: pack.chrome.dockStyle,
-            coverlessBookStyle: pack.chrome.coverlessBookStyle,
-            audiobookStageStyle: pack.chrome.audiobookStageStyle,
             glassMaterialStyle: pack.chrome.glassStyle,
             glassTintColor: resolvedGlassTintUI.map { Color(uiColor: $0) },
             glassTintOpacity: min(max(pack.chrome.glassTintOpacity, 0.0), 0.45),
@@ -300,7 +290,6 @@ struct AppSkinPalette {
                     cardElevated: Color(red: 0.173, green: 0.173, blue: 0.18),
                     cardBorder: Color.white.opacity(0.11),
                     cardBorderWidth: 0.5,
-                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.96, green: 0.96, blue: 0.97),
                     inkSecondary: Color(red: 0.68, green: 0.68, blue: 0.70),
                     inkMuted: Color(red: 0.56, green: 0.56, blue: 0.58),
@@ -323,7 +312,6 @@ struct AppSkinPalette {
                     cardElevated: Color(red: 0.949, green: 0.949, blue: 0.969),
                     cardBorder: Color.black.opacity(0.065),
                     cardBorderWidth: 0.5,
-                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.07, green: 0.07, blue: 0.08),
                     inkSecondary: Color(red: 0.36, green: 0.36, blue: 0.39),
                     inkMuted: Color(red: 0.55, green: 0.55, blue: 0.58),
@@ -349,7 +337,6 @@ struct AppSkinPalette {
                     cardElevated: Color(red: 0.125, green: 0.175, blue: 0.162),
                     cardBorder: Color(red: 0.55, green: 0.92, blue: 0.85).opacity(0.14),
                     cardBorderWidth: 0.5,
-                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.93, green: 0.97, blue: 0.96),
                     inkSecondary: Color(red: 0.67, green: 0.78, blue: 0.75),
                     inkMuted: Color(red: 0.50, green: 0.62, blue: 0.59),
@@ -372,7 +359,6 @@ struct AppSkinPalette {
                     cardElevated: Color(red: 0.915, green: 0.955, blue: 0.942),
                     cardBorder: Color(red: 0.05, green: 0.35, blue: 0.30).opacity(0.08),
                     cardBorderWidth: 0.5,
-                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.07, green: 0.14, blue: 0.12),
                     inkSecondary: Color(red: 0.28, green: 0.40, blue: 0.37),
                     inkMuted: Color(red: 0.46, green: 0.56, blue: 0.53),
@@ -398,7 +384,6 @@ struct AppSkinPalette {
                     cardElevated: Color(red: 0.125, green: 0.155, blue: 0.215),
                     cardBorder: Color(red: 0.55, green: 0.76, blue: 1.0).opacity(0.14),
                     cardBorderWidth: 0.5,
-                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.94, green: 0.96, blue: 0.99),
                     inkSecondary: Color(red: 0.68, green: 0.74, blue: 0.84),
                     inkMuted: Color(red: 0.52, green: 0.58, blue: 0.68),
@@ -421,7 +406,6 @@ struct AppSkinPalette {
                     cardElevated: Color(red: 0.925, green: 0.942, blue: 0.972),
                     cardBorder: Color(red: 0.18, green: 0.25, blue: 0.45).opacity(0.08),
                     cardBorderWidth: 0.5,
-                    usesHardShadow: false,
                     inkPrimary: Color(red: 0.08, green: 0.10, blue: 0.16),
                     inkSecondary: Color(red: 0.34, green: 0.39, blue: 0.49),
                     inkMuted: Color(red: 0.50, green: 0.55, blue: 0.65),

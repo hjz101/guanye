@@ -283,9 +283,10 @@ final class ReaderSettingsStore {
         return theme.isDark
     }
 
-    /// Active `ThemePack` matching the reader's current Light/Dark state.
+    /// Active `ThemePack` matching the reader's current Light/Dark state (honors per-book binding,
+    /// then independent reader theme pack, then global theme).
     private var readerActivePack: ThemePack {
-        themeManager.effectivePack(for: baseIsDark ? .dark : .light)
+        themeManager.effectiveReaderPack(for: baseIsDark ? .dark : .light)
     }
 
     /// True when the active ThemePack defines linked paper colors AND the reader is following it.
@@ -325,7 +326,7 @@ final class ReaderSettingsStore {
     }
 
     var readerPalette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: effectiveIsDark ? .dark : .light)
+        themeManager.resolvedReaderPalette(colorScheme: effectiveIsDark ? .dark : .light)
     }
 
     var effectiveBackgroundColor: Color { Color(uiColor: effectiveBackgroundUIColor) }
@@ -376,7 +377,6 @@ final class ReaderSettingsStore {
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
             paperTexture: pack.readerPaper.texture,
             paperTextureIntensity: pack.readerPaper.textureIntensity,
-            paperBackdropArtwork: pack.readerPaper.backdropArtwork,
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,

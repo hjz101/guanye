@@ -17,16 +17,16 @@ struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if reduceTransparency || palette.glassMaterialStyle == .solid || palette.usesHardShadow {
+        if reduceTransparency || palette.glassMaterialStyle == .solid {
             content
                 .background {
                     shape
                         .fill(palette.cardSurface)
                         .shadow(
-                            color: palette.usesHardShadow ? palette.shelfShadow : palette.shelfShadow.opacity(0.45),
-                            radius: palette.usesHardShadow ? 0 : 10,
-                            x: palette.usesHardShadow ? 2.5 : 0,
-                            y: palette.usesHardShadow ? 2.5 : 4
+                            color: palette.shelfShadow.opacity(0.45),
+                            radius: 10,
+                            x: 0,
+                            y: 4
                         )
                 }
                 .overlay(

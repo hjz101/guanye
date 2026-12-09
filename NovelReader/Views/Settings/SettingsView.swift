@@ -2,18 +2,22 @@ import SwiftData
 import SwiftUI
 
 /// Plan 1 Settings Layout: Bento Dashboard (Journal 7-Day Mini Chart + Visual Theme & Asset Library Tiles)
-/// followed by 3 ultra-clean single-line grouped lists.
+/// followed by direct Level-1 single-line grouped entries (zero Level-2 middlemen).
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlayer.self) private var ttsPlayer
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
-    @State private var highlightRuleStore = HighlightRuleStore.shared
     @Query private var readingSessions: [ReadingSession]
 
+    @State private var highlightRuleStore = HighlightRuleStore.shared
+    @State private var aiCompanion = AIReadingCompanionStore.shared
+    @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
+    @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -49,8 +53,8 @@ struct SettingsView: View {
         bookSources.filter(\.enabled).count
     }
 
-    private var enabledTextRulesCount: Int {
-        replaceRules.filter(\.isEnabled).count + highlightRuleStore.enabledCount
+    private var enabledReplaceCount: Int {
+        replaceRules.filter(\.isEnabled).count
     }
 
     private var libraryAssets: [ThemeLibraryAsset] {
@@ -101,9 +105,9 @@ struct SettingsView: View {
                     }
                     .padding(.top, 4)
 
-                    // 2. Bento Top Strip: Reading Journal + 7-Day Mini Bar Chart
+                    // 2. Bento Top Strip: Reading Journal + 7-Day Mini Bar Chart (Direct to Stats)
                     NavigationLink {
-                        SettingsJournalHubView()
+                        ReadingStatsView()
                     } label: {
                         HStack(spacing: 12) {
                             HStack(spacing: 6) {
@@ -151,7 +155,7 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                     }
 
-                    // 4. Group 1: Book Sources & Interfaces (Single-Line Clean Rows)
+                    // 4. Group 1: Book Sources & Interfaces
                     settingsGroupSection("书源与接口") {
                         NavigationLink {
                             BookSourceManagerView()
@@ -196,16 +200,17 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                     }
 
-                    // 5. Group 2: Reading & Text Rules
-                    settingsGroupSection("阅读与规则") {
-                        NavigationLink {
-                            SettingsReadingHubView()
+                    // 5. Group 2: Reading, TTS, AI & Notes
+                    settingsGroupSection("阅读与伴读") {
+                        Button {
+                            showTypographySheet = true
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
                                 slot: .readerTypography,
-                                title: "排版 · 听书 · AI",
-                                badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))"
+                                title: "默认正文排版与翻页",
+                                badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))",
+                                accentBadge: true
                             )
                         }
                         .buttonStyle(.plain)
@@ -213,29 +218,59 @@ struct SettingsView: View {
                         Divider().opacity(0.28).padding(.leading, 44)
 
                         NavigationLink {
-                            SettingsTextRulesHubView()
+                            TTSEngineConfigView()
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                slot: .settingsReplace,
-                                title: "净化与高亮规则",
-                                badge: "\(enabledTextRulesCount) 条",
-                                accentBadge: enabledTextRulesCount > 0
+                                slot: .readerTTS,
+                                title: "听书引擎与 AI 语音",
+                                badge: ttsPlayer.selectedVoiceDisplayName,
+                                accentBadge: ttsPlayer.engineConfig.activeEngine != .system
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            AICompanionSettingsView()
+                        } label: {
+                            let modelBadge = aiCompanion.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .readerAI,
+                                title: "AI 伴读助手",
+                                badge: aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "未配置",
+                                accentBadge: aiCompanion.isConfigured
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            ReadingNotesLibraryView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                systemImage: "quote.opening",
+                                title: "书房摘录与划线本"
                             )
                         }
                         .buttonStyle(.plain)
                     }
 
-                    // 6. Group 3: Data & System
-                    settingsGroupSection("数据与系统") {
+                    // 6. Group 3: Text Rules
+                    settingsGroupSection("正文规则") {
                         NavigationLink {
-                            SettingsSyncHubView()
+                            ReplaceRulesView()
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                slot: .settingsWebDAV,
-                                title: "WebDAV 与 Wi-Fi 传书",
-                                badge: "同步"
+                                slot: .settingsReplace,
+                                title: "正文净化规则",
+                                badge: "\(enabledReplaceCount) 启用",
+                                accentBadge: enabledReplaceCount > 0
                             )
                         }
                         .buttonStyle(.plain)
@@ -243,19 +278,118 @@ struct SettingsView: View {
                         Divider().opacity(0.28).padding(.leading, 44)
 
                         NavigationLink {
-                            SettingsDataHubView()
+                            HighlightRulesView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .readerHighlight,
+                                title: "正文高亮规则",
+                                badge: "\(highlightRuleStore.enabledCount) 启用",
+                                accentBadge: highlightRuleStore.enabledCount > 0
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 7. Group 4: Sync, Transfer & Storage
+                    settingsGroupSection("同步与存储") {
+                        NavigationLink {
+                            WebDAVSettingsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsWebDAV,
+                                title: "WebDAV 云备份",
+                                badge: "配置"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            WiFiTransferView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsWiFi,
+                                title: "局域网 Wi-Fi 传书",
+                                badge: "开启",
+                                accentBadge: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            OfflineDownloadCenterView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                systemImage: "arrow.down.circle",
+                                title: "离线下载中心",
+                                badge: "队列"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            CacheStorageView()
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
                                 systemImage: "internaldrive",
-                                title: "离线缓存与隐私日志",
+                                title: "缓存与存储空间",
                                 badge: ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
                             )
                         }
                         .buttonStyle(.plain)
                     }
 
-                    // 7. Minimal Colophon
+                    // 8. Group 5: Privacy & Diagnostics
+                    settingsGroupSection("隐私与诊断") {
+                        HStack(spacing: 12) {
+                            ThemeSlotIconView(slot: .settingsPrivacy, size: 14, weight: .semibold)
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 30, height: 30)
+                                .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                            Text("书房隐私锁")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 8)
+
+                            Toggle("", isOn: Binding(
+                                get: { settings.appLockEnabled },
+                                set: { settings.appLockEnabled = $0 }
+                            ))
+                            .labelsHidden()
+                            .tint(palette.accent)
+                        }
+                        .frame(minHeight: 48)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            DiagnosticLogsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsLogs,
+                                title: "诊断与运行日志",
+                                badge: detailedLoggingEnabled ? "详细" : "标准",
+                                accentBadge: detailedLoggingEnabled
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 9. Minimal Colophon
                     HStack(spacing: 4) {
                         Text("观页")
                             .font(.appTitle(size: 12, weight: .semibold, palette: palette))
@@ -274,8 +408,15 @@ struct SettingsView: View {
             .trackDockScrollCollapse()
             .groupedStudyCanvas(palette)
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showTypographySheet) {
+                ReaderSettingsSheet(showHeaderPreview: true) {}
+                    .presentationDetents([.height(486), .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+            }
             .onAppear {
                 coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
+                detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
             }
         }
     }
@@ -364,7 +505,6 @@ struct SettingsView: View {
                 .foregroundStyle(palette.inkPrimary)
 
             HStack(spacing: 6) {
-                // Slot 1: Wallpaper thumbnail or placeholder
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(palette.accent.opacity(0.14))
@@ -386,7 +526,6 @@ struct SettingsView: View {
                 .frame(height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                // Slot 2: Custom icon or SVG vector preview
                 VStack(spacing: 6) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)

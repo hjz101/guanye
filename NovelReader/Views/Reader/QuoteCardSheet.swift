@@ -207,7 +207,7 @@ struct QuoteCardSheet: View {
 
                 // Main Quote Excerpt
                 Text(excerpt)
-                    .font(.bookSerif(size: 18, weight: .regular))
+                    .font(.literalSerif(size: 18, weight: .regular))
                     .lineSpacing(9)
                     .foregroundStyle(resolved.ink)
                     .fixedSize(horizontal: false, vertical: true)

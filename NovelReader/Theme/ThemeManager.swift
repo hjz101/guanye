@@ -584,7 +584,9 @@ final class ThemeManager {
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
-        AppSkinPalette.palette(for: effectivePack(for: colorScheme), colorScheme: colorScheme)
+        let pack = effectivePack(for: colorScheme)
+        ThemeDisplayFontBridge.set(pack.chrome.titleFontStyle)
+        return AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
     }
 
     func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {

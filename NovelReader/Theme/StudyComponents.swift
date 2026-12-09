@@ -102,7 +102,7 @@ extension View {
     /// Unified iOS 27 card surface: clean borderless grouped fill on solid canvas, or crisp
     /// contrast-protected translucent glass surface when a custom wallpaper is active.
     func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat? = nil, elevated: Bool = false) -> some View {
-        let radius = cornerRadius ?? palette.cardCornerRadius
+        let radius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
         return background {
             if palette.hasCustomWallpaper {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)

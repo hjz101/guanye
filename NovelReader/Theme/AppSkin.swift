@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// Pure iOS 27 Liquid Glass native skin registry decoupled from business logic.
@@ -171,6 +172,13 @@ struct AppSkinPalette {
         true
     }
 
+    /// Proportionally scales any card's design `base` corner radius according to the theme's global
+    /// `cardCornerRadius` (default 20pt -> 1.0x), so adjusting the global corner radius slider moves EVERY card.
+    func scaledCornerRadius(base: CGFloat) -> CGFloat {
+        let scale = cardCornerRadius / 20.0
+        return min(max(base * scale, 4), 28)
+    }
+
     static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
         let isDark = (colorScheme == .dark)
@@ -222,17 +230,39 @@ struct AppSkinPalette {
             return Color(uiColor: ThemeColorExtractor.blend(ui, with: shade, ratio: isDark ? 0.16 : 0.25))
         }
 
+        let resolvedCustomCardUI: UIColor? = {
+            if isDark {
+                return pack.chrome.darkCardSurfaceHex.flatMap { UIColor(hexString: $0) }
+            }
+            return pack.chrome.cardSurfaceHex.flatMap { UIColor(hexString: $0) }
+        }()
+
         let resolvedCardSurface: Color = {
+            if let custom = resolvedCustomCardUI { return Color(uiColor: custom) }
             guard let canvasUI = resolvedCanvasUI else { return base.cardSurface }
             let target = UIColor.white
             let blended = ThemeColorExtractor.blend(canvasUI, with: target, ratio: isDark ? 0.08 : 0.72)
             return Color(uiColor: blended)
         }()
         let resolvedCardElevated: Color = {
+            if let custom = resolvedCustomCardUI {
+                let target = isDark ? UIColor.white : UIColor(red: 0.88, green: 0.89, blue: 0.92, alpha: 1)
+                return Color(uiColor: ThemeColorExtractor.blend(custom, with: target, ratio: isDark ? 0.12 : 0.18))
+            }
             guard let canvasUI = resolvedCanvasUI else { return base.cardElevated }
             let target = isDark ? UIColor.white : UIColor(red: 0.88, green: 0.89, blue: 0.92, alpha: 1)
             let blended = ThemeColorExtractor.blend(canvasUI, with: target, ratio: isDark ? 0.14 : 0.24)
             return Color(uiColor: blended)
+        }()
+
+        let resolvedCardBorder: Color = {
+            if isDark, let hex = pack.chrome.darkCardBorderHex, let ui = UIColor(hexString: hex) {
+                return Color(uiColor: ui)
+            }
+            if !isDark, let hex = pack.chrome.cardBorderHex, let ui = UIColor(hexString: hex) {
+                return Color(uiColor: ui)
+            }
+            return base.cardBorder
         }()
 
         let resolvedButtonFg: Color = {
@@ -242,18 +272,36 @@ struct AppSkinPalette {
                 : Color(red: 0.07, green: 0.07, blue: 0.08)
         }()
 
+        let resolvedCustomInkUI: UIColor? = {
+            if isDark {
+                return pack.chrome.darkInkPrimaryHex.flatMap { UIColor(hexString: $0) }
+            }
+            return pack.chrome.inkPrimaryHex.flatMap { UIColor(hexString: $0) }
+        }()
+
         let hasWallpaper = pack.chrome.resolvedBackgroundImageFilename(isDark: isDark) != nil
-        let resolvedInkSecondary = hasWallpaper && isDark ? Color.white.opacity(0.86) : base.inkSecondary
-        let resolvedInkMuted = hasWallpaper && isDark ? Color.white.opacity(0.70) : base.inkMuted
+        let resolvedInkPrimary: Color = resolvedCustomInkUI.map { Color(uiColor: $0) } ?? base.inkPrimary
+        let resolvedInkSecondary: Color = {
+            if let customInk = resolvedCustomInkUI {
+                return Color(uiColor: customInk).opacity(hasWallpaper && isDark ? 0.86 : 0.68)
+            }
+            return hasWallpaper && isDark ? Color.white.opacity(0.86) : base.inkSecondary
+        }()
+        let resolvedInkMuted: Color = {
+            if let customInk = resolvedCustomInkUI {
+                return Color(uiColor: customInk).opacity(hasWallpaper && isDark ? 0.70 : 0.50)
+            }
+            return hasWallpaper && isDark ? Color.white.opacity(0.70) : base.inkMuted
+        }()
 
         return AppSkinPalette(
             canvasTop: resolvedCanvasTop ?? base.canvasTop,
             canvasBottom: resolvedCanvasBottom ?? base.canvasBottom,
             cardSurface: resolvedCardSurface,
             cardElevated: resolvedCardElevated,
-            cardBorder: base.cardBorder,
+            cardBorder: resolvedCardBorder,
             cardBorderWidth: base.cardBorderWidth,
-            inkPrimary: base.inkPrimary,
+            inkPrimary: resolvedInkPrimary,
             inkSecondary: resolvedInkSecondary,
             inkMuted: resolvedInkMuted,
             accent: resolvedAccent ?? base.accent,
@@ -433,9 +481,22 @@ struct AppSkinPalette {
     }
 }
 
+/// Thread-safe bridge keeping `Font.bookSerif(...)` globally synchronized with the active theme's `titleFontStyle`.
+enum ThemeDisplayFontBridge {
+    private static let lock = OSAllocatedUnfairLock<ThemeTitleFontStyle>(initialState: .systemModern)
+
+    static var current: ThemeTitleFontStyle {
+        lock.withLock { $0 }
+    }
+
+    static func set(_ style: ThemeTitleFontStyle) {
+        lock.withLock { $0 = style }
+    }
+}
+
 extension Font {
-    /// Chinese-friendly Songti serif display font (retained for covers, prose, and optional serif theme mode).
-    static func bookSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+    /// Explicit literary Songti serif font (used where true book serif is required, such as quote postcards).
+    static func literalSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
         let uiName = (weight == .bold || weight == .semibold || weight == .heavy)
             ? "STSongti-SC-Bold"
             : "STSongti-SC-Regular"
@@ -445,7 +506,19 @@ extension Font {
         return .system(size: size, weight: weight, design: .serif)
     }
 
-    /// Theme-aware title font honoring the active pack's `ThemeTitleFontStyle`.
+    /// Global display heading font honoring the active theme pack's `titleFontStyle` across all screens.
+    static func bookSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        switch ThemeDisplayFontBridge.current {
+        case .systemModern:
+            return .system(size: size, weight: weight, design: .default)
+        case .rounded:
+            return .system(size: size, weight: weight, design: .rounded)
+        case .bookSerif:
+            return .literalSerif(size: size, weight: weight)
+        }
+    }
+
+    /// Theme-aware title font honoring an explicit `AppSkinPalette`'s `ThemeTitleFontStyle`.
     static func appTitle(size: CGFloat, weight: Font.Weight = .bold, palette: AppSkinPalette) -> Font {
         switch palette.titleFontStyle {
         case .systemModern:
@@ -453,7 +526,7 @@ extension Font {
         case .rounded:
             return .system(size: size, weight: weight, design: .rounded)
         case .bookSerif:
-            return .bookSerif(size: size, weight: weight)
+            return .literalSerif(size: size, weight: weight)
         }
     }
 }

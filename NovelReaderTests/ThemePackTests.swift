@@ -652,4 +652,47 @@ struct ThemePackTests {
         // All 28 icon slots remain available
         #expect(ThemeIconSlot.allCases.count == 28)
     }
+
+    @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {
+        let suiteName = "test.theme.global231.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("Theme231-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        var pack = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "全局精调")
+        pack.chrome.cardSurfaceHex = "#F8F1E7"
+        pack.chrome.darkCardSurfaceHex = "#1A1B24"
+        pack.chrome.inkPrimaryHex = "#2A1F18"
+        pack.chrome.darkInkPrimaryHex = "#E6EDF7"
+        pack.chrome.cardBorderHex = "#D2C3B1"
+        pack.chrome.darkCardBorderHex = "#343B4F"
+        pack.chrome.cardCornerRadius = 10
+        pack.chrome.titleFontStyle = .rounded
+        #expect(manager.updatePack(pack))
+        manager.selectPack(pack.id)
+
+        let lightPal = manager.resolvedPalette(colorScheme: .light)
+        #expect(ThemeDisplayFontBridge.current == .rounded)
+        #expect(UIColor(lightPal.cardSurface).hexString == "#F8F1E7")
+        #expect(UIColor(lightPal.inkPrimary).hexString == "#2A1F18")
+        #expect(UIColor(lightPal.cardBorder).hexString == "#D2C3B1")
+        // Default 20pt -> 10pt scales a 16pt base card proportionally to 8pt
+        #expect(abs(lightPal.scaledCornerRadius(base: 16) - 8.0) < 0.01)
+
+        let darkPal = manager.resolvedPalette(colorScheme: .dark)
+        #expect(UIColor(darkPal.cardSurface).hexString == "#1A1B24")
+        #expect(UIColor(darkPal.inkPrimary).hexString == "#E6EDF7")
+        #expect(UIColor(darkPal.cardBorder).hexString == "#343B4F")
+
+        // Round-trip through share code
+        let code = try manager.exportShareCode(pack)
+        let imported = try manager.importShareCode(code)
+        #expect(imported.chrome.cardSurfaceHex == "#F8F1E7")
+        #expect(imported.chrome.darkInkPrimaryHex == "#E6EDF7")
+        #expect(imported.chrome.cardBorderHex == "#D2C3B1")
+    }
 }

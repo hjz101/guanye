@@ -81,12 +81,12 @@ struct ThemePaperSpecimenView: View {
 
                 VStack(alignment: .leading, spacing: 3.5) {
                     Text("立秋后的长安城，")
-                        .font(.bookSerif(size: compact ? 9.5 : 10, weight: .regular))
+                        .font(.literalSerif(size: compact ? 9.5 : 10, weight: .regular))
                         .foregroundStyle(paperInk.opacity(0.85))
                         .lineLimit(1)
                     HStack(spacing: 4) {
                         Text("灯笼亮了，书页微暖。")
-                            .font(.bookSerif(size: compact ? 9.5 : 10, weight: .regular))
+                            .font(.literalSerif(size: compact ? 9.5 : 10, weight: .regular))
                             .foregroundStyle(
                                 pack.readerPaper.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
                                     ?? paperInk.opacity(0.72)

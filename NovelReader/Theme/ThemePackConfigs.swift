@@ -441,6 +441,12 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var canvasTintHex: String?
     var darkAccentHex: String?
     var darkCanvasTintHex: String?
+    var cardSurfaceHex: String?
+    var darkCardSurfaceHex: String?
+    var inkPrimaryHex: String?
+    var darkInkPrimaryHex: String?
+    var cardBorderHex: String?
+    var darkCardBorderHex: String?
     var backgroundImageFilename: String?
     var darkBackgroundImageFilename: String?
     var backgroundBlur: Double
@@ -459,6 +465,12 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         canvasTintHex: String? = nil,
         darkAccentHex: String? = nil,
         darkCanvasTintHex: String? = nil,
+        cardSurfaceHex: String? = nil,
+        darkCardSurfaceHex: String? = nil,
+        inkPrimaryHex: String? = nil,
+        darkInkPrimaryHex: String? = nil,
+        cardBorderHex: String? = nil,
+        darkCardBorderHex: String? = nil,
         backgroundImageFilename: String? = nil,
         darkBackgroundImageFilename: String? = nil,
         backgroundBlur: Double = 0,
@@ -476,6 +488,12 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.canvasTintHex = canvasTintHex
         self.darkAccentHex = darkAccentHex
         self.darkCanvasTintHex = darkCanvasTintHex
+        self.cardSurfaceHex = cardSurfaceHex
+        self.darkCardSurfaceHex = darkCardSurfaceHex
+        self.inkPrimaryHex = inkPrimaryHex
+        self.darkInkPrimaryHex = darkInkPrimaryHex
+        self.cardBorderHex = cardBorderHex
+        self.darkCardBorderHex = darkCardBorderHex
         self.backgroundImageFilename = backgroundImageFilename
         self.darkBackgroundImageFilename = darkBackgroundImageFilename
         self.backgroundBlur = backgroundBlur
@@ -496,6 +514,12 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         canvasTintHex = try c.decodeIfPresent(String.self, forKey: .canvasTintHex)
         darkAccentHex = try c.decodeIfPresent(String.self, forKey: .darkAccentHex)
         darkCanvasTintHex = try c.decodeIfPresent(String.self, forKey: .darkCanvasTintHex)
+        cardSurfaceHex = try c.decodeIfPresent(String.self, forKey: .cardSurfaceHex)
+        darkCardSurfaceHex = try c.decodeIfPresent(String.self, forKey: .darkCardSurfaceHex)
+        inkPrimaryHex = try c.decodeIfPresent(String.self, forKey: .inkPrimaryHex)
+        darkInkPrimaryHex = try c.decodeIfPresent(String.self, forKey: .darkInkPrimaryHex)
+        cardBorderHex = try c.decodeIfPresent(String.self, forKey: .cardBorderHex)
+        darkCardBorderHex = try c.decodeIfPresent(String.self, forKey: .darkCardBorderHex)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
         darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
         backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)

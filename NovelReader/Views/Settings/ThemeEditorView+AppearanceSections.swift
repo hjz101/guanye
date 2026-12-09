@@ -135,6 +135,30 @@ extension ThemeEditorView {
                     fallbackColor: lightBase.canvasTop
                 )
 
+                DisclosureGroup("浅色卡片、文字与边框色") {
+                    VStack(spacing: 10) {
+                        optionalColorPickerRow(
+                            title: "浅色卡片底色",
+                            hex: $session.draft.chrome.cardSurfaceHex,
+                            fallbackColor: lightBase.cardSurface
+                        )
+                        optionalColorPickerRow(
+                            title: "浅色主文字色",
+                            hex: $session.draft.chrome.inkPrimaryHex,
+                            fallbackColor: lightBase.inkPrimary
+                        )
+                        optionalColorPickerRow(
+                            title: "浅色卡片边框色",
+                            hex: $session.draft.chrome.cardBorderHex,
+                            fallbackColor: lightBase.cardBorder
+                        )
+                    }
+                    .padding(.top, 8)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(editorChromePalette.inkSecondary)
+                .tint(editorChromePalette.accent)
+
                 DisclosureGroup("深色模式独立配色（留空自动护眼转换）") {
                     VStack(spacing: 10) {
                         optionalColorPickerRow(
@@ -146,6 +170,21 @@ extension ThemeEditorView {
                             title: "深色画布底色",
                             hex: $session.draft.chrome.darkCanvasTintHex,
                             fallbackColor: darkBase.canvasTop
+                        )
+                        optionalColorPickerRow(
+                            title: "深色卡片底色",
+                            hex: $session.draft.chrome.darkCardSurfaceHex,
+                            fallbackColor: darkBase.cardSurface
+                        )
+                        optionalColorPickerRow(
+                            title: "深色主文字色",
+                            hex: $session.draft.chrome.darkInkPrimaryHex,
+                            fallbackColor: darkBase.inkPrimary
+                        )
+                        optionalColorPickerRow(
+                            title: "深色卡片边框色",
+                            hex: $session.draft.chrome.darkCardBorderHex,
+                            fallbackColor: darkBase.cardBorder
                         )
                     }
                     .padding(.top, 8)

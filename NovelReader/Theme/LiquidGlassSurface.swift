@@ -148,12 +148,17 @@ extension View {
     /// while applying contrast-protected glass on wallpaper themes.
     @ViewBuilder
     func groupedStudyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat = 20) -> some View {
+        let resolvedRadius = palette.scaledCornerRadius(base: cornerRadius)
         if !palette.hasCustomWallpaper {
             self.background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(palette.cardSurface)
+                RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
+                    .fill(palette.cardSurface.opacity(palette.cardOpacity))
             )
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
+                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous))
         } else {
             self.studyCard(palette, cornerRadius: cornerRadius)
         }

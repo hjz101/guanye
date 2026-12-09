@@ -736,7 +736,7 @@ private final class PlaybackHarness {
     let book: Book
     let chapters: [Chapter]
     let settings = ReaderSettingsStore()
-    let api = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+    let api = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true)
     let speech = ControlledSpeech()
     let previewSpeech = ControlledSpeech()
     let session = ControlledAudioSession()

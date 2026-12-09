@@ -2,14 +2,16 @@ import Observation
 import SwiftData
 import SwiftUI
 
-/// Tracks whether any pushed secondary detail page is currently visible so the floating 3+1 tab dock
-/// hides cleanly (preventing double bottom bars on pages with iOS 26 bottom `.searchable` bars).
+/// Tracks whether any pushed secondary detail page is currently visible and manages
+/// scroll- & gesture-driven collapse/expand morphing for the floating 3+1 / 4+1 Liquid Glass dock.
 @Observable
 @MainActor
 final class DockVisibilityStore {
     private var hiddenTokens: Set<UUID> = []
+    private var lastScrollOffsetY: CGFloat = 0
 
     var isHidden: Bool { !hiddenTokens.isEmpty }
+    var isDockCollapsed: Bool = false
 
     func hide(token: UUID) {
         hiddenTokens.insert(token)
@@ -18,34 +20,87 @@ final class DockVisibilityStore {
     func show(token: UUID) {
         hiddenTokens.remove(token)
     }
+
+    func setCollapsed(_ collapsed: Bool) {
+        guard isDockCollapsed != collapsed else { return }
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            isDockCollapsed = collapsed
+        }
+    }
+
+    func resetScroll() {
+        lastScrollOffsetY = 0
+        if isDockCollapsed {
+            setCollapsed(false)
+        }
+    }
+
+    func handleScrollOffset(_ offsetY: CGFloat) {
+        guard !isHidden else { return }
+        if offsetY <= 12 {
+            lastScrollOffsetY = offsetY
+            if isDockCollapsed { setCollapsed(false) }
+            return
+        }
+        let delta = offsetY - lastScrollOffsetY
+        if delta > 24 && offsetY > 36 {
+            lastScrollOffsetY = offsetY
+            if !isDockCollapsed { setCollapsed(true) }
+        } else if delta < -18 {
+            lastScrollOffsetY = offsetY
+            if isDockCollapsed { setCollapsed(false) }
+        }
+    }
 }
 
 private struct HideMainDockModifier: ViewModifier {
     @Environment(DockVisibilityStore.self) private var dockVisibility: DockVisibilityStore?
     @State private var token = UUID()
+    let active: Bool
 
     func body(content: Content) -> some View {
         content
-            .toolbar(.hidden, for: .tabBar)
             .onAppear {
-                dockVisibility?.hide(token: token)
+                if active { dockVisibility?.hide(token: token) }
             }
             .onDisappear {
-                dockVisibility?.show(token: token)
+                if active { dockVisibility?.show(token: token) }
+            }
+            .onChange(of: active) { _, newValue in
+                if newValue { dockVisibility?.hide(token: token) }
+                else { dockVisibility?.show(token: token) }
+            }
+    }
+}
+
+private struct TrackDockScrollCollapseModifier: ViewModifier {
+    @Environment(DockVisibilityStore.self) private var dockVisibility: DockVisibilityStore?
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newOffset in
+                dockVisibility?.handleScrollOffset(newOffset)
             }
     }
 }
 
 extension View {
-    func hidesMainDock() -> some View {
-        modifier(HideMainDockModifier())
+    func hidesMainDock(when active: Bool = true) -> some View {
+        modifier(HideMainDockModifier(active: active))
+    }
+
+    func trackDockScrollCollapse() -> some View {
+        modifier(TrackDockScrollCollapseModifier())
     }
 }
 
 struct MainTabView: View {
-    private enum RootTab: String, CaseIterable, Identifiable {
+    enum RootTab: String, CaseIterable, Identifiable {
         case bookshelf
         case discover
+        case journal
         case settings
         case search
 
@@ -55,6 +110,7 @@ struct MainTabView: View {
             switch self {
             case .bookshelf: return "书架"
             case .discover: return "发现"
+            case .journal: return "手账"
             case .settings: return "设置"
             case .search: return "搜索"
             }
@@ -64,9 +120,16 @@ struct MainTabView: View {
             switch self {
             case .bookshelf: return .tabBookshelf
             case .discover: return .tabDiscover
+            case .journal: return .bookshelfStats
             case .settings: return .tabSettings
             case .search: return .tabSearch
             }
+        }
+
+        static func primaryTabs(fourPlusOne: Bool) -> [RootTab] {
+            fourPlusOne
+                ? [.bookshelf, .discover, .journal, .settings]
+                : [.bookshelf, .discover, .settings]
         }
     }
 
@@ -84,8 +147,11 @@ struct MainTabView: View {
     @State private var pendingAudioReaderBook: Book?
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
+    @State private var lastPrimaryTab: RootTab = .bookshelf
     @State private var searchQuery = ""
     @State private var searchSubmitToken = UUID()
+    @State private var searchFocusToken = UUID()
+    @Namespace private var dockNamespace
     @State private var showAudioPlayer = false
     @State private var audioReaderBook: Book?
     @State private var deepLinkMangaBook: Book?
@@ -109,30 +175,32 @@ struct MainTabView: View {
     }
 
     var body: some View {
+        let primaryTabs = RootTab.primaryTabs(fourPlusOne: settings.tabBarFourPlusOneEnabled)
+        let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
+
         ZStack {
-            TabView(selection: $selectedTab) {
-                Tab(value: RootTab.bookshelf) {
+            ZStack {
+                tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
                     BookshelfView()
-                } label: {
-                    ThemeTabLabel(title: RootTab.bookshelf.title, slot: RootTab.bookshelf.iconSlot)
                 }
-
-                Tab(value: RootTab.discover) {
+                tabRootPage(for: .discover, active: selectedTab == .discover) {
                     DiscoverView()
-                } label: {
-                    ThemeTabLabel(title: RootTab.discover.title, slot: RootTab.discover.iconSlot)
                 }
-
-                Tab(value: RootTab.settings) {
+                if settings.tabBarFourPlusOneEnabled {
+                    tabRootPage(for: .journal, active: selectedTab == .journal) {
+                        NavigationStack {
+                            ReadingStatsView(isRootTab: true)
+                        }
+                    }
+                }
+                tabRootPage(for: .settings, active: selectedTab == .settings) {
                     SettingsView()
-                } label: {
-                    ThemeTabLabel(title: RootTab.settings.title, slot: RootTab.settings.iconSlot)
                 }
-
-                Tab(value: RootTab.search, role: .search) {
+                tabRootPage(for: .search, active: selectedTab == .search) {
                     SourceSearchView(
                         searchText: $searchQuery,
                         submitToken: searchSubmitToken,
+                        focusToken: searchFocusToken,
                         onSubmitSearch: submitSearch,
                         onOpenLocalBook: { book, readingTarget in
                             selectedTab = .bookshelf
@@ -140,27 +208,56 @@ struct MainTabView: View {
                             else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
                         }
                     )
-                    .searchable(text: $searchQuery, prompt: "搜书名、作者或本地藏书")
-                    .onSubmit(of: .search) {
-                        submitSearch()
-                    }
-                } label: {
-                    ThemeTabLabel(title: RootTab.search.title, slot: RootTab.search.iconSlot)
                 }
             }
-            .tabBarMinimizeBehavior(.onScrollDown)
-            .modifier(OptionalTabMiniPlayerModifier(
-                isEnabled: ttsPlayer.isActive && !dockVisibility.isHidden && selectedTab != .search,
-                player: ttsPlayer,
-                onExpand: { showAudioPlayer = true },
-                onClose: {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        ttsPlayer.stop()
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !dockVisibility.isHidden {
+                    VStack(spacing: 8) {
+                        if ttsPlayer.isActive && selectedTab != .search {
+                            TTSMiniPlayerBar(
+                                player: ttsPlayer,
+                                onExpand: { showAudioPlayer = true },
+                                onClose: {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        ttsPlayer.stop()
+                                    }
+                                }
+                            )
+                            .padding(.horizontal, 16)
+                        }
+                        Color.clear
+                            .frame(height: 68)
+                            .allowsHitTesting(false)
                     }
                 }
-            ))
+            }
+            .overlay(alignment: .bottom) {
+                if !dockVisibility.isHidden {
+                    floatingMorphTabDock(
+                        primaryTabs: primaryTabs,
+                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             .tint(palette.accent)
             .environment(dockVisibility)
+            .onChange(of: selectedTab) { _, newValue in
+                if newValue != .search {
+                    lastPrimaryTab = newValue
+                }
+                dockVisibility.resetScroll()
+            }
+            .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
+                if !enabled && selectedTab == .journal {
+                    selectedTab = .bookshelf
+                }
+                if !enabled && lastPrimaryTab == .journal {
+                    lastPrimaryTab = .bookshelf
+                }
+            }
 
             if privacyLocked {
                 studyLockOverlay
@@ -395,42 +492,124 @@ struct MainTabView: View {
         searchSubmitToken = UUID()
     }
 
+    @ViewBuilder
+    private func tabRootPage<Content: View>(
+        for tab: RootTab,
+        active: Bool,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .zIndex(active ? 1 : 0)
+    }
+
+    private func floatingMorphTabDock(primaryTabs: [RootTab], activeDockTab: RootTab) -> some View {
+        let collapsed = dockVisibility.isDockCollapsed
+        let displayedTabs = collapsed ? [activeDockTab] : primaryTabs
+        let isFourPlusOne = primaryTabs.count >= 4
+
+        return GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 10) {
+                HStack(spacing: isFourPlusOne ? 2 : 4) {
+                    ForEach(displayedTabs) { tab in
+                        let isSelected = (selectedTab == tab)
+                        Button {
+                            if collapsed {
+                                dockVisibility.setCollapsed(false)
+                                selectedTab = tab
+                            } else {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            Group {
+                                if collapsed {
+                                    HStack(spacing: 7) {
+                                        ThemeSlotIconView(slot: tab.iconSlot, size: 17, weight: .semibold)
+                                        Text(tab.title)
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 50)
+                                } else {
+                                    VStack(spacing: 3) {
+                                        ThemeSlotIconView(slot: tab.iconSlot, size: isFourPlusOne ? 16 : 17, weight: isSelected ? .semibold : .medium)
+                                        Text(tab.title)
+                                            .font(.system(size: isFourPlusOne ? 10 : 10.5, weight: isSelected ? .semibold : .medium))
+                                            .lineLimit(1)
+                                    }
+                                    .frame(minWidth: isFourPlusOne ? 52 : 66)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 50)
+                                    .background {
+                                        if isSelected {
+                                            Capsule()
+                                                .fill(palette.inkPrimary.opacity(palette.isDarkAppearance ? 0.14 : 0.08))
+                                                .matchedGeometryEffect(id: "dock-active-pill", in: dockNamespace)
+                                        }
+                                    }
+                                }
+                            }
+                            .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
+                    }
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 4)
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+
+                if collapsed {
+                    Spacer(minLength: 0)
+                }
+
+                Button {
+                    if collapsed {
+                        dockVisibility.setCollapsed(false)
+                    }
+                    selectedTab = .search
+                    searchFocusToken = UUID()
+                } label: {
+                    ThemeSlotIconView(slot: .tabSearch, size: 20, weight: .semibold)
+                        .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
+                        .frame(width: 58, height: 58)
+                        .background {
+                            if selectedTab == .search {
+                                Circle()
+                                    .fill(palette.accent.opacity(0.14))
+                            }
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                .accessibilityLabel("搜索")
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onEnded { value in
+                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                        if value.translation.height < -14 {
+                            dockVisibility.setCollapsed(true)
+                        } else if value.translation.height > 14 {
+                            dockVisibility.setCollapsed(false)
+                        }
+                    }
+            )
+            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: collapsed)
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: primaryTabs.count)
+            .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
+        }
+    }
+
     // MARK: - Privacy Lock Overlay
 
     private var studyLockOverlay: some View {
         StudyAppLockView(manager: lockManager, palette: palette)
-    }
-}
-
-private struct OptionalTabMiniPlayerModifier: ViewModifier {
-    let isEnabled: Bool
-    let player: TTSPlayer
-    let onExpand: () -> Void
-    let onClose: () -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: isEnabled) {
-                TTSMiniPlayerBar(
-                    player: player,
-                    embeddedInTabAccessory: true,
-                    onExpand: onExpand,
-                    onClose: onClose
-                )
-            }
-        } else {
-            content.safeAreaInset(edge: .bottom, spacing: 0) {
-                if isEnabled {
-                    TTSMiniPlayerBar(
-                        player: player,
-                        onExpand: onExpand,
-                        onClose: onClose
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                }
-            }
-        }
     }
 }

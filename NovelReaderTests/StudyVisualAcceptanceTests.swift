@@ -141,7 +141,6 @@ final class StudyVisualAcceptanceTests: XCTestCase {
                 assetStore: ThemeAssetStore(directoryURL: directory.appendingPathComponent("Assets")))
             settings = ReaderSettingsStore(defaults: defaults)
             api = CustomAPIConfigStore(defaults: defaults)
-            api.useMockMode = false
             api.baseURL = "https://api.example.invalid"
             let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])
             container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))

@@ -99,7 +99,6 @@ struct DiscoverView: View {
     /// (never show the built-in mock/sample book source in Discover).
     var hasRealCustomAPI: Bool {
         apiConfig.isEnabled
-            && !apiConfig.useMockMode
             && !apiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -189,6 +188,7 @@ struct DiscoverView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 34)
                 }
+                .trackDockScrollCollapse()
                 .refreshable {
                     await triggerReload(forceRefresh: true)
                 }

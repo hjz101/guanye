@@ -136,7 +136,10 @@ struct ThemePackTests {
             chapterTitleStyle: titleStyle,
             commentStyle: commentStyle
         )
-        let bundle = MockCustomAPIProvider.comments(bookID: "mock-changan", chapterIndex: 0)
+        let bundle = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "p0", paragraphIndex: 0, kind: .paragraph, count: 12, previewText: "段评测试", title: "段评"),
+            CommentAnchor(id: "g1", paragraphIndex: 1, kind: .godComment, count: 1, previewText: "神评测试", title: "神评")
+        ])
         let attr = TextPaginator.buildAttributedChapter(
             title: "第一章 朱雀街的灯笼",
             content: "第一段正文。\n第二段正文。\n第三段正文。",

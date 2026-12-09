@@ -151,7 +151,6 @@ final class KeychainPersistenceTests: XCTestCase {
         let vault = CredentialVault(operations: security.operations)
         let custom = CustomAPIConfigStore(defaults: defaults, credentials: vault)
         custom.baseURL = "https://must-not-contact.test"
-        custom.useMockMode = false
         let tts = TTSEngineConfigStore(defaults: defaults, credentials: vault)
         let failure = CredentialFailure(status: errSecInteractionNotAllowed, operation: .read)
         do { _ = try await CustomAPIProvider(config: custom.snapshot).search(keyword: "test"); XCTFail("Expected credential failure") }

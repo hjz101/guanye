@@ -44,7 +44,7 @@ final class AudioOutroPauseRegressionTests: XCTestCase {
 
         let settings = ReaderSettingsStore()
         player.startAudioBook(book: book, modelContext: context, settings: settings,
-            apiConfig: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true))
+            apiConfig: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true))
         try await waitUntil {
             stream?.currentItem?.status == .readyToPlay && !player.isLoadingChapter
                 && player.isPlaying && stream?.outputRequested == true

@@ -24,7 +24,7 @@ final class ReaderReliabilityTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = ReaderSettingsStore(defaults: defaults)
-        let offlineAPI = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: false, isEnabled: false)
+        let offlineAPI = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: false)
         let reader = ReaderViewModel(book: book, modelContext: context, settings: settings, apiConfigSnapshot: offlineAPI)
         reader.updateViewportSize(CGSize(width: 390, height: 700))
         await reader.loadInitialChapter()

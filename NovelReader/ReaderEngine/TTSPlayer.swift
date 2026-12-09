@@ -702,7 +702,7 @@ final class TTSPlayer: NSObject {
 
         let modelContext = boundModelContext
         let settings = boundSettings
-        let apiConfig = boundAPIConfig ?? CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        let apiConfig = boundAPIConfig ?? CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true)
 
         chapterLoadTask = Task { [weak self] in
             guard let self else { return }

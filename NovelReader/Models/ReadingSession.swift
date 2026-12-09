@@ -20,7 +20,14 @@ final class ReadingSession {
         set { activityKindRaw = newValue?.rawValue }
     }
     var snapshot: ReadingSessionSnapshot {
-        ReadingSessionSnapshot(bookTitle: bookTitle, dayKey: dayKey, durationSeconds: durationSeconds, activityKind: activityKind)
+        ReadingSessionSnapshot(
+            bookID: bookID,
+            bookTitle: bookTitle,
+            dayKey: dayKey,
+            durationSeconds: durationSeconds,
+            startedAt: startedAt ?? recordedAt,
+            activityKind: activityKind
+        )
     }
 
     init(
@@ -114,10 +121,45 @@ struct ReadingIntervalRecorder {
 }
 
 struct ReadingSessionSnapshot: Sendable {
+    var bookID: UUID? = nil
     let bookTitle: String
     let dayKey: String
     let durationSeconds: Int
+    var startedAt: Date? = nil
     var activityKind: ReadingActivityKind? = nil
+}
+
+struct CalendarHeatmapDay: Identifiable, Sendable, Equatable {
+    var id: String { dayKey }
+    let dayKey: String
+    let date: Date
+    let minutes: Int
+    /// Intensity level 0 (none) through 4 (deepest).
+    let level: Int
+}
+
+struct TimeSlotHeatmapCell: Identifiable, Sendable, Equatable {
+    var id: String { "\(weekdayIndex)-\(slotIndex)" }
+    let weekdayIndex: Int // 0 = Mon ... 6 = Sun
+    let slotIndex: Int    // 0 = 00-04 ... 5 = 20-24
+    let minutes: Int
+    let level: Int
+}
+
+struct MediaReadingShare: Identifiable, Sendable, Equatable {
+    var id: BookMediaCategory { category }
+    let category: BookMediaCategory
+    let minutes: Int
+    let share: Double
+}
+
+struct WeeklyStreakBand: Identifiable, Sendable, Equatable {
+    var id: String { weekStartKey }
+    let weekStartKey: String
+    let label: String
+    let totalMinutes: Int
+    let activeDays: Int
+    let level: Int
 }
 
 struct DailyReadingPoint: Identifiable, Sendable {
@@ -205,5 +247,211 @@ enum ReadingStatsCalculator {
         return byTitle
             .map { BookReadingRank(bookTitle: $0.key, minutes: max(1, $0.value / 60)) }
             .sorted { $0.minutes > $1.minutes }
+    }
+
+    static func longestStreakDays(sessions: [ReadingSessionSnapshot], calendar: Calendar = .current) -> Int {
+        var secondsByDay: [String: Int] = [:]
+        for s in sessions {
+            secondsByDay[s.dayKey, default: 0] += s.durationSeconds
+        }
+        let sortedDays = secondsByDay
+            .filter { $0.value >= 30 }
+            .keys
+            .sorted()
+        guard !sortedDays.isEmpty else { return 0 }
+
+        var best = 1
+        var run = 1
+        let parser = DateFormatter()
+        parser.calendar = calendar
+        parser.dateFormat = "yyyy-MM-dd"
+        var prevDate = parser.date(from: sortedDays[0])
+
+        for key in sortedDays.dropFirst() {
+            guard let date = parser.date(from: key), let prev = prevDate else {
+                prevDate = parser.date(from: key)
+                run = 1
+                continue
+            }
+            let diff = calendar.dateComponents([.day], from: prev, to: date).day ?? 0
+            if diff == 1 {
+                run += 1
+                best = max(best, run)
+            } else if diff > 1 {
+                run = 1
+            }
+            prevDate = date
+        }
+        return best
+    }
+
+    /// Builds a Monday-first calendar grid spanning `weeks` weeks ending on the week containing `now`.
+    static func calendarHeatmap(
+        sessions: [ReadingSessionSnapshot],
+        weeks: Int = 15,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> [CalendarHeatmapDay] {
+        var secondsByDay: [String: Int] = [:]
+        for s in sessions {
+            secondsByDay[s.dayKey, default: 0] += s.durationSeconds
+        }
+        let todayStart = calendar.startOfDay(for: now)
+        let weekdayFromMon = (calendar.component(.weekday, from: todayStart) + 5) % 7 // 0=Mon..6=Sun
+        guard let currentMonday = calendar.date(byAdding: .day, value: -weekdayFromMon, to: todayStart),
+              let gridStart = calendar.date(byAdding: .day, value: -(max(1, weeks) - 1) * 7, to: currentMonday) else {
+            return []
+        }
+
+        let totalDays = max(1, weeks) * 7
+        return (0..<totalDays).compactMap { offset in
+            guard let date = calendar.date(byAdding: .day, value: offset, to: gridStart) else { return nil }
+            let key = dayKey(for: date, calendar: calendar)
+            let mins = (secondsByDay[key] ?? 0) / 60
+            let level: Int
+            if mins <= 0 { level = 0 }
+            else if mins < 15 { level = 1 }
+            else if mins < 30 { level = 2 }
+            else if mins < 60 { level = 3 }
+            else { level = 4 }
+            return CalendarHeatmapDay(dayKey: key, date: date, minutes: mins, level: level)
+        }
+    }
+
+    /// Computes a 7 (Mon-Sun) × 6 (4-hour blocks) heatmap of reading time-of-day density.
+    static func weekdayHourHeatmap(
+        sessions: [ReadingSessionSnapshot],
+        calendar: Calendar = .current
+    ) -> [TimeSlotHeatmapCell] {
+        var gridSeconds = Array(repeating: Array(repeating: 0, count: 6), count: 7)
+        let parser = DateFormatter()
+        parser.calendar = calendar
+        parser.dateFormat = "yyyy-MM-dd"
+
+        for s in sessions {
+            let anchorDate: Date? = s.startedAt ?? parser.date(from: s.dayKey)
+            guard let anchorDate else { continue }
+            let weekdayIdx = (calendar.component(.weekday, from: anchorDate) + 5) % 7
+            let hour = s.startedAt != nil ? calendar.component(.hour, from: anchorDate) : 20
+            let slotIdx = min(max(hour / 4, 0), 5)
+            gridSeconds[weekdayIdx][slotIdx] += s.durationSeconds
+        }
+
+        let maxMins = max(1, gridSeconds.flatMap { $0 }.map { $0 / 60 }.max() ?? 1)
+        var cells: [TimeSlotHeatmapCell] = []
+        cells.reserveCapacity(42)
+        for wd in 0..<7 {
+            for slot in 0..<6 {
+                let mins = gridSeconds[wd][slot] / 60
+                let level: Int
+                if mins <= 0 {
+                    level = 0
+                } else {
+                    let ratio = Double(mins) / Double(maxMins)
+                    if ratio < 0.25 { level = 1 }
+                    else if ratio < 0.5 { level = 2 }
+                    else if ratio < 0.75 { level = 3 }
+                    else { level = 4 }
+                }
+                cells.append(TimeSlotHeatmapCell(weekdayIndex: wd, slotIndex: slot, minutes: mins, level: level))
+            }
+        }
+        return cells
+    }
+
+    /// Breaks reading & listening time down across Novel / Manga / Video / Audio.
+    @MainActor
+    static func mediaBreakdown(sessions: [ReadingSessionSnapshot], books: [Book]) -> [MediaReadingShare] {
+        var categoryByBookID: [UUID: BookMediaCategory] = [:]
+        var categoryByTitle: [String: BookMediaCategory] = [:]
+        for book in books {
+            let cat = book.resolvedMediaCategory
+            categoryByBookID[book.id] = cat
+            categoryByTitle[book.title] = cat
+        }
+
+        var secondsByCategory: [BookMediaCategory: Int] = [:]
+        for s in sessions {
+            let cat: BookMediaCategory
+            if s.activityKind == .listening {
+                cat = .audio
+            } else if let bid = s.bookID, let mapped = categoryByBookID[bid] {
+                cat = mapped
+            } else if let mapped = categoryByTitle[s.bookTitle] {
+                cat = mapped
+            } else {
+                cat = .novel
+            }
+            secondsByCategory[cat, default: 0] += s.durationSeconds
+        }
+
+        let totalSeconds = max(1, secondsByCategory.values.reduce(0, +))
+        let order: [BookMediaCategory] = [.novel, .manga, .audio, .video]
+        return order.map { cat in
+            let secs = secondsByCategory[cat] ?? 0
+            return MediaReadingShare(
+                category: cat,
+                minutes: secs / 60,
+                share: Double(secs) / Double(totalSeconds)
+            )
+        }
+    }
+
+    /// Computes weekly streak & duration bands for the most recent `weeks` weeks.
+    static func weeklyTrendHeatmap(
+        sessions: [ReadingSessionSnapshot],
+        weeks: Int = 8,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> [WeeklyStreakBand] {
+        var secondsByDay: [String: Int] = [:]
+        for s in sessions {
+            secondsByDay[s.dayKey, default: 0] += s.durationSeconds
+        }
+        let todayStart = calendar.startOfDay(for: now)
+        let weekdayFromMon = (calendar.component(.weekday, from: todayStart) + 5) % 7
+        guard let currentMonday = calendar.date(byAdding: .day, value: -weekdayFromMon, to: todayStart) else {
+            return []
+        }
+
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.dateFormat = "M/d"
+
+        let count = max(1, weeks)
+        var bands: [WeeklyStreakBand] = []
+        var rawTotals: [(String, String, Int, Int)] = []
+        var maxWeekMins = 1
+
+        for idx in (0..<count).reversed() {
+            guard let weekMon = calendar.date(byAdding: .day, value: -idx * 7, to: currentMonday) else { continue }
+            var totalSec = 0
+            var active = 0
+            for d in 0..<7 {
+                guard let day = calendar.date(byAdding: .day, value: d, to: weekMon) else { continue }
+                let sec = secondsByDay[dayKey(for: day, calendar: calendar)] ?? 0
+                totalSec += sec
+                if sec >= 30 { active += 1 }
+            }
+            let mins = totalSec / 60
+            maxWeekMins = max(maxWeekMins, mins)
+            let label = idx == 0 ? "本周" : formatter.string(from: weekMon)
+            rawTotals.append((dayKey(for: weekMon, calendar: calendar), label, mins, active))
+        }
+
+        for (key, label, mins, active) in rawTotals {
+            let level: Int
+            if mins <= 0 {
+                level = 0
+            } else {
+                let ratio = Double(mins) / Double(maxWeekMins)
+                if ratio < 0.25 { level = 1 }
+                else if ratio < 0.5 { level = 2 }
+                else if ratio < 0.75 { level = 3 }
+                else { level = 4 }
+            }
+            bands.append(WeeklyStreakBand(weekStartKey: key, label: label, totalMinutes: mins, activeDays: active, level: level))
+        }
+        return bands
     }
 }

@@ -4,7 +4,6 @@ import Observation
 struct CustomAPISettingsSnapshot: Sendable {
     let baseURL: String
     let bearerToken: String
-    let useMockMode: Bool
     let isEnabled: Bool
     var credentialFailure: CredentialFailure? = nil
 }
@@ -14,7 +13,6 @@ struct CustomAPISettingsSnapshot: Sendable {
 final class CustomAPIConfigStore {
     private enum Keys {
         static let baseURL = "customAPI.baseURL"
-        static let useMock = "customAPI.useMock"
         static let isEnabled = "customAPI.isEnabled"
         static let tokenAccount = "customAPI.bearerToken"
     }
@@ -32,9 +30,6 @@ final class CustomAPIConfigStore {
     var credentialState: CredentialState { credentials.state(account: Keys.tokenAccount) }
     func retryCredential() { credentials.retry(account: Keys.tokenAccount) }
     func flushCredentials() { credentials.flush(account: Keys.tokenAccount) }
-    var useMockMode: Bool {
-        didSet { defaults.set(useMockMode, forKey: Keys.useMock) }
-    }
     var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
     }
@@ -43,7 +38,6 @@ final class CustomAPIConfigStore {
         self.defaults = defaults
         self.credentials = credentials
         self.baseURL = defaults.string(forKey: Keys.baseURL) ?? ""
-        self.useMockMode = defaults.object(forKey: Keys.useMock) as? Bool ?? true
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
     }
 
@@ -51,7 +45,6 @@ final class CustomAPIConfigStore {
         CustomAPISettingsSnapshot(
             baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
             bearerToken: bearerToken.trimmingCharacters(in: .whitespacesAndNewlines),
-            useMockMode: useMockMode,
             isEnabled: isEnabled,
             credentialFailure: credentialState.readFailure
         )

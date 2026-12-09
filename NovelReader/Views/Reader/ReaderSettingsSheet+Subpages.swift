@@ -206,23 +206,123 @@ extension ReaderSettingsSheet {
 
         return ScrollView {
             VStack(spacing: 12) {
-                VStack(spacing: 12) {
-                    sliderRow(title: "行距", valueText: "\(Int(settings.lineSpacing)) pt") {
-                        Slider(value: $settings.lineSpacing, in: 4...24, step: 1)
-                            .tint(palette.accent)
-                            .onChange(of: settings.lineSpacing) { _, _ in onTypographyChanged() }
+                VStack(spacing: 10) {
+                    capsuleStepperRow(title: "字号") {
+                        CapsuleNumericStepper(
+                            value: $settings.fontSize,
+                            range: 14...32,
+                            step: 1,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
+                    }
+                    Divider().opacity(0.35)
+                    capsuleStepperRow(title: "行距") {
+                        CapsuleNumericStepper(
+                            value: $settings.lineSpacing,
+                            range: 4...24,
+                            step: 1,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
+                    }
+                    Divider().opacity(0.35)
+                    capsuleStepperRow(title: "段距") {
+                        CapsuleNumericStepper(
+                            value: $settings.paragraphSpacing,
+                            range: 4...28,
+                            step: 2,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
+                    }
+                    Divider().opacity(0.35)
+                    capsuleStepperRow(title: "字距") {
+                        CapsuleNumericStepper(
+                            value: $settings.letterSpacing,
+                            range: -1...6,
+                            step: 0.5,
+                            unit: "pt",
+                            decimals: 1,
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("四向独立页边距")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Button("重置默认") {
+                            settings.topMargin = 14
+                            settings.bottomMargin = 14
+                            settings.leftMargin = 22
+                            settings.rightMargin = 22
+                            onTypographyChanged()
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                        .buttonStyle(.plain)
                     }
 
-                    sliderRow(title: "段距", valueText: "\(Int(settings.paragraphSpacing)) pt") {
-                        Slider(value: $settings.paragraphSpacing, in: 4...28, step: 2)
-                            .tint(palette.accent)
-                            .onChange(of: settings.paragraphSpacing) { _, _ in onTypographyChanged() }
+                    capsuleStepperRow(title: "上边距") {
+                        CapsuleNumericStepper(
+                            value: $settings.topMargin,
+                            range: 0...60,
+                            step: 2,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
                     }
-
-                    sliderRow(title: "左右页边距", valueText: "\(Int(settings.horizontalMargin)) pt") {
-                        Slider(value: $settings.horizontalMargin, in: 12...40, step: 2)
-                            .tint(palette.accent)
-                            .onChange(of: settings.horizontalMargin) { _, _ in onTypographyChanged() }
+                    Divider().opacity(0.35)
+                    capsuleStepperRow(title: "下边距") {
+                        CapsuleNumericStepper(
+                            value: $settings.bottomMargin,
+                            range: 0...60,
+                            step: 2,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
+                    }
+                    Divider().opacity(0.35)
+                    capsuleStepperRow(title: "左边距") {
+                        CapsuleNumericStepper(
+                            value: $settings.leftMargin,
+                            range: 8...60,
+                            step: 2,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
+                    }
+                    Divider().opacity(0.35)
+                    capsuleStepperRow(title: "右边距") {
+                        CapsuleNumericStepper(
+                            value: $settings.rightMargin,
+                            range: 8...60,
+                            step: 2,
+                            unit: "pt",
+                            palette: palette,
+                            compact: true,
+                            onChanged: onTypographyChanged
+                        )
                     }
                 }
                 .padding(14)
@@ -438,6 +538,19 @@ extension ReaderSettingsSheet {
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 18)
+        }
+    }
+
+    private func capsuleStepperRow<Control: View>(
+        title: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+            Spacer(minLength: 8)
+            control()
         }
     }
 

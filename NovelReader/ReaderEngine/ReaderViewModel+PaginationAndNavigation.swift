@@ -5,7 +5,10 @@ import UIKit
 extension ReaderViewModel {
     func updateViewportSize(_ size: CGSize) {
         guard size.width.isFinite, size.height.isFinite, size.width > 40, size.height > 80 else { return }
-        if abs(size.width - viewportSize.width) > 0.5 || abs(size.height - viewportSize.height) > 0.5 {
+        let changedViewport = abs(size.width - viewportSize.width) > 0.5 || abs(size.height - viewportSize.height) > 0.5
+        let staleLayout = renderedChapterIndex != nil
+            && (abs(size.width - lastPaginatedViewportSize.width) > 0.5 || abs(size.height - lastPaginatedViewportSize.height) > 0.5)
+        if changedViewport || staleLayout {
             viewportSize = size
             repaginate(preservingOffset: true)
         }
@@ -45,6 +48,7 @@ extension ReaderViewModel {
         )
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
         let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        lastPaginatedViewportSize = effectiveSize
         guard !slices.isEmpty else {
             if errorMessage == nil || hasPaginationError {
                 errorMessage = Self.paginationErrorMessage
@@ -160,7 +164,8 @@ extension ReaderViewModel {
     func markVerticalChapterEndVisible(renderToken: UUID) {
         guard settings.pageTurnMode == .vertical, self.renderToken == renderToken,
               renderedChapterIndex == currentChapterIndex else { return }
-        saveProgress(finishedChapter: true)
+        let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+        saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: true)
     }
 
     func markAIParagraphVisible(_ index: Int, text: String) {

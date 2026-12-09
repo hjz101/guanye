@@ -423,13 +423,7 @@ extension ReaderViewModel {
         let generation = currentPrivacyGeneration()
         try checkPrivacyGeneration(generation)
         if let cached = chapter.cachedContent, !cached.isEmpty {
-            var comments = decodeCachedComments(from: chapter.cachedCommentsJSON)
-            if comments.anchors.isEmpty && book.sourceType == .customAPI &&
-                (apiConfigSnapshot.useMockMode || book.sourceIdentifier.hasPrefix("mock-")) {
-                comments = MockCustomAPIProvider.comments(bookID: book.sourceIdentifier, chapterIndex: chapter.index)
-                chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
-                try? modelContext.save()
-            }
+            let comments = decodeCachedComments(from: chapter.cachedCommentsJSON)
             return ParsedStructuredChapter(plainText: cached, comments: comments)
         }
 

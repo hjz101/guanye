@@ -26,7 +26,7 @@ final class ReaderSourceAndHighlightRegressionTests: XCTestCase {
             let directory = [ChapterMeta(index: 0, title: "第一章", url: "new-0")]
             var directoryReply: CheckedContinuation<[ChapterMeta], Never>?
             let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults),
-                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", useMockMode: false, isEnabled: true),
+                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", isEnabled: true),
                 chapterListResolver: {
                     if completesDuringRefresh { return await withCheckedContinuation { directoryReply = $0 } }
                     return directory
@@ -80,7 +80,7 @@ final class ReaderSourceAndHighlightRegressionTests: XCTestCase {
             context.insert(chapter)
             try context.save()
             let vm = ReaderViewModel(book: book, modelContext: context, settings: ReaderSettingsStore(defaults: defaults),
-                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", useMockMode: false, isEnabled: true))
+                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", isEnabled: true))
             let pending: Task<Void, Never>
             if batch {
                 vm.startBatchCache(limit: nil)
@@ -125,7 +125,7 @@ final class ReaderSourceAndHighlightRegressionTests: XCTestCase {
         let vm = ReaderViewModel(
             book: book, modelContext: context, settings: settings,
             apiConfigSnapshot: CustomAPISettingsSnapshot(
-                baseURL: server.baseURL.absoluteString, bearerToken: "", useMockMode: false, isEnabled: true
+                baseURL: server.baseURL.absoluteString, bearerToken: "", isEnabled: true
             )
         )
         vm.viewportSize = CGSize(width: 390, height: 740)

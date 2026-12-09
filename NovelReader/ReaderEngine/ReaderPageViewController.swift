@@ -772,7 +772,10 @@ private final class ReaderHostPageViewController: UIPageViewController {
         guard available.width > 40, available.height > 80 else { return }
         if abs(available.width - lastReportedSize.width) > 0.5 || abs(available.height - lastReportedSize.height) > 0.5 {
             lastReportedSize = available
-            onAvailableSizeChanged?(available)
+            let callback = onAvailableSizeChanged
+            Task { @MainActor in
+                callback?(available)
+            }
         }
     }
 }

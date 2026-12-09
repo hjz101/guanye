@@ -51,7 +51,11 @@ struct ChapterCommentsTests {
             verticalInsetBottom: 40,
             theme: .paper
         )
-        let bundle = MockCustomAPIProvider.comments(bookID: "mock-changan", chapterIndex: 0)
+        let bundle = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "p0", paragraphIndex: 0, kind: .paragraph, count: 28, previewText: "第一段", title: "段评"),
+            CommentAnchor(id: "g1", paragraphIndex: 1, kind: .godComment, count: 1, previewText: "神评伏笔", title: "神评"),
+            CommentAnchor(id: "ch0", paragraphIndex: -1, kind: .chapter, count: 46, previewText: "本章说", title: "本章说")
+        ])
         #expect(!bundle.paragraphAnchorsByIndex.isEmpty)
         #expect(!bundle.godCommentsByParagraphIndex.isEmpty)
         #expect(bundle.chapterAnchor != nil)

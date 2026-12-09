@@ -371,7 +371,7 @@ extension BookshelfView {
                 Text("案头尚无藏书")
                     .font(.bookSerif(size: 24, weight: .bold))
                     .foregroundStyle(palette.inkPrimary)
-                Text("导入本地 TXT / EPUB 小说，或前往「发现」页检索示例书库与自定义书源。")
+                Text("导入本地 TXT / EPUB 小说，或前往「发现」与「搜索」页检索自定义书源与私有书库。")
                     .font(.subheadline)
                     .foregroundStyle(palette.inkSecondary)
                     .multilineTextAlignment(.center)

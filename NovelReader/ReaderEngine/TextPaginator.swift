@@ -9,6 +9,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let lineSpacing: CGFloat
     let paragraphSpacing: CGFloat
     let horizontalMargin: CGFloat
+    let leftMargin: CGFloat
+    let rightMargin: CGFloat
     let verticalInsetTop: CGFloat
     let verticalInsetBottom: CGFloat
     let letterSpacing: CGFloat
@@ -45,6 +47,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         lineSpacing: CGFloat,
         paragraphSpacing: CGFloat,
         horizontalMargin: CGFloat,
+        leftMargin: CGFloat? = nil,
+        rightMargin: CGFloat? = nil,
         verticalInsetTop: CGFloat,
         verticalInsetBottom: CGFloat,
         letterSpacing: CGFloat = 0,
@@ -79,7 +83,11 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.fontSize = fontSize
         self.lineSpacing = lineSpacing
         self.paragraphSpacing = paragraphSpacing
-        self.horizontalMargin = horizontalMargin
+        let resolvedLeft = leftMargin ?? horizontalMargin
+        let resolvedRight = rightMargin ?? horizontalMargin
+        self.leftMargin = resolvedLeft
+        self.rightMargin = resolvedRight
+        self.horizontalMargin = (resolvedLeft + resolvedRight) * 0.5
         self.verticalInsetTop = verticalInsetTop
         self.verticalInsetBottom = verticalInsetBottom
         self.letterSpacing = letterSpacing
@@ -592,9 +600,9 @@ enum TextPaginator {
     }
 
     static func textRenderRect(in pageSize: CGSize, config: ReaderTypographyConfig) -> CGRect {
-        let width = max(40, pageSize.width - config.horizontalMargin * 2)
+        let width = max(40, pageSize.width - config.leftMargin - config.rightMargin)
         let height = max(60, pageSize.height - config.verticalInsetTop - config.verticalInsetBottom)
-        return CGRect(x: config.horizontalMargin, y: config.verticalInsetTop, width: width, height: height)
+        return CGRect(x: config.leftMargin, y: config.verticalInsetTop, width: width, height: height)
     }
 
     static func paginate(
@@ -604,12 +612,13 @@ enum TextPaginator {
     ) -> [PageSlice] {
         let totalLength = attributedText.length
         let layoutValues = [pageSize.width, pageSize.height, config.fontSize, config.lineSpacing,
-                            config.paragraphSpacing, config.horizontalMargin, config.verticalInsetTop, config.verticalInsetBottom]
+                            config.paragraphSpacing, config.leftMargin, config.rightMargin,
+                            config.verticalInsetTop, config.verticalInsetBottom]
         guard totalLength > 0, hasValidTypography(config), layoutValues.allSatisfy(\.isFinite),
               pageSize.width > 40, pageSize.height > 80, config.fontSize > 0,
-              config.lineSpacing >= 0, config.paragraphSpacing >= 0, config.horizontalMargin >= 0,
-              config.verticalInsetTop >= 0, config.verticalInsetBottom >= 0 else { return [] }
-        let usableWidth = pageSize.width - config.horizontalMargin * 2
+              config.lineSpacing >= 0, config.paragraphSpacing >= 0, config.leftMargin >= 0,
+              config.rightMargin >= 0, config.verticalInsetTop >= 0, config.verticalInsetBottom >= 0 else { return [] }
+        let usableWidth = pageSize.width - config.leftMargin - config.rightMargin
         let usableHeight = pageSize.height - config.verticalInsetTop - config.verticalInsetBottom
         guard usableWidth.isFinite, usableHeight.isFinite, usableWidth >= 40, usableHeight >= 60 else { return [] }
 

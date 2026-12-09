@@ -182,6 +182,32 @@ struct SettingsAppearanceHubView: View {
                     }
                 }
 
+                // Bottom Tab Bar Mode (3+1 vs 4+1)
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionLabel("底部导航栏")
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("4+1 模式（显示阅读手账）")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(settings.tabBarFourPlusOneEnabled
+                                 ? "底栏显示 书架 · 发现 · 手账 · 设置 + 搜索"
+                                 : "当前为 3+1 模式（书架 · 发现 · 设置 + 搜索）")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { settings.tabBarFourPlusOneEnabled },
+                            set: { settings.tabBarFourPlusOneEnabled = $0 }
+                        ))
+                        .labelsHidden()
+                        .tint(palette.accent)
+                    }
+                    .padding(14)
+                    .groupedStudyCard(palette)
+                }
+
                 // Expanded Custom Theme Studio Entry
                 VStack(alignment: .leading, spacing: 10) {
                     sectionLabel("深度自定义")
@@ -357,8 +383,8 @@ struct SettingsSourcesHubView: View {
                                 palette: palette,
                                 slot: .settingsAPI,
                                 title: "自有后端 API",
-                                subtitle: apiConfig.useMockMode ? "内置示例书库已开启" : (apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL),
-                                badge: apiConfig.useMockMode ? "Mock" : (apiConfig.baseURL.isEmpty ? "未配置" : "已连接")
+                                subtitle: apiConfig.baseURL.isEmpty ? "尚未填写接口地址" : apiConfig.baseURL,
+                                badge: apiConfig.baseURL.isEmpty ? "未配置" : "已连接"
                             )
                         }
                         .buttonStyle(.plain)

@@ -187,6 +187,7 @@ struct BookshelfView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 32)
                     }
+                    .trackDockScrollCollapse()
                     .animation(.easeInOut(duration: 0.2), value: showRadarPanel)
                     .refreshable {
                         await checkOnlineBooksForUpdates()

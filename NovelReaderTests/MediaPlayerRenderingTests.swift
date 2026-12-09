@@ -204,7 +204,7 @@ final class MediaPlayerRenderingTests: XCTestCase {
             context.insert(book); context.insert(chapter); context.insert(note)
             player.startBookPlayback(book: book, chapters: [chapter], chapterIndex: 0, chapterTitle: chapter.title,
                 text: chapter.cachedContent!, modelContext: context, settings: settings,
-                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true))
+                apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true))
             player.togglePlayPause()
         }
 

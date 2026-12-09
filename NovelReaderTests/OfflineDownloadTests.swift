@@ -260,16 +260,18 @@ final class OfflineDownloadTests: XCTestCase {
     }
 
     func testProductionQueueCommitsBodyAndRejectsReorderedDirectory() async throws {
+        let server = try await AuditReaderHTTPFixture()
+        defer { server.close() }
         let container = try ModelContainer(for: Book.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = ModelContext(container)
-        let book = Book(title: "生产队列", sourceType: .customAPI, sourceIdentifier: "mock-book")
+        let book = Book(title: "生产队列", sourceType: .customAPI, sourceIdentifier: "online-book")
         context.insert(book)
-        let chapter = Chapter(index: 2, title: "正文", book: book)
+        let chapter = Chapter(index: 2, title: "正文", url: "new-0", book: book)
         context.insert(chapter)
         try context.save()
         let manager = OfflineDownloadManager(network: OfflineNetworkMonitor(startsMonitoring: false))
         manager.setWiFiOnly(false)
-        let config = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+        let config = CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", isEnabled: true)
         manager.configureProduction(modelContext: context, apiSnapshot: { config })
         let task = try XCTUnwrap(OfflineDownloadTask.chapterTasks(for: book, positions: [0]).first)
         manager.enqueue([task])
@@ -324,7 +326,7 @@ final class OfflineDownloadTests: XCTestCase {
             var locked = false
             var generation: UInt64 = 0
             let executor = OfflineDownloadExecutor(modelContext: context, apiSnapshot: {
-                CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", useMockMode: false, isEnabled: true)
+                CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", isEnabled: true)
             }, privacyState: { (locked, generation) })
             let pending = Task { try await executor.run(task) }
             for _ in 0..<200 where !server.hasHeldOldRequest { try await Task.sleep(nanoseconds: 10_000_000) }

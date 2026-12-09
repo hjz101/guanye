@@ -35,56 +35,22 @@ extension ReaderSettingsSheet {
                 .studyCard(palette, cornerRadius: 14)
             }
 
-            // Row 1: Font Size Stepper + Font Selector Entry
+            // Row 1: Font Size Triple-Capsule Stepper + Font Selector Entry
             HStack(spacing: 10) {
-                HStack(spacing: 0) {
-                    Button {
-                        if settings.fontSize > 14 {
-                            settings.fontSize = max(14, settings.fontSize - 1)
-                            onTypographyChanged()
-                        }
-                    } label: {
-                        Text("A-")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(settings.fontSize <= 14 ? palette.inkMuted : palette.inkPrimary)
-                            .frame(width: 56, height: 38)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(settings.fontSize <= 14)
-                    .accessibilityLabel("减小字号")
-
-                    Spacer(minLength: 4)
-
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text("\(Int(settings.fontSize))")
-                            .font(.body.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text("pt")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        if settings.fontSize < 32 {
-                            settings.fontSize = min(32, settings.fontSize + 1)
-                            onTypographyChanged()
-                        }
-                    } label: {
-                        Text("A+")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(settings.fontSize >= 32 ? palette.inkMuted : palette.inkPrimary)
-                            .frame(width: 56, height: 38)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(settings.fontSize >= 32)
-                    .accessibilityLabel("增大字号")
-                }
-                .padding(4)
-                .studyCard(palette, cornerRadius: 16)
+                CapsuleNumericStepper(
+                    value: Binding(
+                        get: { settings.fontSize },
+                        set: { settings.fontSize = $0 }
+                    ),
+                    range: 14...32,
+                    step: 1,
+                    unit: "pt",
+                    palette: palette,
+                    onChanged: { onTypographyChanged() }
+                )
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .studyCard(palette, cornerRadius: 22)
 
                 Button {
                     subpage = .fonts

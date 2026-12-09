@@ -146,7 +146,7 @@ struct TTSPlayerTests {
             text: "这是测试朗读正文第一段。\n第二段。",
             modelContext: context,
             settings: ReaderSettingsStore(),
-            apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true)
+            apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true)
         )
 
         let artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork

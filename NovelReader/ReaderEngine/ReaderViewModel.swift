@@ -93,6 +93,7 @@ final class ReaderViewModel {
     var hasPaginationError = false
     static let paginationErrorMessage = "正文排版失败，请调整字体或页边距后重试"
     var viewportSize: CGSize = .zero
+    var lastPaginatedViewportSize: CGSize = .zero
 
     /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
     /// multi-mode sources switched to 听书) so `ReaderView` immediately hands off to `AudiobookPlayerView`.
@@ -131,7 +132,7 @@ final class ReaderViewModel {
         book: Book,
         modelContext: ModelContext,
         settings: ReaderSettingsStore,
-        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", useMockMode: true, isEnabled: true),
+        apiConfigSnapshot: CustomAPISettingsSnapshot = CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: true),
         chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)? = nil,
         chapterListResolver: (@MainActor () async throws -> [ChapterMeta])? = nil,
         privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))? = nil,
@@ -506,6 +507,7 @@ final class ReaderViewModel {
             currentPageIndex = page
             currentCharOffset = slices[page].range.location
             renderedChapterIndex = index
+            lastPaginatedViewportSize = effectiveSize
             visibleAIParagraphs.removeAll()
             renderToken = UUID()
             publishScrollAnchor(charOffset: layout.scrollCharOffset,
@@ -514,6 +516,12 @@ final class ReaderViewModel {
             isLoading = false
             errorMessage = nil
             hasPaginationError = false
+            // If `viewportSize` updated while chapter parsing/pagination was running on a background task,
+            // immediately repaginate for the settled viewport so the first frame fills the full screen.
+            if viewportSize.width > 40, viewportSize.height > 80,
+               abs(viewportSize.width - effectiveSize.width) > 0.5 || abs(viewportSize.height - effectiveSize.height) > 0.5 {
+                repaginate(preservingOffset: true)
+            }
             let elapsedMs = Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000)
             AppDiagnosticLog.shared.debug(
                 .reader,

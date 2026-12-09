@@ -11,7 +11,7 @@ final class ThemeEditorRenderingTests: XCTestCase {
         defer { fixture.cleanup() }
         for scheme in [ColorScheme.light, .dark] {
             for preview in [ColorScheme.light, .dark] {
-                for section in [ThemeEditorView.EditorSection.chrome, .paper, .typography, .icons] {
+                for section in [ThemeEditorView.EditorSection.chrome, .paper] {
                     let session = ThemeEditingSession(pack: fixture.pack)
                     let editor = ThemeEditorView(
                         pack: fixture.pack, session: session, initialSection: section,

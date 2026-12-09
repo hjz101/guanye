@@ -30,9 +30,7 @@ struct ThemeEditorView: View {
 
     enum EditorSection: String, CaseIterable, Identifiable {
         case chrome = "外观"
-        case paper = "纸张"
-        case typography = "排版"
-        case icons = "图标"
+        case paper = "阅读"
         var id: String { rawValue }
     }
 
@@ -43,6 +41,7 @@ struct ThemeEditorView: View {
         self.initialSnapshot = pack
         _session = State(initialValue: session)
         _activeSection = State(initialValue: initialSection)
+        _previewMode = State(initialValue: initialSection == .chrome ? .chrome : .reader)
         _previewAppearance = State(initialValue: previewAppearance)
         _showFullscreenPreview = State(initialValue: showFullscreenPreview)
     }
@@ -205,10 +204,6 @@ struct ThemeEditorView: View {
                         chromeControls
                     case .paper:
                         paperControls
-                    case .typography:
-                        typographyBundleSection
-                    case .icons:
-                        iconSlotControls
                     }
                 }
                 .padding(.horizontal, 16)
@@ -249,22 +244,6 @@ struct ThemeEditorView: View {
         }
         .onChange(of: readerDarkPhotoItem) { _, item in
             importPhoto(item, target: .readerDark)
-        }
-        .sheet(item: $editingIconSlot) { slot in
-            IconSlotPickerSheet(
-                slot: slot,
-                palette: editorChromePalette,
-                currentOverride: session.draft.iconOverrides[slot.rawValue],
-                assetStore: themeManager.assetStore,
-                onCreatedAsset: { session.recordCreatedAsset($0) }
-            ) { newOverride in
-                guard !session.isClosed else { return }
-                if let newOverride {
-                    session.draft.iconOverrides[slot.rawValue] = newOverride
-                } else {
-                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
-                }
-            }
         }
         .fullScreenCover(isPresented: $showFullscreenPreview) {
             ThemeFullscreenReaderPreview(

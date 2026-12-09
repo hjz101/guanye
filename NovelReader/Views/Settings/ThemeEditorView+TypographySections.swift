@@ -3,9 +3,263 @@ import UIKit
 
 extension ThemeEditorView {
 
-    // MARK: - Section 3: CSS + SVG Customization, Typography Preset & Margins
+    // MARK: - Level-1 Quick Style Chips & Level-2 Hub Rows
 
-    var typographyBundleSection: some View {
+    func editorHubRow(icon: String, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(editorChromePalette.accent)
+                .frame(width: 34, height: 34)
+                .background(editorChromePalette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(editorChromePalette.inkMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(editorChromePalette.inkMuted)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(minHeight: 54)
+        .studyCard(editorChromePalette, cornerRadius: 16)
+    }
+
+    var cssSummarySubtitle: String {
+        var active: [String] = []
+        if !(session.draft.chapterTitleCSS?.isEmpty ?? true) { active.append("章节标题") }
+        if !(session.draft.commentBubbleCSS?.isEmpty ?? true) { active.append("段评气泡") }
+        if !(session.draft.godCommentCSS?.isEmpty ?? true) { active.append("神评卡片") }
+        return active.isEmpty ? "默认样式 · 点此手写 CSS 或 SVG 装饰" : "已自定义：\(active.joined(separator: " · "))"
+    }
+
+    /// Clean, zero-code one-tap style picker shown at Level-1 on the Reader tab.
+    var quickReaderStyleChipsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("标题与评论风格（一键切换）")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(editorChromePalette.inkMuted)
+
+            quickTemplateRow(
+                label: "章节标题",
+                templates: ReaderCSSTemplates.chapterTitleTemplates,
+                currentCSS: session.draft.chapterTitleCSS
+            ) { css in
+                session.draft.chapterTitleCSS = css
+            }
+
+            quickTemplateRow(
+                label: "段评气泡",
+                templates: ReaderCSSTemplates.commentBubbleTemplates,
+                currentCSS: session.draft.commentBubbleCSS
+            ) { css in
+                session.draft.commentBubbleCSS = css
+            }
+
+            quickTemplateRow(
+                label: "神评卡片",
+                templates: ReaderCSSTemplates.godCommentTemplates,
+                currentCSS: session.draft.godCommentCSS
+            ) { css in
+                session.draft.godCommentCSS = css
+            }
+        }
+        .padding(14)
+        .studyCard(editorChromePalette)
+    }
+
+    private func quickTemplateRow(
+        label: String,
+        templates: [ReaderCSSTemplate],
+        currentCSS: String?,
+        onSelect: @escaping (String?) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(editorChromePalette.inkSecondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    let isDefault = (currentCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    Button("默认") {
+                        withAnimation(.easeInOut(duration: 0.16)) { onSelect(nil) }
+                    }
+                    .font(.caption.weight(isDefault ? .semibold : .regular))
+                    .foregroundStyle(isDefault ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(isDefault ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(isDefault ? editorChromePalette.accent : .clear, lineWidth: 1))
+                    .buttonStyle(.plain)
+
+                    ForEach(templates) { tpl in
+                        let matched = (currentCSS == tpl.css)
+                        Button(tpl.name) {
+                            withAnimation(.easeInOut(duration: 0.16)) { onSelect(tpl.css) }
+                        }
+                        .font(.caption.weight(matched ? .semibold : .regular))
+                        .foregroundStyle(matched ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(matched ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated, in: Capsule())
+                        .overlay(Capsule().strokeBorder(matched ? editorChromePalette.accent : .clear, lineWidth: 1))
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Level-2 Destinations
+
+    /// Level-2 Hub: Glass Tint, Title Font, Density, Corner Radius & All 28 Icon Slots
+    var advancedAppearanceDestination: some View {
+        let lightBase = AppSkinPalette.palette(for: session.draft.baseSkin, colorScheme: .light)
+        let darkBase = AppSkinPalette.palette(for: session.draft.baseSkin, colorScheme: .dark)
+        return ScrollView {
+            VStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("玻璃染色、字体与布局细节")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+
+                    optionalColorPickerRow(
+                        title: "浅色玻璃染色（可选）",
+                        hex: $session.draft.chrome.glassTintHex,
+                        fallbackColor: lightBase.accent
+                    )
+                    optionalColorPickerRow(
+                        title: "深色玻璃染色（可选）",
+                        hex: $session.draft.chrome.darkGlassTintHex,
+                        fallbackColor: darkBase.accent
+                    )
+                    labeledSlider("玻璃染色强度", valueText: "\(themeSafeInt(session.draft.chrome.glassTintOpacity * 100))%") {
+                        Slider(value: $session.draft.chrome.glassTintOpacity, in: 0...0.45, step: 0.05)
+                            .tint(editorChromePalette.accent)
+                    }
+
+                    Divider().opacity(0.35)
+
+                    HStack {
+                        Text("页面标题字体")
+                            .font(.subheadline)
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Spacer()
+                        Picker("标题字体", selection: $session.draft.chrome.titleFontStyle) {
+                            ForEach(ThemeTitleFontStyle.allCases) { fontStyle in
+                                Text(fontStyle.displayName).tag(fontStyle)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 200)
+                    }
+
+                    HStack {
+                        Text("列表呼吸密度")
+                            .font(.subheadline)
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Spacer()
+                        Picker("密度", selection: $session.draft.chrome.listDensity) {
+                            ForEach(ThemeListDensity.allCases) { density in
+                                Text(density.displayName).tag(density)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 170)
+                    }
+
+                    labeledSlider("卡片圆角", valueText: "\(themeSafeInt(session.draft.chrome.cardCornerRadius)) pt") {
+                        Slider(value: $session.draft.chrome.cardCornerRadius, in: 8...26, step: 2)
+                            .tint(editorChromePalette.accent)
+                    }
+
+                    labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(session.draft.chrome.cardOpacity * 100))%") {
+                        Slider(value: $session.draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
+                            .tint(editorChromePalette.accent)
+                    }
+                }
+                .padding(14)
+                .studyCard(editorChromePalette)
+
+                iconSlotControls
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .groupedStudyCanvas(editorChromePalette)
+        .navigationTitle("高级外观与图标")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editingIconSlot) { slot in
+            IconSlotPickerSheet(
+                slot: slot,
+                palette: editorChromePalette,
+                currentOverride: session.draft.iconOverrides[slot.rawValue],
+                assetStore: themeManager.assetStore,
+                onCreatedAsset: { session.recordCreatedAsset($0) }
+            ) { newOverride in
+                guard !session.isClosed else { return }
+                if let newOverride {
+                    session.draft.iconOverrides[slot.rawValue] = newOverride
+                } else {
+                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
+                }
+            }
+        }
+    }
+
+    /// Level-2 Hub: 3-Block CSS + SVG Code Studio with Live Reader Preview
+    var cssStudioDestination: some View {
+        VStack(spacing: 0) {
+            liveReaderPreviewCard
+                .environment(\.colorScheme, previewIsDark ? .dark : .light)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+            Divider().opacity(0.22)
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    cssEditorBlocksOnly
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+        }
+        .groupedStudyCanvas(editorChromePalette)
+        .navigationTitle("CSS / SVG 样式代码")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Level-2 Hub: Bundled Typography Preset, Header/Footer Slots & Dialogue/TTS Highlights
+    var readerDetailsDestination: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                bundledTypographyPresetCard
+                headerFooterControls
+                dialogueAndTTSCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .groupedStudyCanvas(editorChromePalette)
+        .navigationTitle("排版预设与页眉")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: - Section 3: CSS + SVG Blocks & Typography Helpers
+
+    var cssEditorBlocksOnly: some View {
         VStack(spacing: 12) {
             // 1. Chapter Title CSS + SVG Block
             cssEditorCard(
@@ -84,9 +338,11 @@ extension ThemeEditorView {
             ) {
                 EmptyView()
             }
+        }
+    }
 
-            // 4. Optional Bundled Typography Preset
-            DisclosureGroup("内嵌推荐阅读排版（字体 / 间距 / 边距）") {
+    var bundledTypographyPresetCard: some View {
+        DisclosureGroup("内嵌推荐阅读排版（字体 / 间距 / 边距）") {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle(isOn: Binding(
                         get: { session.draft.typographyPreset != nil },
@@ -196,17 +452,6 @@ extension ThemeEditorView {
             .tint(editorChromePalette.accent)
             .padding(14)
             .studyCard(editorChromePalette)
-
-            // 5. Header / Footer & Progress Bar
-            DisclosureGroup("页眉页脚与进度条") {
-                headerFooterControls
-                    .padding(.top, 8)
-            }
-            .font(.subheadline.weight(.semibold))
-            .tint(editorChromePalette.accent)
-            .padding(14)
-            .studyCard(editorChromePalette)
-        }
     }
 
     // MARK: - Reusable CSS + SVG Editor Card

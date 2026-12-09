@@ -92,45 +92,67 @@ extension ThemeEditorView {
             .padding(14)
             .studyCard(editorChromePalette)
 
-            // Dual-mode Light & Dark Colors
+            // Dual-mode Light & Dark Colors (Dark overrides collapsed cleanly by default)
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("浅色模式配色")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.inkMuted)
-                    Spacer()
+                Text("界面配色与液态玻璃")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkMuted)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(LiquidGlassMaterialStyle.allCases) { style in
+                        let selected = (session.draft.chrome.glassStyle == style)
+                        Button {
+                            session.draft.chrome.glassStyle = style
+                        } label: {
+                            Text(style.displayName)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+
+                Divider().opacity(0.35)
+
                 optionalColorPickerRow(
                     title: "浅色强调色",
                     hex: $session.draft.chrome.accentHex,
                     fallbackColor: lightBase.accent
                 )
-                Divider().opacity(0.35)
                 optionalColorPickerRow(
                     title: "浅色画布底色",
                     hex: $session.draft.chrome.canvasTintHex,
                     fallbackColor: lightBase.canvasTop
                 )
 
-                Divider().opacity(0.45)
-
-                HStack {
-                    Text("深色模式配色（留空时自动护眼转换）")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.inkMuted)
-                    Spacer()
+                DisclosureGroup("深色模式独立配色（留空自动护眼转换）") {
+                    VStack(spacing: 10) {
+                        optionalColorPickerRow(
+                            title: "深色强调色",
+                            hex: $session.draft.chrome.darkAccentHex,
+                            fallbackColor: darkBase.accent
+                        )
+                        optionalColorPickerRow(
+                            title: "深色画布底色",
+                            hex: $session.draft.chrome.darkCanvasTintHex,
+                            fallbackColor: darkBase.canvasTop
+                        )
+                    }
+                    .padding(.top, 8)
                 }
-                optionalColorPickerRow(
-                    title: "深色强调色",
-                    hex: $session.draft.chrome.darkAccentHex,
-                    fallbackColor: darkBase.accent
-                )
-                Divider().opacity(0.35)
-                optionalColorPickerRow(
-                    title: "深色画布底色",
-                    hex: $session.draft.chrome.darkCanvasTintHex,
-                    fallbackColor: darkBase.canvasTop
-                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(editorChromePalette.inkSecondary)
+                .tint(editorChromePalette.accent)
             }
             .padding(14)
             .studyCard(editorChromePalette)
@@ -200,100 +222,21 @@ extension ThemeEditorView {
                             .tint(editorChromePalette.accent)
                     }
                 }
-
-                Divider().opacity(0.35)
-
-                labeledSlider("卡片圆角", valueText: "\(themeSafeInt(session.draft.chrome.cardCornerRadius)) pt") {
-                    Slider(value: $session.draft.chrome.cardCornerRadius, in: 8...26, step: 2)
-                        .tint(editorChromePalette.accent)
-                }
-
-                labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(session.draft.chrome.cardOpacity * 100))%") {
-                    Slider(value: $session.draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
-                        .tint(editorChromePalette.accent)
-                }
             }
             .padding(14)
             .studyCard(editorChromePalette)
 
-            // Liquid Glass Material, Typography & Density (ThemePack v3)
-            VStack(alignment: .leading, spacing: 12) {
-                Text("液态玻璃材质与界面质感")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    ForEach(LiquidGlassMaterialStyle.allCases) { style in
-                        let selected = (session.draft.chrome.glassStyle == style)
-                        Button {
-                            session.draft.chrome.glassStyle = style
-                        } label: {
-                            Text(style.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                optionalColorPickerRow(
-                    title: "浅色玻璃染色（可选）",
-                    hex: $session.draft.chrome.glassTintHex,
-                    fallbackColor: lightBase.accent
+            // Level-2 Hub: Advanced Appearance (28 Icon Slots, Glass Tint, Font, Density & Corner Radius)
+            NavigationLink {
+                advancedAppearanceDestination
+            } label: {
+                editorHubRow(
+                    icon: "slider.horizontal.3",
+                    title: "高级外观（图标、玻璃染色与密度）",
+                    subtitle: "已定制 \(session.draft.iconOverrides.count)/\(ThemeIconSlot.allCases.count) 图标 · 圆角 \(themeSafeInt(session.draft.chrome.cardCornerRadius))pt · \(session.draft.chrome.listDensity.displayName)"
                 )
-                optionalColorPickerRow(
-                    title: "深色玻璃染色（可选）",
-                    hex: $session.draft.chrome.darkGlassTintHex,
-                    fallbackColor: darkBase.accent
-                )
-
-                labeledSlider("玻璃染色强度", valueText: "\(themeSafeInt(session.draft.chrome.glassTintOpacity * 100))%") {
-                    Slider(value: $session.draft.chrome.glassTintOpacity, in: 0...0.45, step: 0.05)
-                        .tint(editorChromePalette.accent)
-                }
-
-                Divider().opacity(0.35)
-
-                HStack {
-                    Text("页面标题字体")
-                        .font(.subheadline)
-                        .foregroundStyle(editorChromePalette.inkPrimary)
-                    Spacer()
-                    Picker("标题字体", selection: $session.draft.chrome.titleFontStyle) {
-                        ForEach(ThemeTitleFontStyle.allCases) { fontStyle in
-                            Text(fontStyle.displayName).tag(fontStyle)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
-                }
-
-                HStack {
-                    Text("列表呼吸密度")
-                        .font(.subheadline)
-                        .foregroundStyle(editorChromePalette.inkPrimary)
-                    Spacer()
-                    Picker("密度", selection: $session.draft.chrome.listDensity) {
-                        ForEach(ThemeListDensity.allCases) { density in
-                            Text(density.displayName).tag(density)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 170)
-                }
             }
-            .padding(14)
-            .studyCard(editorChromePalette)
+            .buttonStyle(.plain)
         }
     }
 
@@ -506,56 +449,85 @@ extension ThemeEditorView {
             .padding(14)
             .studyCard(editorChromePalette)
 
-            // Body Dialogue Tint & TTS Spoken Highlight Style
-            VStack(alignment: .leading, spacing: 12) {
-                Text("正文对话与听书跟读高亮")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
+            // Quick One-Tap Reader Styles (Zero Code Required for Everyday Users)
+            quickReaderStyleChipsCard
 
-                optionalColorPickerRow(
-                    title: "对话引号独立染色",
-                    hex: $session.draft.readerPaper.dialogueColorHex,
-                    fallbackColor: editorChromePalette.accent
-                )
-
-                Divider().opacity(0.35)
-
-                Text("听书朗读当前段高亮样式")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(editorChromePalette.inkSecondary)
-
-                HStack(spacing: 8) {
-                    ForEach(TTSHighlightStyle.allCases) { style in
-                        let selected = (session.draft.readerPaper.ttsHighlightStyle == style)
-                        Button {
-                            session.draft.readerPaper.ttsHighlightStyle = style
-                        } label: {
-                            Text(style.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
+            // Level-2 Hubs: Custom CSS/SVG Code & Reader Details
+            VStack(spacing: 10) {
+                NavigationLink {
+                    cssStudioDestination
+                } label: {
+                    editorHubRow(
+                        icon: "chevron.left.forwardslash.chevron.right",
+                        title: "自定义 CSS / SVG 样式代码",
+                        subtitle: cssSummarySubtitle
+                    )
                 }
+                .buttonStyle(.plain)
 
-                optionalColorPickerRow(
-                    title: "跟读高亮独立配色",
-                    hex: $session.draft.readerPaper.ttsHighlightHex,
-                    fallbackColor: editorChromePalette.accent
-                )
+                NavigationLink {
+                    readerDetailsDestination
+                } label: {
+                    editorHubRow(
+                        icon: "textformat.size",
+                        title: "排版预设、页眉与听书高亮",
+                        subtitle: "\(session.draft.headerFooter.chromeStyle.displayName) · 进度条 \(session.draft.headerFooter.progressBarStyle.displayName)"
+                    )
+                }
+                .buttonStyle(.plain)
             }
-            .padding(14)
-            .studyCard(editorChromePalette)
         }
+    }
+
+    var dialogueAndTTSCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("正文对话与听书跟读高亮")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(editorChromePalette.inkPrimary)
+
+            optionalColorPickerRow(
+                title: "对话引号独立染色",
+                hex: $session.draft.readerPaper.dialogueColorHex,
+                fallbackColor: editorChromePalette.accent
+            )
+
+            Divider().opacity(0.35)
+
+            Text("听书朗读当前段高亮样式")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(editorChromePalette.inkSecondary)
+
+            HStack(spacing: 8) {
+                ForEach(TTSHighlightStyle.allCases) { style in
+                    let selected = (session.draft.readerPaper.ttsHighlightStyle == style)
+                    Button {
+                        session.draft.readerPaper.ttsHighlightStyle = style
+                    } label: {
+                        Text(style.displayName)
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            optionalColorPickerRow(
+                title: "跟读高亮独立配色",
+                hex: $session.draft.readerPaper.ttsHighlightHex,
+                fallbackColor: editorChromePalette.accent
+            )
+        }
+        .padding(14)
+        .studyCard(editorChromePalette)
     }
 }

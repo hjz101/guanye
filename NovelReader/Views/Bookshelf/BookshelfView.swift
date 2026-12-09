@@ -13,8 +13,12 @@ struct BookshelfView: View {
     @Environment(TTSPlayer.self) var ttsPlayer
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
-    var books: [Book]
+    private var allStoredBooks: [Book]
     @Query var bookSources: [BookSourceRecord]
+
+    var books: [Book] {
+        allStoredBooks.filter(\.isInBookshelf)
+    }
 
     @Namespace var shelfNamespace
 

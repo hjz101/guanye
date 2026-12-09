@@ -326,5 +326,26 @@ extension ReaderView {
         }) {
             VideoPlayerView(book: book, initialStream: viewModel?.detectedVideoStream)
         }
+        .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
+            Button("加入书架") {
+                previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
+                dismiss()
+            }
+            Button("不加入", role: .destructive) {
+                previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                viewModel?.flushProgressSave(updateLastReadAt: false)
+                BookshelfPreviewCoordinator.discardPreviewBook(
+                    book,
+                    in: modelContext,
+                    ttsPlayer: ttsPlayer,
+                    themeManager: themeManager
+                )
+                dismiss()
+            }
+            Button("继续阅读", role: .cancel) {}
+        } message: {
+            Text("是否将《\(book.title)》加入书架，保留当前阅读进度？")
+        }
     }
 }

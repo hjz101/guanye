@@ -69,6 +69,8 @@ struct ReaderView: View {
     @State var dragStartBrightness: CGFloat? = nil
     @State var brightnessHideTask: Task<Void, Never>?
     @State var readingRecorder = ReadingIntervalRecorder()
+    @State var previewAutoAdd = PreviewAutoAddTimer()
+    @State var showPreviewShelfPrompt = false
     @State var isReaderVisible = false
     @State var draggingChapterIndex: Double? = nil
     @State var verticalParagraphVisibility = ReaderVerticalParagraphVisibility()

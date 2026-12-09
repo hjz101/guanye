@@ -14,6 +14,7 @@ struct MangaReaderView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appPrivacyLocked) var appPrivacyLocked
@@ -47,6 +48,8 @@ struct MangaReaderView: View {
     @State private var showTOC = false
     @State private var showOfflineCache = false
     @State private var mangaReadRecorder = ReadingIntervalRecorder()
+    @State private var previewAutoAdd = PreviewAutoAddTimer()
+    @State private var showPreviewShelfPrompt = false
     struct PageTarget: Hashable {
         let sectionID: UUID
         let pageIndex: Int
@@ -223,21 +226,29 @@ struct MangaReaderView: View {
             isVisible = true
             guard !isPrivacyLocked else { privacyRequiresReload = true; return }
             mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            syncMangaPreviewAutoAdd()
             await bootstrap()
         }
         .onChange(of: isPrivacyLocked, initial: true) { _, locked in
             if locked {
                 mangaReadRecorder.suspend(at: .now)
+                previewAutoAdd.pause()
                 pauseForPrivacyLock()
             } else if isVisible {
                 mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+                syncMangaPreviewAutoAdd()
             }
         }
+        .onChange(of: scenePhase) { _, _ in
+            syncMangaPreviewAutoAdd()
+        }
         .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+            previewAutoAdd.pause()
             pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
+            previewAutoAdd.pause()
             for interval in mangaReadRecorder.finish(at: .now, minimumSeconds: 5) {
                 modelContext.insert(ReadingSession(
                     bookID: interval.bookID, bookTitle: interval.bookTitle,
@@ -251,6 +262,34 @@ struct MangaReaderView: View {
             resources.clear()
             prefetchTask?.cancel()
             prefetchTask = nil
+        }
+        .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
+            Button("加入书架") {
+                previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
+                dismiss()
+            }
+            Button("不加入", role: .destructive) {
+                previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                BookshelfPreviewCoordinator.discardPreviewBook(
+                    book,
+                    in: modelContext,
+                    ttsPlayer: ttsPlayer,
+                    themeManager: themeManager
+                )
+                dismiss()
+            }
+            Button("继续看漫", role: .cancel) {}
+        } message: {
+            Text("是否将《\(book.title)》加入书架，保留当前阅读进度？")
+        }
+    }
+
+    private func syncMangaPreviewAutoAdd() {
+        if isVisible && !isPrivacyLocked && scenePhase == .active {
+            previewAutoAdd.start(book: book, modelContext: modelContext)
+        } else {
+            previewAutoAdd.pause()
         }
     }
 
@@ -435,7 +474,11 @@ struct MangaReaderView: View {
     private var topHUD: some View {
         HStack(spacing: 12) {
             Button {
-                dismiss()
+                if !book.isInBookshelf {
+                    showPreviewShelfPrompt = true
+                } else {
+                    dismiss()
+                }
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))

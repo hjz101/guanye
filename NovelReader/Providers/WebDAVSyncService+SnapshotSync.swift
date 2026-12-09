@@ -9,7 +9,7 @@ extension WebDAVSyncService {
         from modelContext: ModelContext,
         themeManager: ThemeManager = .shared
     ) throws -> NovelReaderBackupPayload {
-        let books = try modelContext.fetch(FetchDescriptor<Book>())
+        let books = try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)
         let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
         let rules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
         let notes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())

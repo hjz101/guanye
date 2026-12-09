@@ -309,4 +309,51 @@ final class AuditFixesRegressionTests: XCTestCase {
             XCTAssertEqual(linesWithParagraphBubble, 1, "Comment badge split across lines at width=\(width)")
         }
     }
+
+    func testPreviewBookAutoAddsAfterThresholdAndCleanupPreservesShelfBooks() async throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+                             ReplaceRule.self, ReadingSession.self, LocalReaderNote.self,
+                             PendingTXTRecovery.self, BookCharacterEntry.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+
+        let shelfBook = Book(title: "已在书架", sourceType: .legadoSource)
+        let previewBook = Book(title: "搜索试读", sourceType: .legadoVideo, currentChapterIndex: 2, isPreviewOnly: true)
+        let orphanPreview = Book(title: "异常退出残留", sourceType: .legadoManga, isPreviewOnly: true)
+        context.insert(shelfBook)
+        context.insert(previewBook)
+        context.insert(orphanPreview)
+        try context.save()
+
+        XCTAssertTrue(shelfBook.isInBookshelf)
+        XCTAssertFalse(previewBook.isInBookshelf)
+        XCTAssertEqual(BookshelfPreviewCoordinator.autoAddThresholdSeconds, 600)
+
+        // Cleanup removes orphan preview while keeping active excluded preview and shelf book
+        BookshelfPreviewCoordinator.cleanupOrphanPreviewBooks(in: context, excludingBookID: previewBook.id)
+        let afterCleanup = try context.fetch(FetchDescriptor<Book>())
+        XCTAssertEqual(Set(afterCleanup.map(\.id)), Set([shelfBook.id, previewBook.id]))
+
+        // Timer auto-promotes preview book after threshold (using short threshold for unit test)
+        let timer = PreviewAutoAddTimer()
+        var autoAddMessage: String?
+        timer.start(book: previewBook, modelContext: context, thresholdSeconds: 0.08) { msg in
+            autoAddMessage = msg
+        }
+        try await Task.sleep(for: .milliseconds(160))
+
+        XCTAssertTrue(previewBook.isInBookshelf)
+        XCTAssertEqual(previewBook.currentChapterIndex, 2)
+        XCTAssertEqual(autoAddMessage, "已观看满 10 分钟，已自动加入书架")
+
+        // Discard deletes a declined preview book completely
+        let declined = Book(title: "试看后不加入", sourceType: .legadoAudio, isPreviewOnly: true)
+        context.insert(declined)
+        try context.save()
+        BookshelfPreviewCoordinator.discardPreviewBook(declined, in: context)
+        let finalBooks = try context.fetch(FetchDescriptor<Book>())
+        XCTAssertFalse(finalBooks.contains(where: { $0.id == declined.id }))
+        XCTAssertTrue(finalBooks.contains(where: { $0.id == shelfBook.id }))
+        XCTAssertTrue(finalBooks.contains(where: { $0.id == previewBook.id }))
+    }
 }

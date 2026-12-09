@@ -49,7 +49,7 @@ final class LocalLibrarySearchService {
         in context: ModelContext,
         onBatch: @escaping @MainActor ([LocalLibraryHit]) -> Void
     ) async throws {
-        let books = (try? context.fetch(FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)]))) ?? []
+        let books = ((try? context.fetch(FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)]))) ?? []).filter(\.isInBookshelf)
         let notes = (try? context.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
         let bookmarks = (try? context.fetch(FetchDescriptor<Bookmark>())) ?? []
 

@@ -246,7 +246,10 @@ extension UIColor {
         var b: CGFloat = 0
         var a: CGFloat = 0
         getRed(&r, green: &g, blue: &b, alpha: &a)
-        return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+        let cr = min(max(r.isFinite ? r : 0, 0), 1)
+        let cg = min(max(g.isFinite ? g : 0, 0), 1)
+        let cb = min(max(b.isFinite ? b : 0, 0), 1)
+        return String(format: "#%02X%02X%02X", Int(round(cr * 255)), Int(round(cg * 255)), Int(round(cb * 255)))
     }
 
     var isPerceivedDark: Bool {

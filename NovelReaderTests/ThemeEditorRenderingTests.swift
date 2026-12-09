@@ -68,6 +68,53 @@ final class ThemeEditorRenderingTests: XCTestCase {
         try await assertFailedParentExitCanRetry(isReaderSheet: true)
     }
 
+    func testStudioEditorOpensWithCustomWallpaperAndIconsInNestedStack() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let bgData = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 600, height: 1200)).image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 1200))
+        }.jpegData(compressionQuality: 0.8))
+        let iconData = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { ctx in
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }.pngData())
+        let bgFile = try fixture.manager.assetStore.saveImage(from: bgData)
+        let iconFile = try fixture.manager.assetStore.saveIconImage(from: iconData)
+
+        var custom = fixture.pack
+        custom.name = "小鲤鱼历险记 · 龙门之旅"
+        custom.chrome.backgroundImageFilename = bgFile
+        custom.chrome.backgroundOverlayOpacity = 0.0
+        custom.chrome.backgroundBlur = 0.0
+        custom.chrome.glassStyle = .regular
+        custom.readerPaper.backgroundImageFilename = bgFile
+        custom.readerPaper.backgroundOverlayOpacity = 0.0
+        custom.commentBubbleCSS = ReaderCSSTemplates.commentBubbleTemplates.first?.css
+        for slot in [ThemeIconSlot.tabBookshelf, .tabDiscover, .tabSettings, .tabSearch, .bookshelfStats, .bookshelfImport] {
+            custom.iconOverrides[slot.rawValue] = ThemeIconOverride(imageFilename: iconFile, useOriginalColors: true)
+        }
+        XCTAssertTrue(fixture.manager.updatePack(custom, pruneOrphans: false))
+        fixture.manager.selectPack(custom.id)
+
+        for scheme in [ColorScheme.light, .dark] {
+            let presentation = ThemeEditorPresentation()
+            let (window, _) = try hostView(
+                NavigationStack {
+                    ThemeStudioView(editorPresentation: presentation)
+                },
+                fixture: fixture,
+                scheme: scheme
+            )
+            defer { window.isHidden = true }
+            await settle()
+            presentation.open(custom)
+            await settle()
+            XCTAssertNotNil(presentation.session)
+            XCTAssertEqual(presentation.pack?.id, custom.id)
+        }
+    }
+
     private func assertFailedParentExitCanRetry(isReaderSheet: Bool) async throws {
         for scheme in [ColorScheme.light, .dark] {
             let fixture = try Fixture()

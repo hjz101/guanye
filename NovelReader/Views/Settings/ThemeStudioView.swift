@@ -186,10 +186,15 @@ struct ThemeStudioView: View {
         .onAppear {
             storageBytes = themeManager.assetStorageBytes()
         }
-        .navigationDestination(item: $editorPresentation.pack) { pack in
-            if let session = editorPresentation.session {
-                ThemeEditorView(pack: pack, session: session)
+        .sheet(item: $editorPresentation.pack, onDismiss: {
+            finishEditing()
+        }) { pack in
+            NavigationStack {
+                if let session = editorPresentation.session {
+                    ThemeEditorView(pack: pack, session: session)
+                }
             }
+            .presentationDragIndicator(.visible)
         }
         .onChange(of: editorPresentation.pack?.id) { _, id in
             if id == nil { finishEditing() }

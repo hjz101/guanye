@@ -2,6 +2,11 @@ import Foundation
 import SwiftData
 import UIKit
 
+private struct RepaginatedResultBox: @unchecked Sendable {
+    let attr: NSAttributedString
+    let slices: [PageSlice]
+}
+
 extension ReaderViewModel {
     func updateViewportSize(_ size: CGSize) {
         guard size.width.isFinite, size.height.isFinite, size.width > 40, size.height > 80 else { return }
@@ -16,20 +21,55 @@ extension ReaderViewModel {
 
     func applyTypographyChange() {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
-        // Debounce continuous slider changes: converting text is cheap, CoreText pagination is not.
+        // Debounce continuous slider changes and offload heavy CoreText pagination off MainActor.
         if !rawChapterTitle.isEmpty {
             currentChapterTitle = settings.chineseScriptMode.convert(rawChapterTitle)
         }
         if !rawChapterText.isEmpty {
             currentChapterText = settings.chineseScriptMode.convert(rawChapterText)
         }
+        prepaginatedNeighbors.removeAll()
         typographyTask?.cancel()
         let generation = chapterLoadGeneration
+        let privacyEpoch = currentPrivacyGeneration()
         typographyTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self, generation == self.chapterLoadGeneration else { return }
+            guard let self,
+                  generation == self.chapterLoadGeneration,
+                  self.canContinue(privacyGeneration: privacyEpoch),
+                  self.renderedChapterIndex != nil else { return }
+
+            let title = self.currentChapterTitle
+            let content = self.currentChapterText
+            let config = self.settings.typographyConfig(forBookTitle: self.book.title)
+            let comments = self.chapterComments
+            let showComments = self.settings.showInlineComments
+            let effectiveSize = self.viewportSize.width > 40 ? self.viewportSize : CGSize(width: 390, height: 740)
+
+            if content.count >= 2500 {
+                let computed: RepaginatedResultBox = await Task.detached(priority: .userInitiated) {
+                    let attr = TextPaginator.buildAttributedChapter(
+                        title: title,
+                        content: content,
+                        config: config,
+                        comments: comments,
+                        showComments: showComments
+                    )
+                    let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+                    return RepaginatedResultBox(attr: attr, slices: slices)
+                }.value
+                guard !Task.isCancelled,
+                      generation == self.chapterLoadGeneration,
+                      self.canContinue(privacyGeneration: privacyEpoch) else { return }
+                self.commitRepaginatedResult(
+                    attr: computed.attr,
+                    slices: computed.slices,
+                    config: config,
+                    effectiveSize: effectiveSize,
+                    preservingOffset: true
+                )
+            } else {
                 self.repaginate(preservingOffset: true)
             }
         }
@@ -38,6 +78,7 @@ extension ReaderViewModel {
     func repaginate(preservingOffset: Bool) {
         // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
+        prepaginatedNeighbors.removeAll()
         let config = settings.typographyConfig(forBookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
@@ -48,6 +89,16 @@ extension ReaderViewModel {
         )
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
         let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
+        commitRepaginatedResult(attr: attr, slices: slices, config: config, effectiveSize: effectiveSize, preservingOffset: preservingOffset)
+    }
+
+    private func commitRepaginatedResult(
+        attr: NSAttributedString,
+        slices: [PageSlice],
+        config: ReaderTypographyConfig,
+        effectiveSize: CGSize,
+        preservingOffset: Bool
+    ) {
         lastPaginatedViewportSize = effectiveSize
         guard !slices.isEmpty else {
             if errorMessage == nil || hasPaginationError {

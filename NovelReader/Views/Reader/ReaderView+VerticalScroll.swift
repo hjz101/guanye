@@ -27,7 +27,7 @@ extension ReaderView {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+                LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                     Color.clear.frame(height: 1).id("vertical-chapter-top")
 
                     // CSS + SVG Driven Chapter Title Header

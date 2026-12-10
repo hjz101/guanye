@@ -44,8 +44,8 @@ final class ReaderPageRenderCache {
     private let renderQueue = DispatchQueue(label: "com.novelreader.page-prerender", qos: .userInitiated)
 
     private init() {
-        cache.countLimit = 5
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = 9
+        cache.totalCostLimit = 72 * 1024 * 1024
     }
 
     private static func bitmapCost(of image: UIImage) -> Int {
@@ -122,7 +122,7 @@ final class ReaderPageRenderCache {
             ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
         )
         if let cacheKey {
-            cache.setObject(entry, forKey: cacheKey as NSString)
+            cache.setObject(entry, forKey: cacheKey as NSString, cost: Self.bitmapCost(of: entry.image))
         }
         return entry
     }
@@ -195,6 +195,63 @@ final class ReaderPageRenderCache {
                     store.inFlightKeys.remove(key)
                     store.cache.setObject(entry, forKey: key as NSString, cost: Self.bitmapCost(of: entry.image))
                 }
+            }
+        }
+    }
+
+    /// Pre-rasterizes an adjacent chapter's boundary page (first page of next chapter or last page of previous chapter)
+    /// off the Main Thread so dragging across chapter boundaries starts at 120Hz with zero Frame-1 CoreText hitch.
+    func prewarmBoundaryPage(
+        preview: AdjacentPagePreview,
+        role: ReaderPageBoundaryRole,
+        renderToken: UUID,
+        config: ReaderTypographyConfig,
+        size: CGSize,
+        scale: CGFloat,
+        safeTop: CGFloat,
+        safeBottom: CGFloat
+    ) {
+        guard size.width > 10, size.height > 10, preview.pageAttributedText.length > 0 else { return }
+        guard let key = Self.cacheKey(
+            renderToken: renderToken,
+            pageIndex: preview.pageIndex,
+            boundaryRole: role,
+            size: size,
+            scale: scale,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            highlightedParagraphIndex: nil,
+            paragraphHighlightsSignature: "",
+            ttsSpokenParagraphIndex: nil
+        ) else { return }
+
+        if cache.object(forKey: key as NSString) != nil || inFlightKeys.contains(key) {
+            return
+        }
+        let backdrop = ReaderPageBackdropCache.shared.backdropImage(
+            for: config,
+            size: size,
+            scale: min(scale, 2.0)
+        )
+        let textBox = SendableAttributedText(preview.pageAttributedText)
+        inFlightKeys.insert(key)
+        renderQueue.async {
+            let entry = Self.renderOpaquePage(
+                backdropImage: backdrop,
+                attributedText: textBox.value,
+                config: config,
+                size: size,
+                scale: scale,
+                safeTop: safeTop,
+                safeBottom: safeBottom,
+                highlightedParagraphIndex: nil,
+                paragraphHighlights: [:],
+                ttsSpokenParagraphIndex: nil
+            )
+            Task { @MainActor in
+                let store = ReaderPageRenderCache.shared
+                store.inFlightKeys.remove(key)
+                store.cache.setObject(entry, forKey: key as NSString, cost: Self.bitmapCost(of: entry.image))
             }
         }
     }

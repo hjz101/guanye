@@ -438,6 +438,30 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             safeBottom: sa.bottom,
             paragraphHighlights: state.paragraphHighlights
         )
+        if lastDisplayedPage >= max(0, state.slices.count - 2), let nextPreview = state.nextChapterFirstPage {
+            ReaderPageRenderCache.shared.prewarmBoundaryPage(
+                preview: nextPreview,
+                role: .nextChapter,
+                renderToken: state.renderToken,
+                config: state.config,
+                size: view.bounds.size,
+                scale: scale,
+                safeTop: sa.top,
+                safeBottom: sa.bottom
+            )
+        }
+        if lastDisplayedPage <= 1, let prevPreview = state.previousChapterLastPage {
+            ReaderPageRenderCache.shared.prewarmBoundaryPage(
+                preview: prevPreview,
+                role: .previousChapter,
+                renderToken: state.renderToken,
+                config: state.config,
+                size: view.bounds.size,
+                scale: scale,
+                safeTop: sa.top,
+                safeBottom: sa.bottom
+            )
+        }
     }
 
     func mountSinglePage(_ newVC: ReaderPageContentViewController) {

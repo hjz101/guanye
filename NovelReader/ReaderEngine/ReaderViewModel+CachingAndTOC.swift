@@ -73,25 +73,28 @@ extension ReaderViewModel {
         let rawPlainText = structured.plainText
         let rawComments = structured.comments
         let rules = activeReplaceRules()
+        let rulesSig = Self.replaceRulesSignature(rules)
         let bookTitle = book.title
         let scriptMode = settings.chineseScriptMode
         let config = activeTypographyConfig
         let showComments = settings.showInlineComments
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
         let totalChapters = max(1, chapters.count)
+        let strippedForLocal = TextPaginator.stripDuplicateLeadingTitle(
+            chapterTitle: chapterTitle, content: rawPlainText, comments: rawComments
+        )
+        let baseComments = strippedForLocal.comments ?? .empty
+        let mergedComments = localNotesAndComments(chapterIndex: targetIndex, baseComments: baseComments).comments
 
-        let preview: AdjacentPagePreview? = await Task.detached(priority: .utility) {
-            let stripped = TextPaginator.stripDuplicateLeadingTitle(
-                chapterTitle: chapterTitle, content: rawPlainText, comments: rawComments
-            )
-            let cleaned = ReplaceRuleEngine.apply(rules: rules, to: stripped.text, bookTitle: bookTitle)
+        let built: (preview: AdjacentPagePreview, cacheEntry: PrepaginatedChapterCacheEntry)? = await Task.detached(priority: .utility) {
+            let cleaned = ReplaceRuleEngine.apply(rules: rules, to: strippedForLocal.text, bookTitle: bookTitle)
             let displayTitle = scriptMode.convert(chapterTitle)
             let displayText = scriptMode.convert(cleaned)
             let attr = TextPaginator.buildAttributedChapter(
                 title: displayTitle,
                 content: displayText,
                 config: config,
-                comments: stripped.comments,
+                comments: mergedComments,
                 showComments: showComments
             )
             let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
@@ -101,7 +104,7 @@ extension ReaderViewModel {
             guard NSMaxRange(slice.range) <= attr.length else { return nil }
             let pageAttr = TextPaginator.pageAttributedSubstring(from: attr, range: slice.range)
             let pct = Double(targetIndex + 1) / Double(totalChapters) * 100
-            return AdjacentPagePreview(
+            let preview = AdjacentPagePreview(
                 chapterIndex: targetIndex,
                 chapterTitle: displayTitle,
                 chapterProgressText: String(format: "%.1f%%", pct),
@@ -109,16 +112,48 @@ extension ReaderViewModel {
                 pageCount: slices.count,
                 pageAttributedText: pageAttr
             )
+            let entry = PrepaginatedChapterCacheEntry(
+                chapterID: chapterID,
+                sourceGeneration: sourceEpoch,
+                directoryGeneration: directoryEpoch,
+                config: config,
+                viewportSize: effectiveSize,
+                scriptMode: scriptMode,
+                showComments: showComments,
+                rulesSignature: rulesSig,
+                cleanedText: cleaned,
+                displayTitle: displayTitle,
+                displayText: displayText,
+                baseComments: baseComments,
+                mergedComments: mergedComments,
+                attributedText: attr,
+                slices: slices
+            )
+            return (preview, entry)
         }.value
 
-        guard canContinue(privacyGeneration: generation), let preview,
+        guard canContinue(privacyGeneration: generation), let built,
               isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: sourceEpoch,
                                       directoryGeneration: directoryEpoch) else { return }
-        if isNext {
-            nextChapterFirstPage = preview
-        } else {
-            previousChapterLastPage = preview
+        // Retain at most the 2 immediate neighbor layouts so cross-chapter page turns hit 0ms without unbounded memory growth.
+        if prepaginatedNeighbors.count >= 3 {
+            let keepIDs = Set([
+                chapters.indices.contains(currentChapterIndex + 1) ? chapters[currentChapterIndex + 1].id : nil,
+                chapters.indices.contains(currentChapterIndex - 1) ? chapters[currentChapterIndex - 1].id : nil
+            ].compactMap { $0 })
+            prepaginatedNeighbors = prepaginatedNeighbors.filter { keepIDs.contains($0.key) }
         }
+        prepaginatedNeighbors[chapterID] = built.cacheEntry
+        if isNext {
+            nextChapterFirstPage = built.preview
+        } else {
+            previousChapterLastPage = built.preview
+        }
+    }
+
+    static func replaceRulesSignature(_ rules: [ReplaceRuleSnapshot]) -> String {
+        guard !rules.isEmpty else { return "" }
+        return rules.map { "\($0.pattern)|\($0.replacement)|\($0.isRegex)|\($0.scope)" }.joined(separator: "\u{1E}")
     }
 
     /// Batch caches upcoming chapters (`limit == nil` caches all remaining chapters)

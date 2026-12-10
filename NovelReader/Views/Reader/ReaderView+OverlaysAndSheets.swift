@@ -231,8 +231,8 @@ extension ReaderView {
             ) {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.height(368), .large])
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(368)))
+            .presentationDetents([.height(422), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(422)))
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }

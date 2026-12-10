@@ -286,6 +286,30 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 safeBottom: sa.bottom,
                 paragraphHighlights: parent.paragraphHighlights
             )
+            if pageIndex >= max(0, parent.slices.count - 2), let nextPreview = parent.nextChapterFirstPage {
+                ReaderPageRenderCache.shared.prewarmBoundaryPage(
+                    preview: nextPreview,
+                    role: .nextChapter,
+                    renderToken: parent.renderToken,
+                    config: parent.config,
+                    size: pvc.view.bounds.size,
+                    scale: scale,
+                    safeTop: sa.top,
+                    safeBottom: sa.bottom
+                )
+            }
+            if pageIndex <= 1, let prevPreview = parent.previousChapterLastPage {
+                ReaderPageRenderCache.shared.prewarmBoundaryPage(
+                    preview: prevPreview,
+                    role: .previousChapter,
+                    renderToken: parent.renderToken,
+                    config: parent.config,
+                    size: pvc.view.bounds.size,
+                    scale: scale,
+                    safeTop: sa.top,
+                    safeBottom: sa.bottom
+                )
+            }
         }
 
         private func preLayoutIfPossible(_ vc: UIViewController) {

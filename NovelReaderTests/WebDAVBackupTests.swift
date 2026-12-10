@@ -472,6 +472,85 @@ final class WebDAVBackupTests: XCTestCase {
         XCTAssertEqual(existing.audioProgressVersion, 1)
     }
 
+    @MainActor
+    func testPreferencesBackupRoundTripsEyeCareChapterCacheAnimationsAndWidgets() throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+
+        let srcSuite = "webdav.prefs.src.\(UUID().uuidString)"
+        let dstSuite = "webdav.prefs.dst.\(UUID().uuidString)"
+        let srcDefaults = try XCTUnwrap(UserDefaults(suiteName: srcSuite))
+        let dstDefaults = try XCTUnwrap(UserDefaults(suiteName: dstSuite))
+        let srcDir = FileManager.default.temporaryDirectory.appendingPathComponent("WebDAVPrefsSrc-\(UUID().uuidString)", isDirectory: true)
+        let dstDir = FileManager.default.temporaryDirectory.appendingPathComponent("WebDAVPrefsDst-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+            try? FileManager.default.removeItem(at: srcDir)
+            try? FileManager.default.removeItem(at: dstDir)
+        }
+
+        let srcTheme = ThemeManager(defaults: srcDefaults, storageDirectory: srcDir.appendingPathComponent("themes"))
+        let dstTheme = ThemeManager(defaults: dstDefaults, storageDirectory: dstDir.appendingPathComponent("themes"))
+        let srcEye = EyeCareSettingsStore(defaults: srcDefaults)
+        let dstEye = EyeCareSettingsStore(defaults: dstDefaults)
+        let srcLaunch = LaunchAnimationStore(defaults: srcDefaults, directoryURL: srcDir.appendingPathComponent("launch"))
+        let dstLaunch = LaunchAnimationStore(defaults: dstDefaults, directoryURL: dstDir.appendingPathComponent("launch"))
+        let srcLoad = LoadingAnimationStore(defaults: srcDefaults, directoryURL: srcDir.appendingPathComponent("load"))
+        let dstLoad = LoadingAnimationStore(defaults: dstDefaults, directoryURL: dstDir.appendingPathComponent("load"))
+        let srcWidgets = JournalWidgetStore(defaults: srcDefaults, storageDirectory: srcDir.appendingPathComponent("widgets"))
+        let dstWidgets = JournalWidgetStore(defaults: dstDefaults, storageDirectory: dstDir.appendingPathComponent("widgets"))
+
+        srcDefaults.set(7, forKey: "reader.chapterPreloadCount")
+        srcDefaults.set(true, forKey: "app.tabBarFourPlusOneEnabled")
+        srcEye.isEnabled = true
+        srcEye.eInkEnabled = true
+        srcEye.colorTemperature = 0.65
+        srcLaunch.isEnabled = true
+        srcLaunch.activeAnimationID = LaunchAnimationItem.builtInInkWashID
+        srcLoad.activeAnimationID = LoadingAnimationItem.builtInOrbitRingID
+        srcLoad.indicatorSize = .large
+        srcLoad.customLoadingText = "翻卷中"
+        let customWidget = JournalWidgetDefinition(name: "自定义阅读卡", engine: .declarative, isBuiltInTemplate: false)
+        srcWidgets.customWidgets.append(customWidget)
+
+        let payload = try WebDAVSyncService.buildPayload(
+            from: context,
+            themeManager: srcTheme,
+            defaults: srcDefaults,
+            eyeCare: srcEye,
+            launchAnimations: srcLaunch,
+            loadingAnimations: srcLoad,
+            journalWidgets: srcWidgets
+        )
+        let encoded = try JSONEncoder().encode(payload)
+        let decoded = try JSONDecoder().decode(NovelReaderBackupPayload.self, from: encoded)
+
+        _ = try WebDAVSyncService.mergeRestore(
+            decoded,
+            into: context,
+            themeManager: dstTheme,
+            defaults: dstDefaults,
+            eyeCare: dstEye,
+            launchAnimations: dstLaunch,
+            loadingAnimations: dstLoad,
+            journalWidgets: dstWidgets
+        )
+
+        XCTAssertEqual(dstDefaults.object(forKey: "reader.chapterPreloadCount") as? Int, 7)
+        XCTAssertEqual(dstDefaults.object(forKey: "app.tabBarFourPlusOneEnabled") as? Bool, true)
+        XCTAssertTrue(dstEye.isEnabled)
+        XCTAssertTrue(dstEye.eInkEnabled)
+        XCTAssertEqual(dstEye.colorTemperature, 0.65, accuracy: 0.001)
+        XCTAssertTrue(dstLaunch.isEnabled)
+        XCTAssertEqual(dstLaunch.activeAnimationID, LaunchAnimationItem.builtInInkWashID)
+        XCTAssertEqual(dstLoad.activeAnimationID, LoadingAnimationItem.builtInOrbitRingID)
+        XCTAssertEqual(dstLoad.indicatorSize, .large)
+        XCTAssertEqual(dstLoad.customLoadingText, "翻卷中")
+        XCTAssertTrue(dstWidgets.customWidgets.contains(where: { $0.id == customWidget.id }))
+    }
+
     private func progressDTO(id: UUID = UUID(), source: BookSourceType, seconds: Int?, version: Int?) -> BookBackupDTO {
         BookBackupDTO(id: id, title: "进度", author: "", intro: "", sourceTypeRaw: source.rawValue,
             sourceIdentifier: "source", bookURL: "book", tocURL: "", coverRemoteURL: nil,

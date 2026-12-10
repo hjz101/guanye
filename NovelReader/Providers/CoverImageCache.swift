@@ -227,6 +227,8 @@ final class CoverImageCache: @unchecked Sendable {
 
     // MARK: - Storage Accounting & Cleanup
 
+    static let didChange = Notification.Name("NovelReader.CoverImageCache.didChange")
+
     func diskCacheSizeBytes() -> Int64 { disk.sizeBytes() }
 
     func clearCache() {
@@ -235,6 +237,7 @@ final class CoverImageCache: @unchecked Sendable {
             rawMemoryCache.removeAllObjects()
             disk.clear()
         }
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
 }

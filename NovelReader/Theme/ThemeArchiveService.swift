@@ -34,6 +34,7 @@ enum ThemeArchiveService {
 
         exportPack.chrome.backgroundImageFilename = copyAssetIfPresent(pack.chrome.backgroundImageFilename)
         exportPack.chrome.darkBackgroundImageFilename = copyAssetIfPresent(pack.chrome.darkBackgroundImageFilename)
+        exportPack.chrome.settingsCard.backgroundImageFilename = copyAssetIfPresent(pack.chrome.settingsCard.backgroundImageFilename)
         exportPack.readerPaper.backgroundImageFilename = copyAssetIfPresent(pack.readerPaper.backgroundImageFilename)
         exportPack.readerPaper.darkBackgroundImageFilename = copyAssetIfPresent(pack.readerPaper.darkBackgroundImageFilename)
 
@@ -145,6 +146,7 @@ enum ThemeArchiveService {
         var chrome = decoded.chrome
         chrome.backgroundImageFilename = remapAsset(chrome.backgroundImageFilename, false)
         chrome.darkBackgroundImageFilename = remapAsset(chrome.darkBackgroundImageFilename, false)
+        chrome.settingsCard.backgroundImageFilename = remapAsset(chrome.settingsCard.backgroundImageFilename, false)
 
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename, false)

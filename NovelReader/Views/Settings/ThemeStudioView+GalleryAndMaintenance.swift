@@ -457,10 +457,45 @@ extension ThemeStudioView {
 
     func importFromClipboardCode() {
         guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            statusBanner = "剪贴板为空，请先复制主题口令或 JSON"
+            statusBanner = "剪贴板为空，请先复制主题口令、JSON 或动效包"
             return
         }
         do {
+            if let extracted = ThemeManager.extractJSONObjectString(from: text),
+               let jsonData = extracted.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+               obj["schemaVersion"] != nil,
+               let kindRaw = obj["kind"] as? String {
+                let isThemeLike = obj["chrome"] != nil || obj["readerPaper"] != nil || obj["baseSkin"] != nil
+                if !isThemeLike {
+                    let isLoader = kindRaw == LoadingAnimationKind.customSticker.rawValue
+                        || kindRaw == LoadingAnimationKind.systemSpinner.rawValue
+                        || kindRaw == LoadingAnimationKind.builtInFlipBook.rawValue
+                        || kindRaw == LoadingAnimationKind.builtInInkDots.rawValue
+                        || kindRaw == LoadingAnimationKind.builtInOrbitRing.rawValue
+                        || obj["stickerMotion"] != nil
+                    let isLaunch = kindRaw == LaunchAnimationKind.video.rawValue
+                        || kindRaw == LaunchAnimationKind.builtInPageTurn.rawValue
+                        || kindRaw == LaunchAnimationKind.builtInLiquidRipple.rawValue
+                        || kindRaw == LaunchAnimationKind.builtInInkWash.rawValue
+                        || obj["suggestedDuration"] != nil
+                        || obj["tagline"] != nil
+                        || (obj["htmlContent"] as? String)?.contains("{{appName}}") == true
+
+                    if isLaunch && !isLoader {
+                        let item = try LaunchAnimationStore.shared.importPackageData(jsonData)
+                        LaunchAnimationStore.shared.activeAnimationID = item.id
+                        statusBanner = "已识别并导入启动动画「\(item.name)」"
+                        return
+                    } else if isLoader || LoadingAnimationKind(rawValue: kindRaw) != nil {
+                        let item = try LoadingAnimationStore.shared.importPackageData(jsonData)
+                        LoadingAnimationStore.shared.activeAnimationID = item.id
+                        statusBanner = "已识别并导入加载动画「\(item.name)」"
+                        return
+                    }
+                }
+            }
+
             let imported = try themeManager.importShareCode(text)
             settings.appSkin = imported.baseSkin
             statusBanner = "已导入主题「\(imported.name)」"

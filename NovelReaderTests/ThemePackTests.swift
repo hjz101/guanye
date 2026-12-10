@@ -934,4 +934,59 @@ struct ThemePackTests {
         #expect(reloaded.boundAnimationID(forThemePackID: "theme.cinnamoroll") == nil)
         #expect(reloaded.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == LoadingAnimationItem.builtInOrbitRingID)
     }
+
+    @Test @MainActor func markdownFencedAIThemePasteAndQThemeCardTextureRoundTrip() throws {
+        let suiteName = "test.theme.aiPaste.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeAIPaste-\(UUID().uuidString)", isDirectory: true)
+        let importDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeAIPasteIn-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+            try? FileManager.default.removeItem(at: importDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        let aiReply = """
+        这是为你生成的「青瓷烟雨」主题，直接复制即可导入：
+        ```json
+        {
+          "version": 4,
+          "name": "青瓷烟雨",
+          "tagline": "AI 全量生成测试",
+          "isBuiltIn": false,
+          "baseSkin": "mistCeladon",
+          "chrome": {
+            "accentHex": "#0F766E",
+            "settingsCard": {
+              "backgroundImageFilename": "dangling_local.png",
+              "iconBadgeStyle": "glassCircle"
+            }
+          }
+        }
+        ```
+        希望你喜欢！
+        """
+        let pasted = try manager.importShareCode(aiReply)
+        #expect(pasted.name == "青瓷烟雨")
+        #expect(pasted.chrome.accentHex == "#0F766E")
+        #expect(pasted.chrome.settingsCard.iconBadgeStyle == .glassCircle)
+        #expect(pasted.chrome.settingsCard.backgroundImageFilename == nil)
+
+        // `.qtheme` archive round-trips `settingsCard.backgroundImageFilename` cleanly
+        let pngData = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }
+        let texFile = try manager.assetStore.saveImage(from: pngData)
+        var withTex = pasted
+        withTex.chrome.settingsCard.backgroundImageFilename = texFile
+        let archiveURL = try ThemeArchiveService.exportArchive(pack: withTex, assetStore: manager.assetStore)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let targetAssets = ThemeAssetStore(directoryURL: importDir)
+        let restored = try ThemeArchiveService.importArchive(from: archiveURL, assetStore: targetAssets)
+        let restoredFile = try #require(restored.chrome.settingsCard.backgroundImageFilename)
+        #expect(targetAssets.fileURL(for: restoredFile) != nil)
+    }
 }

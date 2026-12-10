@@ -497,6 +497,56 @@ final class ThemeManager {
         return Self.shareCodePrefix + compressed.base64EncodedString()
     }
 
+    /// Extracts a top-level `{...}` JSON object even when wrapped in AI Markdown code fences or prose.
+    static func extractJSONObjectString(from rawText: String) -> String? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Prefer content inside a fenced block (` ```json ... ``` `) when present.
+        var candidates: [Substring] = []
+        if let fenceStart = trimmed.range(of: "```") {
+            let afterOpen = trimmed[fenceStart.upperBound...]
+            let contentStart = afterOpen.firstIndex(of: "\n").map { afterOpen.index(after: $0) } ?? afterOpen.startIndex
+            if let fenceEnd = trimmed[contentStart...].range(of: "```") {
+                candidates.append(trimmed[contentStart..<fenceEnd.lowerBound])
+            }
+        }
+        candidates.append(trimmed[...])
+
+        for candidate in candidates {
+            guard let openIndex = candidate.firstIndex(of: "{") else { continue }
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var idx = openIndex
+            while idx < candidate.endIndex {
+                let ch = candidate[idx]
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == "\"" {
+                        inString = false
+                    }
+                } else {
+                    if ch == "\"" {
+                        inString = true
+                    } else if ch == "{" {
+                        depth += 1
+                    } else if ch == "}" {
+                        depth -= 1
+                        if depth == 0 {
+                            return String(candidate[openIndex...idx])
+                        }
+                    }
+                }
+                idx = candidate.index(after: idx)
+            }
+        }
+        return nil
+    }
+
     @discardableResult
     func importShareCode(_ rawText: String) throws -> ThemePack {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -513,8 +563,8 @@ final class ThemeManager {
                 throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令编码格式无效"])
             }
             jsonData = try (compressed as NSData).decompressed(using: .zlib) as Data
-        } else if trimmed.hasPrefix("{") {
-            jsonData = Data(trimmed.utf8)
+        } else if let extracted = Self.extractJSONObjectString(from: trimmed) {
+            jsonData = Data(extracted.utf8)
         } else {
             throw NSError(domain: "ThemeManager", code: 12, userInfo: [NSLocalizedDescriptionKey: "未识别的主题口令（需以 \(Self.shareCodePrefix) 开头或为 JSON）"])
         }
@@ -523,6 +573,7 @@ final class ThemeManager {
         var sanitizedChrome = decoded.chrome
         sanitizedChrome.backgroundImageFilename = nil
         sanitizedChrome.darkBackgroundImageFilename = nil
+        sanitizedChrome.settingsCard.backgroundImageFilename = nil
         var sanitizedPaper = decoded.readerPaper
         sanitizedPaper.backgroundImageFilename = nil
         sanitizedPaper.darkBackgroundImageFilename = nil

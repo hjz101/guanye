@@ -151,6 +151,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
     let notes: [ReaderNoteBackupDTO]
     let readingSessions: [ReadingSessionBackupDTO]
     let pendingTXTRecoveries: [PendingTXTRecoveryPayload]
+    let preferences: AppPreferencesBackupDTO?
 
     init(
         schemaVersion: Int,
@@ -161,7 +162,8 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         themes: ThemeBackupDTO? = nil,
         notes: [ReaderNoteBackupDTO] = [],
         readingSessions: [ReadingSessionBackupDTO] = [],
-        pendingTXTRecoveries: [PendingTXTRecoveryPayload] = []
+        pendingTXTRecoveries: [PendingTXTRecoveryPayload] = [],
+        preferences: AppPreferencesBackupDTO? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.exportedAt = exportedAt
@@ -172,6 +174,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         self.notes = notes
         self.readingSessions = readingSessions
         self.pendingTXTRecoveries = pendingTXTRecoveries
+        self.preferences = preferences
     }
 
     init(from decoder: Decoder) throws {
@@ -185,6 +188,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         notes = try c.decodeIfPresent([ReaderNoteBackupDTO].self, forKey: .notes) ?? []
         readingSessions = try c.decodeIfPresent([ReadingSessionBackupDTO].self, forKey: .readingSessions) ?? []
         pendingTXTRecoveries = try c.decodeIfPresent([PendingTXTRecoveryPayload].self, forKey: .pendingTXTRecoveries) ?? []
+        preferences = try c.decodeIfPresent(AppPreferencesBackupDTO.self, forKey: .preferences)
         try validateVersion()
     }
 
@@ -226,6 +230,36 @@ struct ThemeBackupDTO: Codable, Sendable {
     let bookThemeBindings: [String: String]?
     /// Referenced custom wallpaper & icon files encoded as base64 (capped for fast JSON sync).
     let assetsBase64: [String: String]?
+}
+
+struct EyeCareBackupDTO: Codable, Sendable, Equatable {
+    var isEnabled: Bool
+    var scopeRaw: String
+    var colorTemperature: Double
+    var tintIntensity: Double
+    var eInkEnabled: Bool
+    var eInkContrast: Double
+    var eInkHighContrastPaper: Bool
+    var eInkAutoFlashTransition: Bool
+}
+
+struct AnimationBindingsBackupDTO: Codable, Sendable, Equatable {
+    var launchEnabled: Bool
+    var launchActiveID: String
+    var launchThemeBindings: [String: String]
+    var loadingActiveID: String
+    var loadingIndicatorSizeRaw: String
+    var loadingCustomText: String
+    var loadingThemeBindings: [String: String]
+}
+
+struct AppPreferencesBackupDTO: Codable, Sendable, Equatable {
+    var chapterPreloadCount: Int?
+    var tabBarFourPlusOneEnabled: Bool?
+    var eyeCare: EyeCareBackupDTO?
+    var animationBindings: AnimationBindingsBackupDTO?
+    var journalBoardEntries: [JournalBoardEntry]?
+    var customJournalWidgets: [JournalWidgetDefinition]?
 }
 
 struct BookBackupDTO: Codable, Sendable {

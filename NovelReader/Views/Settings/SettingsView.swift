@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var aiCompanion = AIReadingCompanionStore.shared
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
+    @State private var cacheSizeRefreshToken = 0
     @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
     @State private var cachedJournalStrip: JournalStripSummary?
 
@@ -485,11 +486,17 @@ struct SettingsView: View {
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
-            .task {
+            .task(id: cacheSizeRefreshToken) {
                 let bytes = await Task.detached(priority: .utility) {
                     CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
                 }.value
                 coverCacheBytes = bytes
+            }
+            .onReceive(NotificationCenter.default.publisher(for: CoverImageCache.didChange)) { _ in
+                cacheSizeRefreshToken += 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AudioEpisodeCache.didChange)) { _ in
+                cacheSizeRefreshToken += 1
             }
             .onAppear {
                 detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled

@@ -110,7 +110,7 @@
 | `cardOpacity` | `Double` | `0.15` – `1.0` | 卡片底色不透明度（默认 `1.0`） |
 | `borderColorHex` | `String?` | `#RRGGBB` | 卡片边框覆盖色 |
 | `borderWidth` | `Double` | `0.0` – `3.0` | 卡片边框线宽 pt（默认 `0.8`） |
-| `backgroundImageFilename` | `String?` | 文件名或 `null` | 卡片底纹图片名（注：单 JSON 建议留 `null`，优先用 `decorationSVG` + `customCSS`，图片底纹可在 App 素材库「底纹」中选取） |
+| `backgroundImageFilename` | `String?` | 文件名或 `null` | 卡片底纹图片名（打包 `.qtheme` 时放在 `assets/` 下自动重映射；纯单 JSON 建议留 `null` 并优先用 `decorationSVG` + `customCSS`） |
 | `backgroundImageOpacity` | `Double` | `0.05` – `0.75` | 卡片底纹不透明度（默认 `0.24`） |
 | `decorationSVG` | `String?` | 内联 `<svg ...>` | 卡片角花/顶边装饰矢量图，支持 `{{accent}}` / `var(--accent)` |
 | `decorationPosition` | `Enum` | `"topTrailing"` \| `"bottomTrailing"` \| `"topLeading"` \| `"headerStrip"` | 装饰位置（右上 / 右下 / 左上 / 顶边） |
@@ -364,13 +364,13 @@
     ├── bg_dark.jpg         # 对应 chrome.darkBackgroundImageFilename
     ├── paper_light.jpg     # 对应 readerPaper.backgroundImageFilename
     ├── paper_dark.jpg      # 对应 readerPaper.darkBackgroundImageFilename
+    ├── card_texture.png    # 对应 chrome.settingsCard.backgroundImageFilename
     └── icon_bookshelf.png  # 对应 iconOverrides.tabBookshelf.imageFilename
 ```
 
 **安全限制**：
 - 包内总文件数 ≤ `64` 个，解压后总体积 ≤ `30 MB`
 - 禁止符号链接与 `../` 路径穿越
-- **注意**：`chrome.settingsCard.backgroundImageFilename` 暂不在 `.qtheme` 导入时自动重映射，纯包分享请用 `settingsCard.decorationSVG` + `settingsCard.customCSS` 实现卡片装饰，或在导入后从「主题素材库 → 底纹」一键选用。
 
 ---
 
@@ -543,6 +543,6 @@
 
 ## 八、导入观页的 3 种方式
 
-1. **直接粘贴 JSON（最快）**：复制 AI 输出的 `theme.json` → 打开观页「设置 → 外观与主题 → 导入 → 粘贴 JSON / 口令」。
+1. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→ 打开观页「设置 → 外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样会自动识别并导入动效库。
 2. **文件导入 `.json` / `.qtheme`**：保存为 `主题名.json`（或带壁纸/图标打包成 `主题名.qtheme`）→「外观与主题 → 导入主题文件」。
 3. **导入配套动效**：把 AI 输出的 `launch.guanyesplash` 与 `loader.guanyeloader` 保存后，在「设置 → 启动与加载动画」分别导入，并在对应主题下设为绑定动效。

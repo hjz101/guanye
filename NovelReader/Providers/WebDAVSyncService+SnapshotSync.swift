@@ -7,7 +7,12 @@ extension WebDAVSyncService {
     @MainActor
     static func buildPayload(
         from modelContext: ModelContext,
-        themeManager: ThemeManager = .shared
+        themeManager: ThemeManager = .shared,
+        defaults: UserDefaults = .standard,
+        eyeCare: EyeCareSettingsStore = .shared,
+        launchAnimations: LaunchAnimationStore = .shared,
+        loadingAnimations: LoadingAnimationStore = .shared,
+        journalWidgets: JournalWidgetStore = .shared
     ) throws -> NovelReaderBackupPayload {
         let books = try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)
         let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
@@ -102,6 +107,34 @@ extension WebDAVSyncService {
             themeDTO = nil
         }
 
+        let storedPreload = defaults.object(forKey: "reader.chapterPreloadCount") as? Int
+        let userCustomWidgets = journalWidgets.customWidgets.filter { !$0.isBuiltInTemplate }
+        let preferencesDTO = AppPreferencesBackupDTO(
+            chapterPreloadCount: ReaderSettingsStore.clampedChapterPreloadCount(storedPreload ?? ReaderSettingsStore.defaultChapterPreloadCount),
+            tabBarFourPlusOneEnabled: defaults.object(forKey: "app.tabBarFourPlusOneEnabled") as? Bool ?? false,
+            eyeCare: EyeCareBackupDTO(
+                isEnabled: eyeCare.isEnabled,
+                scopeRaw: eyeCare.scope.rawValue,
+                colorTemperature: eyeCare.colorTemperature,
+                tintIntensity: eyeCare.tintIntensity,
+                eInkEnabled: eyeCare.eInkEnabled,
+                eInkContrast: eyeCare.eInkContrast,
+                eInkHighContrastPaper: eyeCare.eInkHighContrastPaper,
+                eInkAutoFlashTransition: eyeCare.eInkAutoFlashTransition
+            ),
+            animationBindings: AnimationBindingsBackupDTO(
+                launchEnabled: launchAnimations.isEnabled,
+                launchActiveID: launchAnimations.activeAnimationID,
+                launchThemeBindings: launchAnimations.themeBindings,
+                loadingActiveID: loadingAnimations.activeAnimationID,
+                loadingIndicatorSizeRaw: loadingAnimations.indicatorSize.rawValue,
+                loadingCustomText: loadingAnimations.customLoadingText,
+                loadingThemeBindings: loadingAnimations.themeBindings
+            ),
+            journalBoardEntries: journalWidgets.boardEntries,
+            customJournalWidgets: userCustomWidgets.isEmpty ? nil : userCustomWidgets
+        )
+
         return NovelReaderBackupPayload(
             schemaVersion: NovelReaderBackupPayload.currentSchemaVersion,
             exportedAt: .now,
@@ -116,7 +149,8 @@ extension WebDAVSyncService {
                 ReadingSessionBackupDTO(id: $0.id, bookID: $0.bookID, bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds, recordedAt: $0.recordedAt, activityKindRaw: $0.activityKindRaw, startedAt: $0.startedAt)
             },
             pendingTXTRecoveries: modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
-                ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()).map { try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: $0.payloadData) } : []
+                ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()).map { try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: $0.payloadData) } : [],
+            preferences: preferencesDTO
         )
     }
 
@@ -149,7 +183,12 @@ extension WebDAVSyncService {
     static func mergeRestore(
         _ payload: NovelReaderBackupPayload,
         into modelContext: ModelContext,
-        themeManager: ThemeManager = .shared
+        themeManager: ThemeManager = .shared,
+        defaults: UserDefaults = .standard,
+        eyeCare: EyeCareSettingsStore = .shared,
+        launchAnimations: LaunchAnimationStore = .shared,
+        loadingAnimations: LoadingAnimationStore = .shared,
+        journalWidgets: JournalWidgetStore = .shared
     ) throws -> WebDAVRestoreSummary {
         try payload.validateVersion()
         // Preserve the caller's pending edits before starting a recoverable restore.
@@ -400,6 +439,7 @@ extension WebDAVSyncService {
                 var pack = rawPack
                 pack.chrome.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.backgroundImageFilename)
                 pack.chrome.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.chrome.darkBackgroundImageFilename)
+                pack.chrome.settingsCard.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.settingsCard.backgroundImageFilename)
                 pack.readerPaper.backgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.backgroundImageFilename)
                 pack.readerPaper.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.darkBackgroundImageFilename)
                 var icons: [String: ThemeIconOverride] = [:]
@@ -426,6 +466,60 @@ extension WebDAVSyncService {
                         themeManager.bindTheme(packID, for: bookIDMapping[uuid] ?? uuid)
                     }
                 }
+            }
+        }
+
+        if let prefs = payload.preferences {
+            var didTouchReaderDefaults = false
+            if let preload = prefs.chapterPreloadCount {
+                defaults.set(ReaderSettingsStore.clampedChapterPreloadCount(preload), forKey: "reader.chapterPreloadCount")
+                didTouchReaderDefaults = true
+            }
+            if let fourPlusOne = prefs.tabBarFourPlusOneEnabled {
+                defaults.set(fourPlusOne, forKey: "app.tabBarFourPlusOneEnabled")
+                didTouchReaderDefaults = true
+            }
+            if didTouchReaderDefaults {
+                NotificationCenter.default.post(name: ReaderSettingsStore.didRestoreExternalPreferences, object: nil)
+            }
+            if let ec = prefs.eyeCare {
+                eyeCare.scope = EyeCareScope(rawValue: ec.scopeRaw) ?? eyeCare.scope
+                eyeCare.colorTemperature = ec.colorTemperature
+                eyeCare.tintIntensity = ec.tintIntensity
+                eyeCare.eInkContrast = ec.eInkContrast
+                eyeCare.eInkHighContrastPaper = ec.eInkHighContrastPaper
+                eyeCare.eInkAutoFlashTransition = ec.eInkAutoFlashTransition
+                eyeCare.eInkEnabled = ec.eInkEnabled
+                eyeCare.isEnabled = ec.isEnabled
+            }
+            if let anim = prefs.animationBindings {
+                launchAnimations.isEnabled = anim.launchEnabled
+                if launchAnimations.item(forID: anim.launchActiveID) != nil {
+                    launchAnimations.activeAnimationID = anim.launchActiveID
+                }
+                for (packID, animID) in anim.launchThemeBindings where launchAnimations.item(forID: animID) != nil {
+                    launchAnimations.themeBindings[packID] = animID
+                }
+                if loadingAnimations.item(forID: anim.loadingActiveID) != nil {
+                    loadingAnimations.activeAnimationID = anim.loadingActiveID
+                }
+                if let size = LoadingIndicatorSize(rawValue: anim.loadingIndicatorSizeRaw) {
+                    loadingAnimations.indicatorSize = size
+                }
+                loadingAnimations.customLoadingText = anim.loadingCustomText
+                for (packID, animID) in anim.loadingThemeBindings where loadingAnimations.item(forID: animID) != nil {
+                    loadingAnimations.themeBindings[packID] = animID
+                }
+            }
+            if let customWidgets = prefs.customJournalWidgets, !customWidgets.isEmpty {
+                let existingIDs = Set(journalWidgets.customWidgets.map(\.id))
+                let toAdd = customWidgets.filter { !$0.isBuiltInTemplate && !existingIDs.contains($0.id) }
+                if !toAdd.isEmpty {
+                    journalWidgets.customWidgets.append(contentsOf: toAdd)
+                }
+            }
+            if let entries = prefs.journalBoardEntries, !entries.isEmpty {
+                journalWidgets.boardEntries = entries
             }
         }
 

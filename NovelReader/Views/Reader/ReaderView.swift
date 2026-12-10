@@ -65,6 +65,7 @@ struct ReaderView: View {
     @State var toastTask: Task<Void, Never>? = nil
 
     @State var isAutoPaging = false
+    @State var isAutoPagePaused = false
     @State var autoPageTask: Task<Void, Never>?
     @State var brightnessHUDValue: CGFloat? = nil
     @State var dragStartBrightness: CGFloat? = nil

@@ -25,6 +25,7 @@ struct BookSourceManagerView: View {
 
     @State private var searchText = ""
     @State private var selectedGroup = "全部"
+    @State private var selectedMediaCategory: BookMediaCategory? = nil
     @State var healthFilter: HealthFilter = .all
     @State private var showPasteSheet = false
     @State private var showURLAlert = false
@@ -74,6 +75,12 @@ struct BookSourceManagerView: View {
 
     var filteredSources: [BookSourceRecord] {
         var list = sources
+        if let mediaFilter = selectedMediaCategory {
+            list = list.filter { record in
+                guard let parsed = record.parsedSource else { return mediaFilter == .novel }
+                return SourceSearchMediaFilter.matches(parsed, category: mediaFilter)
+            }
+        }
         if selectedGroup != "全部" {
             list = list.filter { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
         }
@@ -239,6 +246,44 @@ struct BookSourceManagerView: View {
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(palette.accent.opacity(0.12), in: Capsule())
+                                }
+                            }
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                let allActive = selectedMediaCategory == nil
+                                Button {
+                                    selectedMediaCategory = nil
+                                } label: {
+                                    Text("全部类型")
+                                        .font(.caption2.weight(allActive ? .semibold : .medium))
+                                        .foregroundStyle(allActive ? palette.primaryButtonFg : palette.inkPrimary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            allActive ? palette.primaryButtonBg : palette.cardElevated,
+                                            in: Capsule()
+                                        )
+                                }
+                                .buttonStyle(.plain)
+
+                                ForEach(SourceSearchMediaFilter.orderedCategories) { category in
+                                    let active = selectedMediaCategory == category
+                                    Button {
+                                        selectedMediaCategory = active ? nil : category
+                                    } label: {
+                                        Label(category.label, systemImage: category.systemImage)
+                                            .font(.caption2.weight(active ? .semibold : .medium))
+                                            .foregroundStyle(active ? palette.primaryButtonFg : palette.inkPrimary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(
+                                                active ? palette.primaryButtonBg : palette.cardElevated,
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }

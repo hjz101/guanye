@@ -215,22 +215,10 @@ struct ThemeEditorView: View {
                 .padding(.bottom, 8)
 
                 // 2. Direct-Tap Live Canvas Stage (D Paradigm: Tap Element to Edit Directly)
-                Group {
-                    switch canvasMode {
-                    case .reader:
-                        directTapReaderCanvas(compact: isDeckExpanded)
-                            .environment(\.colorScheme, effectivePreviewScheme)
-                    case .bookshelf:
-                        directTapBookshelfCanvas(compact: isDeckExpanded)
-                            .environment(\.colorScheme, effectivePreviewScheme)
-                    case .icons:
-                        directTapIconsCanvas(compact: isDeckExpanded)
-                            .environment(\.colorScheme, effectivePreviewScheme)
-                    }
-                }
-                .frame(height: canvasHeight)
-                .padding(.horizontal, 14)
-                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
+                activeCanvasPreview
+                    .frame(height: canvasHeight)
+                    .padding(.horizontal, 14)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
 
                 // Compact Notice / Error Banner (only when needed)
                 if let error = photoError ?? session.importError ?? themeManager.storageError {
@@ -475,32 +463,43 @@ struct ThemeEditorView: View {
         .studyCard(editorChromePalette, cornerRadius: 22)
     }
 
-    @ViewBuilder
-    private func deckContent(for module: EditorDeckModule) -> some View {
+    /// Type-erases the live canvas branches so SwiftUI never fuses all 3 interactive canvases into one deep `Body` type.
+    private var activeCanvasPreview: AnyView {
+        switch canvasMode {
+        case .reader:
+            return AnyView(directTapReaderCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
+        case .bookshelf:
+            return AnyView(directTapBookshelfCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
+        case .icons:
+            return AnyView(directTapIconsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
+        }
+    }
+
+    private func deckContent(for module: EditorDeckModule) -> AnyView {
         switch module {
         case .typography:
-            liveTypographyDeckControls
+            return AnyView(liveTypographyDeckControls)
         case .chapterTitle:
-            chapterTitleCSSDeckControls
+            return AnyView(chapterTitleCSSDeckControls)
         case .commentBubble:
-            commentBubbleCSSDeckControls
+            return AnyView(commentBubbleCSSDeckControls)
         case .godComment:
-            godCommentCSSDeckControls
+            return AnyView(godCommentCSSDeckControls)
         case .chapterBar:
-            chapterBarDeckControls
+            return AnyView(chapterBarDeckControls)
         case .paperAndWallpaper:
-            paperAndWallpaperDeckControls
+            return AnyView(paperAndWallpaperDeckControls)
         case .colorsAndGlass:
-            colorsAndGlassDeckControls
+            return AnyView(colorsAndGlassDeckControls)
         case .settingsCards:
-            settingsCardsDeckControls
+            return AnyView(settingsCardsDeckControls)
         case .icons:
-            iconSlotControls
+            return AnyView(iconSlotControls)
         case .headerFooter:
-            VStack(spacing: 12) {
+            return AnyView(VStack(spacing: 12) {
                 headerFooterControls
                 dialogueAndTTSCard
-            }
+            })
         }
     }
 

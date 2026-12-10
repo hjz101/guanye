@@ -123,6 +123,8 @@ final class WiFiTransferServer: @unchecked Sendable {
 
     private func stopOnQueue() {
         generation = UUID()
+        uploadTail?.cancel()
+        uploadTail = nil
         listener?.stateUpdateHandler = nil
         listener?.newConnectionHandler = nil
         listener?.cancel()
@@ -306,12 +308,15 @@ final class WiFiTransferServer: @unchecked Sendable {
                 sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "缺少文件名或上传体"); return
             }
             let uploaded = WiFiUploadedFile(fileName: file.fileName, tempFileURL: file.tempURL, byteCount: file.byteCount)
+            let session = generation
             // 上传处理串行执行：并发拖入多个文件时，前一个请求仍在 await 中也不会让后一个请求读到陈旧的书籍状态。
             let previous = uploadTail
             uploadTail = Task {
+                defer { try? FileManager.default.removeItem(at: file.tempDir) }
                 _ = await previous?.value
+                guard !Task.isCancelled, self.isCurrentSession(session) else { return }
                 let outcome = await self.uploadHandler(uploaded)
-                try? FileManager.default.removeItem(at: file.tempDir)
+                guard !Task.isCancelled, self.isCurrentSession(session) else { return }
                 switch outcome {
                 case .success(let message):
                     self.sendJSON(connection: connection, status: "200 OK", ok: true, message: message)
@@ -325,6 +330,13 @@ final class WiFiTransferServer: @unchecked Sendable {
             try? FileManager.default.removeItem(at: file.tempDir)
         }
         sendResponse(connection: connection, status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8))
+    }
+
+    private func isCurrentSession(_ session: UUID) -> Bool {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            return generation == session
+        }
+        return queue.sync { generation == session }
     }
 
     private func sendJSON(connection: NWConnection, status: String, ok: Bool, message: String) {

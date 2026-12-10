@@ -186,6 +186,9 @@ struct WiFiTransferView: View {
 
     @MainActor
     private func handleUploadedFile(_ uploaded: WiFiUploadedFile) async -> Result<String, Error> {
+        guard !appPrivacyLocked else {
+            return .failure(BookProviderError.parseError("应用已锁定，已拒绝写入"))
+        }
         let ext = uploaded.tempFileURL.pathExtension.lowercased()
         do {
             switch ext {

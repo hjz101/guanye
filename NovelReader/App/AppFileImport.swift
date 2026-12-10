@@ -130,6 +130,7 @@ enum AppFileImport {
             try LocalArchiveSafety.preflight(archive, destination: extractDir)
 
             var hasThemeManifest = false
+            var isEPUBArchive = false
             var hasImportablePayloads = false
             var hasImages = false
 
@@ -138,6 +139,10 @@ enum AppFileImport {
                 let baseName = (path as NSString).lastPathComponent
                 if path.contains("__MACOSX") || baseName.hasPrefix(".") { continue }
 
+                let normalizedPath = path.lowercased()
+                if normalizedPath == "meta-inf/container.xml" || normalizedPath == "mimetype" {
+                    isEPUBArchive = true
+                }
                 if baseName.lowercased() == "theme.json" {
                     hasThemeManifest = true
                     break
@@ -156,6 +161,17 @@ enum AppFileImport {
                 return (
                     isThemeBundle: true,
                     comicBook: nil as ImportedLocalBook?,
+                    extractedBooks: [] as [(book: ImportedLocalBook, fileName: String)],
+                    audioURLs: [] as [URL],
+                    auxiliaryURLs: [] as [URL]
+                )
+            }
+
+            if isEPUBArchive {
+                let epubBook = try LocalEPUBProvider().importFile(from: stagedZIPURL)
+                return (
+                    isThemeBundle: false,
+                    comicBook: epubBook as ImportedLocalBook?,
                     extractedBooks: [] as [(book: ImportedLocalBook, fileName: String)],
                     audioURLs: [] as [URL],
                     auxiliaryURLs: [] as [URL]

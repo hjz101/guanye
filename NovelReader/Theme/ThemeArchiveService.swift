@@ -356,11 +356,20 @@ enum ThemeArchiveService {
         }
 
         let fm = FileManager.default
-        let rawData = try Data(contentsOf: fileURL)
+        let magicBytes: Data = {
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return Data() }
+            defer { try? handle.close() }
+            return (try? handle.read(upToCount: 4)) ?? Data()
+        }()
 
-        // Check ZIP magic header (`PK\x03\x04`) vs plain JSON
-        let isZIP = rawData.count >= 4 && rawData[0] == 0x50 && rawData[1] == 0x4B
+        // Check ZIP magic header (`PK\x03\x04`) vs plain JSON without loading large archives into RAM.
+        let isZIP = magicBytes.count >= 2 && magicBytes[0] == 0x50 && magicBytes[1] == 0x4B
         if !isZIP {
+            let fileSize = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard fileSize <= 16 * 1024 * 1024 else {
+                throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题 JSON 体积超出 16 MB 限制"])
+            }
+            let rawData = try Data(contentsOf: fileURL)
             let decoded = try JSONDecoder().decode(ThemePack.self, from: rawData)
             let sanitized = sanitizeImportedPack(decoded, remapAsset: { _, _ in nil })
             return ExtractedThemeArchive(pack: sanitized, extractDir: nil, bundleRoot: nil)
@@ -375,9 +384,8 @@ enum ThemeArchiveService {
             }
         }
 
-        // Guard against ZIP bombs & path traversal before extracting untrusted `.qtheme` archives
-        try validateArchiveLimits(at: fileURL)
-        try fm.unzipItem(at: fileURL, to: extractDir)
+        // Stream-extract while enforcing real decompressed byte limits, compression ratio, symlink & path-traversal checks.
+        try safelyExtractArchive(at: fileURL, to: extractDir)
 
         // Prefer a root `theme.json`; if absent, recursively locate a nested manifest.
         let manifestURL: URL
@@ -505,26 +513,67 @@ enum ThemeArchiveService {
         )
     }
 
-    private static func validateArchiveLimits(at fileURL: URL) throws {
+    private static func safelyExtractArchive(at fileURL: URL, to destination: URL) throws {
+        let fm = FileManager.default
         let archive = try Archive(url: fileURL, accessMode: .read)
+        let destBase = destination.standardizedFileURL.resolvingSymlinksInPath().path
         var count = 0
-        var totalBytes: UInt64 = 0
+        var totalWritten: UInt64 = 0
+        let maxRatio: UInt64 = 120
 
         for entry in archive {
             count += 1
             if count > maxArchiveEntries {
                 throw NSError(domain: "ThemeArchiveService", code: 2, userInfo: [NSLocalizedDescriptionKey: "主题包内文件数量超出安全上限"])
             }
-            if entry.path.hasPrefix("/") || entry.path.contains("..") {
+            if entry.path.hasPrefix("/") || entry.path.contains("..") || entry.path.contains("\\") {
                 throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
             }
             if entry.type == .symlink {
                 throw NSError(domain: "ThemeArchiveService", code: 5, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的符号链接"])
             }
-            let (nextTotal, overflow) = totalBytes.addingReportingOverflow(entry.uncompressedSize)
-            totalBytes = nextTotal
-            if overflow || totalBytes > maxUncompressedBytes {
+            if entry.uncompressedSize > maxUncompressedBytes {
                 throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 80 MB 限制"])
+            }
+            if entry.compressedSize > 0 && entry.uncompressedSize > 256 * 1024 &&
+               (entry.uncompressedSize / entry.compressedSize) > maxRatio {
+                throw NSError(domain: "ThemeArchiveService", code: 6, userInfo: [NSLocalizedDescriptionKey: "主题包压缩率异常，已拒绝导入"])
+            }
+
+            let targetURL = destination.appendingPathComponent(entry.path)
+            let resolvedTarget = targetURL.standardizedFileURL.resolvingSymlinksInPath().path
+            guard resolvedTarget == destBase || resolvedTarget.hasPrefix(destBase + "/") else {
+                throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
+            }
+
+            if entry.type == .directory {
+                try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
+                continue
+            }
+
+            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard fm.createFile(atPath: targetURL.path, contents: nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let handle = try FileHandle(forWritingTo: targetURL)
+            defer { try? handle.close() }
+
+            var entryWritten: UInt64 = 0
+            let limit = maxUncompressedBytes
+            let compressedSize = entry.compressedSize
+            _ = try archive.extract(entry, skipCRC32: false) { chunk in
+                let chunkLen = UInt64(chunk.count)
+                let (nextEntry, overflowEntry) = entryWritten.addingReportingOverflow(chunkLen)
+                let (nextTotal, overflowTotal) = totalWritten.addingReportingOverflow(chunkLen)
+                if overflowEntry || overflowTotal || nextTotal > limit {
+                    throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 80 MB 限制"])
+                }
+                if compressedSize > 0 && nextEntry > 256 * 1024 && (nextEntry / compressedSize) > maxRatio {
+                    throw NSError(domain: "ThemeArchiveService", code: 6, userInfo: [NSLocalizedDescriptionKey: "主题包压缩率异常，已拒绝导入"])
+                }
+                try handle.write(contentsOf: chunk)
+                entryWritten = nextEntry
+                totalWritten = nextTotal
             }
         }
     }

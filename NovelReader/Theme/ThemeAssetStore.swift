@@ -75,18 +75,33 @@ final class ThemeAssetStore: @unchecked Sendable {
         return filename
     }
 
-    func fileURL(for filename: String?) -> URL? {
+    /// Resolves a single safe asset filename strictly inside `directoryURL`, rejecting path traversal.
+    private func confinedURL(for filename: String?) -> URL? {
         guard let filename, !filename.isEmpty else { return nil }
-        let url = directoryURL.appendingPathComponent(filename)
+        guard !filename.contains("/"),
+              !filename.contains("\\"),
+              !filename.contains(".."),
+              !filename.contains("\0"),
+              URL(fileURLWithPath: filename).lastPathComponent == filename else {
+            return nil
+        }
+        let basePath = directoryURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let candidate = directoryURL.appendingPathComponent(filename)
+        let resolvedPath = candidate.standardizedFileURL.resolvingSymlinksInPath().path
+        guard resolvedPath.hasPrefix(basePath + "/") else { return nil }
+        return candidate
+    }
+
+    func fileURL(for filename: String?) -> URL? {
+        guard let url = confinedURL(for: filename) else { return nil }
         return fileManager.fileExists(atPath: url.path) ? url : nil
     }
 
     func image(named filename: String?) -> UIImage? {
-        guard let filename, !filename.isEmpty else { return nil }
+        guard let filename, let fileURL = confinedURL(for: filename) else { return nil }
         if let cached = cache.object(forKey: filename as NSString) {
             return cached
         }
-        let fileURL = directoryURL.appendingPathComponent(filename)
         // Decode with ImageIO thumbnail cap (2048px) so legacy full-res wallpapers never blow up RAM.
         if let img = Self.downsampledImage(at: fileURL, maxPixelSize: 2048) {
             cache.setObject(img, forKey: filename as NSString)
@@ -102,14 +117,13 @@ final class ThemeAssetStore: @unchecked Sendable {
 
     /// Returns a cached Gaussian-blurred wallpaper for 120Hz CoreText & SwiftUI rendering without per-frame filter cost.
     func blurredImage(named filename: String?, radius: Double) -> UIImage? {
-        guard let filename, !filename.isEmpty else { return nil }
+        guard let filename, let fileURL = confinedURL(for: filename) else { return nil }
         guard radius.isFinite, radius >= 0.5 else { return image(named: filename) }
         let rounded = Int(min(radius, 100).rounded())
         let cacheKey = "\(filename)_blur_\(rounded)" as NSString
         if let cached = cache.object(forKey: cacheKey) {
             return cached
         }
-        let fileURL = directoryURL.appendingPathComponent(filename)
         guard let raw = Self.downsampledImage(at: fileURL, maxPixelSize: 900) ?? image(named: filename),
               let ciInput = CIImage(image: raw) else {
             return image(named: filename)
@@ -169,11 +183,10 @@ final class ThemeAssetStore: @unchecked Sendable {
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     func deleteImage(named filename: String?) {
-        guard let filename, !filename.isEmpty else { return }
+        guard let filename, let fileURL = confinedURL(for: filename) else { return }
         cache.removeObject(forKey: filename as NSString)
         tabBarCache.removeObject(forKey: "\(filename)_orig" as NSString)
         tabBarCache.removeObject(forKey: "\(filename)_tmpl" as NSString)
-        let fileURL = directoryURL.appendingPathComponent(filename)
         try? fileManager.removeItem(at: fileURL)
         libraryLock.lock()
         cachedLibraryManifest = nil

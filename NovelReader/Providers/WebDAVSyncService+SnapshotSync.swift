@@ -238,6 +238,9 @@ extension WebDAVSyncService {
                     reason: matched == nil ? "请重新导入 TXT 原文件，再核对目录身份后恢复定位" : "原文件、目录或分章规则不同，等待安全恢复定位"))
             }
             if let existing = matched ?? metadataOnlyTXTBook {
+                // Every book inside a WebDAV snapshot came from an active bookshelf; promote any local preview row
+                // so restored progress, bookmarks, and notes are never wiped by orphan preview cleanup.
+                existing.isPreviewOnly = nil
                 if safeTXTDirectory && dto.lastReadAt >= existing.lastReadAt {
                     existing.currentChapterIndex = dto.currentChapterIndex
                     existing.currentCharOffset = dto.currentCharOffset

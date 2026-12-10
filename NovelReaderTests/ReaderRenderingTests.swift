@@ -356,6 +356,23 @@ final class ReaderRenderingTests: XCTestCase {
         XCTAssertTrue(wrappedFull.contains("viewport-fit=cover"))
         XCTAssertFalse(wrappedFull.contains("initial-scale=1.0"))
         XCTAssertEqual(wrappedFull.components(separatedBy: "<html").count - 1, 1)
+
+        // Comment-hidden `<head>` cannot trap CSP meta tags inside an HTML comment
+        let commentBypassHTML = """
+        <!doctype html>
+        <!-- <head> -->
+        <html>
+        <head><title>x</title></head>
+        <body><script src="https://evil.example/x.js"></script></body>
+        </html>
+        """
+        let wrappedBypass = SplashHTMLSandboxRepresentable.buildSandboxedDocument(
+            rawHTML: commentBypassHTML,
+            palette: palette,
+            isDark: false
+        )
+        XCTAssertFalse(wrappedBypass.contains("<!-- <head> -->"))
+        XCTAssertTrue(wrappedBypass.contains("Content-Security-Policy"))
     }
 
     private enum Scenario: String, CaseIterable {

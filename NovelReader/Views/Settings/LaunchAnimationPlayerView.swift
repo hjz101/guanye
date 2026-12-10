@@ -587,7 +587,19 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         webView.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         webView.isUserInteractionEnabled = false
         let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
-        webView.loadHTMLString(wrapped, baseURL: nil)
+        // Enforce hard WebKit network isolation via WKContentRuleList in addition to CSP meta tags,
+        // so subresource loads (img/script/fetch/xhr) to http/https/ws/ftp are blocked at the engine layer.
+        let rulesJSON = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
+        WKContentRuleListStore.default()?.compileContentRuleList(
+            forIdentifier: "com.novelreader.splash.offline",
+            encodedContentRuleList: rulesJSON
+        ) { [weak webView] ruleList, _ in
+            guard let webView else { return }
+            if let ruleList {
+                webView.configuration.userContentController.add(ruleList)
+            }
+            webView.loadHTMLString(wrapped, baseURL: nil)
+        }
         return webView
     }
 
@@ -632,6 +644,15 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         let lower = resolvedBody.lowercased()
         if lower.contains("<html") || lower.contains("<!doctype") {
             var doc = resolvedBody
+            // Strip HTML comments before locating `<head>` / `<html>` so a comment like `<!-- <head> -->`
+            // cannot trap our CSP & viewport tags inside a comment and bypass sandbox isolation.
+            if let commentRegex = try? NSRegularExpression(pattern: #"<!--[\s\S]*?-->"#, options: []) {
+                doc = commentRegex.stringByReplacingMatches(
+                    in: doc,
+                    range: NSRange(doc.startIndex..<doc.endIndex, in: doc),
+                    withTemplate: ""
+                )
+            }
             if let viewportRegex = try? NSRegularExpression(
                 pattern: #"<meta\b[^>]*name\s*=\s*["']?viewport["']?[^>]*>"#,
                 options: [.caseInsensitive]

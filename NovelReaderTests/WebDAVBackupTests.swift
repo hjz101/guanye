@@ -333,6 +333,40 @@ final class WebDAVBackupTests: XCTestCase {
     }
 
     @MainActor
+    func testMergeRestorePromotesMatchingPreviewOnlyBookToBookshelf() throws {
+        let source = try container()
+        let shelfBook = Book(
+            title: "远航记",
+            author: "作者甲",
+            sourceType: .legadoSource,
+            sourceIdentifier: "https://src.example",
+            bookURL: "https://src.example/book/1"
+        )
+        shelfBook.currentChapterIndex = 5
+        source.mainContext.insert(shelfBook)
+        try source.mainContext.save()
+        let payload = try WebDAVSyncService.buildPayload(from: source.mainContext)
+
+        let destination = try container()
+        let previewBook = Book(
+            title: "远航记",
+            author: "作者甲",
+            sourceType: .legadoSource,
+            sourceIdentifier: "https://src.example",
+            bookURL: "https://src.example/book/1"
+        )
+        previewBook.isPreviewOnly = true
+        previewBook.lastReadAt = Date(timeIntervalSince1970: 0)
+        destination.mainContext.insert(previewBook)
+        try destination.mainContext.save()
+
+        _ = try WebDAVSyncService.mergeRestore(payload, into: destination.mainContext)
+        XCTAssertTrue(previewBook.isInBookshelf)
+        XCTAssertNil(previewBook.isPreviewOnly)
+        XCTAssertEqual(previewBook.currentChapterIndex, 5)
+    }
+
+    @MainActor
     func testRestorePropagatesSaveFailure() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

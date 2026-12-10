@@ -543,11 +543,20 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         wv.frame = CGRect(origin: .zero, size: request.size)
 
         let document = Self.buildSandboxedDocument(for: request)
+        var timeoutTask: Task<Void, Never>?
         let loaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             self.activeNavigationContinuation?.resume(returning: false)
             self.activeNavigationContinuation = continuation
+            timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, let pending = self.activeNavigationContinuation else { return }
+                self.activeNavigationContinuation = nil
+                self.webView = nil
+                pending.resume(returning: false)
+            }
             wv.loadHTMLString(document, baseURL: nil)
         }
+        timeoutTask?.cancel()
         guard loaded else { return nil }
 
         // Allow one layout pass so CSS flex/grid & SVG paint completely
@@ -638,5 +647,13 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         activeNavigationContinuation?.resume(returning: false)
         activeNavigationContinuation = nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        activeNavigationContinuation?.resume(returning: false)
+        activeNavigationContinuation = nil
+        if self.webView === webView {
+            self.webView = nil
+        }
     }
 }

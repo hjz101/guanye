@@ -156,23 +156,8 @@ struct ReaderSettingsSheet: View {
                     .padding(.bottom, 6)
             }
 
-            Group {
-                switch subpage {
-                case .main:
-                    mainPanel
-                case .fonts:
-                    fontsSubpage
-                case .appearance:
-                    appearanceSubpage
-                case .fineTypography:
-                    fineTypographySubpage
-                case .pageTurn:
-                    pageTurnSubpage
-                case .ergonomics:
-                    ergonomicsSubpage
-                }
-            }
-            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            activeSubpageView
+                .transition(.opacity)
         }
         .animation(AppMotion.snappy, value: subpage)
         .animation(AppMotion.snappy, value: eyeCare.isEnabled)
@@ -213,6 +198,25 @@ struct ReaderSettingsSheet: View {
     }
 
     // MARK: - Subpage Top Bar
+
+    /// Type-erases each subpage so SwiftUI does not fuse all 6 subpages (~1,600 lines)
+    /// into one giant `_ConditionalContent` generic `Body` type on iOS's 1MB main-thread stack.
+    private var activeSubpageView: AnyView {
+        switch subpage {
+        case .main:
+            return AnyView(mainPanel)
+        case .fonts:
+            return AnyView(fontsSubpage)
+        case .appearance:
+            return AnyView(appearanceSubpage)
+        case .fineTypography:
+            return AnyView(fineTypographySubpage)
+        case .pageTurn:
+            return AnyView(pageTurnSubpage)
+        case .ergonomics:
+            return AnyView(ergonomicsSubpage)
+        }
+    }
 
     func openThemeEditor(_ pack: ThemePack) {
         themeEditorPresentation.open(pack)

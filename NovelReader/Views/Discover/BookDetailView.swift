@@ -26,6 +26,8 @@ struct BookDetailView: View {
     @State private var showSourceLogin = false
     @State private var introExpanded = false
     @State private var isTOCReversed = false
+    @State private var tocLoadTask: Task<Void, Never>?
+    @State private var tocLoadGeneration = UUID()
 
     init(result: SearchBookResult, alternateSources: [SearchBookResult] = []) {
         self.result = result
@@ -170,10 +172,13 @@ struct BookDetailView: View {
                                                 candidate.bookURL == activeResult.bookURL
                                             Button {
                                                 guard !isSelected else { return }
+                                                tocLoadTask?.cancel()
+                                                tocLoadGeneration = UUID()
                                                 activeResult = candidate
                                                 chapters = []
                                                 errorMessage = nil
                                                 shelfFeedback = nil
+                                                isLoadingChapters = false
                                             } label: {
                                                 Text(candidate.sourceName)
                                                     .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -317,7 +322,7 @@ struct BookDetailView: View {
                             }
                             if !isLoadingChapters && (!chapters.isEmpty || errorMessage != nil) {
                                 Button {
-                                    Task { await loadChapters() }
+                                    triggerManualTOCReload()
                                 } label: {
                                     Image(systemName: "arrow.clockwise")
                                         .font(.system(size: 13, weight: .semibold))
@@ -354,7 +359,7 @@ struct BookDetailView: View {
 
                                 HStack(spacing: 10) {
                                     Button("重试解析") {
-                                        Task { await loadChapters() }
+                                        triggerManualTOCReload()
                                     }
                                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
 
@@ -428,13 +433,21 @@ struct BookDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .task(id: "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)") {
+            tocLoadTask?.cancel()
+            tocLoadTask = nil
             if let existing = existingBook, !existing.chapters.isEmpty {
+                tocLoadGeneration = UUID()
+                isLoadingChapters = false
                 chapters = existing.sortedChapters.map {
                     ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength)
                 }
             } else {
                 await loadChapters()
             }
+        }
+        .onDisappear {
+            tocLoadTask?.cancel()
+            tocLoadTask = nil
         }
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
@@ -528,10 +541,23 @@ struct BookDetailView: View {
         }
     }
 
+    private func triggerManualTOCReload() {
+        tocLoadTask?.cancel()
+        tocLoadTask = Task {
+            await loadChapters()
+        }
+    }
+
     private func loadChapters() async {
+        let generation = UUID()
+        tocLoadGeneration = generation
         isLoadingChapters = true
         errorMessage = nil
-        defer { isLoadingChapters = false }
+        defer {
+            if tocLoadGeneration == generation {
+                isLoadingChapters = false
+            }
+        }
 
         let target = activeResult
         let descriptor = BookDescriptor(
@@ -556,7 +582,7 @@ struct BookDetailView: View {
             case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
                 fetched = []
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, tocLoadGeneration == generation else { return }
             chapters = fetched
 
             // If user already added the book to shelf while TOC was loading, sync chapters automatically
@@ -564,8 +590,9 @@ struct BookDetailView: View {
                 attachChapters(fetched, to: existing)
             }
         } catch is CancellationError {
-            // View dismissed before completion
+            // View dismissed or switched source before completion
         } catch {
+            guard tocLoadGeneration == generation else { return }
             errorMessage = error.localizedDescription
         }
     }

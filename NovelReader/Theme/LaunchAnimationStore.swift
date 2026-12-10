@@ -398,7 +398,8 @@ final class LaunchAnimationStore {
     func importAnimatedImageData(_ data: Data, fileExtension: String = "gif", name: String? = nil) throws -> LaunchAnimationItem {
         guard !data.isEmpty else { throw LaunchAnimationError.invalidPackage("动图数据为空") }
         guard data.count <= Self.maxAnimatedImageBytes else { throw LaunchAnimationError.fileTooLarge("12 MB") }
-        guard CGImageSourceCreateWithData(data as CFData, nil) != nil else {
+        guard let imgSource = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(imgSource) > 0 else {
             throw LaunchAnimationError.invalidPackage("无法解码所选动图/图片文件")
         }
         let safeExt = ["gif", "apng", "png", "webp"].contains(fileExtension.lowercased()) ? fileExtension.lowercased() : "gif"

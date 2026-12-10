@@ -434,7 +434,7 @@ struct AudiobookPlayerView: View {
                 .accessibilityLabel("最近解析日志")
             }
             Button("重试") {
-                player.jumpToChapter(at: player.currentChapterIndex)
+                player.retryCurrentChapter()
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(palette.accent)

@@ -314,10 +314,29 @@ extension InteractiveReaderPageContainerController {
         notifyOnCompletion = notifyCallback
 
         stopDisplayLink()
-        let link = CADisplayLink(target: self, selector: #selector(handleDisplayLinkTick(_:)))
+        let proxy = DisplayLinkWeakProxy(target: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkWeakProxy.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
+    }
+
+    func teardownActiveTransitions() {
+        transitionEpoch &+= 1
+        stopDisplayLink()
+        pendingPageIndex = nil
+        if let transition = activeTransition {
+            activeTransition = nil
+            transition.shadowLayer?.removeFromSuperlayer()
+            transition.dimView?.removeFromSuperview()
+            transition.curlBackContainer?.removeFromSuperview()
+            transition.clipContainer?.removeFromSuperview()
+            transition.targetVC.willMove(toParent: nil)
+            transition.targetVC.view.removeFromSuperview()
+            transition.targetVC.removeFromParent()
+        }
+        flashOverlayView?.layer.removeAllAnimations()
+        flashOverlayView?.alpha = 0
     }
 
     @objc func handleDisplayLinkTick(_ link: CADisplayLink) {
@@ -366,10 +385,11 @@ extension InteractiveReaderPageContainerController {
         overlay.alpha = 0
         view.bringSubviewToFront(overlay)
 
+        let epoch = transitionEpoch
         UIView.animate(withDuration: 0.055, delay: 0, options: [.curveEaseIn]) {
             overlay.alpha = 1.0
         } completion: { [weak self] _ in
-            guard let self else { return }
+            guard let self, self.transitionEpoch == epoch, self.activeTransition != nil else { return }
             self.finalizeTransition(completed: true, notifyCallback: notifyCallback)
             self.view.bringSubviewToFront(overlay)
             UIView.animate(withDuration: 0.065, delay: 0.01, options: [.curveEaseOut]) {
@@ -548,5 +568,23 @@ extension InteractiveReaderPageContainerController {
         } else {
             shadow.frame = CGRect(x: edgePos, y: 0, width: shadowThickness, height: bounds.height)
         }
+    }
+}
+
+/// Breaks the strong retain cycle between `CADisplayLink` and `InteractiveReaderPageContainerController`.
+@MainActor
+private final class DisplayLinkWeakProxy: NSObject {
+    weak var target: InteractiveReaderPageContainerController?
+
+    init(target: InteractiveReaderPageContainerController) {
+        self.target = target
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let target else {
+            link.invalidate()
+            return
+        }
+        target.handleDisplayLinkTick(link)
     }
 }

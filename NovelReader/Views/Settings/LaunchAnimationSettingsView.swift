@@ -18,10 +18,8 @@ struct LaunchAnimationSettingsView: View {
 
     @State private var selectedTab: TabMode = .launch
     @State private var previewItem: LaunchAnimationItem?
-    @State private var showFileImporter = false
     @State private var showHTMLImportSheet = false
     @State private var pickedPhotoItem: PhotosPickerItem?
-    @State var showLoaderFileImporter = false
     @State var showLoaderHTMLImportSheet = false
     @State var showLoaderIconLibraryPicker = false
     @State var pickedLoaderPhotoItem: PhotosPickerItem?
@@ -122,19 +120,6 @@ struct LaunchAnimationSettingsView: View {
                 previewItem = nil
             }
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: Self.supportedImportTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            handleFileImport(result)
-        }
-        .fileImporter(
-            isPresented: $showLoaderFileImporter,
-            allowedContentTypes: Self.supportedLoaderImportTypes,
-            allowsMultipleSelection: false,
-            onCompletion: handleLoaderFileImport
-        )
         .onChange(of: pickedPhotoItem) { _, item in
             guard let item else { return }
             Task { await importFromPhotos(item) }
@@ -445,7 +430,10 @@ struct LaunchAnimationSettingsView: View {
                 }
 
                 Button {
-                    showFileImporter = true
+                    SystemFilePicker.present(contentTypes: Self.supportedImportTypes, allowsMultipleSelection: false) { urls in
+                        guard let first = urls.first else { return }
+                        handleFileImport(.success([first]))
+                    }
                 } label: {
                     Label("导入文件/包", systemImage: "folder.badge.plus")
                         .font(.caption.weight(.semibold))

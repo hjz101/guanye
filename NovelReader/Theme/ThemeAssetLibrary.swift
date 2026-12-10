@@ -317,16 +317,19 @@ extension ThemeAssetStore {
     /// Removes an asset from the manifest. Deletes the underlying file on disk only if
     /// no active theme pack still references it.
     func deleteLibraryAsset(id: UUID, referencedByPacks: Set<String>) throws {
-        libraryLock.lock()
-        var items = loadManifestLocked()
-        guard let idx = items.firstIndex(where: { $0.id == id && !$0.isBuiltIn }) else {
-            libraryLock.unlock()
-            return
+        let removed: ThemeLibraryAsset
+        let stillInLibrary: Bool
+        do {
+            libraryLock.lock()
+            defer { libraryLock.unlock() }
+            var items = loadManifestLocked()
+            guard let idx = items.firstIndex(where: { $0.id == id && !$0.isBuiltIn }) else {
+                return
+            }
+            removed = items.remove(at: idx)
+            try saveManifestLocked(items)
+            stillInLibrary = items.contains { $0.filename == removed.filename }
         }
-        let removed = items.remove(at: idx)
-        try saveManifestLocked(items)
-        let stillInLibrary = items.contains { $0.filename == removed.filename }
-        libraryLock.unlock()
 
         if let filename = removed.filename, !stillInLibrary, !referencedByPacks.contains(filename) {
             deleteImage(named: filename)

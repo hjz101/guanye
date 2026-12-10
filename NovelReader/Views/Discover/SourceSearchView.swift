@@ -72,6 +72,7 @@ struct SourceSearchView: View {
     @State private var rawResults: [SearchBookResult] = []
     @State private var aggregatedResults: [AggregatedSearchBook] = []
     @State private var isSearching = false
+    @State private var searchGeneration = UUID()
     @State private var completedSourceCount = 0
     @State private var totalSourceCount = 0
     @State private var statusMessage: String?
@@ -613,7 +614,10 @@ struct SourceSearchView: View {
         activeSearchTask?.cancel()
         localService.cancel()
         localHits = []
+        let gen = UUID()
+        searchGeneration = gen
         if scope == .localLibrary {
+            isSearching = false
             recordQuery(keyword.trimmingCharacters(in: .whitespacesAndNewlines))
             _ = localService.search(
                 keyword: keyword,
@@ -626,11 +630,11 @@ struct SourceSearchView: View {
             return
         }
         activeSearchTask = Task {
-            await performSearch(keyword: keyword)
+            await performSearch(keyword: keyword, generation: gen)
         }
     }
 
-    private func performSearch(keyword: String) async {
+    private func performSearch(keyword: String, generation: UUID) async {
         let trimmedKey = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
             recordQuery(trimmedKey)
@@ -661,7 +665,11 @@ struct SourceSearchView: View {
         statusMessage = nil
         completedSourceCount = 0
         totalSourceCount = taskTotal
-        defer { isSearching = false }
+        defer {
+            if searchGeneration == generation {
+                isSearching = false
+            }
+        }
 
         if taskTotal == 0 {
             if trimmedKey.isEmpty {

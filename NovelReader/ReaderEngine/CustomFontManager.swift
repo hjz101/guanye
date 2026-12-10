@@ -122,7 +122,7 @@ enum CustomFontManager {
         CTFontManagerUnregisterFontsForURL(fileURL as CFURL, .process, nil)
         try? FileManager.default.removeItem(at: fileURL)
 
-        let remaining = listImportedFonts(defaults: defaults).filter { $0.postScriptName != font.postScriptName }
+        let remaining = listImportedFonts(defaults: defaults, directory: directory).filter { $0.postScriptName != font.postScriptName }
         if let encoded = try? JSONEncoder().encode(remaining) {
             defaults.set(encoded, forKey: manifestKey)
         }

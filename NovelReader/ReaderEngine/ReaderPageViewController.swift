@@ -335,7 +335,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pageAttributedText: preview.pageAttributedText,
                         config: parent.config,
                         boundaryRole: .nextChapter,
-                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
+                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero,
+                        renderToken: parent.renderToken
                     )
                 } else {
                     let loadingAttr = NSAttributedString(
@@ -369,7 +370,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pageAttributedText: preview.pageAttributedText,
                         config: parent.config,
                         boundaryRole: .previousChapter,
-                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
+                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero,
+                        renderToken: parent.renderToken
                     )
                 } else {
                     let loadingAttr = NSAttributedString(

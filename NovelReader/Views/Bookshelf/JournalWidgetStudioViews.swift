@@ -810,7 +810,9 @@ struct JournalWidgetEditorSheet: View {
                 }
             }
 
-            ForEach(Array(draft.blocks.enumerated()), id: \.element.id) { index, block in
+            ForEach(draft.blocks) { block in
+                let blockID = block.id
+                let currentIndex = draft.blocks.firstIndex(where: { $0.id == blockID })
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: block.kind.systemImage)
@@ -821,31 +823,31 @@ struct JournalWidgetEditorSheet: View {
                             .foregroundStyle(palette.inkPrimary)
                         Spacer()
                         Button {
-                            guard index > 0 else { return }
-                            draft.blocks.swapAt(index, index - 1)
+                            guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }), idx > 0 else { return }
+                            draft.blocks.swapAt(idx, idx - 1)
                         } label: {
                             Image(systemName: "arrow.up")
                                 .font(.caption)
-                                .foregroundStyle(index == 0 ? palette.inkMuted : palette.inkSecondary)
+                                .foregroundStyle((currentIndex ?? 0) == 0 ? palette.inkMuted : palette.inkSecondary)
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
-                        .disabled(index == 0)
+                        .disabled((currentIndex ?? 0) == 0)
 
                         Button {
-                            guard index + 1 < draft.blocks.count else { return }
-                            draft.blocks.swapAt(index, index + 1)
+                            guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }), idx + 1 < draft.blocks.count else { return }
+                            draft.blocks.swapAt(idx, idx + 1)
                         } label: {
                             Image(systemName: "arrow.down")
                                 .font(.caption)
-                                .foregroundStyle(index + 1 >= draft.blocks.count ? palette.inkMuted : palette.inkSecondary)
+                                .foregroundStyle((currentIndex ?? draft.blocks.count) + 1 >= draft.blocks.count ? palette.inkMuted : palette.inkSecondary)
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
-                        .disabled(index + 1 >= draft.blocks.count)
+                        .disabled((currentIndex ?? draft.blocks.count) + 1 >= draft.blocks.count)
 
                         Button(role: .destructive) {
-                            draft.blocks.remove(at: index)
+                            draft.blocks.removeAll { $0.id == blockID }
                         } label: {
                             Image(systemName: "trash")
                                 .font(.caption)
@@ -861,11 +863,15 @@ struct JournalWidgetEditorSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(palette.inkSecondary)
                             Spacer()
-                            Picker("绑定数据", selection: Binding(
-                                get: { draft.blocks[index].field ?? .todayMinutes },
-                                set: {
-                                    draft.blocks[index].field = $0
-                                    draft.blocks[index].title = $0.displayName
+                            Picker("绑定数据", selection: Binding<JournalMetricField>(
+                                get: {
+                                    guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }) else { return .todayMinutes }
+                                    return draft.blocks[idx].field ?? .todayMinutes
+                                },
+                                set: { newField in
+                                    guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+                                    draft.blocks[idx].field = newField
+                                    draft.blocks[idx].title = newField.displayName
                                 }
                             )) {
                                 ForEach(JournalMetricField.allCases) { field in
@@ -878,8 +884,14 @@ struct JournalWidgetEditorSheet: View {
                         TextField(
                             "支持 {{todayMinutes}} 等实时变量",
                             text: Binding(
-                                get: { draft.blocks[index].text ?? "" },
-                                set: { draft.blocks[index].text = $0 }
+                                get: {
+                                    guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }) else { return "" }
+                                    return draft.blocks[idx].text ?? ""
+                                },
+                                set: {
+                                    guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+                                    draft.blocks[idx].text = $0
+                                }
                             )
                         )
                         .font(.caption)
@@ -889,8 +901,14 @@ struct JournalWidgetEditorSheet: View {
                         TextField(
                             "自定义标题（可选）",
                             text: Binding(
-                                get: { draft.blocks[index].title ?? "" },
-                                set: { draft.blocks[index].title = $0.isEmpty ? nil : $0 }
+                                get: {
+                                    guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }) else { return "" }
+                                    return draft.blocks[idx].title ?? ""
+                                },
+                                set: {
+                                    guard let idx = draft.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+                                    draft.blocks[idx].title = $0.isEmpty ? nil : $0
+                                }
                             )
                         )
                         .font(.caption)

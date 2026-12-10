@@ -274,6 +274,10 @@ struct SourceSearchView: View {
 
             if !searchText.isEmpty {
                 Button {
+                    activeSearchTask?.cancel()
+                    localService.cancel()
+                    searchGeneration = UUID()
+                    isSearching = false
                     searchText = ""
                     rawResults = []
                     aggregatedResults = []
@@ -618,11 +622,14 @@ struct SourceSearchView: View {
         searchGeneration = gen
         if scope == .localLibrary {
             isSearching = false
-            recordQuery(keyword.trimmingCharacters(in: .whitespacesAndNewlines))
+            let trimmedLocal = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedLocal.isEmpty else { return }
+            recordQuery(trimmedLocal)
             _ = localService.search(
-                keyword: keyword,
+                keyword: trimmedLocal,
                 in: modelContext,
                 onBatch: { batch in
+                    guard searchGeneration == gen else { return }
                     localHits.append(contentsOf: batch)
                 },
                 onFinish: {}

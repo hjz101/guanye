@@ -355,12 +355,11 @@ struct BookshelfView: View {
             .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
                 if ttsPlayer.isPrivacyLocked { updateRadar.cancel() }
             }
-            .task {
+            .task(id: appPrivacyLocked) {
                 // One-time migration: older builds stored a delta, not a high-water mark. Doing
                 // this in `.task` keeps the write out of the first `body` evaluation.
-                guard !didRecomputeUnreadChapters else { return }
+                guard !didRecomputeUnreadChapters, !appPrivacyLocked else { return }
                 didRecomputeUnreadChapters = true
-                guard !appPrivacyLocked else { return }
                 for book in books { book.recalculateUnreadChapters() }
                 try? modelContext.save()
             }

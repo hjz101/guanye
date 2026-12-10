@@ -63,6 +63,7 @@ extension MangaReaderView {
     func selectPagedTarget(_ target: PageTarget) {
         guard let section = loadedSections.first(where: { $0.id == target.sectionID }),
               section.images.indices.contains(target.pageIndex), canCommit(epoch: section.epoch) else { return }
+        pendingVerticalRestoreTarget = nil
         resetZoom()
         handleTileAppear(section: section, pageIndex: target.pageIndex)
     }
@@ -70,6 +71,14 @@ extension MangaReaderView {
     func handleTileAppear(section: LoadedChapterSection, pageIndex: Int) {
         guard canCommit(epoch: section.epoch), section.images.indices.contains(pageIndex),
               loadedSections.contains(where: { $0.id == section.id }) else { return }
+        if let pending = pendingVerticalRestoreTarget {
+            if pending.sectionID == section.id && pending.pageIndex == pageIndex {
+                pendingVerticalRestoreTarget = nil
+            } else if pending.sectionID == section.id {
+                // Ignore transient initial page-0 appearances while ScrollViewReader is scrolling to saved page
+                return
+            }
+        }
         visiblePageIndex = pageIndex
         visibleChapterTotalPages = section.images.count
 
@@ -202,9 +211,12 @@ extension MangaReaderView {
         visibleChapterTotalPages = images.count
         scrollResetToken = UUID()
         if clampedPage > 0 {
-            scrollTarget = PageTarget(sectionID: section.id, pageIndex: clampedPage)
+            let target = PageTarget(sectionID: section.id, pageIndex: clampedPage)
+            pendingVerticalRestoreTarget = target
+            scrollTarget = target
             scrollRequestToken = UUID()
         } else {
+            pendingVerticalRestoreTarget = nil
             scrollTarget = nil
         }
         isLoadingInitial = false

@@ -29,6 +29,7 @@ struct AudiobookCommentsSheet: View {
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
+    @State private var loadGeneration = UUID()
 
     private let identifiers: AudioSourceIdentifiers
 
@@ -549,8 +550,19 @@ struct AudiobookCommentsSheet: View {
 
     private func loadInitial() async {
         guard identifiers.hasAny else { return }
+        let generation = UUID()
+        loadGeneration = generation
         isLoading = true
+        isLoadingMore = false
         errorMessage = nil
+        items = []
+        currentPage = 1
+        maxPage = 1
+        defer {
+            if loadGeneration == generation {
+                isLoading = false
+            }
+        }
         do {
             let result = try await AudioCommentsService.fetchComments(
                 scope: scope,
@@ -560,7 +572,7 @@ struct AudiobookCommentsSheet: View {
                 sourceIdentifier: sourceIdentifier,
                 bearerToken: bearerToken
             )
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             items = result.items
             tags = result.tags
             albumScore = result.albumScore
@@ -571,16 +583,20 @@ struct AudiobookCommentsSheet: View {
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             errorMessage = error.localizedDescription
         }
-        isLoading = false
     }
 
     private func loadNextPage() async {
-        guard hasMore, !isLoadingMore else { return }
+        guard hasMore, !isLoadingMore, !isLoading else { return }
+        let generation = loadGeneration
         isLoadingMore = true
-        defer { isLoadingMore = false }
+        defer {
+            if loadGeneration == generation {
+                isLoadingMore = false
+            }
+        }
         let nextPage = currentPage + 1
         do {
             let result = try await AudioCommentsService.fetchComments(
@@ -591,7 +607,7 @@ struct AudiobookCommentsSheet: View {
                 sourceIdentifier: sourceIdentifier,
                 bearerToken: bearerToken
             )
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             let existingIDs = Set(items.map(\.id))
             let newItems = result.items.filter { !existingIDs.contains($0.id) }
             items.append(contentsOf: newItems)

@@ -236,7 +236,7 @@ struct ReadingCalendarHeatmapCard: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 4) {
                     VStack(spacing: 4) {
-                        ForEach(["一", "", "三", "", "五", "", "日"], id: \.self) { label in
+                        ForEach(Array(["一", "", "三", "", "五", "", "日"].enumerated()), id: \.offset) { _, label in
                             Text(label)
                                 .font(.system(size: 9))
                                 .foregroundStyle(palette.inkMuted)

@@ -49,6 +49,7 @@ extension BookshelfView {
                 try? modelContext.save()
             }
             if UIAccessibility.isReduceMotionEnabled {
+                activeZoomSourceID = zoomSourceID
                 activeMangaBook = book
             } else {
                 openingBookRequest = BookOpeningRequest(
@@ -63,6 +64,7 @@ extension BookshelfView {
                 book.sourceType = .legadoVideo
                 try? modelContext.save()
             }
+            activeZoomSourceID = zoomSourceID
             activeVideoBook = book
         } else {
             guard openingBookRequest == nil else { return }

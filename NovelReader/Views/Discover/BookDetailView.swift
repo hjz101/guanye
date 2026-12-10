@@ -115,8 +115,9 @@ struct BookDetailView: View {
         return "book.pages.fill"
     }
 
-    private var displayedChapters: [ChapterMeta] {
-        let ordered = isTOCReversed ? Array(chapters.reversed()) : chapters
+    private var displayedChapterEntries: [(position: Int, chapter: ChapterMeta)] {
+        let indexed = chapters.enumerated().map { (position: $0.offset, chapter: $0.element) }
+        let ordered = isTOCReversed ? Array(indexed.reversed()) : indexed
         return Array(ordered.prefix(80))
     }
 
@@ -402,17 +403,17 @@ struct BookDetailView: View {
                                 .foregroundStyle(palette.inkMuted)
 
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(displayedChapters, id: \.index) { chapter in
+                                ForEach(displayedChapterEntries, id: \.position) { entry in
                                     Button {
-                                        openAtChapter(chapter.index)
+                                        openAtChapter(entry.position)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 0) {
                                             HStack(spacing: 10) {
-                                                Text(String(format: "%02d", chapter.index + 1))
+                                                Text(String(format: "%02d", entry.position + 1))
                                                     .font(.system(size: 11, design: .monospaced))
                                                     .foregroundStyle(palette.inkMuted)
                                                     .frame(minWidth: 24, alignment: .leading)
-                                                Text(chapter.title)
+                                                Text(entry.chapter.title)
                                                     .font(.subheadline)
                                                     .foregroundStyle(palette.inkPrimary)
                                                     .lineLimit(1)
@@ -429,8 +430,8 @@ struct BookDetailView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            if chapters.count > displayedChapters.count {
-                                Text("当前显示\(isTOCReversed ? "最新" : "前") \(displayedChapters.count) 章，共 \(chapters.count) 章；点上方倒序图标可速览最新章")
+                            if chapters.count > displayedChapterEntries.count {
+                                Text("当前显示\(isTOCReversed ? "最新" : "前") \(displayedChapterEntries.count) 章，共 \(chapters.count) 章；点上方倒序图标可速览最新章")
                                     .font(.caption)
                                     .foregroundStyle(palette.inkMuted)
                                     .padding(.top, 4)
@@ -604,9 +605,9 @@ struct BookDetailView: View {
             chapters = fetched
             if let info = fetchedBookInfo {
                 let mergedIntro = (info.intro?.isEmpty == false) ? info.intro! : activeResult.intro
-                let mergedAuthor = (info.author?.isEmpty == false && (activeResult.author.isEmpty || activeResult.author == "未知作者"))
+                let mergedAuthor = (info.author?.isEmpty == false)
                     ? info.author!
-                    : (info.author ?? activeResult.author)
+                    : activeResult.author
                 let mergedLatest = (info.lastChapter?.isEmpty == false) ? info.lastChapter : activeResult.latestChapter
                 let mergedCover = (info.coverURL?.isEmpty == false) ? info.coverURL : activeResult.coverURL
                 activeResult = SearchBookResult(

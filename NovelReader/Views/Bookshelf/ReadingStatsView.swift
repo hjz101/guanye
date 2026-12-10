@@ -5,6 +5,7 @@ struct ReadingStatsView: View {
     var isRootTab: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \ReadingSession.recordedAt, order: .reverse)
@@ -35,6 +36,7 @@ struct ReadingStatsView: View {
     @State private var exportURL: URL?
     @State private var exportError: String?
     @State private var cachedMetrics: CachedJournalMetrics?
+    @State private var currentDayKey = ReadingStatsCalculator.dayKey(for: .now)
     @State private var widgetStore = JournalWidgetStore.shared
     private let goals = ReadingGoalStore.shared
 
@@ -77,10 +79,10 @@ struct ReadingStatsView: View {
     }
 
     private var metricsSignature: String {
-        let todayGoalSec = goals.goal(on: ReadingStatsCalculator.dayKey(for: .now))?.readingSeconds ?? 1800
+        let todayGoalSec = goals.goal(on: currentDayKey)?.readingSeconds ?? 1800
         let s0 = sessions.first
         let n0 = notes.first
-        return "\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(books.count)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSec)"
+        return "\(currentDayKey)|\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(books.count)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSec)"
     }
 
     private func computeMetrics(signature: String) -> CachedJournalMetrics {
@@ -251,6 +253,14 @@ struct ReadingStatsView: View {
                 recentBooks: recentBooks,
                 palette: palette
             ) { _ in }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            currentDayKey = ReadingStatsCalculator.dayKey(for: .now)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                currentDayKey = ReadingStatsCalculator.dayKey(for: .now)
+            }
         }
         .task(id: sig) {
             if cachedMetrics?.signature != sig {

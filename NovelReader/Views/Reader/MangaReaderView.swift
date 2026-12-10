@@ -41,6 +41,7 @@ struct MangaReaderView: View {
     @State var currentChapterIndex: Int = 0
     @State var visiblePageIndex: Int = 0
     @State var visibleChapterTotalPages: Int = 0
+    @State var pendingVerticalRestoreTarget: PageTarget? = nil
     @State var isLoadingInitial = true
     @State var initialErrorMessage: String?
     @State var loadingNextChapterIndex: Int? = nil
@@ -187,7 +188,21 @@ struct MangaReaderView: View {
                             showHUD.toggle()
                         }
                     }
+                    .onAppear {
+                        guard let target = scrollTarget, canCommit(epoch: loads.epoch) else { return }
+                        DispatchQueue.main.async {
+                            guard canCommit(epoch: loads.epoch) else { return }
+                            proxy.scrollTo(target, anchor: .top)
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(450))
+                            if pendingVerticalRestoreTarget == target {
+                                pendingVerticalRestoreTarget = nil
+                            }
+                        }
+                    }
                     .onChange(of: scrollResetToken) { _, _ in
+                        guard scrollTarget == nil else { return }
                         proxy.scrollTo("manga-top", anchor: .top)
                     }
                     .onChange(of: scrollRequestToken) { _, _ in
@@ -331,6 +346,7 @@ struct MangaReaderView: View {
         .onChange(of: settings.keepScreenAwake) { _, _ in syncMangaIdleTimer() }
         .onChange(of: isAutoScrolling) { _, _ in syncMangaIdleTimer() }
         .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in syncMangaVolumeMonitor() }
+        .onChange(of: ttsPlayer.isActive) { _, _ in syncMangaVolumeMonitor() }
         .sheet(isPresented: $showTOC) {
             ReaderTOCView(
                 chapters: chapters,
@@ -474,6 +490,7 @@ struct MangaReaderView: View {
                 )) {
                     ForEach(pagedRows) { row in
                         pagedSpread(row)
+                            .environment(\.layoutDirection, .leftToRight)
                             .tag(Optional(row.id))
                             .onAppear {
                                 guard selectedPagedTarget == row.id else { return }
@@ -481,6 +498,7 @@ struct MangaReaderView: View {
                             }
                     }
                 }
+                .environment(\.layoutDirection, settings.mangaReadingMode == .rightToLeft ? .rightToLeft : .leftToRight)
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .ignoresSafeArea()
             }
@@ -848,7 +866,8 @@ struct MangaReaderView: View {
 
     private func stepMangaPage(by delta: Int) {
         guard visibleChapterTotalPages > 0 else { return }
-        let target = visiblePageIndex + delta
+        let step = (settings.mangaReadingMode.isPaged && settings.mangaDoublePageEnabled) ? 2 : 1
+        let target = visiblePageIndex + delta * step
         if target >= 0 && target < visibleChapterTotalPages {
             jumpToPage(Double(target))
         } else if delta > 0 && currentChapterIndex + 1 < chapters.count {

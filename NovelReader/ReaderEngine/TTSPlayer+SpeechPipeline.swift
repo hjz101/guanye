@@ -417,12 +417,14 @@ extension TTSPlayer {
                     isPaused = false
                     flushListeningSession()
                     updateNowPlayingInfo()
+                    releaseAudioSessionIfIdle()
                 }
             } else {
                 wantsPlayback = false
                 isPlaying = false
                 flushListeningSession()
                 updateNowPlayingInfo()
+                releaseAudioSessionIfIdle()
                 onChapterCompleted?()
             }
         }

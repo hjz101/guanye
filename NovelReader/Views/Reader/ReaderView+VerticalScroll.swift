@@ -167,7 +167,7 @@ extension ReaderView {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            guard isReaderVisible, settings.pageTurnMode == .vertical, !vm.isPrivacyLocked,
+            guard isReaderVisible, settings.effectivePageTurnMode == .vertical, !vm.isPrivacyLocked,
                   vm.scrollAnchor == anchor, vm.renderToken == anchor.renderToken,
                   vm.currentChapterIndex == anchor.chapterIndex,
                   vm.beginApplyingVerticalScrollAnchor(anchor) else { return }

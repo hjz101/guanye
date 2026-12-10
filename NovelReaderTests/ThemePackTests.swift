@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 36 icon slots remain available (including every Level-1 Settings row)
-        #expect(ThemeIconSlot.allCases.count == 36)
+        // All 37 icon slots remain available (including every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 37)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {
@@ -755,5 +755,71 @@ struct ThemePackTests {
         #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).count == 1)
         #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).first?.svgContent?.contains("var(--accent)") == true)
         #expect(store.collectAssets(from: collectPack) == 0)
+    }
+
+    @Test @MainActor func eyeCareSettingsStoreEInkAndColorTemperatureBehavior() throws {
+        let suiteName = "test.eyecare.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let eyeCare = EyeCareSettingsStore(defaults: defaults)
+        #expect(eyeCare.isEnabled == false)
+        #expect(eyeCare.resolvedTintOverlay(isDark: false) == nil)
+        #expect(eyeCare.isActive(for: .global) == false)
+
+        // Color temperature Kelvin mapping & optical tint behavior
+        eyeCare.isEnabled = true
+        eyeCare.colorTemperature = 1.0
+        eyeCare.tintIntensity = 0.30
+        #expect(eyeCare.resolvedKelvin == 2700)
+        let warmLight = eyeCare.resolvedTintOverlay(isDark: false)
+        let warmDark = eyeCare.resolvedTintOverlay(isDark: true)
+        #expect(warmLight?.usesMultiply == true)
+        #expect(warmDark?.usesMultiply == false)
+        #expect((warmDark?.opacity ?? 1) < (warmLight?.opacity ?? 0))
+
+        eyeCare.colorTemperature = -1.0
+        #expect(eyeCare.resolvedKelvin == 7800)
+        #expect(eyeCare.resolvedTintOverlay(isDark: false) != nil)
+
+        eyeCare.colorTemperature = 0.0
+        #expect(eyeCare.resolvedKelvin == 6500)
+        #expect(eyeCare.resolvedTintOverlay(isDark: false) == nil)
+
+        // Scope filtering
+        eyeCare.scope = .readerOnly
+        #expect(eyeCare.isActive(for: .global) == false)
+        #expect(eyeCare.isActive(for: .reader) == true)
+
+        // Turning on E-Ink auto-enables Eye Care & overrides ReaderSettingsStore cleanly
+        eyeCare.resetToDefault()
+        #expect(eyeCare.isEnabled == false)
+        eyeCare.eInkEnabled = true
+        #expect(eyeCare.isEnabled == true)
+
+        let readerSuite = "test.eyecare.reader.\(UUID().uuidString)"
+        let readerDefaults = UserDefaults(suiteName: readerSuite)!
+        defer { readerDefaults.removePersistentDomain(forName: readerSuite) }
+        let readerSettings = ReaderSettingsStore(defaults: readerDefaults, eyeCare: eyeCare)
+        readerSettings.theme = .paper
+        readerSettings.pageTurnMode = .curl
+
+        #expect(readerSettings.isEInkHighContrastPaperActive == true)
+        #expect(readerSettings.effectivePageTurnMode == .eInkFlash)
+        #expect(readerSettings.effectiveBackgroundUIColor.hexString == EyeCareSettingsStore.eInkLightPaperHex)
+        #expect(readerSettings.effectiveTextUIColor.hexString == EyeCareSettingsStore.eInkLightInkHex)
+        #expect(readerSettings.typographyConfig.paperBackgroundImageFilename == nil)
+
+        // Turning E-Ink off restores user's original page turn mode
+        eyeCare.eInkEnabled = false
+        #expect(readerSettings.isEInkHighContrastPaperActive == false)
+        #expect(readerSettings.effectivePageTurnMode == .curl)
+
+        // Persistence round-trip
+        eyeCare.applyPreset(.eInkWarm)
+        let reloaded = EyeCareSettingsStore(defaults: defaults)
+        #expect(reloaded.isEnabled == true)
+        #expect(reloaded.eInkEnabled == true)
+        #expect(abs(reloaded.colorTemperature - 0.45) < 0.001)
     }
 }

@@ -21,6 +21,7 @@ struct MangaReaderView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) var ttsPlayer
     @Environment(ReaderSettingsStore.self) private var settings
+    private let eyeCare = EyeCareSettingsStore.shared
     @Query var sourceRecords: [BookSourceRecord]
 
     let book: Book
@@ -202,6 +203,7 @@ struct MangaReaderView: View {
                 .transition(.opacity)
             }
         }
+        .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(!showHUD)
         .onChange(of: settings.mangaReadingMode) { _, _ in resetZoom() }
         .onChange(of: settings.mangaDoublePageEnabled) { _, _ in resetZoom() }

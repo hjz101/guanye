@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
+    @State private var eyeCare = EyeCareSettingsStore.shared
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -222,6 +223,21 @@ struct SettingsView: View {
                                 title: "默认正文排版与翻页",
                                 badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))",
                                 accentBadge: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            EyeCareSettingsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsEyeCare,
+                                title: "护眼模式",
+                                badge: eyeCare.statusBadgeText,
+                                accentBadge: eyeCare.isEnabled
                             )
                         }
                         .buttonStyle(.plain)

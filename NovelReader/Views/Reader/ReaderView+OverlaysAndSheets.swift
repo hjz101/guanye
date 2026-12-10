@@ -237,6 +237,7 @@ extension ReaderView {
                 ChapterCommentsSheet(
                     chapterTitle: vm.currentChapterTitle,
                     anchorID: selection.anchor.id,
+                    sourceKey: book.sourceType.isLegadoBacked ? book.sourceIdentifier : nil,
                     chapterGodHighlights: vm.chapterGodHighlights,
                     localNotes: vm.localNotes(for: selection.anchor.paragraphIndex).map {
                         ChapterCommentsSheet.LocalNoteRow(

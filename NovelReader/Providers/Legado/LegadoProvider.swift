@@ -181,6 +181,11 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 }()
 
                 guard !title.isEmpty else { continue }
+                let isPurePaddingPlaceholder = url.isEmpty
+                    && rawType.isEmpty
+                    && (action?.isEmpty ?? true)
+                    && title.allSatisfy { $0 == "-" || $0 == "—" || $0 == "·" || $0.isWhitespace }
+                if isPurePaddingPlaceholder { continue }
                 let resolvedType: String = {
                     if !rawType.isEmpty { return rawType }
                     return url.isEmpty ? "header" : "url"
@@ -263,7 +268,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             enabledCookieJar: source.enabledCookieJar
         )
 
-        guard let rule = source.ruleExplore ?? source.ruleSearch else {
+        guard let rule = Self.effectiveExploreRule(explore: source.ruleExplore, search: source.ruleSearch) else {
             throw BookProviderError.notConfigured("书源未配置 ruleExplore 或 ruleSearch")
         }
 
@@ -283,6 +288,34 @@ struct LegadoProvider: BookContentProvider, Sendable {
             sourceName: source.bookSourceName,
             sourceIdentifier: source.bookSourceUrl,
             limit: 50
+        )
+    }
+
+    /// Legado falls back to `ruleSearch` whenever `ruleExplore` is omitted, `{}` (empty `bookList`),
+    /// or omits individual field rules such as `name`/`bookUrl`.
+    static func effectiveExploreRule(
+        explore: LegadoRuleSearch?,
+        search: LegadoRuleSearch?
+    ) -> LegadoRuleSearch? {
+        func nonEmpty(_ value: String?) -> String? {
+            guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
+            return v
+        }
+        guard let explore, nonEmpty(explore.bookList) != nil else {
+            return search
+        }
+        guard let search else { return explore }
+        return LegadoRuleSearch(
+            bookList: nonEmpty(explore.bookList) ?? search.bookList,
+            name: nonEmpty(explore.name) ?? search.name,
+            author: nonEmpty(explore.author) ?? search.author,
+            intro: nonEmpty(explore.intro) ?? search.intro,
+            kind: nonEmpty(explore.kind) ?? search.kind,
+            lastChapter: nonEmpty(explore.lastChapter) ?? search.lastChapter,
+            coverUrl: nonEmpty(explore.coverUrl) ?? search.coverUrl,
+            bookUrl: nonEmpty(explore.bookUrl) ?? search.bookUrl,
+            wordCount: nonEmpty(explore.wordCount) ?? search.wordCount,
+            checkKeyWord: nonEmpty(explore.checkKeyWord) ?? search.checkKeyWord
         )
     }
 

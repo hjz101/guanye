@@ -102,4 +102,242 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertNotNil(DiscoverExploreCache.shared.booksByKey["\(other)::kind"])
         XCTAssertGreaterThan(DiscoverExploreCache.shared.revision, revision)
     }
+
+    func testMowanBookSourceEndToEndExploreSearchTOCMediaAndComments() async throws {
+        let suite = "MowanCompat.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults)
+
+        let mowanSource = try Self.makeMowanSource()
+        let authCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: "www.mowan.lol", .path: "/", .name: "Authorization", .value: "Bearer%20tok123"
+        ]))
+        let devCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: "www.mowan.lol", .path: "/", .name: "X-Device-ID", .value: "dev-xyz"
+        ]))
+        store.mergeBrowserCookies([authCookie, devCookie], sourceKey: mowanSource.bookSourceUrl)
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [MowanMockURLProtocol.self]
+        let session = URLSession(configuration: sessionConfig)
+        defer { session.invalidateAndCancel() }
+        MowanMockURLProtocol.reset()
+
+        let provider = LegadoProvider(source: mowanSource, store: store, session: session)
+
+        // 1. Explore kinds + padding placeholder filtering + select filter action
+        let initialKinds = try await provider.fetchExploreKinds()
+        XCTAssertFalse(initialKinds.contains(where: { $0.title == "--" }))
+        let platformFilter = try XCTUnwrap(initialKinds.first(where: { $0.isSelectFilter && $0.title == "请选择平台" }))
+        XCTAssertEqual(platformFilter.selectedValue, "番茄小说")
+        let hotTab = try XCTUnwrap(initialKinds.first(where: { $0.title == "热门榜" }))
+        XCTAssertTrue(hotTab.url.contains("/api/discover/content?source=fanqie&tab=hot"))
+
+        _ = try await provider.executeExploreFilterAction(
+            kind: platformFilter,
+            selectedOption: "星星短剧",
+            allFilters: [platformFilter]
+        )
+        let dramaKinds = try await provider.fetchExploreKinds()
+        XCTAssertEqual(dramaKinds.first(where: \.isSelectFilter)?.selectedValue, "星星短剧")
+        XCTAssertTrue(dramaKinds.contains(where: { $0.title == "热播短剧" }))
+
+        // 2. Explore with empty `ruleExplore: {}` falls back to `ruleSearch` + template-prefix `<js>` bookUrl
+        let explored = try await provider.explore(urlSpec: hotTab.url, page: 1)
+        XCTAssertEqual(explored.count, 1)
+        XCTAssertEqual(explored[0].title, "玄鉴仙族")
+        XCTAssertTrue(explored[0].bookURL.hasPrefix("data:;base64,"))
+        XCTAssertTrue(explored[0].bookURL.contains(#"{"type":"mw"}"#))
+
+        // 3. Search verifies decoded Authorization header (`%20` -> space), X-Device-ID, and User-Agent
+        let searched = try await provider.search(keyword: "我的", page: 1)
+        XCTAssertEqual(searched.count, 1)
+        let capturedHeaders = MowanMockURLProtocol.lastHeaders(forPathPrefix: "/api/search")
+        XCTAssertEqual(capturedHeaders["authorization"], "Bearer tok123")
+        XCTAssertEqual(capturedHeaders["x-device-id"], "dev-xyz")
+        XCTAssertEqual(capturedHeaders["user-agent"], "yuedu_app")
+
+        // 4. TOC (`ruleBookInfo.init` + `tocUrl` template+<js> + `ruleToc.chapterList` + `chapterUrl` with `java.get('sourceType')`)
+        let descriptor = BookDescriptor(
+            id: UUID(),
+            title: explored[0].title,
+            sourceType: .legadoSource,
+            sourceIdentifier: mowanSource.bookSourceUrl,
+            bookURL: explored[0].bookURL,
+            tocURL: explored[0].tocURL
+        )
+        let chapters = try await provider.fetchChapters(for: descriptor)
+        XCTAssertEqual(chapters.count, 2)
+        XCTAssertEqual(chapters[0].title, "第一章 初入仙途")
+        XCTAssertTrue(chapters[0].url.hasPrefix("data:;base64,"))
+
+        // 5. Structured chapter content (`Content(res)`): lowercase `"style":"text"` 段评 + `showChapter` 本章说
+        let structured = try await provider.fetchStructuredContent(for: descriptor, chapter: chapters[0])
+        XCTAssertTrue(structured.plainText.contains("第一段正文内容"))
+        XCTAssertTrue(structured.plainText.contains("第二段无评内容"))
+        XCTAssertEqual(structured.comments.paragraphAnchorsByIndex[0]?.count, 12)
+        XCTAssertEqual(structured.comments.paragraphAnchorsByIndex[0]?.remoteURL, "https://www.mowan.lol/comment/para/p1")
+        XCTAssertTrue(structured.comments.godCommentsByParagraphIndex.isEmpty, "Paragraph bubbles must not be misclassified as god comments")
+        XCTAssertEqual(structured.comments.chapterAnchor?.title, "本章说")
+        XCTAssertEqual(structured.comments.chapterAnchor?.count, 88)
+        XCTAssertEqual(structured.comments.chapterAnchor?.remoteURL, "https://www.mowan.lol/comment/chapter/c1")
+
+        // 6. Multi-media routing detection on `type=audio` / `type=image` / `type=video` data:;base64 URLs
+        let b64: (String) -> String = { raw in
+            "data:;base64,\(Data(raw.utf8).base64EncodedString()),{\"type\":\"mw\"}"
+        }
+        XCTAssertTrue(LegadoProvider.isAudioBookURL(b64("/api/chapter/content?source=fq&chapter_id=1&type=audio")))
+        XCTAssertTrue(LegadoProvider.isMangaBookURL(b64("/api/chapter/content?source=mh&chapter_id=1&type=image")))
+        XCTAssertTrue(LegadoProvider.isVideoBookURL(b64("/api/chapter/content?source=xx&chapter_id=1&type=video")))
+        XCTAssertFalse(LegadoProvider.isAudioBookURL(b64("/api/chapter/content?source=fq&chapter_id=1&type=novel")))
+        XCTAssertFalse(LegadoProvider.isMangaBookURL(b64("/api/chapter/content?source=fq&chapter_id=1&type=novel")))
+        XCTAssertFalse(LegadoProvider.isVideoBookURL(b64("/api/chapter/content?source=fq&chapter_id=1&type=novel")))
+
+        // 7. 4-argument `java.showBrowser(url, htmlContent, initJS, config)` preserves HTML body instead of using it as title
+        _ = try await LegadoJSSandbox.evaluateAsync(
+            script: #"java.showBrowser("https://www.mowan.lol/comment/para/p1", "<html><body><div id='c'>热评</div></body></html>", "window.java=java;", "{\"heightPercentage\":0.8}"); 'ok';"#,
+            result: "",
+            config: LegadoJSContextConfig(source: mowanSource, baseUrl: mowanSource.bookSourceUrl, store: store)
+        )
+        let deadline = Date().addingTimeInterval(1.0)
+        while await MainActor.run(body: { LegadoUIBridge.shared.activeBrowserRequest?.url != "https://www.mowan.lol/comment/para/p1" }), Date() < deadline {
+            await Task.yield()
+        }
+        let browserReq = await MainActor.run { LegadoUIBridge.shared.activeBrowserRequest }
+        XCTAssertEqual(browserReq?.url, "https://www.mowan.lol/comment/para/p1")
+        XCTAssertEqual(browserReq?.title, "详情")
+        XCTAssertEqual(browserReq?.htmlContent, "<html><body><div id='c'>热评</div></body></html>")
+        if let id = browserReq?.id {
+            await MainActor.run { LegadoUIBridge.shared.cancelBrowserRequest(id) }
+        }
+    }
+
+    private static func makeMowanSource() throws -> LegadoBookSource {
+        let rawJSON = #"""
+        [
+          {
+            "bookSourceName": "魔丸小说",
+            "bookSourceType": 0,
+            "bookSourceUrl": "https://www.mowan.lol",
+            "enabled": true,
+            "enabledCookieJar": false,
+            "loginUrl": "https://www.mowan.lol/user/me?app=yuedu&version=26.11.8",
+            "jsLib": "let mw=\"https://www.mowan.lol\";function getCookie(k){let{java,cookie}=this;let cookieValue=String(cookie.getCookie(mw))||String(java.getCookie(mw));let parts=cookieValue.split(\";\");for(let i=0;i<parts.length;i++){let part=parts[i].trim();let idx=part.indexOf(k+\"=\");if(idx===0){return part.substring(k.length+1)}}return\"\"}function Api(url,method){method=method||'GET';let{java}=this;let XDeviceID=this.getCookie('X-Device-ID');let Authorization=this.getCookie('Authorization');if(typeof Authorization==='string'){Authorization=Authorization.replace(\"%20\",\" \")}else{Authorization=String(Authorization).replace(\"%20\",\" \")};let options={method:method,headers:JSON.stringify({'Authorization':Authorization,'X-Device-ID':XDeviceID,'Content-Type':'application/json','User-Agent':'yuedu_app','Referer':mw})};return mw+url+','+JSON.stringify(options)}function createBubble(number,url,bubble){let num=number>99?\"99+\":number.toString();bubble=bubble.replace('$num',num);var encodedBubble=this.java.base64Encode(bubble);encodedBubble=`data:image/svg+xml;base64,${encodedBubble},{\"click\":\"showPara('${mw+url}' )\",\"style\":\"text\"}`;return`<img src=\"${encodedBubble}\">`}function createChapter(url,svg){var encodedSvg=this.java.base64Encode(svg);encodedSvg=`data:image/svg+xml;base64,${encodedSvg},{\"click\":\"showChapter('${mw+url}' )\",\"style\":\"FULL\"}`;return`<img src=\"${encodedSvg}\">`}function show(k,v){const{java,cache}=this;cache.put(v,k);java.refreshExplore();}function create(k,chars,defaultV,v,size){return{title:k,type:\"select\",chars:chars,default:defaultV,action:`show(infoMap['${k}'],'${v}')`,style:{layout_flexGrow:1,layout_flexBasisPercent:size}}}function Env(){const{java,source}=this;try{if(typeof java.reLoginView==='function')return 1;}catch(e){}return 1;}function Content(res){let evn=this.Env();let text=res.data.paragraphs;if(!text){return res.data.msg||\"暂无数据\";}let enabledPara=res.data.comment.enabled;let bubble=enabledPara?res.data.comment.bubble.svg:\"\";let enabledChapter=res.data.comment.chapter_enabled;let chapterSvgs=enabledChapter?res.data.comment.chapter_card.svg:\"\";var contents=[];for(var i=0;i<text.length;i++){var item=text[i];var html=\"\";if(item.comment_count>0&&enabledPara&&bubble!=''&&evn==1){html='<p>'+item.text+this.createBubble(item.comment_count,item.comment_url,bubble)+'</p>';}else{html=item.text;}contents.push(html);}let content=contents.join(\"\\n\");if(enabledChapter&&chapterSvgs!=\"\"&&evn==1){content+='\\n'+this.createChapter(res.data.comment.chapter_card.url,chapterSvgs);}return content;}",
+            "exploreUrl": "<js>\nfunction styles(so){var dateT='today_discover_tabs';var res=null;var cacheData=cache.get(dateT)+'1';if(cacheData){try{res=JSON.parse(cacheData);}catch(e){res=null;}}if(!res){res=JSON.parse(java.ajax(Api('/api/discover/tabs')));if(res&&res.code==0){cache.put(dateT,JSON.stringify(res));}}if(!res||res.code!=0||!res.data||!res.data.sources){return[{title:'请先登陆，登陆后刷新发现页即可',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}}];}var item=res.data.sources.find(function(x){return x.name==so;});var out=[];for(var i=0;i<item.tabs.length;i++){var t=item.tabs[i];if(t.section){out.push({title:t.title,url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}});}else{out.push({title:t.title,url:Api('/api/discover/content?source='+encodeURIComponent(item.source)+'&tab='+encodeURIComponent(t.key)+'&page={{page}}&page_size=12'),style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}});}}out.push({title:'--',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}});return out;}\nvar so=cache.get('sources')||'番茄小说';\nvar s=[create('请选择平台',['番茄小说','星星短剧'],so,'sources',1)];\nJSON.stringify(s.concat(styles(so)));\n</js>",
+            "searchUrl": "<js>Api('/api/search?keyword={{key}}&page={{page}}&page_size=20')</js>",
+            "ruleExplore": {},
+            "ruleSearch": {
+              "author": "author",
+              "bookList": "<js>\nresult = JSON.parse(result);\nJSON.stringify(result)\n</js>\n$.data.items",
+              "bookUrl": "/api/book/detail?source={{$.source}}&book_id={{$.id}}\n<js>\n`data:;base64,${java.base64Encode(result)},{\"type\":\"mw\"}`\n</js>",
+              "coverUrl": "cover",
+              "intro": "description",
+              "kind": "{{$.category}},{{$.status}}",
+              "lastChapter": "源站：{{$.source}}",
+              "name": "name"
+            },
+            "ruleBookInfo": {
+              "author": "$.data.author",
+              "init": "<js>\nlet url = java.hexDecodeToString(result);\njava.ajax(Api(url));\n</js>",
+              "name": "$.data.name",
+              "tocUrl": "/api/book/chapters?source={{$.data.source}}&book_id={{$.data.id}}&type={{$.data.type}}\n<js>\n`data:;base64,${java.base64Encode(result)},{\"type\":\"mw\"}`\n</js>"
+            },
+            "ruleToc": {
+              "chapterList": "<js>\nlet url = java.hexDecodeToString(result);\nlet resStr = java.ajax(Api(url));\nlet sourceType = url.match(/type=([^&]+)/)[1];\njava.put('sourceType', sourceType);\nresStr;\n</js>\n$.data.chapters",
+              "chapterName": "$.name",
+              "chapterUrl": "/api/chapter/content?source={{$.source}}&chapter_id={{$.id}}&type={{java.get('sourceType')}}\n<js>\n`data:;base64,${java.base64Encode(result)},{\"type\":\"mw\"}`\n</js>"
+            },
+            "ruleContent": {
+              "content": "<js>\nlet url = java.hexDecodeToString(result);\nresult = JSON.parse(java.ajax(Api(url)));\nlet content;\nlet sourceType = url.match(/type=([^&]+)/)[1];\nif (result.code != 0) { content = result.message; }\nelse if (sourceType == 'novel') { content = Content(result); }\nelse { content = result.data.content; }\n</js>"
+            }
+          }
+        ]
+        """#
+        let sources = try LegadoBookSource.decodeSources(from: Data(rawJSON.utf8))
+        return try XCTUnwrap(sources.first)
+    }
+}
+
+private final class MowanMockURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var headersByPath: [String: [String: String]] = [:]
+
+    static func reset() {
+        lock.withLock { headersByPath.removeAll() }
+    }
+
+    static func lastHeaders(forPathPrefix prefix: String) -> [String: String] {
+        lock.withLock {
+            headersByPath.first(where: { $0.key.hasPrefix(prefix) })?.value ?? [:]
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "www.mowan.lol"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let path = url.path
+        var lowerHeaders: [String: String] = [:]
+        for (k, v) in request.allHTTPHeaderFields ?? [:] {
+            lowerHeaders[k.lowercased()] = v
+        }
+        Self.lock.withLock { Self.headersByPath[path] = lowerHeaders }
+
+        let body: String
+        switch path {
+        case "/api/discover/tabs":
+            body = #"""
+            {"code":0,"data":{"sources":[
+              {"name":"番茄小说","source":"fanqie","tabs":[{"section":true,"title":"榜单"},{"key":"hot","title":"热门榜"}]},
+              {"name":"星星短剧","source":"xingxing","tabs":[{"key":"drama_hot","title":"热播短剧"}]}
+            ]}}
+            """#
+        case "/api/discover/content", "/api/search":
+            body = #"""
+            {"code":0,"data":{"items":[
+              {"id":"b100","source":"fanqie","name":"玄鉴仙族","author":"季越人","cover":"https://img.mowan.lol/c.jpg","description":"修仙家族","category":"仙侠","status":"连载"}
+            ]}}
+            """#
+        case "/api/book/detail":
+            body = #"""
+            {"code":0,"data":{"id":"b100","source":"fanqie","type":"novel","name":"玄鉴仙族","author":"季越人","description":"修仙家族","category":"仙侠","status":"连载"}}
+            """#
+        case "/api/book/chapters":
+            body = #"""
+            {"code":0,"data":{"chapters":[
+              {"id":"c1","source":"fanqie","name":"第一章 初入仙途"},
+              {"id":"c2","source":"fanqie","name":"第二章 踏浪而行"}
+            ]}}
+            """#
+        case "/api/chapter/content":
+            body = #"""
+            {"code":0,"data":{
+              "paragraphs":[
+                {"text":"第一段正文内容","comment_count":12,"comment_url":"/comment/para/p1"},
+                {"text":"第二段无评内容","comment_count":0,"comment_url":""}
+              ],
+              "comment":{
+                "enabled":true,
+                "bubble":{"svg":"<svg><text>$num</text></svg>"},
+                "chapter_enabled":true,
+                "chapter_card":{"url":"/comment/chapter/c1","svg":"<svg><text>本章说</text><text>88条评论</text></svg>"}
+              }
+            }}
+            """#
+        default:
+            body = #"{"code":404,"message":"not found"}"#
+        }
+
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

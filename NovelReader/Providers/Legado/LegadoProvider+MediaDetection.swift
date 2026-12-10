@@ -149,6 +149,7 @@ extension LegadoProvider {
             "tab=听书",
             "tab=%e5%90%ac%e4%b9%a6",
             "tab=audio",
+            "type=audio",
             "融合4听书",
             "mode=audio",
             "?uxt=3",
@@ -332,9 +333,10 @@ extension LegadoProvider {
             "\"tab\":\"comic\"", "\"tab\": \"comic\"",
             "\"tab\":\"manga\"", "\"tab\": \"manga\"",
             "\"mode\":\"comic\"", "\"mode\":\"manga\"",
-            "\"type\":\"comic\"", "\"type\":\"manga\"",
+            "\"type\":\"comic\"", "\"type\":\"manga\"", "\"type\":\"image\"",
             "tab=漫画", "tab=%e6%bc%ab%e7%94%bb",
             "tab=comic", "tab=manga", "mode=comic", "mode=manga",
+            "type=image", "type=manga", "type=comic",
             "?uxt=4", "&uxt=4", "/type/4/"
         ]
         return mangaMarkers.contains(where: { lower.contains($0) })
@@ -356,6 +358,7 @@ extension LegadoProvider {
             "\"type\":\"video\"", "\"type\":\"drama\"",
             "tab=短剧", "tab=视频", "tab=%e7%9f%ad%e5%89%a7", "tab=%e8%a7%86%e9%a2%91",
             "tab=video", "tab=drama", "mode=video", "mode=drama",
+            "type=video", "type=drama",
             "?uxt=1", "&uxt=1", "/type/1/"
         ]
         if videoMarkers.contains(where: { lower.contains($0) }) {

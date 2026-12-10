@@ -421,6 +421,20 @@ enum ReaderCSSStyleSheet {
         )
     }
 
+    /// Resolves optional lightweight CSS box rules for themed UI cards (Settings & subpages).
+    static func resolveCardBox(css: String?, isDark: Bool) -> CSSStyleBlock? {
+        guard let css, !css.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let parsed = parse(css, defaultScope: .godComment)
+        var block = CSSStyleBlock()
+        var cardOverride = CSSStyleBlock()
+        applyParsed(parsed, isDark: isDark, primarySelector: ".god-comment", primary: &block, secondaryMap: [
+            ".card": { b in cardOverride.merge(from: b) },
+            ".settings-card": { b in cardOverride.merge(from: b) }
+        ])
+        block.merge(from: cardOverride)
+        return block
+    }
+
     // MARK: - Rule Application
 
     private static func applyParsed(

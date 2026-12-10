@@ -19,6 +19,7 @@ struct ThemeEditorView: View {
     @State var globalDarkPhotoItem: PhotosPickerItem?
     @State var readerPhotoItem: PhotosPickerItem?
     @State var readerDarkPhotoItem: PhotosPickerItem?
+    @State var settingsCardPhotoItem: PhotosPickerItem?
     @State var editingIconSlot: ThemeIconSlot?
     @State var assetPickerRequest: AssetPickerRequest?
     @State private var photoError: String?
@@ -62,7 +63,8 @@ struct ThemeEditorView: View {
         case godComment = "神评卡片"
         case paperAndWallpaper = "壁纸纸纹"
         case colorsAndGlass = "配色玻璃"
-        case icons = "28 图标"
+        case settingsCards = "栏目样式"
+        case icons = "全局图标"
         case headerFooter = "页眉高亮"
 
         var id: String { rawValue }
@@ -75,6 +77,7 @@ struct ThemeEditorView: View {
             case .godComment: return "sparkles.rectangle.stack"
             case .paperAndWallpaper: return "photo.on.rectangle.angled"
             case .colorsAndGlass: return "paintpalette"
+            case .settingsCards: return "rectangle.stack"
             case .icons: return "app.grid"
             case .headerFooter: return "doc.plaintext"
             }
@@ -388,6 +391,9 @@ struct ThemeEditorView: View {
         .onChange(of: readerDarkPhotoItem) { _, item in
             importPhoto(item, target: .readerDark)
         }
+        .onChange(of: settingsCardPhotoItem) { _, item in
+            importPhoto(item, target: .settingsCard)
+        }
         .fullScreenCover(isPresented: $showFullscreenPreview) {
             ThemeFullscreenReaderPreview(
                 pack: session.draft,
@@ -482,6 +488,8 @@ struct ThemeEditorView: View {
             paperAndWallpaperDeckControls
         case .colorsAndGlass:
             colorsAndGlassDeckControls
+        case .settingsCards:
+            settingsCardsDeckControls
         case .icons:
             iconSlotControls
         case .headerFooter:

@@ -100,22 +100,159 @@ extension View {
     }
 
     /// Unified iOS 27 card surface: clean borderless grouped fill on solid canvas, or authentic
-    /// native `.glassEffect` Liquid Glass surface whenever a custom wallpaper is active.
+    /// native `.glassEffect` Liquid Glass surface whenever a custom wallpaper is active,
+    /// plus optional `SettingsCardThemeConfig` tint, image, CSS, and SVG ornament overrides.
     @ViewBuilder
     func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat? = nil, elevated: Bool = false) -> some View {
-        let radius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
+        let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
+        let sc = palette.settingsCard
+        let cssBlock = ReaderCSSStyleSheet.resolveCardBox(css: sc.customCSS, isDark: palette.isDarkAppearance)
+        let radius = cssBlock?.borderRadius.map { CGFloat(min(max($0, 4), 32)) } ?? baseRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
-            self.liquidGlassSurface(palette, in: shape, interactive: false)
-        } else {
-            self.background {
-                shape
-                    .fill((elevated ? palette.cardElevated : palette.cardSurface).opacity(palette.cardOpacity))
+        let effectiveOpacity = min(max(palette.cardOpacity * sc.cardOpacity, 0.15), 1.0)
+        let customTintColor: Color? = {
+            if let hex = sc.cardTintHex, let ui = UIColor(hexString: hex) {
+                return Color(uiColor: ui)
             }
-            .overlay(
-                shape
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-            )
+            if let cssBg = cssBlock?.backgroundColor {
+                let trait = UITraitCollection(userInterfaceStyle: palette.isDarkAppearance ? .dark : .light)
+                let ui = cssBg.resolveUIColor(
+                    accent: UIColor(palette.accent).resolvedColor(with: trait),
+                    ink: UIColor(palette.inkPrimary).resolvedColor(with: trait),
+                    secondaryInk: UIColor(palette.inkSecondary).resolvedColor(with: trait),
+                    paper: UIColor(palette.cardSurface).resolvedColor(with: trait)
+                )
+                return Color(uiColor: ui)
+            }
+            return nil
+        }()
+        let resolvedBorderColor: Color = {
+            if let hex = sc.borderColorHex, let ui = UIColor(hexString: hex) {
+                return Color(uiColor: ui)
+            }
+            if let topBorder = cssBlock?.borders.top.color {
+                let trait = UITraitCollection(userInterfaceStyle: palette.isDarkAppearance ? .dark : .light)
+                let ui = topBorder.resolveUIColor(
+                    accent: UIColor(palette.accent).resolvedColor(with: trait),
+                    ink: UIColor(palette.inkPrimary).resolvedColor(with: trait),
+                    secondaryInk: UIColor(palette.inkSecondary).resolvedColor(with: trait),
+                    paper: UIColor(palette.cardSurface).resolvedColor(with: trait)
+                )
+                return Color(uiColor: ui)
+            }
+            return palette.cardBorder
+        }()
+        let resolvedBorderWidth: CGFloat = {
+            if let cssW = cssBlock?.borders.top.width, cssW > 0 { return min(cssW, 3.0) }
+            if sc.borderColorHex != nil || abs(sc.borderWidth - 0.8) > 0.05 { return CGFloat(sc.borderWidth) }
+            return palette.cardBorderWidth
+        }()
+
+        Group {
+            if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
+                self.liquidGlassSurface(
+                    palette,
+                    in: shape,
+                    interactive: false,
+                    tintOverride: customTintColor?.opacity(min(effectiveOpacity, 0.55))
+                )
+            } else {
+                self.background {
+                    shape.fill((customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(effectiveOpacity))
+                }
+            }
+        }
+        .background {
+            if let bgName = sc.backgroundImageFilename,
+               let uiImg = ThemeAssetStore.shared.image(named: bgName) {
+                GeometryReader { geo in
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .opacity(sc.backgroundImageOpacity)
+                        .clipped()
+                }
+                .clipShape(shape)
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if let svg = sc.decorationSVG, !svg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ThemedCardSVGOrnamentView(
+                    svgXML: svg,
+                    position: sc.decorationPosition,
+                    palette: palette
+                )
+                .clipShape(shape)
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if resolvedBorderWidth > 0 && (sc.hasVisualCustomization || !(palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid)) {
+                shape.strokeBorder(resolvedBorderColor, lineWidth: resolvedBorderWidth)
+            }
+        }
+        .clipShape(shape)
+    }
+}
+
+/// Renders a sanitized, cached SVG corner/header ornament inside themed Settings & subpage cards.
+struct ThemedCardSVGOrnamentView: View {
+    let svgXML: String
+    let position: SettingsCardDecorationPosition
+    let palette: AppSkinPalette
+
+    private var ornamentImage: UIImage? {
+        let normalizedXML = svgXML.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
+        guard let cleaned = ReaderSVGRenderer.extractSVGXML(from: normalizedXML) else { return nil }
+        let trait = UITraitCollection(userInterfaceStyle: palette.isDarkAppearance ? .dark : .light)
+        let accentHex = UIColor(palette.accent).resolvedColor(with: trait).hexString
+        let tokens = ReaderSVGRenderer.ColorTokens(
+            currentColorHex: accentHex,
+            accentHex: accentHex,
+            inkHex: UIColor(palette.inkPrimary).resolvedColor(with: trait).hexString,
+            secondaryInkHex: UIColor(palette.inkSecondary).resolvedColor(with: trait).hexString,
+            paperHex: UIColor(palette.cardSurface).resolvedColor(with: trait).hexString
+        )
+        let targetSize: CGSize = (position == .headerStrip)
+            ? CGSize(width: 240, height: 28)
+            : CGSize(width: 48, height: 48)
+        return ReaderSVGRenderer.shared.rasterize(
+            xml: cleaned,
+            size: targetSize,
+            tokens: tokens,
+            scale: 2
+        )
+    }
+
+    var body: some View {
+        if let img = ornamentImage {
+            let alignment: Alignment = {
+                switch position {
+                case .topTrailing: return .topTrailing
+                case .bottomTrailing: return .bottomTrailing
+                case .topLeading: return .topLeading
+                case .headerStrip: return .top
+                }
+            }()
+            ZStack(alignment: alignment) {
+                Color.clear
+                if position == .headerStrip {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 24)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 2)
+                } else {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 44, height: 44)
+                        .padding(4)
+                }
+            }
         }
     }
 }

@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 28 icon slots remain available
-        #expect(ThemeIconSlot.allCases.count == 28)
+        // All 36 icon slots remain available (including every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 36)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {
@@ -697,5 +697,41 @@ struct ThemePackTests {
         #expect(imported.chrome.cardSurfaceHex == "#F8F1E7")
         #expect(imported.chrome.darkInkPrimaryHex == "#E6EDF7")
         #expect(imported.chrome.cardBorderHex == "#D2C3B1")
+    }
+
+    @Test @MainActor func settingsCardThemeConfigRoundTripAssetTrackingAndPaletteResolution() throws {
+        var pack = ThemePack.builtInPacks[0]
+        pack.isBuiltIn = false
+        pack.chrome.settingsCard = SettingsCardThemeConfig(
+            iconBadgeStyle: .glassCircle,
+            titleColorHex: "#304868",
+            subtitleColorHex: "#6B82A1",
+            cardTintHex: "#F0F7FF",
+            cardOpacity: 0.85,
+            borderColorHex: "#A6C8EC",
+            borderWidth: 1.4,
+            backgroundImageFilename: "card_bg_cinnamoroll.png",
+            backgroundImageOpacity: 0.35,
+            decorationSVG: SettingsCardThemeConfig.starterCornerSVGs[0].xml,
+            decorationPosition: .bottomTrailing,
+            customCSS: ".card { border-radius: 24px; border: 2px solid #A6C8EC; background: #F5FAFF; }"
+        )
+
+        #expect(pack.referencedAssetFilenames.contains("card_bg_cinnamoroll.png"))
+
+        let encoded = try JSONEncoder().encode(pack)
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: encoded)
+        #expect(decoded.chrome.settingsCard == pack.chrome.settingsCard)
+
+        let palette = AppSkinPalette.palette(for: decoded, colorScheme: .light)
+        #expect(palette.settingsCard.iconBadgeStyle == .glassCircle)
+        #expect(UIColor(palette.settingsTitleColor).hexString == "#304868")
+        #expect(UIColor(palette.settingsSubtitleColor).hexString == "#6B82A1")
+
+        let cssBox = ReaderCSSStyleSheet.resolveCardBox(css: decoded.chrome.settingsCard.customCSS, isDark: false)
+        #expect(cssBox?.borderRadius == 24)
+        #expect(cssBox?.borders.top.width == 2)
+        #expect(cssBox?.borders.top.color != nil)
+        #expect(cssBox?.backgroundColor != nil)
     }
 }

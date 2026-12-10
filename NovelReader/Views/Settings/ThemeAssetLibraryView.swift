@@ -308,7 +308,7 @@ struct ThemeAssetLibraryView: View {
             if icons.isEmpty {
                 emptyPlaceholder(
                     icon: "app.grid",
-                    text: "导入透明 PNG 图标后，编辑 28 个图标槽位时可直接复用"
+                    text: "导入透明 PNG 图标后，编辑全局图标槽位时可直接复用"
                 )
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {

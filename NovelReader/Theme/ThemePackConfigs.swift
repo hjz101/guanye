@@ -455,6 +455,129 @@ enum GodCommentCardStyle: String, CaseIterable, Identifiable, Codable, Sendable 
     }
 }
 
+enum SettingsIconBadgeStyle: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    case tintedRounded
+    case glassCircle
+    case outline
+    case plain
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .tintedRounded: return "浅色方框"
+        case .glassCircle: return "液态圆球"
+        case .outline: return "细线描边"
+        case .plain: return "纯净无框"
+        }
+    }
+}
+
+enum SettingsCardDecorationPosition: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    case topTrailing
+    case bottomTrailing
+    case topLeading
+    case headerStrip
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .topTrailing: return "右上角花"
+        case .bottomTrailing: return "右下角花"
+        case .topLeading: return "左上角花"
+        case .headerStrip: return "顶边装饰"
+        }
+    }
+}
+
+/// Themeable card appearance applied across Settings Level-1 rows and secondary subpage cards:
+/// supports custom icon frame style, title/subtitle colors, tint & opacity, border, optional
+/// decorative background image, SVG corner/header ornament, and lightweight CSS box overrides.
+struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
+    var iconBadgeStyle: SettingsIconBadgeStyle
+    var titleColorHex: String?
+    var subtitleColorHex: String?
+    var cardTintHex: String?
+    var cardOpacity: Double
+    var borderColorHex: String?
+    var borderWidth: Double
+    var backgroundImageFilename: String?
+    var backgroundImageOpacity: Double
+    var decorationSVG: String?
+    var decorationPosition: SettingsCardDecorationPosition
+    var customCSS: String?
+
+    init(
+        iconBadgeStyle: SettingsIconBadgeStyle = .tintedRounded,
+        titleColorHex: String? = nil,
+        subtitleColorHex: String? = nil,
+        cardTintHex: String? = nil,
+        cardOpacity: Double = 1.0,
+        borderColorHex: String? = nil,
+        borderWidth: Double = 0.8,
+        backgroundImageFilename: String? = nil,
+        backgroundImageOpacity: Double = 0.24,
+        decorationSVG: String? = nil,
+        decorationPosition: SettingsCardDecorationPosition = .topTrailing,
+        customCSS: String? = nil
+    ) {
+        self.iconBadgeStyle = iconBadgeStyle
+        self.titleColorHex = titleColorHex
+        self.subtitleColorHex = subtitleColorHex
+        self.cardTintHex = cardTintHex
+        self.cardOpacity = cardOpacity
+        self.borderColorHex = borderColorHex
+        self.borderWidth = borderWidth
+        self.backgroundImageFilename = backgroundImageFilename
+        self.backgroundImageOpacity = backgroundImageOpacity
+        self.decorationSVG = decorationSVG
+        self.decorationPosition = decorationPosition
+        self.customCSS = customCSS
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        iconBadgeStyle = decodeLenientEnum(SettingsIconBadgeStyle.self, c, key: .iconBadgeStyle, fallback: .tintedRounded)
+        titleColorHex = try c.decodeIfPresent(String.self, forKey: .titleColorHex)
+        subtitleColorHex = try c.decodeIfPresent(String.self, forKey: .subtitleColorHex)
+        cardTintHex = try c.decodeIfPresent(String.self, forKey: .cardTintHex)
+        cardOpacity = clampedThemeDouble(c, key: .cardOpacity, fallback: 1.0, min: 0.15, max: 1.0)
+        borderColorHex = try c.decodeIfPresent(String.self, forKey: .borderColorHex)
+        borderWidth = clampedThemeDouble(c, key: .borderWidth, fallback: 0.8, min: 0.0, max: 3.0)
+        backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
+        backgroundImageOpacity = clampedThemeDouble(c, key: .backgroundImageOpacity, fallback: 0.24, min: 0.05, max: 0.75)
+        decorationSVG = try c.decodeIfPresent(String.self, forKey: .decorationSVG)
+        decorationPosition = decodeLenientEnum(SettingsCardDecorationPosition.self, c, key: .decorationPosition, fallback: .topTrailing)
+        customCSS = try c.decodeIfPresent(String.self, forKey: .customCSS)
+    }
+
+    var hasVisualCustomization: Bool {
+        cardTintHex != nil
+            || cardOpacity < 0.99
+            || borderColorHex != nil
+            || abs(borderWidth - 0.8) > 0.05
+            || (backgroundImageFilename?.isEmpty == false)
+            || (decorationSVG?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            || (customCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+    }
+
+    static let starterCornerSVGs: [(name: String, xml: String)] = [
+        (
+            "星芒角花",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M44 10 L47 21 L58 24 L47 27 L44 38 L41 27 L30 24 L41 21 Z\" fill=\"{{accent}}\" opacity=\"0.38\"/><circle cx=\"22\" cy=\"18\" r=\"3.5\" fill=\"{{accent}}\" opacity=\"0.28\"/><circle cx=\"50\" cy=\"46\" r=\"2.5\" fill=\"{{accent}}\" opacity=\"0.24\"/></svg>"
+        ),
+        (
+            "花瓣云纹",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 80 48\"><path d=\"M12 34 C24 14, 48 14, 68 30\" fill=\"none\" stroke=\"{{accent}}\" stroke-width=\"2.2\" stroke-linecap=\"round\" opacity=\"0.42\"/><circle cx=\"58\" cy=\"16\" r=\"6\" fill=\"{{accent}}\" opacity=\"0.20\"/><circle cx=\"46\" cy=\"14\" r=\"3.5\" fill=\"{{accent}}\" opacity=\"0.32\"/></svg>"
+        ),
+        (
+            "书签丝带",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 64\"><path d=\"M12 0 H36 V54 L24 44 L12 54 Z\" fill=\"{{accent}}\" opacity=\"0.26\"/></svg>"
+        )
+    ]
+}
+
 struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var accentHex: String?
     var canvasTintHex: String?
@@ -478,6 +601,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var glassTintOpacity: Double
     var titleFontStyle: ThemeTitleFontStyle
     var listDensity: ThemeListDensity
+    var settingsCard: SettingsCardThemeConfig
 
     init(
         accentHex: String? = nil,
@@ -501,7 +625,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkGlassTintHex: String? = nil,
         glassTintOpacity: Double = 0.0,
         titleFontStyle: ThemeTitleFontStyle = .systemModern,
-        listDensity: ThemeListDensity = .standard
+        listDensity: ThemeListDensity = .standard,
+        settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
@@ -525,6 +650,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.glassTintOpacity = glassTintOpacity
         self.titleFontStyle = titleFontStyle
         self.listDensity = listDensity
+        self.settingsCard = settingsCard
     }
 
     init(from decoder: Decoder) throws {
@@ -551,6 +677,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         glassTintOpacity = clampedThemePercentage(c, key: .glassTintOpacity, fallback: 0.0)
         titleFontStyle = decodeLenientEnum(ThemeTitleFontStyle.self, c, key: .titleFontStyle, fallback: .systemModern)
         listDensity = decodeLenientEnum(ThemeListDensity.self, c, key: .listDensity, fallback: .standard)
+        settingsCard = try c.decodeIfPresent(SettingsCardThemeConfig.self, forKey: .settingsCard) ?? SettingsCardThemeConfig()
     }
 
     func resolvedBackgroundImageFilename(isDark: Bool) -> String? {

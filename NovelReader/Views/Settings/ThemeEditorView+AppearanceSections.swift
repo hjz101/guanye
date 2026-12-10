@@ -618,4 +618,353 @@ extension ThemeEditorView {
         .padding(12)
         .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
+
+    // MARK: - Settings & Subpage Cards Theme Editor
+
+    var settingsCardsDeckControls: some View {
+        let p = previewPalette
+        let cardCfg = session.draft.chrome.settingsCard
+        let svgBinding = Binding<String>(
+            get: { session.draft.chrome.settingsCard.decorationSVG ?? "" },
+            set: { newVal in
+                let trimmed = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                session.draft.chrome.settingsCard.decorationSVG = trimmed.isEmpty ? nil : newVal
+            }
+        )
+        let cssBinding = Binding<String>(
+            get: { session.draft.chrome.settingsCard.customCSS ?? "" },
+            set: { newVal in
+                let trimmed = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                session.draft.chrome.settingsCard.customCSS = trimmed.isEmpty ? nil : newVal
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // 1. Live Settings Card Preview
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("设置与二级栏目实时预览")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+                    Spacer()
+                    Button("编辑全部图标") {
+                        jumpToModule(.icons)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.accent)
+                    .buttonStyle(.plain)
+                }
+
+                VStack(spacing: 0) {
+                    previewSettingsCardRow(
+                        slot: .settingsSources,
+                        title: "开源书源 3.0",
+                        badge: "8 启用",
+                        accentBadge: true,
+                        palette: p
+                    )
+                    Divider().opacity(0.26).padding(.leading, 44)
+                    previewSettingsCardRow(
+                        slot: .settingsOPDS,
+                        title: "私有书库 OPDS",
+                        badge: "HTTPS",
+                        accentBadge: false,
+                        palette: p
+                    )
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .groupedStudyCard(p)
+
+                Text("轻点预览行左侧图标可直接替换为相册贴纸或素材库图标")
+                    .font(.caption2)
+                    .foregroundStyle(editorChromePalette.inkMuted)
+            }
+
+            // 2. Icon Badge Frame Style
+            VStack(alignment: .leading, spacing: 8) {
+                Text("默认图标底座样式（自定义贴纸自动纯净高清展示）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkSecondary)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(SettingsIconBadgeStyle.allCases) { style in
+                        let selected = (cardCfg.iconBadgeStyle == style)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                session.draft.chrome.settingsCard.iconBadgeStyle = style
+                            }
+                        } label: {
+                            Text(style.displayName)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.14) : editorChromePalette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(12)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // 3. Colors, Tint, Opacity & Border
+            VStack(alignment: .leading, spacing: 10) {
+                Text("文字、底色与边框")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+
+                optionalColorPickerRow(
+                    title: "栏目标题色",
+                    hex: $session.draft.chrome.settingsCard.titleColorHex,
+                    fallbackColor: p.inkPrimary
+                )
+                optionalColorPickerRow(
+                    title: "栏目副标题 / 角标色",
+                    hex: $session.draft.chrome.settingsCard.subtitleColorHex,
+                    fallbackColor: p.inkSecondary
+                )
+                optionalColorPickerRow(
+                    title: "卡片底色染色",
+                    hex: $session.draft.chrome.settingsCard.cardTintHex,
+                    fallbackColor: p.cardSurface
+                )
+                labeledSlider("卡片底色不透明度", valueText: "\(themeSafeInt(cardCfg.cardOpacity * 100))%") {
+                    Slider(value: $session.draft.chrome.settingsCard.cardOpacity, in: 0.15...1.0, step: 0.05)
+                        .tint(editorChromePalette.accent)
+                }
+                optionalColorPickerRow(
+                    title: "卡片边框色",
+                    hex: $session.draft.chrome.settingsCard.borderColorHex,
+                    fallbackColor: p.cardBorder
+                )
+                labeledSlider("卡片边框粗细", valueText: String(format: "%.1f pt", cardCfg.borderWidth)) {
+                    Slider(value: $session.draft.chrome.settingsCard.borderWidth, in: 0...3.0, step: 0.2)
+                        .tint(editorChromePalette.accent)
+                }
+            }
+            .padding(12)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // 4. Optional Card Background Texture / Image
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("卡片底纹 / 背景图")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    if cardCfg.backgroundImageFilename != nil {
+                        Button("清除") {
+                            session.clearPhoto(.settingsCard)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(editorChromePalette.destructiveInk)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        assetPickerRequest = AssetPickerRequest(
+                            kind: .wallpaper,
+                            title: "选择栏目卡片底纹",
+                            selectedFilename: cardCfg.backgroundImageFilename
+                        ) { asset in
+                            session.draft.chrome.settingsCard.backgroundImageFilename = asset.filename
+                            feedbackNotice = "已套用栏目卡片底纹「\(asset.name)」"
+                        }
+                    } label: {
+                        Label("从素材库选图", systemImage: "square.stack.3d.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.primaryButtonFg)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(editorChromePalette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    PhotosPicker(selection: $settingsCardPhotoItem, matching: .images) {
+                        Label(cardCfg.backgroundImageFilename == nil ? "相册选图" : "更换图片", systemImage: "photo")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+
+                if cardCfg.backgroundImageFilename != nil {
+                    labeledSlider("底纹显示浓度", valueText: "\(themeSafeInt(cardCfg.backgroundImageOpacity * 100))%") {
+                        Slider(value: $session.draft.chrome.settingsCard.backgroundImageOpacity, in: 0.05...0.75, step: 0.05)
+                            .tint(editorChromePalette.accent)
+                    }
+                }
+            }
+            .padding(12)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // 5. SVG Corner / Header Decoration
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("SVG 卡片角花 / 顶边装饰")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    if cardCfg.decorationSVG != nil {
+                        Button("清除") {
+                            session.draft.chrome.settingsCard.decorationSVG = nil
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(editorChromePalette.destructiveInk)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Picker("装饰位置", selection: $session.draft.chrome.settingsCard.decorationPosition) {
+                    ForEach(SettingsCardDecorationPosition.allCases) { pos in
+                        Text(pos.displayName).tag(pos)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button {
+                            assetPickerRequest = AssetPickerRequest(
+                                kind: .svg,
+                                title: "选择卡片装饰 SVG",
+                                selectedFilename: nil
+                            ) { asset in
+                                if let xml = asset.svgContent, !xml.isEmpty {
+                                    session.draft.chrome.settingsCard.decorationSVG = xml
+                                    feedbackNotice = "已套用 SVG 装饰「\(asset.name)」"
+                                }
+                            }
+                        } label: {
+                            Label("素材库 SVG", systemImage: "sparkles")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(editorChromePalette.accent)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .background(editorChromePalette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        ForEach(SettingsCardThemeConfig.starterCornerSVGs, id: \.name) { preset in
+                            Button(preset.name) {
+                                session.draft.chrome.settingsCard.decorationSVG = preset.xml
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(editorChromePalette.cardElevated, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                TextEditor(text: svgBinding)
+                    .font(.system(size: 11, design: .monospaced))
+                    .focused($isCodeEditorFocused)
+                    .frame(minHeight: 68, maxHeight: 110)
+                    .padding(6)
+                    .scrollContentBackground(.hidden)
+                    .background(editorChromePalette.cardSurface.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.7)
+                    )
+
+                Text("支持 {{accent}} 主题色占位符，自动随浅/深色和主色联动")
+                    .font(.caption2)
+                    .foregroundStyle(editorChromePalette.inkMuted)
+            }
+            .padding(12)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // 6. Optional CSS Box Rules + Reset
+            VStack(alignment: .leading, spacing: 10) {
+                DisclosureGroup("高级 CSS 盒模型覆盖（可选）") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextEditor(text: cssBinding)
+                            .font(.system(size: 11, design: .monospaced))
+                            .focused($isCodeEditorFocused)
+                            .frame(minHeight: 68, maxHeight: 110)
+                            .padding(6)
+                            .scrollContentBackground(.hidden)
+                            .background(editorChromePalette.cardSurface.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.7)
+                            )
+
+                        Text("示例：.card { border-radius: 22px; border: 1.5px solid #B7D8F6; background: #F7FBFF; }")
+                            .font(.caption2)
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                    }
+                    .padding(.top, 8)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(editorChromePalette.inkSecondary)
+                .tint(editorChromePalette.accent)
+
+                if cardCfg != SettingsCardThemeConfig() {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            session.clearPhoto(.settingsCard)
+                            session.draft.chrome.settingsCard = SettingsCardThemeConfig()
+                        }
+                        feedbackNotice = "已重置栏目卡片自定义样式"
+                    } label: {
+                        Text("重置全部栏目样式")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.destructiveInk)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(editorChromePalette.destructiveInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private func previewSettingsCardRow(
+        slot: ThemeIconSlot,
+        title: String,
+        badge: String,
+        accentBadge: Bool,
+        palette p: AppSkinPalette
+    ) -> some View {
+        HStack(spacing: 11) {
+            Button {
+                editingIconSlot = slot
+            } label: {
+                SettingsThemedIconBadge(slot: slot, palette: p, explicitPack: session.draft)
+            }
+            .buttonStyle(.plain)
+
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(p.settingsTitleColor)
+
+            Spacer(minLength: 6)
+
+            Text(badge)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(accentBadge ? p.accent : p.settingsSubtitleColor)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(p.settingsSubtitleColor.opacity(0.75))
+        }
+        .padding(.vertical, 8)
+    }
 }

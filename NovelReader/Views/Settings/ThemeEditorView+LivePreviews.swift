@@ -460,7 +460,7 @@ extension ThemeEditorView {
                     .liquidGlassSurface(p, in: Capsule(), interactive: false)
                     .hotspotHighlight(
                         active: currentModule == .icons,
-                        tag: "28 图标",
+                        tag: "全局图标",
                         accent: p.accent,
                         palette: p
                     )

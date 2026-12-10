@@ -138,6 +138,21 @@ struct AppSkinPalette {
     var listDensity: ThemeListDensity = .standard
     var isDarkAppearance: Bool = false
     var skinKind: AppSkinKind = .pureGlass
+    var settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
+
+    var settingsTitleColor: Color {
+        if let hex = settingsCard.titleColorHex, let ui = UIColor(hexString: hex) {
+            return Color(uiColor: ui)
+        }
+        return inkPrimary
+    }
+
+    var settingsSubtitleColor: Color {
+        if let hex = settingsCard.subtitleColorHex, let ui = UIColor(hexString: hex) {
+            return Color(uiColor: ui)
+        }
+        return inkSecondary
+    }
 
     var resolvedBackgroundImageFilename: String? {
         if isDarkAppearance, let dark = darkBackgroundImageFilename, !dark.isEmpty {
@@ -322,7 +337,8 @@ struct AppSkinPalette {
             titleFontStyle: pack.chrome.titleFontStyle,
             listDensity: pack.chrome.listDensity,
             isDarkAppearance: isDark,
-            skinKind: pack.baseSkin
+            skinKind: pack.baseSkin,
+            settingsCard: pack.chrome.settingsCard
         )
     }
 

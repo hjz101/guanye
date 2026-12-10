@@ -23,6 +23,21 @@ extension BookshelfView {
                 .foregroundStyle(palette.accent)
                 .disabled(appPrivacyLocked || ttsPlayer.isPrivacyLocked)
                 .accessibilityIdentifier("bookshelf.updateRadar.check")
+
+                Button {
+                    closeRadarPanel()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 28, height: 28)
+                        .background(palette.cardElevated, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭追更雷达")
+                .accessibilityIdentifier("bookshelf.updateRadar.close")
             }
             if updateRadar.isRunning {
                 HStack(spacing: 8) {
@@ -230,12 +245,16 @@ extension BookshelfView {
                     Divider()
 
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showRadarPanel.toggle()
+                        if isRadarVisible {
+                            closeRadarPanel()
+                        } else {
+                            withAnimation(AppMotion.snappy) {
+                                showRadarPanel = true
+                            }
                         }
                     } label: {
                         ThemeMenuLabel(
-                            title: showRadarPanel ? "隐藏追更雷达" : "打开追更雷达",
+                            title: isRadarVisible ? "关闭追更雷达" : "打开追更雷达",
                             slot: .bookshelfRadar
                         )
                     }

@@ -66,6 +66,17 @@ struct BookshelfView: View {
         _updateRadar = State(initialValue: updateRadar)
     }
 
+    var isRadarVisible: Bool {
+        showRadarPanel || updateRadar.isRunning || !updateRadar.entries.isEmpty
+    }
+
+    func closeRadarPanel() {
+        withAnimation(AppMotion.snappy) {
+            showRadarPanel = false
+            updateRadar.dismiss()
+        }
+    }
+
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -149,7 +160,7 @@ struct BookshelfView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             studyHeader
 
-                            if showRadarPanel || updateRadar.isRunning || !updateRadar.entries.isEmpty {
+                            if isRadarVisible {
                                 updateRadarCard
                                     .transition(.opacity.combined(with: .move(edge: .top)))
                             }
@@ -243,7 +254,7 @@ struct BookshelfView: View {
                         .padding(.bottom, 32)
                     }
                     .trackDockScrollCollapse()
-                    .animation(AppMotion.snappy, value: showRadarPanel)
+                    .animation(AppMotion.snappy, value: isRadarVisible)
                     .animation(AppMotion.snappy, value: showSearchBar)
                     .animation(AppMotion.snappy, value: isBatchEditing)
                     .animation(AppMotion.snappy, value: updateBanner != nil)

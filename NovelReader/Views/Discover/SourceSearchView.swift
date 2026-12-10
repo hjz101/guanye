@@ -187,7 +187,7 @@ struct SourceSearchView: View {
                                         } label: {
                                             AggregatedSearchRow(group: group, palette: palette)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(StudyCardPressStyle())
                                     }
                                 }
                             }
@@ -204,16 +204,22 @@ struct SourceSearchView: View {
                             .frame(maxWidth: .infinity)
                             .padding(26)
                             .studyCard(palette)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         } else if !isSearching {
                             if !recentQueries.isEmpty {
                                 recentSearchesCard
+                                    .transition(.opacity)
                             }
                             activeSourcesOverviewCard
+                                .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
                     .padding(.bottom, 24)
+                    .animation(AppMotion.snappy, value: selectedMediaCategory)
+                    .animation(AppMotion.gentle, value: isSearching)
+                    .animation(AppMotion.gentle, value: aggregatedResults.count)
                 }
                 .trackDockScrollCollapse()
                 .scrollDismissesKeyboard(.interactively)

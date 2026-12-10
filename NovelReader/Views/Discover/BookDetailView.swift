@@ -243,10 +243,13 @@ struct BookDetailView: View {
                                     .padding(.vertical, 12)
                                     .background(palette.primaryButtonBg, in: Capsule())
                             }
+                            .buttonStyle(StudyCardPressStyle(pressedScale: 0.96))
 
                             Button {
                                 if ensureBookInShelf() != nil {
-                                    shelfFeedback = "已加入书架"
+                                    withAnimation(AppMotion.snappy) {
+                                        shelfFeedback = "已加入书架"
+                                    }
                                 }
                             } label: {
                                 Label(existingBook == nil ? "加入书架" : "已在书架", systemImage: existingBook == nil ? "plus" : "checkmark")
@@ -277,10 +280,13 @@ struct BookDetailView: View {
                                     .font(.caption)
                                     .foregroundStyle(palette.inkSecondary)
                             }
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
                     }
                     .padding(18)
                     .studyCard(palette, cornerRadius: 24)
+                    .animation(AppMotion.snappy, value: shelfFeedback)
+                    .animation(AppMotion.snappy, value: existingBook != nil)
 
                     // Interactive TOC Preview Card
                     VStack(alignment: .leading, spacing: 12) {
@@ -338,6 +344,7 @@ struct BookDetailView: View {
                                 }
                             }
                             .padding(.vertical, 10)
+                            .transition(.opacity)
                         } else if let errorMessage {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(errorMessage)

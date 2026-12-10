@@ -218,8 +218,9 @@ struct VideoPlayerView: View {
                         .frame(width: 68, height: 68)
                         .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.93))
                 .accessibilityLabel("继续播放")
+                .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
 
             // 3. Speed-Boost / Gesture Toast Pill
@@ -235,6 +236,7 @@ struct VideoPlayerView: View {
                     Spacer()
                 }
                 .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
             } else if let gestureToast {
                 VStack {
                     Text(gestureToast)
@@ -247,7 +249,7 @@ struct VideoPlayerView: View {
                     Spacer()
                 }
                 .allowsHitTesting(false)
-                .transition(.opacity)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             // 4. Immersive Liquid Glass HUD or Clean-Screen Restore Orb
@@ -275,18 +277,25 @@ struct VideoPlayerView: View {
             } else if showHUD {
                 VStack(spacing: 0) {
                     topHUD
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
                     HStack(alignment: .bottom, spacing: 12) {
                         Spacer()
                         rightActionRail
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                     .padding(.trailing, 14)
                     .padding(.bottom, 14)
                     bottomHUD
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .transition(.opacity)
             }
         }
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: isCleanScreen)
+        .animation(AppMotion.snappy, value: engine.isPlaying)
+        .animation(AppMotion.snappy, value: engine.isBoostSpeedActive)
+        .animation(AppMotion.snappy, value: gestureToast)
         .preferredColorScheme(.dark)
         .statusBarHidden(!showHUD || isCleanScreen)
         .sheet(isPresented: $showEpisodesSheet) {

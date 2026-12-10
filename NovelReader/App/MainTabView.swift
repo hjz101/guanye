@@ -153,6 +153,7 @@ struct MainTabView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
@@ -241,36 +242,45 @@ struct MainTabView: View {
                                 player: ttsPlayer,
                                 onExpand: { showAudioPlayer = true },
                                 onClose: {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                    withAnimation(AppMotion.gentle) {
                                         ttsPlayer.stop()
                                     }
                                 }
                             )
                             .padding(.horizontal, 16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         Color.clear
                             .frame(height: 68)
                             .allowsHitTesting(false)
                     }
+                    .animation(AppMotion.snappy, value: ttsPlayer.isActive)
+                    .animation(AppMotion.snappy, value: selectedTab)
                 }
             }
             .overlay(alignment: .bottom) {
-                if !dockVisibility.isHidden(for: selectedTab) {
-                    FloatingMorphTabDock(
-                        dockVisibility: dockVisibility,
-                        primaryTabs: primaryTabs,
-                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
-                        selectedTab: $selectedTab,
-                        palette: palette,
-                        onSelectSearch: {
-                            selectedTab = .search
-                            searchFocusToken = UUID()
-                        }
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                let dockHidden = dockVisibility.isHidden(for: selectedTab)
+                Group {
+                    if !dockHidden {
+                        FloatingMorphTabDock(
+                            dockVisibility: dockVisibility,
+                            primaryTabs: primaryTabs,
+                            activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
+                            selectedTab: $selectedTab,
+                            palette: palette,
+                            onSelectSearch: {
+                                withAnimation(AppMotion.snappy) {
+                                    selectedTab = .search
+                                }
+                                searchFocusToken = UUID()
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .animation(AppMotion.snappy, value: dockHidden)
             }
             .tint(palette.accent)
             .environment(dockVisibility)
@@ -311,6 +321,9 @@ struct MainTabView: View {
                     .zIndex(100)
             }
         }
+        .animation(AppMotion.gentle, value: activeLaunchAnimation?.id)
+        .animation(AppMotion.gentle, value: privacyLocked)
+        .animation(AppMotion.gentle, value: themeManager.activePackID)
         .onAppear {
             themeManager.refreshScheduleTick()
             configurePrivacy(authenticate: true)
@@ -622,9 +635,11 @@ struct MainTabView: View {
                 .environment(\.dockOwnerTab, tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(active ? 1 : 0)
+                .scaleEffect(active || reduceMotion ? 1.0 : 0.988)
                 .allowsHitTesting(active)
                 .accessibilityHidden(!active)
                 .zIndex(active ? 1 : 0)
+                .animation(reduceMotion ? .easeInOut(duration: 0.14) : AppMotion.snappy, value: active)
         }
     }
 

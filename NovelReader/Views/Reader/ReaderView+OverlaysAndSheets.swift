@@ -108,7 +108,7 @@ extension ReaderView {
                         .shadow(color: palette.shelfShadow, radius: 10, y: 4)
                         .padding(.bottom, 22)
                     }
-                    .transition(.opacity)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 // Left-edge vertical brightness gesture strip
@@ -147,7 +147,7 @@ extension ReaderView {
                         Spacer()
                     }
                     .allowsHitTesting(false)
-                    .transition(.opacity)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 // Brightness visual HUD pill
@@ -173,9 +173,17 @@ extension ReaderView {
                         Spacer()
                     }
                     .allowsHitTesting(false)
-                .transition(.opacity)
-            }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
         }
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: isAutoPaging)
+        .animation(AppMotion.snappy, value: isAutoPagePaused)
+        .animation(AppMotion.snappy, value: quickToast)
+        .animation(AppMotion.snappy, value: brightnessHUDValue != nil)
+        .animation(AppMotion.snappy, value: selectedText != nil)
+        .animation(AppMotion.snappy, value: selectedParagraph != nil)
+        .animation(AppMotion.snappy, value: ttsPlayer.isActive)
     }
 
     var readerRootStage: some View {

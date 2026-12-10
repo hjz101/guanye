@@ -241,6 +241,7 @@ struct MangaReaderView: View {
                     Spacer()
                 }
                 .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
             } else if let toastMessage {
                 VStack {
                     Text(toastMessage)
@@ -253,6 +254,7 @@ struct MangaReaderView: View {
                     Spacer()
                 }
                 .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             // Floating auto-scroll control pill (vertical webtoon hands-free reading)
@@ -301,19 +303,24 @@ struct MangaReaderView: View {
                     .liquidGlassSurface(palette, in: Capsule())
                     .padding(.bottom, 22)
                 }
-                .transition(.opacity)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             // Floating Frosted Capsule HUD
             if showHUD {
                 VStack {
                     topHUD
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
                     bottomHUD
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .transition(.opacity)
             }
         }
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: isAutoScrolling)
+        .animation(AppMotion.snappy, value: toastMessage)
+        .animation(AppMotion.snappy, value: brightnessHUDValue != nil)
         .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(!showHUD)
         .onChange(of: settings.mangaReadingMode) { _, mode in

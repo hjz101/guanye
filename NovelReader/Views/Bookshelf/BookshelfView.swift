@@ -173,59 +173,68 @@ struct BookshelfView: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
                                 .groupedStudyCard(palette, cornerRadius: 14)
+                                .transition(.move(edge: .top).combined(with: .opacity))
                             }
 
                             if showSearchBar {
                                 searchField
+                                    .transition(.move(edge: .top).combined(with: .opacity))
                             }
 
                             let displayedBooks = filteredBooks
 
                             if isBatchEditing {
                                 batchEditToolbar(books: displayedBooks)
+                                    .transition(.move(edge: .top).combined(with: .opacity))
                             }
 
                             if settings.shelfLayoutMode == .spine3D && !isBatchEditing {
-                                if displayedBooks.isEmpty {
-                                    emptyFilteredShelfView
-                                } else {
-                                    Bookshelf3DSpineCarouselView(
-                                        books: displayedBooks,
-                                        palette: palette,
-                                        shelfNamespace: shelfNamespace,
-                                        openingBookID: openingBookRequest?.book.id,
-                                        onOpenBook: { book in
-                                            openBook(book, zoomSourceID: "spine-\(book.id)")
-                                        },
-                                        contextMenuBuilder: { book in
-                                            bookContextMenu(for: book)
-                                        }
-                                    )
+                                Group {
+                                    if displayedBooks.isEmpty {
+                                        emptyFilteredShelfView
+                                    } else {
+                                        Bookshelf3DSpineCarouselView(
+                                            books: displayedBooks,
+                                            palette: palette,
+                                            shelfNamespace: shelfNamespace,
+                                            openingBookID: openingBookRequest?.book.id,
+                                            onOpenBook: { book in
+                                                openBook(book, zoomSourceID: "spine-\(book.id)")
+                                            },
+                                            contextMenuBuilder: { book in
+                                                bookContextMenu(for: book)
+                                            }
+                                        )
 
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        HStack(spacing: 8) {
-                                            Text("02 / ARCHIVE INDEX")
-                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                                .tracking(1.1)
-                                                .foregroundStyle(palette.inkMuted)
-                                            Rectangle()
-                                                .fill(palette.cardBorder.opacity(0.6))
-                                                .frame(height: 0.7)
+                                        VStack(alignment: .leading, spacing: 10) {
+                                            HStack(spacing: 8) {
+                                                Text("02 / ARCHIVE INDEX")
+                                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                    .tracking(1.1)
+                                                    .foregroundStyle(palette.inkMuted)
+                                                Rectangle()
+                                                    .fill(palette.cardBorder.opacity(0.6))
+                                                    .frame(height: 0.7)
+                                            }
+                                            woodenShelfGrid(books: displayedBooks)
                                         }
+                                        .padding(.top, 4)
+                                    }
+                                }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                            } else {
+                                Group {
+                                    if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = displayedBooks.first {
+                                        heroReadingCard(book: heroBook)
+                                    }
+
+                                    if settings.shelfLayoutMode == .list && !isBatchEditing {
+                                        linenListSection(books: displayedBooks)
+                                    } else {
                                         woodenShelfGrid(books: displayedBooks)
                                     }
-                                    .padding(.top, 4)
                                 }
-                            } else {
-                                if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = displayedBooks.first {
-                                    heroReadingCard(book: heroBook)
-                                }
-
-                                if settings.shelfLayoutMode == .list && !isBatchEditing {
-                                    linenListSection(books: displayedBooks)
-                                } else {
-                                    woodenShelfGrid(books: displayedBooks)
-                                }
+                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
                             }
                         }
                         .padding(.horizontal, 18)
@@ -233,7 +242,14 @@ struct BookshelfView: View {
                         .padding(.bottom, 32)
                     }
                     .trackDockScrollCollapse()
-                    .animation(.easeInOut(duration: 0.2), value: showRadarPanel)
+                    .animation(AppMotion.snappy, value: showRadarPanel)
+                    .animation(AppMotion.snappy, value: showSearchBar)
+                    .animation(AppMotion.snappy, value: isBatchEditing)
+                    .animation(AppMotion.snappy, value: updateBanner != nil)
+                    .animation(AppMotion.fluid, value: settings.shelfLayoutMode)
+                    .animation(AppMotion.snappy, value: selectedGroup)
+                    .animation(AppMotion.snappy, value: selectedMediaFilter)
+                    .animation(AppMotion.snappy, value: settings.shelfSortOrder)
                     .refreshable {
                         await checkOnlineBooksForUpdates()
                     }
@@ -303,9 +319,13 @@ struct BookshelfView: View {
             }
             .fullScreenCover(item: $activeMangaBook) { book in
                 MangaReaderView(book: book)
+                    .id(book.id)
+                    .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
             }
             .fullScreenCover(item: $activeVideoBook) { book in
                 VideoPlayerView(book: book)
+                    .id(book.id)
+                    .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
             }
             .sheet(item: $exportedFileItem) { item in
                 BookExportShareSheet(url: item.url) {

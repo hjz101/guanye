@@ -142,6 +142,7 @@ struct ThemeStudioView: View {
             if let statusBanner {
                 statusNoticeBanner(statusBanner)
                     .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if let warning = themeManager.storageError ?? themeManager.storageWarning {
@@ -231,10 +232,12 @@ struct ThemeStudioView: View {
                 .frame(minHeight: 44)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle())
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
         }
+        .animation(AppMotion.snappy, value: statusBanner)
+        .animation(AppMotion.snappy, value: selectedScope)
         .groupedStudyCanvas(palette)
         .navigationTitle("外观与自定义主题")
         .navigationBarTitleDisplayMode(.inline)

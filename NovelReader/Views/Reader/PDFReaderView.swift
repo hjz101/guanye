@@ -90,8 +90,10 @@ struct PDFReaderView: View {
 
             if showHUD, loadError == nil {
                 hud
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
             }
         }
+        .animation(AppMotion.snappy, value: showHUD)
         .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)

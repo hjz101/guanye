@@ -135,6 +135,9 @@ struct ReadingNotesLibraryView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
+            .animation(AppMotion.snappy, value: selectedBookID)
+            .animation(AppMotion.snappy, value: selectedColorFilter)
+            .animation(AppMotion.snappy, value: exportBanner)
         }
         .studyCanvas(palette)
         .navigationTitle("书房摘录与划线")

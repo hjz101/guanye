@@ -1023,8 +1023,8 @@ struct ThemePackTests {
         let srcWidgets = JournalWidgetStore(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcWidgets", isDirectory: true))
         let dstWidgets = JournalWidgetStore(defaults: dstDefaults, storageDirectory: root.appendingPathComponent("dstWidgets", isDirectory: true))
 
-        let srcManager = ThemeManager(defaults: srcDefaults, assetStore: srcAssets)
-        let dstManager = ThemeManager(defaults: dstDefaults, assetStore: dstAssets)
+        let srcManager = ThemeManager(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcPacks", isDirectory: true), assetStore: srcAssets)
+        let dstManager = ThemeManager(defaults: dstDefaults, storageDirectory: root.appendingPathComponent("dstPacks", isDirectory: true), assetStore: dstAssets)
 
         // 1. Create theme + custom splash + custom loader + custom journal widget
         let pack = try srcManager.duplicatePack(ThemePack.builtInPacks[0], name: "一体测试主题", activateGlobal: false)
@@ -1120,7 +1120,7 @@ struct ThemePackTests {
         let dstLoader = LoadingAnimationStore(defaults: dstDefaults, directoryURL: root.appendingPathComponent("dstD", isDirectory: true))
         let srcAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("srcA", isDirectory: true))
         let dstAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("dstA", isDirectory: true))
-        let srcManager = ThemeManager(defaults: srcDefaults, assetStore: srcAssets)
+        let srcManager = ThemeManager(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcPacks", isDirectory: true), assetStore: srcAssets)
 
         let builtInSplash = try #require(LaunchAnimationItem.builtInItems.last)
         let builtInLoader = try #require(LoadingAnimationItem.builtInItems.last)

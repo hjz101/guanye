@@ -117,6 +117,7 @@ struct ReaderSettingsSheet: View {
         Binding(
             get: { settings.effectiveBackgroundColor },
             set: { newColor in
+                settings.followThemePaperColors = false
                 settings.customBackgroundHex = UIColor(newColor).hexString
                 settings.theme = .custom
                 onTypographyChanged()
@@ -128,6 +129,7 @@ struct ReaderSettingsSheet: View {
         Binding(
             get: { settings.effectiveTextColor },
             set: { newColor in
+                settings.followThemePaperColors = false
                 settings.customTextHex = UIColor(newColor).hexString
                 settings.theme = .custom
                 onTypographyChanged()

@@ -231,17 +231,21 @@ extension LegadoRuleEngine {
         return (cssGroups.joined(separator: " "), attribute)
     }
 
+    private static let xpathContainsAttrRegex = try? NSRegularExpression(pattern: #"\[contains\(@([a-zA-Z0-9_\-]+)\s*,\s*['"]([^'"]+)['"]\)\]"#)
+    private static let xpathExactAttrRegex = try? NSRegularExpression(pattern: #"\[@([a-zA-Z0-9_\-]+)=['"]([^'"]+)['"]\]"#)
+    private static let xpathIndexRegex = try? NSRegularExpression(pattern: #"\[(\d+)\]"#)
+
     private func translateXPathSegment(_ segment: String) -> String {
         var result = segment
-        if let regex = try? NSRegularExpression(pattern: #"\[contains\(@([a-zA-Z0-9_\-]+)\s*,\s*['"]([^'"]+)['"]\)\]"#) {
+        if let regex = Self.xpathContainsAttrRegex {
             let range = NSRange(location: 0, length: (result as NSString).length)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "[$1*=\"$2\"]")
         }
-        if let regex = try? NSRegularExpression(pattern: #"\[@([a-zA-Z0-9_\-]+)=['"]([^'"]+)['"]\]"#) {
+        if let regex = Self.xpathExactAttrRegex {
             let range = NSRange(location: 0, length: (result as NSString).length)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "[$1=\"$2\"]")
         }
-        if let regex = try? NSRegularExpression(pattern: #"\[(\d+)\]"#) {
+        if let regex = Self.xpathIndexRegex {
             let range = NSRange(location: 0, length: (result as NSString).length)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: ":nth-of-type($1)")
         }

@@ -4,6 +4,7 @@ import SwiftUI
 struct CacheStorageView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Query private var books: [Book]
 
@@ -30,6 +31,52 @@ struct CacheStorageView: View {
                 }
                 .listRowBackground(palette.cardSurface)
             }
+
+            Section {
+                Stepper(
+                    value: Binding(
+                        get: { settings.chapterPreloadCount },
+                        set: { settings.chapterPreloadCount = $0 }
+                    ),
+                    in: 0...ReaderSettingsStore.maxChapterPreloadCount
+                ) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("自动预缓存后续章节")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(settings.chapterPreloadCount == 0 ? "已关闭，翻章时实时加载" : "当前每次提前缓存后续 \(settings.chapterPreloadCount) 章")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+                .frame(minHeight: 44)
+
+                HStack(spacing: 8) {
+                    ForEach([2, 3, 5, 10], id: \.self) { count in
+                        let selected = settings.chapterPreloadCount == count
+                        Button {
+                            settings.chapterPreloadCount = count
+                        } label: {
+                            Text("\(count) 章")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                .background(
+                                    selected ? palette.primaryButtonBg : palette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            } header: {
+                Text("章节缓存")
+            } footer: {
+                Text("阅读在线书籍时在后台静默缓存后续章节，最多 \(ReaderSettingsStore.maxChapterPreloadCount) 章；设为 0 可关闭以节省流量。")
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .listRowBackground(palette.cardSurface)
 
             Section("可清理缓存") {
                 HStack {

@@ -110,6 +110,14 @@ final class ReaderSettingsStore {
         static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
         static let followThemePaperColors = "reader.followThemePaperColors"
         static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
+        static let chapterPreloadCount = "reader.chapterPreloadCount"
+    }
+
+    static let defaultChapterPreloadCount = 2
+    static let maxChapterPreloadCount = 10
+
+    static func clampedChapterPreloadCount(_ value: Int) -> Int {
+        min(max(0, value), maxChapterPreloadCount)
     }
 
     private let defaults: UserDefaults
@@ -255,6 +263,19 @@ final class ReaderSettingsStore {
     var tabBarFourPlusOneEnabled: Bool {
         didSet { defaults.set(tabBarFourPlusOneEnabled, forKey: Keys.tabBarFourPlusOneEnabled) }
     }
+    var chapterPreloadCount: Int {
+        didSet {
+            let clamped = Self.clampedChapterPreloadCount(chapterPreloadCount)
+            if clamped != chapterPreloadCount {
+                chapterPreloadCount = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.chapterPreloadCount)
+        }
+    }
+    var chapterPreloadBadgeText: String {
+        chapterPreloadCount == 0 ? "已关闭" : "后续 \(chapterPreloadCount) 章"
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -343,6 +364,8 @@ final class ReaderSettingsStore {
         self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
         self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
+        let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
+        self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
     }
 

@@ -1,6 +1,29 @@
 import Foundation
 
 extension LegadoProvider {
+    private static let audioTagCandidateRegexes: [NSRegularExpression] = [
+        #"(?i)(?:<audio|<source)[^>]+src\s*=\s*["']([^"']+)["']"#,
+        #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus|mp4)(?:\?[^\s"'<>\\]*)?)"#,
+        #"(https?://[^\s"'<>\\]+)"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    private static let shortWrapperAudioRegex = try? NSRegularExpression(
+        pattern: #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus)(?:\?[^\s"'<>\\]*)?)"#,
+        options: [.caseInsensitive]
+    )
+    private static let mangaImgTagRegex = try? NSRegularExpression(
+        pattern: #"<img\b[^>]*?(?:data-original|data-src|data-lazy-src|src)\s*=\s*["']([^"']+)["'][^>]*>"#,
+        options: [.caseInsensitive]
+    )
+    private static let videoTagSrcRegex = try? NSRegularExpression(
+        pattern: #"<(?:video|source)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#,
+        options: [.caseInsensitive]
+    )
+    private static let shortWrapperVideoRegex = try? NSRegularExpression(
+        pattern: #"(https?://[^\s"'<>\\]+\.(?:mp4|m3u8|mkv|mov|flv|webm)(?:\?[^\s"'<>\\]*)?)"#,
+        options: [.caseInsensitive]
+    )
+
     // MARK: - Audio Stream Resolution (`bookSourceType == 1`)
 
     struct ResolvedAudioStream: Sendable, Equatable {
@@ -44,14 +67,9 @@ extension LegadoProvider {
         // 2. If candidate contains HTML `<audio src="...">` or `<source src="...">` or embedded URL, extract URL
         if !(candidate.hasPrefix("http://") || candidate.hasPrefix("https://") || candidate.hasPrefix("//")) {
             let unescapedCandidate = candidate.replacingOccurrences(of: "\\/", with: "/")
-            let patterns = [
-                #"(?i)(?:<audio|<source)[^>]+src\s*=\s*["']([^"']+)["']"#,
-                #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus|mp4)(?:\?[^\s"'<>\\]*)?)"#,
-                #"(https?://[^\s"'<>\\]+)"#
-            ]
-            for pattern in patterns {
-                if let regex = try? NSRegularExpression(pattern: pattern),
-                   let match = regex.firstMatch(in: unescapedCandidate, range: NSRange(unescapedCandidate.startIndex..., in: unescapedCandidate)),
+            let nsRange = NSRange(unescapedCandidate.startIndex..., in: unescapedCandidate)
+            for regex in Self.audioTagCandidateRegexes {
+                if let match = regex.firstMatch(in: unescapedCandidate, range: nsRange),
                    match.numberOfRanges >= 2,
                    let range = Range(match.range(at: 1), in: unescapedCandidate) {
                     candidate = String(unescapedCandidate[range]).replacingOccurrences(of: "&amp;", with: "&")
@@ -249,8 +267,7 @@ extension LegadoProvider {
         // Case 3: Short wrapper (<= 3 lines, <= 500 chars) explicitly pointing to a known audio stream URL
         // (e.g. "音频地址：\nhttps://.../ep1.mp3") — avoid hijacking video/短剧 wrappers unless audio ext.
         if lines.count <= 3, trimmed.count <= 500, !lower.contains("短剧"), !lower.contains("视频") {
-            let audioPattern = #"(https?://[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|wav|flac|ogg|opus)(?:\?[^\s"'<>\\]*)?)"#
-            if let regex = try? NSRegularExpression(pattern: audioPattern, options: [.caseInsensitive]),
+            if let regex = Self.shortWrapperAudioRegex,
                let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
                match.numberOfRanges >= 2,
                let range = Range(match.range(at: 1), in: trimmed) {
@@ -470,8 +487,7 @@ extension LegadoProvider {
         }
 
         // 1. Extract `<img ...>` tags (src / data-src / data-original / data-lazy-src)
-        let imgPattern = #"<img\b[^>]*?(?:data-original|data-src|data-lazy-src|src)\s*=\s*["']([^"']+)["'][^>]*>"#
-        if let regex = try? NSRegularExpression(pattern: imgPattern, options: [.caseInsensitive]) {
+        if let regex = Self.mangaImgTagRegex {
             let matches = regex.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed))
             for m in matches where m.numberOfRanges >= 2 {
                 if let r = Range(m.range(at: 1), in: trimmed) {
@@ -564,8 +580,7 @@ extension LegadoProvider {
         }
 
         // Case 1: `<video src="...">` or `<source src="...">`
-        let videoTagPattern = #"<(?:video|source)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#
-        if let regex = try? NSRegularExpression(pattern: videoTagPattern, options: [.caseInsensitive]),
+        if let regex = Self.videoTagSrcRegex,
            let m = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
            m.numberOfRanges >= 2,
            let r = Range(m.range(at: 1), in: trimmed) {
@@ -595,8 +610,7 @@ extension LegadoProvider {
 
         // Case 3: Short wrapper (<= 3 lines) containing explicit video URL (`.mp4`, `.m3u8` with 短剧/视频 label)
         if lines.count <= 3, trimmed.count <= 600 {
-            let pattern = #"(https?://[^\s"'<>\\]+\.(?:mp4|m3u8|mkv|mov|flv|webm)(?:\?[^\s"'<>\\]*)?)"#
-            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+            if let regex = Self.shortWrapperVideoRegex,
                let m = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
                m.numberOfRanges >= 2,
                let r = Range(m.range(at: 1), in: trimmed) {

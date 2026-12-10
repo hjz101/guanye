@@ -12,6 +12,24 @@ struct AdjacentPagePreview: @unchecked Sendable {
     let pageAttributedText: NSAttributedString
 }
 
+struct PrepaginatedChapterCacheEntry: @unchecked Sendable {
+    let chapterID: UUID
+    let sourceGeneration: UInt64
+    let directoryGeneration: UInt64
+    let config: ReaderTypographyConfig
+    let viewportSize: CGSize
+    let scriptMode: ChineseScriptMode
+    let showComments: Bool
+    let rulesSignature: String
+    let cleanedText: String
+    let displayTitle: String
+    let displayText: String
+    let baseComments: ChapterCommentsBundle
+    let mergedComments: ChapterCommentsBundle
+    let attributedText: NSAttributedString
+    let slices: [PageSlice]
+}
+
 private struct PreparedChapterLayout: @unchecked Sendable {
     let cleanedText: String
     let displayTitle: String
@@ -123,6 +141,7 @@ final class ReaderViewModel {
     @ObservationIgnored var progressSaveTask: Task<Void, Never>?
     @ObservationIgnored var hasPendingProgressSave: Bool = false
     @ObservationIgnored var pendingProgressSnapshot: ProgressSnapshot?
+    @ObservationIgnored var prepaginatedNeighbors: [UUID: PrepaginatedChapterCacheEntry] = [:]
 
     var preloadTask: Task<Void, Never>?
     var typographyTask: Task<Void, Never>?
@@ -156,6 +175,7 @@ final class ReaderViewModel {
 
     func invalidateTXTDirectory() {
         directoryGeneration &+= 1
+        prepaginatedNeighbors.removeAll()
         scrollAnchor = nil
         pendingVerticalScrollAnchor = nil
         applyingVerticalScrollAnchor = nil
@@ -456,48 +476,80 @@ final class ReaderViewModel {
             let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
             let mergedComments = localState.comments
             let paginationErrorMsg = Self.paginationErrorMessage
+            let rulesSig = Self.replaceRulesSignature(rules)
 
-            @Sendable func buildLayout() throws -> PreparedChapterLayout {
-                try Task.checkCancellation()
-                let prepared = ChapterBodyText.prepare(
-                    strippedForLocal.text, rules: rules, bookTitle: bookTitle,
-                    scriptMode: scriptMode, searchMatch: searchMatch
-                )
-                try Task.checkCancellation()
-                let cleaned = prepared.cleanedText
-                let title = scriptMode.convert(rawTitle)
-                let text = prepared.displayText
-                let attributed = TextPaginator.buildAttributedChapter(
-                    title: title, content: text, config: config,
-                    comments: mergedComments, showComments: showComments
-                )
-                try Task.checkCancellation()
-                let slices = TextPaginator.paginate(attributedText: attributed, pageSize: effectiveSize, config: config)
-                guard !slices.isEmpty else { throw BookProviderError.parseError(paginationErrorMsg) }
-                let searchOffset = prepared.searchPosition.flatMap { ChapterBodyText.renderedOffset(for: $0, in: attributed) }
-                let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
-                let scrollOffset = jumpToLastPage ? slices[page].range.location : (searchOffset ?? targetCharOffset)
-                return PreparedChapterLayout(
-                    cleanedText: cleaned,
-                    displayTitle: title,
-                    displayText: text,
-                    baseComments: strippedComments,
-                    mergedComments: mergedComments,
-                    attributedText: attributed,
-                    slices: slices,
+            // 0ms fast path: reuse pre-paginated neighbor layout already built off-thread while reading the previous chapter.
+            let layout: PreparedChapterLayout
+            if !ignoreCache, searchMatch == nil,
+               let cached = prepaginatedNeighbors[chapterID],
+               cached.sourceGeneration == sourceEpoch,
+               cached.directoryGeneration == directoryEpoch,
+               cached.config == config,
+               abs(cached.viewportSize.width - effectiveSize.width) < 0.5,
+               abs(cached.viewportSize.height - effectiveSize.height) < 0.5,
+               cached.scriptMode == scriptMode,
+               cached.showComments == showComments,
+               cached.rulesSignature == rulesSig,
+               cached.baseComments == strippedComments,
+               cached.mergedComments == mergedComments,
+               !cached.slices.isEmpty {
+                let page = jumpToLastPage
+                    ? cached.slices.count - 1
+                    : TextPaginator.pageIndex(forCharOffset: max(0, targetCharOffset), in: cached.slices)
+                let scrollOffset = jumpToLastPage ? cached.slices[page].range.location : targetCharOffset
+                layout = PreparedChapterLayout(
+                    cleanedText: cached.cleanedText,
+                    displayTitle: cached.displayTitle,
+                    displayText: cached.displayText,
+                    baseComments: cached.baseComments,
+                    mergedComments: cached.mergedComments,
+                    attributedText: cached.attributedText,
+                    slices: cached.slices,
                     pageIndex: page,
                     scrollCharOffset: scrollOffset
                 )
-            }
-
-            // Offload heavy regex replacement, Chinese conversion, and CoreText pagination off MainActor for substantial chapters.
-            let layout: PreparedChapterLayout
-            if strippedForLocal.text.count >= 4000 {
-                layout = try await Task.detached(priority: .userInitiated) {
-                    try buildLayout()
-                }.value
             } else {
-                layout = try buildLayout()
+                @Sendable func buildLayout() throws -> PreparedChapterLayout {
+                    try Task.checkCancellation()
+                    let prepared = ChapterBodyText.prepare(
+                        strippedForLocal.text, rules: rules, bookTitle: bookTitle,
+                        scriptMode: scriptMode, searchMatch: searchMatch
+                    )
+                    try Task.checkCancellation()
+                    let cleaned = prepared.cleanedText
+                    let title = scriptMode.convert(rawTitle)
+                    let text = prepared.displayText
+                    let attributed = TextPaginator.buildAttributedChapter(
+                        title: title, content: text, config: config,
+                        comments: mergedComments, showComments: showComments
+                    )
+                    try Task.checkCancellation()
+                    let slices = TextPaginator.paginate(attributedText: attributed, pageSize: effectiveSize, config: config)
+                    guard !slices.isEmpty else { throw BookProviderError.parseError(paginationErrorMsg) }
+                    let searchOffset = prepared.searchPosition.flatMap { ChapterBodyText.renderedOffset(for: $0, in: attributed) }
+                    let page = jumpToLastPage ? slices.count - 1 : TextPaginator.pageIndex(forCharOffset: max(0, searchOffset ?? targetCharOffset), in: slices)
+                    let scrollOffset = jumpToLastPage ? slices[page].range.location : (searchOffset ?? targetCharOffset)
+                    return PreparedChapterLayout(
+                        cleanedText: cleaned,
+                        displayTitle: title,
+                        displayText: text,
+                        baseComments: strippedComments,
+                        mergedComments: mergedComments,
+                        attributedText: attributed,
+                        slices: slices,
+                        pageIndex: page,
+                        scrollCharOffset: scrollOffset
+                    )
+                }
+
+                // Offload heavy regex replacement, Chinese conversion, and CoreText pagination off MainActor for substantial chapters.
+                if strippedForLocal.text.count >= 2500 {
+                    layout = try await Task.detached(priority: .userInitiated) {
+                        try buildLayout()
+                    }.value
+                } else {
+                    layout = try buildLayout()
+                }
             }
 
             guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData,
@@ -514,7 +566,9 @@ final class ReaderViewModel {
             let slices = layout.slices
             let page = layout.pageIndex
             activeTypographyConfig = config
-            verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
+            if settings.effectivePageTurnMode == .vertical {
+                verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
+            }
             let startsNewViewport = renderedChapterIndex != index
             currentChapterIndex = index
             rawChapterTitle = rawTitle

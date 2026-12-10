@@ -326,12 +326,13 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         }
         return ""
     }
+    private static let setCookieSeparatorRegex = try? NSRegularExpression(pattern: #",(?=\s*[^\s;,=]+=)"#)
+
     func captureResponseCookies(from response: HTTPURLResponse, url: URL, sourceKey: String? = nil) {
         // Foundation combines multiple Set-Cookie fields. Split cookie boundaries, not the
         // comma in Expires=Wed, 01 Jan...; Foundation still parses each standard cookie.
         let raw = response.allHeaderFields.first { "\($0.key)".lowercased() == "set-cookie" }.map { "\($0.value)" } ?? ""
-        let separator = try? NSRegularExpression(pattern: #",(?=\s*[^\s;,=]+=)"#)
-        let marked = separator?.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "\n") ?? raw
+        let marked = Self.setCookieSeparatorRegex?.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "\n") ?? raw
         let incoming = marked.components(separatedBy: "\n").flatMap { parseCookieLine($0, url: url, fromScript: false) }
         lock.withLock { mergeLocked(incoming, sourceKey: sourceKey, fromScript: false) }
     }

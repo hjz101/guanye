@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 37 icon slots remain available (including every Level-1 Settings row)
-        #expect(ThemeIconSlot.allCases.count == 37)
+        // All 39 icon slots remain available (including every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 39)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {
@@ -821,5 +821,117 @@ struct ThemePackTests {
         #expect(reloaded.isEnabled == true)
         #expect(reloaded.eInkEnabled == true)
         #expect(abs(reloaded.colorTemperature - 0.45) < 0.001)
+    }
+
+    @Test @MainActor func launchAnimationStoreImportExportThemeBindingAndDeletion() throws {
+        let suiteName = "test.launch.anim.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LaunchAnim-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let store = LaunchAnimationStore(defaults: defaults, directoryURL: tempDir)
+        #expect(store.isEnabled == true)
+        #expect(store.allItems.count == 3)
+        #expect(store.resolvedAnimation(forThemePackID: "any.pack").id == LaunchAnimationItem.builtInPageTurnID)
+
+        // Import third-party .guanyesplash package (HTML/CSS/SVG)
+        let starterURL = try store.exportStarterTemplateFile()
+        defer { try? FileManager.default.removeItem(at: starterURL) }
+        let importedHTML = try store.importFile(from: starterURL)
+        #expect(importedHTML.kind == .htmlBundle)
+        #expect(importedHTML.name.contains("星辰"))
+        #expect(store.customItems.count == 1)
+
+        // Import animated image (PNG/GIF) and export back as .guanyesplash round-trip
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+        let pngData = renderer.pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }
+        let importedImg = try store.importAnimatedImageData(pngData, fileExtension: "png", name: "测试动图")
+        #expect(importedImg.kind == .animatedImage)
+        #expect(store.mediaURL(for: importedImg) != nil)
+
+        let exportedPkgURL = try store.exportPackageFile(for: importedImg)
+        defer { try? FileManager.default.removeItem(at: exportedPkgURL) }
+        let reimported = try store.importFile(from: exportedPkgURL)
+        #expect(reimported.kind == .animatedImage)
+        #expect(reimported.name == "测试动图")
+
+        // Per-theme binding overrides global active animation
+        store.activeAnimationID = LaunchAnimationItem.builtInLiquidRippleID
+        store.bindAnimation(importedHTML.id, forThemePackID: "theme.cinnamoroll")
+        #expect(store.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == importedHTML.id)
+        #expect(store.resolvedAnimation(forThemePackID: "theme.other").id == LaunchAnimationItem.builtInLiquidRippleID)
+
+        // Persistence across reload
+        store.durationSeconds = 3.4
+        let reloaded = LaunchAnimationStore(defaults: defaults, directoryURL: tempDir)
+        #expect(reloaded.customItems.count == 3)
+        #expect(abs(reloaded.durationSeconds - 3.4) < 0.001)
+        #expect(reloaded.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == importedHTML.id)
+
+        // Deleting a bound custom animation cleans up bindings & falls back safely
+        reloaded.deleteCustomItem(id: importedHTML.id)
+        #expect(reloaded.boundAnimationID(forThemePackID: "theme.cinnamoroll") == nil)
+        #expect(reloaded.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == LaunchAnimationItem.builtInLiquidRippleID)
+    }
+
+    @Test @MainActor func loadingAnimationStoreImportExportThemeBindingAndStickerMotion() throws {
+        let suiteName = "test.loading.anim.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LoadAnim-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let store = LoadingAnimationStore(defaults: defaults, directoryURL: tempDir)
+        #expect(store.allItems.count == 4)
+        #expect(store.resolvedAnimation(forThemePackID: "any").id == LoadingAnimationItem.builtInFlipBookID)
+
+        // Import third-party .guanyeloader starter template
+        let starterURL = try store.exportStarterTemplateFile()
+        defer { try? FileManager.default.removeItem(at: starterURL) }
+        let importedHTML = try store.importFile(from: starterURL)
+        #expect(importedHTML.kind == .htmlBundle)
+
+        // Import transparent PNG sticker, switch motion to spin, and round-trip .guanyeloader
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16))
+        let pngData = renderer.pngData { ctx in
+            UIColor.systemCyan.setFill()
+            ctx.fill(CGRect(x: 2, y: 2, width: 12, height: 12))
+        }
+        let sticker = try store.importStickerImageData(pngData, fileExtension: "png", name: "玉桂狗贴纸", motion: .bounce)
+        #expect(sticker.kind == .customSticker)
+        #expect(store.cachedMediaImage(for: sticker) != nil)
+        store.updateStickerMotion(id: sticker.id, motion: .spin)
+
+        let exportedStickerPkg = try store.exportPackageFile(for: sticker)
+        defer { try? FileManager.default.removeItem(at: exportedStickerPkg) }
+        let reimportedSticker = try store.importFile(from: exportedStickerPkg)
+        #expect(reimportedSticker.kind == .customSticker)
+        #expect(reimportedSticker.stickerMotion == .spin)
+
+        // Custom loading caption & per-theme binding
+        store.customLoadingText = "正在翻找书页…"
+        #expect(store.resolvedLoadingCaption(fallback: "加载中") == "正在翻找书页…")
+        store.activeAnimationID = LoadingAnimationItem.builtInOrbitRingID
+        store.bindAnimation(sticker.id, forThemePackID: "theme.cinnamoroll")
+        #expect(store.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == sticker.id)
+        #expect(store.resolvedAnimation(forThemePackID: "theme.default").id == LoadingAnimationItem.builtInOrbitRingID)
+
+        // Reload persistence & deletion cleanup
+        let reloaded = LoadingAnimationStore(defaults: defaults, directoryURL: tempDir)
+        #expect(reloaded.customItems.count == 3)
+        #expect(reloaded.customLoadingText == "正在翻找书页…")
+        #expect(reloaded.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == sticker.id)
+
+        reloaded.deleteCustomItem(id: sticker.id)
+        #expect(reloaded.boundAnimationID(forThemePackID: "theme.cinnamoroll") == nil)
+        #expect(reloaded.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == LoadingAnimationItem.builtInOrbitRingID)
     }
 }

@@ -125,11 +125,11 @@ struct ReaderView: View {
                 updateReadingSession()
             }
             .onChange(of: settings.keepScreenAwake) { _, awake in
-                UIApplication.shared.isIdleTimerDisabled = awake && !appPrivacyLocked
+                UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging) && !appPrivacyLocked
             }
             .onChange(of: appPrivacyLocked) { _, locked in
                 viewModel?.setPrivacyLocked(locked)
-                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !locked
+                UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging) && !locked
                 if locked {
                     volumeMonitor.stop()
                     stopAutoPaging()
@@ -193,9 +193,10 @@ struct ReaderView: View {
         }
         .overlay {
             if vm.isLoading {
-                ProgressView()
-                    .padding(18)
-                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                AppLoadingIndicator(text: "正在载入章节…")
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 18)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
         .overlay {

@@ -14,6 +14,8 @@ extension ReaderSettingsSheet {
                 brightnessStrip
             }
 
+            eyeCareQuickStrip
+
             LazyVGrid(columns: twoColumns, spacing: 10) {
                 typographyBentoTile
                 appearanceBentoTile
@@ -53,6 +55,74 @@ extension ReaderSettingsSheet {
                 .frame(width: 34, alignment: .trailing)
         }
         .padding(.horizontal, 14)
+        .frame(height: 44)
+        .liquidGlassSurface(palette, in: Capsule())
+    }
+
+    // MARK: - In-Reader Quick Eye Care & E-Ink Strip
+
+    private var eyeCareQuickStrip: some View {
+        @Bindable var eyeCare = eyeCare
+
+        return HStack(spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    eyeCare.isEnabled.toggle()
+                    if !eyeCare.isEnabled && eyeCare.eInkEnabled {
+                        onTypographyChanged()
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: eyeCare.isEnabled ? "eye.fill" : "eye")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text("护眼")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(eyeCare.isEnabled ? palette.primaryButtonFg : palette.inkPrimary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .background(
+                    eyeCare.isEnabled ? palette.accent : palette.cardElevated.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    eyeCare.eInkEnabled.toggle()
+                    onTypographyChanged()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "book.pages.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("墨水屏")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(eyeCare.isEnabled && eyeCare.eInkEnabled ? palette.primaryButtonFg : palette.inkPrimary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .background(
+                    eyeCare.isEnabled && eyeCare.eInkEnabled ? palette.accent : palette.cardElevated.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+
+            Slider(value: $eyeCare.colorTemperature, in: -1.0...1.0, step: 0.04)
+                .tint(palette.accent)
+                .onChange(of: eyeCare.colorTemperature) { _, _ in
+                    if !eyeCare.isEnabled { eyeCare.isEnabled = true }
+                }
+
+            Text("\(eyeCare.resolvedKelvin)K")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.inkMuted)
+                .frame(width: 40, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
         .frame(height: 44)
         .liquidGlassSurface(palette, in: Capsule())
     }

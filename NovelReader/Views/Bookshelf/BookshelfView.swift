@@ -95,10 +95,6 @@ struct BookshelfView: View {
         }
     }
 
-    private var orderedBooks: [Book] {
-        sortedBooks(books)
-    }
-
     /// Unsorted group + search match set used for O(N) category counts without redundant sorting.
     private var unsortedBaseFilteredBooks: [Book] {
         let byGroup: [Book]
@@ -183,16 +179,18 @@ struct BookshelfView: View {
                                 searchField
                             }
 
+                            let displayedBooks = filteredBooks
+
                             if isBatchEditing {
-                                batchEditToolbar
+                                batchEditToolbar(books: displayedBooks)
                             }
 
                             if settings.shelfLayoutMode == .spine3D && !isBatchEditing {
-                                if filteredBooks.isEmpty {
+                                if displayedBooks.isEmpty {
                                     emptyFilteredShelfView
                                 } else {
                                     Bookshelf3DSpineCarouselView(
-                                        books: filteredBooks,
+                                        books: displayedBooks,
                                         palette: palette,
                                         shelfNamespace: shelfNamespace,
                                         openingBookID: openingBookRequest?.book.id,
@@ -214,19 +212,19 @@ struct BookshelfView: View {
                                                 .fill(palette.cardBorder.opacity(0.6))
                                                 .frame(height: 0.7)
                                         }
-                                        woodenShelfGrid
+                                        woodenShelfGrid(books: displayedBooks)
                                     }
                                     .padding(.top, 4)
                                 }
                             } else {
-                                if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = orderedBooks.first {
+                                if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = displayedBooks.first {
                                     heroReadingCard(book: heroBook)
                                 }
 
                                 if settings.shelfLayoutMode == .list && !isBatchEditing {
-                                    linenListSection
+                                    linenListSection(books: displayedBooks)
                                 } else {
-                                    woodenShelfGrid
+                                    woodenShelfGrid(books: displayedBooks)
                                 }
                             }
                         }
@@ -344,9 +342,10 @@ struct BookshelfView: View {
             }
             .overlay {
                 if isProcessingImport {
-                    ProgressView("正在装帧入架...")
-                        .padding(22)
-                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    AppLoadingIndicator(text: "正在装帧入架…")
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 20)
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
             }
             .alert("导入失败", isPresented: Binding(

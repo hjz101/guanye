@@ -2,16 +2,16 @@ import SwiftData
 import SwiftUI
 
 extension BookshelfView {
-    var batchEditToolbar: some View {
+    func batchEditToolbar(books list: [Book]) -> some View {
         HStack(spacing: 10) {
             Button {
-                if selectedBookIDs.count == filteredBooks.count {
+                if selectedBookIDs.count == list.count {
                     selectedBookIDs.removeAll()
                 } else {
-                    selectedBookIDs = Set(filteredBooks.map(\.id))
+                    selectedBookIDs = Set(list.map(\.id))
                 }
             } label: {
-                Text(selectedBookIDs.count == filteredBooks.count && !filteredBooks.isEmpty ? "全不选" : "全选")
+                Text(selectedBookIDs.count == list.count && !list.isEmpty ? "全不选" : "全选")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.accent)
             }
@@ -68,10 +68,10 @@ extension BookshelfView {
         .studyCard(palette, cornerRadius: 16)
     }
 
-    private var shelfSectionHeader: some View {
+    private func shelfSectionHeader(displayedCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(filteredBooks.count)）")
+                Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(displayedCount)）")
                     .font(.bookSerif(size: 17, weight: .semibold))
                     .foregroundStyle(palette.inkSecondary)
 
@@ -263,14 +263,13 @@ extension BookshelfView {
 
     // MARK: - Wooden Bookshelf Ledges (3 books per plank)
 
-    var woodenShelfGrid: some View {
-        let list = filteredBooks
+    func woodenShelfGrid(books list: [Book]) -> some View {
         let chunked = stride(from: 0, to: list.count, by: 3).map { start in
             Array(list[start..<min(start + 3, list.count)])
         }
 
         return LazyVStack(alignment: .leading, spacing: 14) {
-            shelfSectionHeader
+            shelfSectionHeader(displayedCount: list.count)
 
             if chunked.isEmpty {
                 emptyFilteredShelfView
@@ -319,10 +318,9 @@ extension BookshelfView {
         }
     }
 
-    var linenListSection: some View {
-        let list = filteredBooks
-        return LazyVStack(alignment: .leading, spacing: 12) {
-            shelfSectionHeader
+    func linenListSection(books list: [Book]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            shelfSectionHeader(displayedCount: list.count)
 
             if list.isEmpty {
                 emptyFilteredShelfView

@@ -32,6 +32,7 @@ struct ReaderSettingsSheet: View {
     @State var showHighlightRules = false
     @State var showOfflineDownloads = false
     @State var highlightRuleStore = HighlightRuleStore.shared
+    @State var eyeCare = EyeCareSettingsStore.shared
     /// Cell being edited in the 3×3 tap grid; nil means the editor is closed.
     @State var editingTapCell: (row: Int, column: Int)? = nil
 

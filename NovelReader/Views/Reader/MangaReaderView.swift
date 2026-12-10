@@ -108,13 +108,7 @@ struct MangaReaderView: View {
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
             } else if isLoadingInitial && loadedSections.isEmpty {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .tint(palette.accent)
-                    Text("正在解析本话漫画图片…")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                }
+                AppLoadingIndicator(text: "正在解析本话漫画图片…")
             } else if let initialErrorMessage, loadedSections.isEmpty {
                 VStack(spacing: 14) {
                     Image(systemName: "photo.badge.exclamationmark")

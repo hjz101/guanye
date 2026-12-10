@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
     @State private var eyeCare = EyeCareSettingsStore.shared
+    @State private var launchAnimationStore = LaunchAnimationStore.shared
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -245,6 +246,21 @@ struct SettingsView: View {
                         Divider().opacity(0.28).padding(.leading, 44)
 
                         NavigationLink {
+                            LaunchAnimationSettingsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsLaunchAnimation,
+                                title: "启动与加载动画",
+                                badge: launchAnimationStore.statusBadgeText(forThemePackID: activePack.id),
+                                accentBadge: launchAnimationStore.isEnabled
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
                             TTSEngineConfigView()
                         } label: {
                             SettingsCompactRow(
@@ -363,6 +379,32 @@ struct SettingsView: View {
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
+                        Menu {
+                            ForEach(0...ReaderSettingsStore.maxChapterPreloadCount, id: \.self) { count in
+                                Button {
+                                    settings.chapterPreloadCount = count
+                                } label: {
+                                    if settings.chapterPreloadCount == count {
+                                        Label(Self.chapterCacheOptionTitle(count), systemImage: "checkmark")
+                                    } else {
+                                        Text(Self.chapterCacheOptionTitle(count))
+                                    }
+                                }
+                            }
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsChapterCache,
+                                title: "章节缓存",
+                                badge: settings.chapterPreloadBadgeText,
+                                accentBadge: settings.chapterPreloadCount > 0,
+                                trailingIcon: "chevron.up.chevron.down"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
                         NavigationLink {
                             CacheStorageView()
                         } label: {
@@ -439,12 +481,17 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showTypographySheet) {
                 ReaderSettingsSheet(showHeaderPreview: true) {}
-                    .presentationDetents([.height(486), .large])
+                    .presentationDetents([.height(540), .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
+            .task {
+                let bytes = await Task.detached(priority: .utility) {
+                    CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
+                }.value
+                coverCacheBytes = bytes
+            }
             .onAppear {
-                coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
                 detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
             }
         }
@@ -602,6 +649,15 @@ struct SettingsView: View {
         .groupedStudyCard(palette)
     }
 
+    private static func chapterCacheOptionTitle(_ count: Int) -> String {
+        switch count {
+        case 0: return "关闭（不自动预缓存）"
+        case 2: return "缓存 2 章（默认）"
+        case 3: return "缓存 3 章（流畅）"
+        default: return "缓存 \(count) 章"
+        }
+    }
+
     private func settingsGroupCard<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
@@ -622,13 +678,15 @@ private struct SettingsCompactRow: View {
     let title: String
     var badge: String? = nil
     var accentBadge: Bool = false
+    var trailingIcon: String = "chevron.right"
 
     init(
         palette: AppSkinPalette,
         slot: ThemeIconSlot,
         title: String,
         badge: String? = nil,
-        accentBadge: Bool = false
+        accentBadge: Bool = false,
+        trailingIcon: String = "chevron.right"
     ) {
         self.palette = palette
         self.icon = slot.defaultSymbol
@@ -636,6 +694,7 @@ private struct SettingsCompactRow: View {
         self.title = title
         self.badge = badge
         self.accentBadge = accentBadge
+        self.trailingIcon = trailingIcon
     }
 
     init(
@@ -643,7 +702,8 @@ private struct SettingsCompactRow: View {
         systemImage: String,
         title: String,
         badge: String? = nil,
-        accentBadge: Bool = false
+        accentBadge: Bool = false,
+        trailingIcon: String = "chevron.right"
     ) {
         self.palette = palette
         self.icon = systemImage
@@ -651,6 +711,7 @@ private struct SettingsCompactRow: View {
         self.title = title
         self.badge = badge
         self.accentBadge = accentBadge
+        self.trailingIcon = trailingIcon
     }
 
     var body: some View {
@@ -679,7 +740,7 @@ private struct SettingsCompactRow: View {
                     .lineLimit(1)
             }
 
-            Image(systemName: "chevron.right")
+            Image(systemName: trailingIcon)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(palette.settingsSubtitleColor.opacity(0.65))
         }

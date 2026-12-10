@@ -116,17 +116,19 @@ extension ReaderView {
         guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
         stopAutoPaging()
         isAutoPaging = true
+        UIApplication.shared.isIdleTimerDisabled = true
         autoPageTask = Task {
             while !Task.isCancelled && isAutoPaging {
                 let seconds = max(2.0, settings.autoPageIntervalSeconds)
                 try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled || !isAutoPaging { break }
                 guard vm.currentPrivacyGeneration() == privacyGeneration, !vm.isPrivacyLocked else {
-                    isAutoPaging = false
+                    stopAutoPaging()
                     break
                 }
                 if vm.currentChapterIndex + 1 >= vm.chapters.count && vm.currentPageIndex + 1 >= vm.pageSlices.count {
-                    isAutoPaging = false
+                    stopAutoPaging()
+                    showQuickToast("已自动翻至最后一页")
                     break
                 }
                 await vm.turnPageForward()
@@ -138,6 +140,7 @@ extension ReaderView {
         autoPageTask?.cancel()
         autoPageTask = nil
         isAutoPaging = false
+        UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
     }
 
     private var activeScreen: UIScreen? {

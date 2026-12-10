@@ -164,9 +164,7 @@ extension DiscoverView {
     ) -> some View {
         if (shelf.isLoading || !shelf.hasLoaded) && shelf.books.isEmpty {
             HStack(spacing: 10) {
-                ProgressView()
-                    .tint(palette.accent)
-                    .scaleEffect(0.85)
+                AppLoadingIndicator(compact: true)
                 Text("正在拉取「\(shelf.title)」...")
                     .font(.caption)
                     .foregroundStyle(palette.inkSecondary)
@@ -364,8 +362,8 @@ extension DiscoverView {
     }
 
     func loadingPlaceholderCard(text: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().tint(palette.accent)
+        HStack(spacing: 12) {
+            AppLoadingIndicator(compact: true)
             Text(text)
                 .font(.subheadline)
                 .foregroundStyle(palette.inkSecondary)

@@ -51,11 +51,12 @@ struct ThemeAssetLibraryView: View {
         case texture = "底纹"
         case icon = "图标"
         case svg = "SVG"
+        case launchAnimation = "动效"
         var id: String { rawValue }
 
         var assetKind: ThemeAssetKind? {
             switch self {
-            case .all: return nil
+            case .all, .launchAnimation: return nil
             case .wallpaper: return .wallpaper
             case .texture: return .texture
             case .icon: return .icon
@@ -64,6 +65,8 @@ struct ThemeAssetLibraryView: View {
         }
     }
 
+    @State private var launchStore = LaunchAnimationStore.shared
+    @State private var loaderStore = LoadingAnimationStore.shared
     @State private var selectedFilter: FilterTab = .all
     @State private var wallpaperPickerItems: [PhotosPickerItem] = []
     @State private var texturePickerItems: [PhotosPickerItem] = []
@@ -72,6 +75,10 @@ struct ThemeAssetLibraryView: View {
     @State private var showTexturePicker = false
     @State private var showIconPicker = false
     @State private var showSVGImportSheet = false
+    @State private var showLaunchFileImporter = false
+    @State private var showLoaderFileImporter = false
+    @State private var previewLaunchItem: LaunchAnimationItem?
+    @State private var launchExportURL: URL?
     @State private var renamingAsset: ThemeLibraryAsset?
     @State private var renameDraft = ""
     @State private var statusMessage: String?
@@ -127,27 +134,30 @@ struct ThemeAssetLibraryView: View {
                     .studyCard(palette, cornerRadius: 14)
                 }
 
-                // Segmented Filter Capsule
-                HStack(spacing: 4) {
-                    ForEach(FilterTab.allCases) { tab in
-                        let selected = (selectedFilter == tab)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                selectedFilter = tab
+                // Segmented Filter Capsule (horizontally scrollable for compact screens)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(FilterTab.allCases) { tab in
+                            let selected = (selectedFilter == tab)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    selectedFilter = tab
+                                }
+                            } label: {
+                                Text(tab.rawValue)
+                                    .font(.caption.weight(selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
+                                    .contentShape(Capsule())
+                                    .background(selected ? palette.cardSurface : .clear, in: Capsule())
                             }
-                        } label: {
-                            Text(tab.rawValue)
-                                .font(.caption.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .contentShape(Capsule())
-                                .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(4)
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
-                .padding(4)
-                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
                 if selectedFilter == .all || selectedFilter == .wallpaper {
                     wallpaperSection
@@ -163,6 +173,11 @@ struct ThemeAssetLibraryView: View {
 
                 if selectedFilter == .all || selectedFilter == .svg {
                     svgSection
+                }
+
+                if selectedFilter == .all || selectedFilter == .launchAnimation {
+                    launchAnimationSection
+                    loadingAnimationSection
                 }
 
                 storageSummaryBar
@@ -197,6 +212,16 @@ struct ThemeAssetLibraryView: View {
                         showSVGImportSheet = true
                     } label: {
                         Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
+                    }
+                    Button {
+                        showLaunchFileImporter = true
+                    } label: {
+                        Label("导入启动动画（视频 / GIF / .guanyesplash）", systemImage: "sparkles.tv")
+                    }
+                    Button {
+                        showLoaderFileImporter = true
+                    } label: {
+                        Label("导入加载动画（GIF / 贴纸 / .guanyeloader）", systemImage: "rays")
                     }
                     Divider()
                     Button(action: collectFromCustomThemes) {
@@ -242,6 +267,40 @@ struct ThemeAssetLibraryView: View {
                     return nil
                 } catch {
                     return error.localizedDescription
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showLaunchFileImporter,
+            allowedContentTypes: Self.launchImportTypes,
+            allowsMultipleSelection: false,
+            onCompletion: handleLaunchAnimationImport
+        )
+        .fileImporter(
+            isPresented: $showLoaderFileImporter,
+            allowedContentTypes: LaunchAnimationSettingsView.supportedLoaderImportTypes,
+            allowsMultipleSelection: false,
+            onCompletion: handleLoadingAnimationImport
+        )
+        .fullScreenCover(item: $previewLaunchItem) { item in
+            LaunchAnimationOverlayView(
+                item: item,
+                store: launchStore,
+                palette: palette,
+                duration: launchStore.durationSeconds,
+                allowSkip: true,
+                muteVideo: launchStore.muteVideoAudio
+            ) {
+                previewLaunchItem = nil
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { launchExportURL != nil },
+            set: { if !$0 { launchExportURL = nil } }
+        )) {
+            if let launchExportURL {
+                ShareActivitySheet(activityItems: [launchExportURL]) {
+                    self.launchExportURL = nil
                 }
             }
         }
@@ -529,6 +588,214 @@ struct ThemeAssetLibraryView: View {
         }
         .padding(14)
         .studyCard(palette, cornerRadius: 14)
+    }
+
+    private static var launchImportTypes: [UTType] {
+        var types: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .gif, .png, .webP, .html, .svg, .json, .data]
+        if let custom = UTType(filenameExtension: "guanyesplash") {
+            types.insert(custom, at: 0)
+        }
+        return types
+    }
+
+    private func handleLaunchAnimationImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let err):
+            statusMessage = "导入启动动画失败：\(err.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            do {
+                let item = try launchStore.importFile(from: url)
+                statusMessage = "已导入启动动画「\(item.name)」至素材库"
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private var launchAnimationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("自定义启动动画", count: launchStore.customItems.count, actionTitle: "+ 导入") {
+                showLaunchFileImporter = true
+            }
+
+            if launchStore.customItems.isEmpty {
+                emptyPlaceholder(
+                    icon: "sparkles.tv",
+                    text: "暂无第三方启动动画，支持导入 MP4/MOV、GIF/APNG、HTML/SVG 与 .guanyesplash"
+                )
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(launchStore.customItems) { item in
+                        launchAnimationCard(item)
+                    }
+                }
+            }
+        }
+    }
+
+    private func launchAnimationCard(_ item: LaunchAnimationItem) -> some View {
+        let isActive = (launchStore.activeAnimationID == item.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isActive ? palette.accent.opacity(0.16) : palette.cardElevated)
+                VStack(spacing: 4) {
+                    Image(systemName: item.kind.systemImage)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(isActive ? palette.accent : palette.inkPrimary)
+                    Text(item.kind.badgeTitle)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .frame(height: 84)
+            .onTapGesture {
+                previewLaunchItem = item
+            }
+
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(isActive ? "当前默认" : "长按管理 / 点图预览")
+                        .font(.caption2)
+                        .foregroundStyle(isActive ? palette.accent : palette.inkMuted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                Button {
+                    launchStore.activeAnimationID = item.id
+                    launchStore.isEnabled = true
+                    statusMessage = "已将「\(item.name)」设为全局启动动画"
+                } label: {
+                    Text(isActive ? "已用" : "启用")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isActive ? palette.primaryButtonFg : palette.accent)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 26)
+                        .background(isActive ? palette.accent : palette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 2)
+        }
+        .padding(8)
+        .studyCard(palette, cornerRadius: 16)
+        .contextMenu {
+            Button {
+                previewLaunchItem = item
+            } label: {
+                Label("全屏预览", systemImage: "play.fill")
+            }
+            Button {
+                if let url = try? launchStore.exportPackageFile(for: item) {
+                    launchExportURL = url
+                }
+            } label: {
+                Label("导出 .guanyesplash", systemImage: "square.and.arrow.up")
+            }
+            Button(role: .destructive) {
+                launchStore.deleteCustomItem(id: item.id)
+                statusMessage = "已删除启动动画「\(item.name)」"
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
+    }
+
+    private func handleLoadingAnimationImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let err):
+            statusMessage = "导入加载动画失败：\(err.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            do {
+                let item = try loaderStore.importFile(from: url)
+                statusMessage = "已导入加载动画「\(item.name)」至素材库"
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private var loadingAnimationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("自定义加载动画", count: loaderStore.customItems.count, actionTitle: "+ 导入") {
+                showLoaderFileImporter = true
+            }
+
+            if loaderStore.customItems.isEmpty {
+                emptyPlaceholder(
+                    icon: "rays",
+                    text: "暂无第三方加载动画，支持导入 GIF/APNG、透明 PNG 贴纸、HTML/SVG 与 .guanyeloader"
+                )
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(loaderStore.customItems) { item in
+                        loadingAnimationCard(item)
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadingAnimationCard(_ item: LoadingAnimationItem) -> some View {
+        let isActive = (loaderStore.activeAnimationID == item.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isActive ? palette.accent.opacity(0.14) : palette.cardElevated)
+                AppLoadingIndicator(compact: false, explicitItem: item)
+            }
+            .frame(height: 84)
+
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(isActive ? "当前默认" : item.kind.badgeTitle)
+                        .font(.caption2)
+                        .foregroundStyle(isActive ? palette.accent : palette.inkMuted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                Button {
+                    loaderStore.activeAnimationID = item.id
+                    statusMessage = "已将「\(item.name)」设为全局加载动画"
+                } label: {
+                    Text(isActive ? "已用" : "启用")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isActive ? palette.primaryButtonFg : palette.accent)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 26)
+                        .background(isActive ? palette.accent : palette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 2)
+        }
+        .padding(8)
+        .studyCard(palette, cornerRadius: 16)
+        .contextMenu {
+            Button {
+                if let url = try? loaderStore.exportPackageFile(for: item) {
+                    launchExportURL = url
+                }
+            } label: {
+                Label("导出 .guanyeloader", systemImage: "square.and.arrow.up")
+            }
+            Button(role: .destructive) {
+                loaderStore.deleteCustomItem(id: item.id)
+                statusMessage = "已删除加载动画「\(item.name)」"
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
     }
 
     private func collectFromCustomThemes() {

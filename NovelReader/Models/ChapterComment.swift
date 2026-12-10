@@ -384,8 +384,13 @@ enum ChapterCommentParser {
         )
     }
 
+    private static let rawImgTagRegex = try? NSRegularExpression(pattern: #"<img\b[^>]*>"#, options: [.caseInsensitive])
+    private static let secondQuotedArgRegex = try? NSRegularExpression(pattern: #"['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
+    private static let qidianParaURLRegex = try? NSRegularExpression(pattern: #"showQdCmt\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
+    private static let qidianChapterURLRegex = try? NSRegularExpression(pattern: #"showQdChapter\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
+
     private static func protectRawImageTags(in html: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"<img\b[^>]*>"#, options: [.caseInsensitive]) else {
+        guard let regex = Self.rawImgTagRegex else {
             return html
         }
         let ns = html as NSString
@@ -413,8 +418,7 @@ enum ChapterCommentParser {
     }
 
     private static func extractSecondQuotedArg(in text: String) -> String? {
-        let pattern = #"['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = Self.secondQuotedArgRegex,
               let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
               match.numberOfRanges >= 3 else {
             return nil
@@ -449,8 +453,7 @@ enum ChapterCommentParser {
     private static func synthesizeQidianParaURL(from src: String, baseURL: String?) -> String? {
         guard let baseURL, !baseURL.isEmpty else { return nil }
         let cleanBase = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
-        let pattern = #"showQdCmt\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = Self.qidianParaURLRegex,
               let match = regex.firstMatch(in: src, range: NSRange(location: 0, length: (src as NSString).length)),
               match.numberOfRanges >= 4 else {
             return nil
@@ -465,8 +468,7 @@ enum ChapterCommentParser {
     private static func synthesizeQidianChapterURL(from src: String, baseURL: String?) -> String? {
         guard let baseURL, !baseURL.isEmpty else { return nil }
         let cleanBase = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
-        let pattern = #"showQdChapter\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = Self.qidianChapterURLRegex,
               let match = regex.firstMatch(in: src, range: NSRange(location: 0, length: (src as NSString).length)),
               match.numberOfRanges >= 3 else {
             return nil

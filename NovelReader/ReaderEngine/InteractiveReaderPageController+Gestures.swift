@@ -7,6 +7,7 @@ extension InteractiveReaderPageContainerController {
         guard gestureRecognizer === panRecognizer,
               let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let state else { return true }
+        if state.hasActiveTextSelection { return false }
         let velocity = pan.velocity(in: view)
         if state.pageTurnMode.isVerticalPaged {
             return abs(velocity.y) > abs(velocity.x)

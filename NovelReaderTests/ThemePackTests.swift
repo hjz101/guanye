@@ -733,5 +733,26 @@ struct ThemePackTests {
         #expect(cssBox?.borders.top.width == 2)
         #expect(cssBox?.borders.top.color != nil)
         #expect(cssBox?.backgroundColor != nil)
+
+        // Verify card background & custom SVG ornament collect cleanly into ThemeAssetLibrary with deduplication
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeCardLib-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = ThemeAssetStore(directoryURL: tempDir)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let imgData = renderer.pngData { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let savedBg = try store.saveImage(from: imgData)
+        var collectPack = decoded
+        collectPack.chrome.settingsCard.backgroundImageFilename = savedBg
+        collectPack.chrome.settingsCard.decorationSVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"6\" fill=\"{{accent}}\"/></svg>"
+
+        let addedFirst = store.collectAssets(from: collectPack)
+        #expect(addedFirst == 2)
+        #expect(store.protectedLibraryFilenames().contains(savedBg))
+        #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).count == 1)
+        #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).first?.svgContent?.contains("var(--accent)") == true)
+        #expect(store.collectAssets(from: collectPack) == 0)
     }
 }

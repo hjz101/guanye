@@ -18,9 +18,10 @@ struct ThemeLibrarySVGPreview: View {
             secondaryInkHex: UIColor(palette.inkSecondary).hexString,
             paperHex: UIColor(palette.cardSurface).hexString
         )
+        let normalizedXML = svgXML.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
         Group {
             if let img = ReaderSVGRenderer.shared.rasterize(
-                xml: svgXML,
+                xml: normalizedXML,
                 size: size,
                 tokens: tokens,
                 scale: UITraitCollection.current.displayScale
@@ -179,6 +180,10 @@ struct ThemeAssetLibraryView: View {
                         showSVGImportSheet = true
                     } label: {
                         Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
+                    }
+                    Divider()
+                    Button(action: collectFromCustomThemes) {
+                        Label("从现有主题一键收录", systemImage: "tray.and.arrow.down.fill")
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -481,6 +486,17 @@ struct ThemeAssetLibraryView: View {
         }
         .padding(14)
         .studyCard(palette, cornerRadius: 14)
+    }
+
+    private func collectFromCustomThemes() {
+        var totalAdded = 0
+        for pack in themeManager.customPacks {
+            totalAdded += themeManager.collectAssetsIntoLibrary(from: pack)
+        }
+        storageBytes = themeManager.assetStore.totalStorageBytes()
+        statusMessage = totalAdded > 0
+            ? "已从现有自定义主题收录 \(totalAdded) 项壁纸、图标与 SVG"
+            : "现有自定义主题中的资源均已在素材库中"
     }
 
     private func importPhotoItems(_ items: [PhotosPickerItem], kind: ThemeAssetKind) async {

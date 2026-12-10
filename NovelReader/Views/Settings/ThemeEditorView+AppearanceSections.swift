@@ -798,7 +798,25 @@ extension ThemeEditorView {
                     }
                 }
 
-                if cardCfg.backgroundImageFilename != nil {
+                if let bgFilename = cardCfg.backgroundImageFilename {
+                    Button {
+                        let themeTitle = session.draft.name.isEmpty ? "主题" : session.draft.name
+                        _ = try? themeManager.assetStore.registerExistingFile(
+                            filename: bgFilename,
+                            kind: .wallpaper,
+                            name: "\(themeTitle) · 栏目底纹"
+                        )
+                        themeManager.bumpAssetLibraryRevision()
+                        feedbackNotice = "已将该卡片底纹收录进主题素材库"
+                    } label: {
+                        Label("收录进主题素材库", systemImage: "tray.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.accent)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(editorChromePalette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
                     labeledSlider("底纹显示浓度", valueText: "\(themeSafeInt(cardCfg.backgroundImageOpacity * 100))%") {
                         Slider(value: $session.draft.chrome.settingsCard.backgroundImageOpacity, in: 0.05...0.75, step: 0.05)
                             .tint(editorChromePalette.accent)
@@ -815,7 +833,24 @@ extension ThemeEditorView {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
-                    if cardCfg.decorationSVG != nil {
+                    if let rawSVG = cardCfg.decorationSVG, !rawSVG.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("收录进库") {
+                            let themeTitle = session.draft.name.isEmpty ? "主题" : session.draft.name
+                            do {
+                                _ = try themeManager.assetStore.saveLibrarySVG(
+                                    name: "\(themeTitle) · 栏目角花",
+                                    rawSVG: rawSVG
+                                )
+                                themeManager.bumpAssetLibraryRevision()
+                                feedbackNotice = "已将该 SVG 角花收录进主题素材库"
+                            } catch {
+                                feedbackNotice = error.localizedDescription
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .buttonStyle(.plain)
+
                         Button("清除") {
                             session.draft.chrome.settingsCard.decorationSVG = nil
                         }

@@ -5,6 +5,7 @@ import UIKit
 
 enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case wallpaper
+    case texture
     case icon
     case svg
 
@@ -13,6 +14,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .wallpaper: return "壁纸"
+        case .texture: return "底纹"
         case .icon: return "图标"
         case .svg: return "SVG 装饰"
         }
@@ -20,15 +22,17 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var sectionTitle: String {
         switch self {
-        case .wallpaper: return "壁纸与纸纹"
+        case .wallpaper: return "壁纸"
+        case .texture: return "卡片与纸张底纹"
         case .icon: return "自定义图标"
-        case .svg: return "SVG 气泡与章头装饰"
+        case .svg: return "SVG 装饰与角花"
         }
     }
 
     var systemImage: String {
         switch self {
         case .wallpaper: return "photo.on.rectangle.angled"
+        case .texture: return "square.grid.3x3.fill"
         case .icon: return "app.grid"
         case .svg: return "scribble.variable"
         }
@@ -143,6 +147,30 @@ struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
             svgContent: ReaderCSSTemplates.quoteMarkSVG,
             createdAt: .distantPast,
             isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000006")!,
+            kind: .svg,
+            name: "星芒角花",
+            svgContent: SettingsCardThemeConfig.starterCornerSVGs[0].xml.replacingOccurrences(of: "{{accent}}", with: "var(--accent)"),
+            createdAt: .distantPast,
+            isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000007")!,
+            kind: .svg,
+            name: "花瓣云纹",
+            svgContent: SettingsCardThemeConfig.starterCornerSVGs[1].xml.replacingOccurrences(of: "{{accent}}", with: "var(--accent)"),
+            createdAt: .distantPast,
+            isBuiltIn: true
+        ),
+        ThemeLibraryAsset(
+            id: UUID(uuidString: "A1000000-0000-4000-8000-000000000008")!,
+            kind: .svg,
+            name: "书签丝带",
+            svgContent: SettingsCardThemeConfig.starterCornerSVGs[2].xml.replacingOccurrences(of: "{{accent}}", with: "var(--accent)"),
+            createdAt: .distantPast,
+            isBuiltIn: true
         )
     ]
 }
@@ -220,6 +248,12 @@ extension ThemeAssetStore {
     }
 
     @discardableResult
+    func importLibraryTexture(from rawData: Data, name: String? = nil) throws -> ThemeLibraryAsset {
+        let filename = try saveImage(from: rawData, maxDimension: 1200)
+        return try registerExistingFile(filename: filename, kind: .texture, name: name ?? defaultAssetName(for: .texture))
+    }
+
+    @discardableResult
     func importLibraryIcon(from rawData: Data, name: String? = nil) throws -> ThemeLibraryAsset {
         let filename = try saveIconImage(from: rawData)
         return try registerExistingFile(filename: filename, kind: .icon, name: name ?? defaultAssetName(for: .icon))
@@ -227,7 +261,8 @@ extension ThemeAssetStore {
 
     @discardableResult
     func saveLibrarySVG(name: String, rawSVG: String) throws -> ThemeLibraryAsset {
-        guard let cleaned = ReaderSVGRenderer.extractSVGXML(from: rawSVG) else {
+        let normalized = rawSVG.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
+        guard let cleaned = ReaderSVGRenderer.extractSVGXML(from: normalized) else {
             throw NSError(
                 domain: "ThemeAssetLibrary",
                 code: 10,
@@ -236,11 +271,14 @@ extension ThemeAssetStore {
         }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = trimmedName.isEmpty ? defaultAssetName(for: .svg) : trimmedName
-        let asset = ThemeLibraryAsset(kind: .svg, name: finalName, svgContent: cleaned)
 
         libraryLock.lock()
         defer { libraryLock.unlock() }
         var items = loadManifestLocked()
+        if let existing = items.first(where: { $0.kind == .svg && $0.svgContent == cleaned }) {
+            return existing
+        }
+        let asset = ThemeLibraryAsset(kind: .svg, name: finalName, svgContent: cleaned)
         items.insert(asset, at: 0)
         try saveManifestLocked(items)
         return asset
@@ -295,7 +333,7 @@ extension ThemeAssetStore {
         }
     }
 
-    /// Registers all wallpaper and icon files referenced by `pack` into the shared asset library.
+    /// Registers all wallpaper, card texture, icon, and custom SVG assets referenced by `pack` into the shared asset library.
     /// Returns the number of newly registered library items.
     @discardableResult
     func collectAssets(from pack: ThemePack) -> Int {
@@ -303,6 +341,7 @@ extension ThemeAssetStore {
         let pairs: [(String?, ThemeAssetKind, String)] = [
             (pack.chrome.backgroundImageFilename, .wallpaper, "\(pack.name) · 全局浅色壁纸"),
             (pack.chrome.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 全局深色壁纸"),
+            (pack.chrome.settingsCard.backgroundImageFilename, .texture, "\(pack.name) · 栏目卡片底纹"),
             (pack.readerPaper.backgroundImageFilename, .wallpaper, "\(pack.name) · 阅读日间壁纸"),
             (pack.readerPaper.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 阅读夜间壁纸")
         ]
@@ -321,6 +360,16 @@ extension ThemeAssetStore {
                 added += 1
             }
         }
+        if let rawSVG = pack.chrome.settingsCard.decorationSVG {
+            let normalized = rawSVG.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
+            if let cleaned = ReaderSVGRenderer.extractSVGXML(from: normalized) {
+                let existingSVGs = Set(libraryAssets(kind: .svg, includeBuiltInSVG: true).compactMap(\.svgContent))
+                if !existingSVGs.contains(cleaned),
+                   (try? saveLibrarySVG(name: "\(pack.name) · 栏目角花", rawSVG: cleaned)) != nil {
+                    added += 1
+                }
+            }
+        }
         return added
     }
 
@@ -330,6 +379,7 @@ extension ThemeAssetStore {
         let stamp = formatter.string(from: Date())
         switch kind {
         case .wallpaper: return "壁纸 \(stamp)"
+        case .texture: return "底纹 \(stamp)"
         case .icon: return "图标 \(stamp)"
         case .svg: return "SVG 装饰 \(stamp)"
         }

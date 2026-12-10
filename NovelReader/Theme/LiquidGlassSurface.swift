@@ -145,22 +145,9 @@ extension View {
     }
 
     /// Clean InsetGrouped-style container card that stays crisp and borderless on solid canvas
-    /// while applying contrast-protected glass on wallpaper themes.
+    /// while applying contrast-protected glass and optional `SettingsCardThemeConfig` styling.
     @ViewBuilder
     func groupedStudyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat = 20) -> some View {
-        let resolvedRadius = palette.scaledCornerRadius(base: cornerRadius)
-        if !palette.hasCustomWallpaper {
-            self.background(
-                RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
-                    .fill(palette.cardSurface.opacity(palette.cardOpacity))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous))
-        } else {
-            self.studyCard(palette, cornerRadius: cornerRadius)
-        }
+        self.studyCard(palette, cornerRadius: cornerRadius)
     }
 }

@@ -43,6 +43,32 @@ final class DiscoverExploreCache {
             revision &+= 1
         }
     }
+
+    /// Clears only cached book lists for `sourceURL` while keeping `kindsBySource` intact so the
+    /// quick filter bar and multi-mode source detection stay stable while fresh kinds/books stream in.
+    func invalidateBooks(sourceURL: String) {
+        let prefix = "\(sourceURL)::"
+        booksByKey = booksByKey.filter { !$0.key.hasPrefix(prefix) }
+    }
+
+    /// Optimistically reflects a user's selected filter option in cached kinds for 0ms UI feedback.
+    func optimisticallySelectFilter(sourceURL: String, filterID: String, option: String) {
+        guard var list = kindsBySource[sourceURL],
+              let idx = list.firstIndex(where: { $0.id == filterID }) else { return }
+        let old = list[idx]
+        list[idx] = LegadoExploreKind(
+            id: old.id,
+            title: old.title,
+            url: old.url,
+            isHeader: old.isHeader,
+            kindType: old.kindType,
+            options: old.options,
+            selectedValue: option,
+            action: old.action,
+            flexBasisPercent: old.flexBasisPercent
+        )
+        kindsBySource[sourceURL] = list
+    }
 }
 
 struct DiscoverShelfState: Identifiable {

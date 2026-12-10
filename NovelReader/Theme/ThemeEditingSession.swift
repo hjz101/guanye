@@ -5,7 +5,7 @@ import Observation
 @Observable
 @MainActor
 final class ThemeEditingSession {
-    enum PhotoTarget: Hashable { case global, globalDark, readerLight, readerDark }
+    enum PhotoTarget: Hashable { case global, globalDark, readerLight, readerDark, settingsCard }
     let initial: ThemePack
     var draft: ThemePack
     private(set) var isClosed = false
@@ -33,6 +33,9 @@ final class ThemeEditingSession {
         p.chrome.glassTintOpacity = clamp(p.chrome.glassTintOpacity, 0...0.45, fallback: 0)
         p.chrome.cardCornerRadius = clamp(p.chrome.cardCornerRadius, 8...26, fallback: 20)
         p.chrome.cardOpacity = clamp(p.chrome.cardOpacity, 0.55...1.0, fallback: 1.0)
+        p.chrome.settingsCard.cardOpacity = clamp(p.chrome.settingsCard.cardOpacity, 0.15...1.0, fallback: 1.0)
+        p.chrome.settingsCard.borderWidth = clamp(p.chrome.settingsCard.borderWidth, 0...3.0, fallback: 0.8)
+        p.chrome.settingsCard.backgroundImageOpacity = clamp(p.chrome.settingsCard.backgroundImageOpacity, 0.05...0.75, fallback: 0.24)
         if p.readerPaper.texture != .none {
             p.readerPaper.textureIntensity = clamp(p.readerPaper.textureIntensity, 0.15...1.0, fallback: 0.25)
         } else {
@@ -83,6 +86,7 @@ final class ThemeEditingSession {
                 case .globalDark: draft.chrome.darkBackgroundImageFilename = name
                 case .readerLight: draft.readerPaper.backgroundImageFilename = name
                 case .readerDark: draft.readerPaper.darkBackgroundImageFilename = name
+                case .settingsCard: draft.chrome.settingsCard.backgroundImageFilename = name
                 }
             } catch {
                 guard let self, !Task.isCancelled, !isClosed, tokens[target] == token else { return }
@@ -100,6 +104,7 @@ final class ThemeEditingSession {
         case .globalDark: draft.chrome.darkBackgroundImageFilename = nil
         case .readerLight: draft.readerPaper.backgroundImageFilename = nil
         case .readerDark: draft.readerPaper.darkBackgroundImageFilename = nil
+        case .settingsCard: draft.chrome.settingsCard.backgroundImageFilename = nil
         }
     }
 

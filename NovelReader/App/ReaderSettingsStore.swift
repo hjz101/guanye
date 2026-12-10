@@ -115,6 +115,7 @@ final class ReaderSettingsStore {
     private let defaults: UserDefaults
     private let themeManager: ThemeManager
     private let highlightRuleStore: HighlightRuleStore
+    private let eyeCare: EyeCareSettingsStore
 
     var appSkin: AppSkinKind {
         didSet { defaults.set(appSkin.rawValue, forKey: Keys.appSkin) }
@@ -257,10 +258,16 @@ final class ReaderSettingsStore {
 
     var importedFonts: [ImportedFont] = []
 
-    init(defaults: UserDefaults = .standard, themeManager: ThemeManager = .shared, highlightRuleStore: HighlightRuleStore = .shared) {
+    init(
+        defaults: UserDefaults = .standard,
+        themeManager: ThemeManager = .shared,
+        highlightRuleStore: HighlightRuleStore = .shared,
+        eyeCare: EyeCareSettingsStore = .shared
+    ) {
         self.defaults = defaults
         self.themeManager = themeManager
         self.highlightRuleStore = highlightRuleStore
+        self.eyeCare = eyeCare
         self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .pureGlass
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
@@ -379,7 +386,22 @@ final class ReaderSettingsStore {
         return readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) != nil
     }
 
+    var isEInkHighContrastPaperActive: Bool {
+        eyeCare.isEnabled && eyeCare.eInkEnabled && eyeCare.eInkHighContrastPaper
+    }
+
+    var effectivePageTurnMode: PageTurnMode {
+        if eyeCare.isEnabled && eyeCare.eInkEnabled && eyeCare.eInkAutoFlashTransition {
+            return .eInkFlash
+        }
+        return pageTurnMode
+    }
+
     var effectiveBackgroundUIColor: UIColor {
+        if isEInkHighContrastPaperActive {
+            let hex = baseIsDark ? EyeCareSettingsStore.eInkDarkPaperHex : EyeCareSettingsStore.eInkLightPaperHex
+            if let col = UIColor(hexString: hex) { return col }
+        }
         if followThemePaperColors,
            let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark),
            let col = UIColor(hexString: linked.backgroundHex) {
@@ -392,6 +414,10 @@ final class ReaderSettingsStore {
     }
 
     var effectiveTextUIColor: UIColor {
+        if isEInkHighContrastPaperActive {
+            let hex = baseIsDark ? EyeCareSettingsStore.eInkDarkInkHex : EyeCareSettingsStore.eInkLightInkHex
+            if let col = UIColor(hexString: hex) { return col }
+        }
         if followThemePaperColors,
            let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark),
            let col = UIColor(hexString: linked.textHex) {
@@ -435,6 +461,13 @@ final class ReaderSettingsStore {
         let topInset = CGFloat(min(max(36 + topMargin, 36), 110))
         let bottomInset = CGFloat(min(max(28 + bottomMargin, 28), 104))
         let resolvedLetterSpacing = CGFloat(letterSpacing)
+        let eInkPaper = isEInkHighContrastPaperActive
+        let resolvedLinkedBg: String? = eInkPaper
+            ? (baseIsDark ? EyeCareSettingsStore.eInkDarkPaperHex : EyeCareSettingsStore.eInkLightPaperHex)
+            : linked?.backgroundHex
+        let resolvedLinkedText: String? = eInkPaper
+            ? (baseIsDark ? EyeCareSettingsStore.eInkDarkInkHex : EyeCareSettingsStore.eInkLightInkHex)
+            : linked?.textHex
         return ReaderTypographyConfig(
             fontFamily: fontFamily,
             customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
@@ -452,8 +485,8 @@ final class ReaderSettingsStore {
             theme: theme,
             customBackgroundHex: theme == .custom ? customBackgroundHex : nil,
             customTextHex: theme == .custom ? customTextHex : nil,
-            linkedBackgroundHex: linked?.backgroundHex,
-            linkedTextHex: linked?.textHex,
+            linkedBackgroundHex: resolvedLinkedBg,
+            linkedTextHex: resolvedLinkedText,
             chapterTitleStyle: pack.chapterTitle,
             commentStyle: pack.commentStyle,
             headerFooterStyle: pack.headerFooter,
@@ -461,12 +494,12 @@ final class ReaderSettingsStore {
             commentBubbleCSS: pack.commentBubbleCSS,
             godCommentCSS: pack.godCommentCSS,
             themeAccentHex: UIColor(AppSkinPalette.palette(for: pack, colorScheme: baseIsDark ? .dark : .light).accent).hexString,
-            paperBackgroundImageFilename: pack.readerPaper.resolvedBackgroundImageFilename(isDark: baseIsDark),
-            paperBackgroundBlur: pack.readerPaper.backgroundBlur,
-            paperBackgroundTileMode: pack.readerPaper.backgroundTileMode,
+            paperBackgroundImageFilename: eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: baseIsDark),
+            paperBackgroundBlur: eInkPaper ? 0 : pack.readerPaper.backgroundBlur,
+            paperBackgroundTileMode: eInkPaper ? false : pack.readerPaper.backgroundTileMode,
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
-            paperTexture: pack.readerPaper.texture,
-            paperTextureIntensity: pack.readerPaper.textureIntensity,
+            paperTexture: eInkPaper ? .xuanPaper : pack.readerPaper.texture,
+            paperTextureIntensity: eInkPaper ? 0.14 : pack.readerPaper.textureIntensity,
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,

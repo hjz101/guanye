@@ -101,6 +101,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         var names: Set<String> = []
         if let bg = chrome.backgroundImageFilename, !bg.isEmpty { names.insert(bg) }
         if let dbg = chrome.darkBackgroundImageFilename, !dbg.isEmpty { names.insert(dbg) }
+        if let scbg = chrome.settingsCard.backgroundImageFilename, !scbg.isEmpty { names.insert(scbg) }
         if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty { names.insert(pbg) }
         if let dpbg = readerPaper.darkBackgroundImageFilename, !dpbg.isEmpty { names.insert(dpbg) }
         for ov in iconOverrides.values {

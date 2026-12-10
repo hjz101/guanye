@@ -79,7 +79,7 @@ extension ReaderViewModel {
         publishScrollAnchor(charOffset: anchorOffset)
         AppDiagnosticLog.shared.debug(
             .reader,
-            "重排完成 mode=\(settings.pageTurnMode.rawValue) size=\(Int(effectiveSize.width))x\(Int(effectiveSize.height)) pages=\(slices.count) page=\(currentPageIndex)"
+            "重排完成 mode=\(settings.effectivePageTurnMode.rawValue) size=\(Int(effectiveSize.width))x\(Int(effectiveSize.height)) pages=\(slices.count) page=\(currentPageIndex)"
         )
     }
 
@@ -126,7 +126,7 @@ extension ReaderViewModel {
         let chapter = chapters[currentChapterIndex]
         pendingProgressSnapshot = ProgressSnapshot(chapterID: chapter.id, meta: chapter.meta,
             charOffset: currentCharOffset,
-            finishedChapter: settings.pageTurnMode != .vertical && currentPageIndex == pageSlices.count - 1)
+            finishedChapter: settings.effectivePageTurnMode != .vertical && currentPageIndex == pageSlices.count - 1)
         hasPendingProgressSave = true
         progressSaveTask?.cancel()
         let generation = currentPrivacyGeneration()
@@ -149,7 +149,7 @@ extension ReaderViewModel {
 
     var aiReadContextText: String {
         guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
-        if settings.pageTurnMode == .vertical {
+        if settings.effectivePageTurnMode == .vertical {
             let paragraphs = cleanedParagraphs
             return visibleAIParagraphs.keys.sorted().compactMap { index in
                 guard paragraphs.indices.contains(index),
@@ -162,7 +162,7 @@ extension ReaderViewModel {
     }
 
     func markVerticalChapterEndVisible(renderToken: UUID) {
-        guard settings.pageTurnMode == .vertical, self.renderToken == renderToken,
+        guard settings.effectivePageTurnMode == .vertical, self.renderToken == renderToken,
               renderedChapterIndex == currentChapterIndex else { return }
         let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
         saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: true)
@@ -254,7 +254,7 @@ extension ReaderViewModel {
         progressSaveTask?.cancel()
         progressSaveTask = nil
         persistLocalProgress(position: currentChapterIndex, charOffset: currentCharOffset,
-            finishedChapter: finishedChapter ?? (settings.pageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1),
+            finishedChapter: finishedChapter ?? (settings.effectivePageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1),
             updateLastReadAt: updateLastReadAt)
     }
 

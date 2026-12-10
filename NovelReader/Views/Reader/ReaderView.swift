@@ -29,6 +29,7 @@ struct ReaderView: View {
     @Environment(CustomAPIConfigStore.self) var apiConfig
     @Environment(ThemeManager.self) var themeManager
     @Environment(TTSPlayer.self) var ttsPlayer
+    private let eyeCare = EyeCareSettingsStore.shared
 
     let book: Book
     private let initialPresentation: InitialPresentation
@@ -106,6 +107,7 @@ struct ReaderView: View {
                 readerRootStage
             }
         }
+            .eyeCareDisplay(eyeCare, surface: .reader)
             .onAppear {
                 isReaderVisible = true
                 RecentBookBridge.remember(book.id)
@@ -314,7 +316,7 @@ struct ReaderView: View {
                   ttsPlayer.activeBook?.id == book.id,
                   ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
             let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-            if settings.pageTurnMode != .vertical,
+            if settings.effectivePageTurnMode != .vertical,
                let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
                targetPage != vm.currentPageIndex {
                 vm.jumpToPage(targetPage)
@@ -324,7 +326,8 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func readerContent(vm: ReaderViewModel) -> some View {
-        if settings.pageTurnMode == .vertical {
+        let activeTurnMode = settings.effectivePageTurnMode
+        if activeTurnMode == .vertical {
             verticalScrollReader(vm: vm)
         } else {
             ZStack {
@@ -340,15 +343,15 @@ struct ReaderView: View {
                 }
 
                 GeometryReader { geo in
-                    let hasWallpaper = themeManager
+                    let hasWallpaper = !settings.isEInkHighContrastPaperActive && themeManager
                         .effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
                         .readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark) != nil
                     let bgFill: Color = hasWallpaper ? .clear : settings.effectiveBackgroundColor
 
                     Group {
-                        if settings.pageTurnMode.usesCustomInteractiveContainer {
+                        if activeTurnMode.usesCustomInteractiveContainer {
                             InteractiveReaderPageRepresentable(
-                                pageTurnMode: settings.pageTurnMode,
+                                pageTurnMode: activeTurnMode,
                                 bookTitle: book.title,
                                 chapterTitle: vm.currentChapterTitle,
                                 chapterProgressText: vm.chapterProgressText,
@@ -424,7 +427,7 @@ struct ReaderView: View {
                             )
                         } else {
                             ReaderPageViewControllerRepresentable(
-                                transitionStyle: settings.pageTurnMode == .curl ? .pageCurl : .scroll,
+                                transitionStyle: activeTurnMode == .curl ? .pageCurl : .scroll,
                                 bookTitle: book.title,
                                 chapterTitle: vm.currentChapterTitle,
                                 chapterProgressText: vm.chapterProgressText,
@@ -503,7 +506,7 @@ struct ReaderView: View {
                     .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
                     .background(bgFill)
                     .clipped()
-                    .id(settings.pageTurnMode.usesCustomInteractiveContainer ? "customInteractive" : settings.pageTurnMode.rawValue)
+                    .id(activeTurnMode.usesCustomInteractiveContainer ? "customInteractive" : activeTurnMode.rawValue)
                 }
                 .ignoresSafeArea()
             }
@@ -519,8 +522,11 @@ struct ReaderView: View {
 
         var body: some View {
             let isDark = settings.effectiveIsDark
+            let eInkPaper = settings.isEInkHighContrastPaperActive
             let pack = themeManager.effectiveReaderPack(for: isDark ? .dark : .light)
-            let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
+            let bgFilename = eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
+            let activeTexture: ReaderPaperTexture = eInkPaper ? .xuanPaper : pack.readerPaper.texture
+            let activeTextureIntensity = eInkPaper ? 0.14 : pack.readerPaper.textureIntensity
             ZStack {
                 settings.effectiveBackgroundColor
                 if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
@@ -540,10 +546,10 @@ struct ReaderView: View {
                     }
                     settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
                 }
-                if pack.readerPaper.texture != .none {
+                if activeTexture != .none {
                     ProceduralPaperTextureView(
-                        texture: pack.readerPaper.texture,
-                        intensity: pack.readerPaper.textureIntensity,
+                        texture: activeTexture,
+                        intensity: activeTextureIntensity,
                         isDark: isDark
                     )
                 }

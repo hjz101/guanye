@@ -78,6 +78,9 @@ struct DiscoverView: View {
     @State var isApplyingFilter = false
     @State var filterStatusNotice: String?
     @State var loadGeneration = UUID()
+    @State var filterOperationID = UUID()
+    @State var activeFilterTask: Task<Void, Never>?
+    @State var activeReloadTask: Task<Void, Never>?
     @State var exploreCache = DiscoverExploreCache.shared
 
     var palette: AppSkinPalette {
@@ -194,10 +197,17 @@ struct DiscoverView: View {
                 .trackDockScrollCollapse()
                 .refreshable {
                     guard !appPrivacyLocked else { return }
-                    await triggerReload(forceRefresh: true)
+                    await runManagedReload(forceRefresh: true)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .onDisappear {
+                activeFilterTask?.cancel()
+                activeFilterTask = nil
+                activeReloadTask?.cancel()
+                activeReloadTask = nil
+                isApplyingFilter = false
+            }
             .task(id: loadTaskSignature) {
                 guard !appPrivacyLocked else { return }
                 let changedSources = exploreCache.synchronizeSources(loadTaskSignature.sources)
@@ -216,7 +226,7 @@ struct DiscoverView: View {
                     selection = .allAggregated
                     focusedKind = nil
                 }
-                await triggerReload(forceRefresh: false)
+                await runManagedReload(forceRefresh: false)
             }
             .sheet(isPresented: $showCategorySheet) {
                 if let source = activeSingleSource {

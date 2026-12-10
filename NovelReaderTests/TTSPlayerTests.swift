@@ -361,6 +361,76 @@ struct TTSPlayerTests {
         #expect(LegadoProvider.isAudioBookURL("data:;base64,\(encodedNovelPayload)") == false)
     }
 
+    @Test @MainActor func aggregatedExploreModeSwitchSuppressesRefreshStormAndPreservesFilterKinds() async throws {
+        let suiteName = "com.novelreader.tests.aggswitch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let runtimeStore = LegadoRuntimeStore(defaults: defaults)
+
+        let sourceURL = "https://agg-storm-test.example.com"
+        let source = LegadoBookSource(
+            bookSourceUrl: sourceURL,
+            bookSourceName: "大灰狼聚合测试",
+            jsLib: """
+            function show(m, t) {
+                const { java, source } = this;
+                var raw = source.getVariable() || '{}';
+                var data = JSON.parse(raw);
+                data[t] = m;
+                source.setVariable(JSON.stringify(data));
+                java.refreshExplore();
+            }
+            """
+        )
+
+        let modeFilter = LegadoExploreKind(
+            id: "0:select:模式:",
+            title: "模式",
+            url: "",
+            isHeader: false,
+            kindType: "select",
+            options: ["小说", "听书", "短剧", "漫画"],
+            selectedValue: "小说",
+            action: "show(infoMap['模式'],'find_tab')"
+        )
+
+        let cache = DiscoverExploreCache.shared
+        cache.kindsBySource[sourceURL] = [modeFilter]
+        cache.booksByKey[cache.cacheKey(sourceURL: sourceURL, kindID: "rank")] = [
+            SearchBookResult(
+                id: "b1", title: "测试书", author: "作者", intro: "", coverURL: nil,
+                bookURL: "https://agg-storm-test.example.com/b1", tocURL: "", latestChapter: nil,
+                sourceName: "大灰狼聚合测试", sourceIdentifier: sourceURL, sourceType: .legadoSource
+            )
+        ]
+        defer { cache.invalidate(sourceURL: sourceURL, notify: false) }
+
+        let revBefore = cache.revision
+        let provider = LegadoProvider(source: source, store: runtimeStore)
+
+        for (opt, check) in [
+            ("听书", { LegadoProvider.isSourceInAudioMode(sourceURL: sourceURL, store: runtimeStore) }),
+            ("短剧", { LegadoProvider.isSourceInVideoMode(sourceURL: sourceURL, store: runtimeStore) }),
+            ("漫画", { LegadoProvider.isSourceInMangaMode(sourceURL: sourceURL, store: runtimeStore) })
+        ] {
+            cache.optimisticallySelectFilter(sourceURL: sourceURL, filterID: modeFilter.id, option: opt)
+            cache.invalidateBooks(sourceURL: sourceURL)
+            _ = try await provider.executeExploreFilterAction(
+                kind: modeFilter,
+                selectedOption: opt,
+                allFilters: [modeFilter],
+                executionTimeout: 10
+            )
+            await Task.yield()
+            #expect(check() == true)
+            #expect(cache.kindsBySource[sourceURL]?.first?.selectedValue == opt)
+            #expect(cache.booksByKey[cache.cacheKey(sourceURL: sourceURL, kindID: "rank")] == nil)
+        }
+
+        // java.refreshExplore() inside executeExploreFilterAction must NOT bump cache.revision
+        #expect(cache.revision == revBefore)
+    }
+
     @Test func universalLegadoHttpTTSSupportsJSExpressionsMultilineOptionsAndDynamicLoginUI() async throws {
         // 1. Multiline POST options + nested JS expressions (e.g. double encodeURI + speed arithmetic)
         let multilineLegadoJSON = """

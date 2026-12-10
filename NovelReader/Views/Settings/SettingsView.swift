@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
+    @State private var eyeCare = EyeCareSettingsStore.shared
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -124,16 +125,16 @@ struct SettingsView: View {
                             HStack(spacing: 6) {
                                 Text("阅读手账")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.inkPrimary)
+                                    .foregroundStyle(palette.settingsTitleColor)
                                 Text("·")
-                                    .foregroundStyle(palette.inkMuted)
+                                    .foregroundStyle(palette.settingsSubtitleColor)
                                 Text("今日 \(journalStrip.todayMinutes) 分钟")
                                     .font(.subheadline.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(palette.inkPrimary)
+                                    .foregroundStyle(palette.settingsTitleColor)
                                 if journalStrip.streakDays > 0 {
                                     Text("· 连续 \(journalStrip.streakDays) 天")
                                         .font(.caption.monospacedDigit())
-                                        .foregroundStyle(palette.inkSecondary)
+                                        .foregroundStyle(palette.settingsSubtitleColor)
                                 }
                             }
                             .lineLimit(1)
@@ -203,7 +204,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                systemImage: "books.vertical.circle",
+                                slot: .settingsOPDS,
                                 title: "私有书库 OPDS",
                                 badge: "HTTPS"
                             )
@@ -218,10 +219,25 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                slot: .readerTypography,
+                                slot: .settingsTypography,
                                 title: "默认正文排版与翻页",
                                 badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))",
                                 accentBadge: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            EyeCareSettingsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsEyeCare,
+                                title: "护眼模式",
+                                badge: eyeCare.statusBadgeText,
+                                accentBadge: eyeCare.isEnabled
                             )
                         }
                         .buttonStyle(.plain)
@@ -233,7 +249,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                slot: .readerTTS,
+                                slot: .settingsTTS,
                                 title: "听书引擎与 AI 语音",
                                 badge: ttsPlayer.selectedVoiceDisplayName,
                                 accentBadge: ttsPlayer.engineConfig.activeEngine != .system
@@ -249,7 +265,7 @@ struct SettingsView: View {
                             let modelBadge = aiCompanion.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
                             SettingsCompactRow(
                                 palette: palette,
-                                slot: .readerAI,
+                                slot: .settingsAI,
                                 title: "AI 伴读助手",
                                 badge: aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "未配置",
                                 accentBadge: aiCompanion.isConfigured
@@ -264,7 +280,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                systemImage: "quote.opening",
+                                slot: .settingsNotes,
                                 title: "书房摘录与划线本"
                             )
                         }
@@ -293,7 +309,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                slot: .readerHighlight,
+                                slot: .settingsHighlight,
                                 title: "正文高亮规则",
                                 badge: "\(highlightRuleStore.enabledCount) 启用",
                                 accentBadge: highlightRuleStore.enabledCount > 0
@@ -338,7 +354,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                systemImage: "arrow.down.circle",
+                                slot: .settingsDownloads,
                                 title: "离线下载中心",
                                 badge: "队列"
                             )
@@ -352,7 +368,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsCompactRow(
                                 palette: palette,
-                                systemImage: "internaldrive",
+                                slot: .settingsStorage,
                                 title: "缓存与存储空间",
                                 badge: ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
                             )
@@ -363,14 +379,11 @@ struct SettingsView: View {
                     // 8. Group 5: Privacy & Diagnostics
                     settingsGroupCard {
                         HStack(spacing: 12) {
-                            ThemeSlotIconView(slot: .settingsPrivacy, size: 14, weight: .semibold)
-                                .foregroundStyle(palette.accent)
-                                .frame(width: 30, height: 30)
-                                .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            SettingsThemedIconBadge(slot: .settingsPrivacy, palette: palette)
 
                             Text("书房隐私锁")
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
+                                .foregroundStyle(palette.settingsTitleColor)
                                 .lineLimit(1)
 
                             Spacer(minLength: 8)
@@ -463,7 +476,7 @@ struct SettingsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text("外观与主题")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
+                .foregroundStyle(palette.settingsTitleColor)
 
             ZStack {
                 LinearGradient(
@@ -495,12 +508,12 @@ struct SettingsView: View {
             HStack {
                 Text(pack.name)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.inkSecondary)
+                    .foregroundStyle(palette.settingsSubtitleColor)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.inkMuted.opacity(0.8))
+                    .foregroundStyle(palette.settingsSubtitleColor.opacity(0.8))
             }
         }
         .padding(14)
@@ -510,14 +523,14 @@ struct SettingsView: View {
 
     private var assetLibraryBentoTile: some View {
         let assets = libraryAssets
-        let wallpapers = assets.filter { $0.kind == .wallpaper }
+        let wallpapers = assets.filter { $0.kind == .wallpaper || $0.kind == .texture }
         let icons = assets.filter { $0.kind == .icon }
         let firstSVG = assets.first(where: { $0.kind == .svg })?.svgContent
 
         return VStack(alignment: .leading, spacing: 10) {
             Text("主题素材库")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
+                .foregroundStyle(palette.settingsTitleColor)
 
             HStack(spacing: 6) {
                 ZStack {
@@ -642,21 +655,19 @@ private struct SettingsCompactRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
-                if let iconSlot {
-                    ThemeSlotIconView(slot: iconSlot, size: 14, weight: .semibold)
-                } else {
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                }
+            if let iconSlot {
+                SettingsThemedIconBadge(slot: iconSlot, palette: palette)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
+                    .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .foregroundStyle(palette.accent)
-            .frame(width: 30, height: 30)
-            .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             Text(title)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(palette.inkPrimary)
+                .foregroundStyle(palette.settingsTitleColor)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
@@ -664,13 +675,13 @@ private struct SettingsCompactRow: View {
             if let badge, !badge.isEmpty {
                 Text(badge)
                     .font(.caption.monospacedDigit().weight(accentBadge ? .semibold : .regular))
-                    .foregroundStyle(accentBadge ? palette.accent : palette.inkSecondary)
+                    .foregroundStyle(accentBadge ? palette.accent : palette.settingsSubtitleColor)
                     .lineLimit(1)
             }
 
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(palette.inkMuted.opacity(0.8))
+                .foregroundStyle(palette.settingsSubtitleColor.opacity(0.65))
         }
         .frame(minHeight: 48)
         .contentShape(Rectangle())

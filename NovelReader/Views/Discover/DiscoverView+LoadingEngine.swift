@@ -4,6 +4,27 @@ extension DiscoverView {
 
     // MARK: - Concurrent Loading Engine
 
+    /// Cancels any previous reload (immediately freeing blocked Legado workers) and runs a fresh tracked reload.
+    func runManagedReload(forceRefresh: Bool) async {
+        activeReloadTask?.cancel()
+        let task = Task { @MainActor in
+            await triggerReload(forceRefresh: forceRefresh)
+        }
+        activeReloadTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func launchBackgroundReload(forceRefresh: Bool) {
+        activeReloadTask?.cancel()
+        activeReloadTask = Task { @MainActor in
+            await triggerReload(forceRefresh: forceRefresh)
+        }
+    }
+
     func triggerReload(forceRefresh: Bool) async {
         switch selection {
         case .allAggregated:

@@ -5,6 +5,7 @@ import SwiftUI
 
 struct IconSlotPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeManager.self) private var themeManager
 
     let slot: ThemeIconSlot
     let palette: AppSkinPalette
@@ -18,6 +19,7 @@ struct IconSlotPickerSheet: View {
     @State private var useOriginalColors: Bool
     @State private var photoItem: PhotosPickerItem?
     @State private var showLibraryPicker = false
+    @State private var savedToLibrary = false
     @State private var errorMsg: String?
     @State private var iconLoadEpoch = 0
     @State private var iconLoadTask: Task<Void, Never>?
@@ -143,12 +145,32 @@ struct IconSlotPickerSheet: View {
                             }
                         }
 
-                        if customImageFilename != nil {
+                        if let filename = customImageFilename {
                             Toggle("保留图片原始色彩（关闭则随主题色着色）", isOn: $useOriginalColors)
                                 .font(.subheadline)
                                 .foregroundStyle(palette.inkPrimary)
                                 .tint(palette.accent)
                                 .onChange(of: useOriginalColors) { _, _ in applyCurrent() }
+
+                            Button {
+                                _ = try? assetStore.registerExistingFile(
+                                    filename: filename,
+                                    kind: .icon,
+                                    name: slot.displayName
+                                )
+                                themeManager.bumpAssetLibraryRevision()
+                                savedToLibrary = true
+                            } label: {
+                                Label(
+                                    savedToLibrary ? "已收录进主题素材库" : "收录进主题素材库",
+                                    systemImage: savedToLibrary ? "checkmark.circle.fill" : "tray.and.arrow.down"
+                                )
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
                         }
 
                         if let errorMsg {
@@ -188,6 +210,7 @@ struct IconSlotPickerSheet: View {
             }
             .onChange(of: photoItem) { _, item in
                 cancelIconImport()
+                savedToLibrary = false
                 guard let item, !isClosed else { return }
                 let epoch = iconLoadEpoch
                 iconLoadTask = Task { await loadIconPhoto(item, epoch: epoch) }

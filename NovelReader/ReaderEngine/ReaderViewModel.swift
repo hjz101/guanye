@@ -379,7 +379,7 @@ final class ReaderViewModel {
         hasPaginationError = false
         AppDiagnosticLog.shared.debug(
             .reader,
-            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.pageTurnMode.rawValue) cached=\(isInstantAvailable) forceRefresh=\(ignoreCache)"
+            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.effectivePageTurnMode.rawValue) cached=\(isInstantAvailable) forceRefresh=\(ignoreCache)"
         )
 
         do {
@@ -609,7 +609,7 @@ final class ReaderViewModel {
         let anchor = ScrollAnchor(chapterIndex: currentChapterIndex, renderToken: renderToken,
                                   charOffset: charOffset ?? currentCharOffset, startsNewViewport: startsNewViewport)
         scrollAnchor = anchor
-        pendingVerticalScrollAnchor = settings.pageTurnMode == .vertical ? anchor : nil
+        pendingVerticalScrollAnchor = settings.effectivePageTurnMode == .vertical ? anchor : nil
         applyingVerticalScrollAnchor = nil
     }
 

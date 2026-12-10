@@ -18,9 +18,10 @@ struct ThemeLibrarySVGPreview: View {
             secondaryInkHex: UIColor(palette.inkSecondary).hexString,
             paperHex: UIColor(palette.cardSurface).hexString
         )
+        let normalizedXML = svgXML.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
         Group {
             if let img = ReaderSVGRenderer.shared.rasterize(
-                xml: svgXML,
+                xml: normalizedXML,
                 size: size,
                 tokens: tokens,
                 scale: UITraitCollection.current.displayScale
@@ -47,14 +48,16 @@ struct ThemeAssetLibraryView: View {
     enum FilterTab: String, CaseIterable, Identifiable {
         case all = "全部"
         case wallpaper = "壁纸"
+        case texture = "底纹"
         case icon = "图标"
-        case svg = "SVG 装饰"
+        case svg = "SVG"
         var id: String { rawValue }
 
         var assetKind: ThemeAssetKind? {
             switch self {
             case .all: return nil
             case .wallpaper: return .wallpaper
+            case .texture: return .texture
             case .icon: return .icon
             case .svg: return .svg
             }
@@ -63,8 +66,10 @@ struct ThemeAssetLibraryView: View {
 
     @State private var selectedFilter: FilterTab = .all
     @State private var wallpaperPickerItems: [PhotosPickerItem] = []
+    @State private var texturePickerItems: [PhotosPickerItem] = []
     @State private var iconPickerItems: [PhotosPickerItem] = []
     @State private var showWallpaperPicker = false
+    @State private var showTexturePicker = false
     @State private var showIconPicker = false
     @State private var showSVGImportSheet = false
     @State private var renamingAsset: ThemeLibraryAsset?
@@ -83,6 +88,10 @@ struct ThemeAssetLibraryView: View {
 
     private var wallpapers: [ThemeLibraryAsset] {
         allAssets.filter { $0.kind == .wallpaper }
+    }
+
+    private var textures: [ThemeLibraryAsset] {
+        allAssets.filter { $0.kind == .texture }
     }
 
     private var icons: [ThemeLibraryAsset] {
@@ -144,6 +153,10 @@ struct ThemeAssetLibraryView: View {
                     wallpaperSection
                 }
 
+                if selectedFilter == .all || selectedFilter == .texture {
+                    textureSection
+                }
+
                 if selectedFilter == .all || selectedFilter == .icon {
                     iconSection
                 }
@@ -171,6 +184,11 @@ struct ThemeAssetLibraryView: View {
                         Label("导入壁纸（相册多选）", systemImage: "photo.on.rectangle.angled")
                     }
                     Button {
+                        showTexturePicker = true
+                    } label: {
+                        Label("导入底纹（卡片 / 纸纹）", systemImage: "square.grid.3x3.fill")
+                    }
+                    Button {
                         showIconPicker = true
                     } label: {
                         Label("导入图标（透明 PNG）", systemImage: "app.grid")
@@ -179,6 +197,10 @@ struct ThemeAssetLibraryView: View {
                         showSVGImportSheet = true
                     } label: {
                         Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
+                    }
+                    Divider()
+                    Button(action: collectFromCustomThemes) {
+                        Label("从现有主题一键收录", systemImage: "tray.and.arrow.down.fill")
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -196,10 +218,15 @@ struct ThemeAssetLibraryView: View {
             }
         }
         .photosPicker(isPresented: $showWallpaperPicker, selection: $wallpaperPickerItems, maxSelectionCount: 8, matching: .images)
+        .photosPicker(isPresented: $showTexturePicker, selection: $texturePickerItems, maxSelectionCount: 8, matching: .images)
         .photosPicker(isPresented: $showIconPicker, selection: $iconPickerItems, maxSelectionCount: 12, matching: .images)
         .onChange(of: wallpaperPickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await importPhotoItems(items, kind: .wallpaper) }
+        }
+        .onChange(of: texturePickerItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await importPhotoItems(items, kind: .texture) }
         }
         .onChange(of: iconPickerItems) { _, items in
             guard !items.isEmpty else { return }
@@ -241,7 +268,7 @@ struct ThemeAssetLibraryView: View {
 
     private var wallpaperSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("壁纸与纸纹", count: wallpapers.count, actionTitle: "+ 选图") {
+            sectionTitle("壁纸", count: wallpapers.count, actionTitle: "+ 选图") {
                 showWallpaperPicker = true
             }
 
@@ -253,6 +280,27 @@ struct ThemeAssetLibraryView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(wallpapers) { asset in
+                        wallpaperCard(asset)
+                    }
+                }
+            }
+        }
+    }
+
+    private var textureSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("卡片与纸张底纹", count: textures.count, actionTitle: "+ 选图") {
+                showTexturePicker = true
+            }
+
+            if textures.isEmpty {
+                emptyPlaceholder(
+                    icon: "square.grid.3x3.fill",
+                    text: "暂无入库底纹，导入后可用于栏目卡片底纹，也可与壁纸互选复用"
+                )
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(textures) { asset in
                         wallpaperCard(asset)
                     }
                 }
@@ -308,7 +356,7 @@ struct ThemeAssetLibraryView: View {
             if icons.isEmpty {
                 emptyPlaceholder(
                     icon: "app.grid",
-                    text: "导入透明 PNG 图标后，编辑 28 个图标槽位时可直接复用"
+                    text: "导入透明 PNG 图标后，编辑全局图标槽位时可直接复用"
                 )
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {
@@ -483,24 +531,40 @@ struct ThemeAssetLibraryView: View {
         .studyCard(palette, cornerRadius: 14)
     }
 
+    private func collectFromCustomThemes() {
+        var totalAdded = 0
+        for pack in themeManager.customPacks {
+            totalAdded += themeManager.collectAssetsIntoLibrary(from: pack)
+        }
+        storageBytes = themeManager.assetStore.totalStorageBytes()
+        statusMessage = totalAdded > 0
+            ? "已从现有自定义主题收录 \(totalAdded) 项壁纸、图标与 SVG"
+            : "现有自定义主题中的资源均已在素材库中"
+    }
+
     private func importPhotoItems(_ items: [PhotosPickerItem], kind: ThemeAssetKind) async {
         var success = 0
         for (idx, item) in items.enumerated() {
             if let data = try? await item.loadTransferable(type: Data.self) {
                 let suffix = items.count > 1 ? " #\(idx + 1)" : ""
-                let baseName = kind == .wallpaper ? "相册壁纸\(suffix)" : "相册图标\(suffix)"
-                if kind == .wallpaper {
-                    if (try? themeManager.assetStore.importLibraryWallpaper(from: data, name: baseName)) != nil {
+                switch kind {
+                case .wallpaper:
+                    if (try? themeManager.assetStore.importLibraryWallpaper(from: data, name: "相册壁纸\(suffix)")) != nil {
                         success += 1
                     }
-                } else {
-                    if (try? themeManager.assetStore.importLibraryIcon(from: data, name: baseName)) != nil {
+                case .texture:
+                    if (try? themeManager.assetStore.importLibraryTexture(from: data, name: "相册底纹\(suffix)")) != nil {
+                        success += 1
+                    }
+                default:
+                    if (try? themeManager.assetStore.importLibraryIcon(from: data, name: "相册图标\(suffix)")) != nil {
                         success += 1
                     }
                 }
             }
         }
         wallpaperPickerItems = []
+        texturePickerItems = []
         iconPickerItems = []
         if success > 0 {
             themeManager.bumpAssetLibraryRevision()
@@ -638,20 +702,63 @@ struct ThemeAssetLibraryPickerSheet: View {
     var title: String = "从素材库调用"
     let onSelect: (ThemeLibraryAsset) -> Void
 
+    @State private var activeKind: ThemeAssetKind
     @State private var photoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
     @State private var showSVGImport = false
     @State private var importError: String?
 
+    init(
+        kind: ThemeAssetKind,
+        palette: AppSkinPalette,
+        selectedFilename: String? = nil,
+        title: String = "从素材库调用",
+        onSelect: @escaping (ThemeLibraryAsset) -> Void
+    ) {
+        self.kind = kind
+        self.palette = palette
+        self.selectedFilename = selectedFilename
+        self.title = title
+        self.onSelect = onSelect
+        _activeKind = State(initialValue: kind)
+    }
+
+    private var supportsBackdropCrossPick: Bool {
+        kind == .wallpaper || kind == .texture
+    }
+
     private var assets: [ThemeLibraryAsset] {
         _ = themeManager.assetLibraryRevision
-        return themeManager.assetStore.libraryAssets(kind: kind, includeBuiltInSVG: kind == .svg)
+        return themeManager.assetStore.libraryAssets(kind: activeKind, includeBuiltInSVG: activeKind == .svg)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if supportsBackdropCrossPick {
+                        HStack(spacing: 4) {
+                            ForEach([ThemeAssetKind.texture, ThemeAssetKind.wallpaper], id: \.self) { option in
+                                let selected = (activeKind == option)
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        activeKind = option
+                                    }
+                                } label: {
+                                    Text(option.displayName)
+                                        .font(.caption.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                        .frame(maxWidth: .infinity, minHeight: 34)
+                                        .contentShape(Capsule())
+                                        .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(4)
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                    }
+
                     if let importError {
                         Text(importError)
                             .font(.caption)
@@ -660,10 +767,10 @@ struct ThemeAssetLibraryPickerSheet: View {
 
                     if assets.isEmpty {
                         VStack(spacing: 10) {
-                            Image(systemName: kind.systemImage)
+                            Image(systemName: activeKind.systemImage)
                                 .font(.title2)
                                 .foregroundStyle(palette.inkMuted)
-                            Text("素材库暂无「\(kind.displayName)」，点右上角「现场导入」即可入库并立即调用")
+                            Text("素材库暂无「\(activeKind.displayName)」，点右上角「现场导入」即可入库并立即调用")
                                 .font(.caption)
                                 .foregroundStyle(palette.inkMuted)
                                 .multilineTextAlignment(.center)
@@ -671,7 +778,7 @@ struct ThemeAssetLibraryPickerSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)
                         .studyCard(palette, cornerRadius: 16)
-                    } else if kind == .wallpaper {
+                    } else if activeKind == .wallpaper || activeKind == .texture {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(assets) { asset in
                                 let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
@@ -714,7 +821,7 @@ struct ThemeAssetLibraryPickerSheet: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                    } else if kind == .icon {
+                    } else if activeKind == .icon {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
                             ForEach(assets) { asset in
                                 let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
@@ -806,9 +913,12 @@ struct ThemeAssetLibraryPickerSheet: View {
                     do {
                         guard let data = try await item.loadTransferable(type: Data.self) else { return }
                         let created: ThemeLibraryAsset
-                        if kind == .wallpaper {
+                        switch activeKind {
+                        case .wallpaper:
                             created = try themeManager.assetStore.importLibraryWallpaper(from: data)
-                        } else {
+                        case .texture:
+                            created = try themeManager.assetStore.importLibraryTexture(from: data)
+                        default:
                             created = try themeManager.assetStore.importLibraryIcon(from: data)
                         }
                         themeManager.bumpAssetLibraryRevision()

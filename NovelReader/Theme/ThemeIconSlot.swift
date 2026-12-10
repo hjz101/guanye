@@ -38,13 +38,22 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case readerAI
     case readerHighlight
 
-    // Settings Rows
+    // Settings Rows (all Level-1 entries independently themeable)
     case settingsTheme
     case settingsSources
     case settingsAPI
+    case settingsOPDS
+    case settingsTypography
+    case settingsEyeCare
+    case settingsTTS
+    case settingsAI
+    case settingsNotes
     case settingsReplace
-    case settingsWiFi
+    case settingsHighlight
     case settingsWebDAV
+    case settingsWiFi
+    case settingsDownloads
+    case settingsStorage
     case settingsPrivacy
     case settingsLogs
 
@@ -60,8 +69,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
              .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography,
              .readerAI, .readerHighlight:
             return .readerHUD
-        case .settingsTheme, .settingsSources, .settingsAPI, .settingsReplace,
-             .settingsWiFi, .settingsWebDAV, .settingsPrivacy, .settingsLogs:
+        case .settingsTheme, .settingsSources, .settingsAPI, .settingsOPDS,
+             .settingsTypography, .settingsEyeCare, .settingsTTS, .settingsAI, .settingsNotes,
+             .settingsReplace, .settingsHighlight, .settingsWebDAV, .settingsWiFi,
+             .settingsDownloads, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
         }
     }
@@ -91,9 +102,18 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsTheme: return "主题工坊"
         case .settingsSources: return "开源书源"
         case .settingsAPI: return "自有 API"
+        case .settingsOPDS: return "私有书库 OPDS"
+        case .settingsTypography: return "默认排版"
+        case .settingsEyeCare: return "护眼模式"
+        case .settingsTTS: return "听书语音"
+        case .settingsAI: return "AI 伴读"
+        case .settingsNotes: return "摘录划线"
         case .settingsReplace: return "净化规则"
+        case .settingsHighlight: return "高亮规则"
+        case .settingsWebDAV: return "WebDAV 备份"
         case .settingsWiFi: return "Wi-Fi 传书"
-        case .settingsWebDAV: return "WebDAV 云备份"
+        case .settingsDownloads: return "离线下载"
+        case .settingsStorage: return "缓存存储"
         case .settingsPrivacy: return "隐私锁"
         case .settingsLogs: return "诊断日志"
         }
@@ -124,9 +144,18 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsTheme: return "paintpalette"
         case .settingsSources: return "doc.text.magnifyingglass"
         case .settingsAPI: return "server.rack"
+        case .settingsOPDS: return "books.vertical.circle"
+        case .settingsTypography: return "textformat.size"
+        case .settingsEyeCare: return "eye.circle"
+        case .settingsTTS: return "headphones"
+        case .settingsAI: return "sparkles"
+        case .settingsNotes: return "quote.opening"
         case .settingsReplace: return "wand.and.stars"
-        case .settingsWiFi: return "wifi"
+        case .settingsHighlight: return "highlighter"
         case .settingsWebDAV: return "externaldrive.badge.icloud"
+        case .settingsWiFi: return "wifi"
+        case .settingsDownloads: return "arrow.down.circle"
+        case .settingsStorage: return "internaldrive"
         case .settingsPrivacy: return "faceid"
         case .settingsLogs: return "stethoscope"
         }
@@ -180,12 +209,30 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["doc.text.magnifyingglass", "books.vertical", "tray.full.fill", "shippingbox.fill", "globe"]
         case .settingsAPI:
             return ["server.rack", "cloud.fill", "network", "bolt.horizontal.fill", "cpu"]
+        case .settingsOPDS:
+            return ["books.vertical.circle", "books.vertical.fill", "building.columns.fill", "globe", "folder.badge.person.crop"]
+        case .settingsTypography:
+            return ["textformat.size", "textformat", "character.book.closed.fill", "a.circle.fill", "slider.horizontal.3"]
+        case .settingsEyeCare:
+            return ["eye.circle", "eye.fill", "sun.haze.fill", "book.pages.fill", "sparkles.rectangle.stack"]
+        case .settingsTTS:
+            return ["headphones", "headphones.circle.fill", "waveform", "speaker.wave.2.fill", "mic.fill"]
+        case .settingsAI:
+            return ["sparkles", "wand.and.stars", "brain.head.profile", "bubble.left.and.text.bubble.right.fill", "cpu"]
+        case .settingsNotes:
+            return ["quote.opening", "quote.bubble.fill", "bookmark.fill", "note.text", "pencil.and.outline"]
         case .settingsReplace:
             return ["wand.and.stars", "sparkles", "scissors", "line.3.horizontal.decrease.circle.fill", "eraser.fill"]
-        case .settingsWiFi:
-            return ["wifi", "wifi.circle.fill", "laptopcomputer.and.iphone", "arrow.up.arrow.down.circle.fill", "antenna.radiowaves.left.and.right"]
+        case .settingsHighlight:
+            return ["highlighter", "pencil.tip", "paintbrush.fill", "text.badge.star", "sparkle"]
         case .settingsWebDAV:
             return ["externaldrive.badge.icloud", "icloud.fill", "arrow.triangle.2.circlepath.icloud.fill", "folder.fill", "archivebox.fill"]
+        case .settingsWiFi:
+            return ["wifi", "wifi.circle.fill", "laptopcomputer.and.iphone", "arrow.up.arrow.down.circle.fill", "antenna.radiowaves.left.and.right"]
+        case .settingsDownloads:
+            return ["arrow.down.circle", "arrow.down.circle.fill", "icloud.and.arrow.down.fill", "tray.and.arrow.down.fill", "square.and.arrow.down"]
+        case .settingsStorage:
+            return ["internaldrive", "externaldrive.fill", "cylinder.split.1x2.fill", "chart.pie.fill", "trash.circle"]
         case .settingsPrivacy:
             return ["faceid", "lock.shield.fill", "lock.fill", "key.fill", "eye.slash.fill"]
         case .settingsLogs:
@@ -280,6 +327,72 @@ struct ThemeSlotIconView: View {
             }()
             Image(systemName: symbolName)
                 .font(.system(size: size, weight: weight))
+        }
+    }
+}
+
+/// Settings-row themed icon renderer: custom PNG/JPG stickers fill crisp 28×28 bounds without
+/// a cramped background square, while SF Symbols follow `palette.settingsCard.iconBadgeStyle`.
+struct SettingsThemedIconBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+
+    let slot: ThemeIconSlot
+    let palette: AppSkinPalette
+    var explicitPack: ThemePack? = nil
+
+    private var activeOverride: ThemeIconOverride? {
+        let pack = explicitPack ?? themeManager.effectivePack(for: colorScheme)
+        return pack.iconOverrides[slot.rawValue]
+    }
+
+    var body: some View {
+        if let ov = activeOverride,
+           let img = ThemeAssetStore.shared.image(named: ov.imageFilename) {
+            Image(uiImage: img)
+                .renderingMode(ov.useOriginalColors ? .original : .template)
+                .resizable()
+                .scaledToFill()
+                .foregroundStyle(palette.accent)
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 30, height: 30)
+        } else {
+            let symbolName = (activeOverride?.symbolName?.isEmpty == false)
+                ? (activeOverride?.symbolName ?? slot.defaultSymbol)
+                : slot.defaultSymbol
+            let badgeStyle = palette.settingsCard.iconBadgeStyle
+
+            Group {
+                switch badgeStyle {
+                case .tintedRounded:
+                    Image(systemName: symbolName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 30, height: 30)
+                        .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                case .glassCircle:
+                    Image(systemName: symbolName)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 30, height: 30)
+                        .liquidGlassSurface(palette, in: Circle())
+                case .outline:
+                    Image(systemName: symbolName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 30, height: 30)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.1)
+                        )
+                case .plain:
+                    Image(systemName: symbolName)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 30, height: 30)
+                }
+            }
         }
     }
 }

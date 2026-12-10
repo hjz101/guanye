@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 28 icon slots remain available
-        #expect(ThemeIconSlot.allCases.count == 28)
+        // All 37 icon slots remain available (including every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 37)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {
@@ -697,5 +697,129 @@ struct ThemePackTests {
         #expect(imported.chrome.cardSurfaceHex == "#F8F1E7")
         #expect(imported.chrome.darkInkPrimaryHex == "#E6EDF7")
         #expect(imported.chrome.cardBorderHex == "#D2C3B1")
+    }
+
+    @Test @MainActor func settingsCardThemeConfigRoundTripAssetTrackingAndPaletteResolution() throws {
+        var pack = ThemePack.builtInPacks[0]
+        pack.isBuiltIn = false
+        pack.chrome.settingsCard = SettingsCardThemeConfig(
+            iconBadgeStyle: .glassCircle,
+            titleColorHex: "#304868",
+            subtitleColorHex: "#6B82A1",
+            cardTintHex: "#F0F7FF",
+            cardOpacity: 0.85,
+            borderColorHex: "#A6C8EC",
+            borderWidth: 1.4,
+            backgroundImageFilename: "card_bg_cinnamoroll.png",
+            backgroundImageOpacity: 0.35,
+            decorationSVG: SettingsCardThemeConfig.starterCornerSVGs[0].xml,
+            decorationPosition: .bottomTrailing,
+            customCSS: ".card { border-radius: 24px; border: 2px solid #A6C8EC; background: #F5FAFF; }"
+        )
+
+        #expect(pack.referencedAssetFilenames.contains("card_bg_cinnamoroll.png"))
+
+        let encoded = try JSONEncoder().encode(pack)
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: encoded)
+        #expect(decoded.chrome.settingsCard == pack.chrome.settingsCard)
+
+        let palette = AppSkinPalette.palette(for: decoded, colorScheme: .light)
+        #expect(palette.settingsCard.iconBadgeStyle == .glassCircle)
+        #expect(UIColor(palette.settingsTitleColor).hexString == "#304868")
+        #expect(UIColor(palette.settingsSubtitleColor).hexString == "#6B82A1")
+
+        let cssBox = ReaderCSSStyleSheet.resolveCardBox(css: decoded.chrome.settingsCard.customCSS, isDark: false)
+        #expect(cssBox?.borderRadius == 24)
+        #expect(cssBox?.borders.top.width == 2)
+        #expect(cssBox?.borders.top.color != nil)
+        #expect(cssBox?.backgroundColor != nil)
+
+        // Verify card background & custom SVG ornament collect cleanly into ThemeAssetLibrary with deduplication
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeCardLib-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = ThemeAssetStore(directoryURL: tempDir)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let imgData = renderer.pngData { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let savedBg = try store.saveImage(from: imgData)
+        var collectPack = decoded
+        collectPack.chrome.settingsCard.backgroundImageFilename = savedBg
+        collectPack.chrome.settingsCard.decorationSVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"6\" fill=\"{{accent}}\"/></svg>"
+
+        let addedFirst = store.collectAssets(from: collectPack)
+        #expect(addedFirst == 2)
+        #expect(store.protectedLibraryFilenames().contains(savedBg))
+        #expect(store.libraryAssets(kind: .texture, includeBuiltInSVG: false).count == 1)
+        #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).count == 1)
+        #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).first?.svgContent?.contains("var(--accent)") == true)
+        #expect(store.collectAssets(from: collectPack) == 0)
+    }
+
+    @Test @MainActor func eyeCareSettingsStoreEInkAndColorTemperatureBehavior() throws {
+        let suiteName = "test.eyecare.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let eyeCare = EyeCareSettingsStore(defaults: defaults)
+        #expect(eyeCare.isEnabled == false)
+        #expect(eyeCare.resolvedTintOverlay(isDark: false) == nil)
+        #expect(eyeCare.isActive(for: .global) == false)
+
+        // Color temperature Kelvin mapping & optical tint behavior
+        eyeCare.isEnabled = true
+        eyeCare.colorTemperature = 1.0
+        eyeCare.tintIntensity = 0.30
+        #expect(eyeCare.resolvedKelvin == 2700)
+        let warmLight = eyeCare.resolvedTintOverlay(isDark: false)
+        let warmDark = eyeCare.resolvedTintOverlay(isDark: true)
+        #expect(warmLight?.usesMultiply == true)
+        #expect(warmDark?.usesMultiply == false)
+        #expect((warmDark?.opacity ?? 1) < (warmLight?.opacity ?? 0))
+
+        eyeCare.colorTemperature = -1.0
+        #expect(eyeCare.resolvedKelvin == 7800)
+        #expect(eyeCare.resolvedTintOverlay(isDark: false) != nil)
+
+        eyeCare.colorTemperature = 0.0
+        #expect(eyeCare.resolvedKelvin == 6500)
+        #expect(eyeCare.resolvedTintOverlay(isDark: false) == nil)
+
+        // Scope filtering
+        eyeCare.scope = .readerOnly
+        #expect(eyeCare.isActive(for: .global) == false)
+        #expect(eyeCare.isActive(for: .reader) == true)
+
+        // Turning on E-Ink auto-enables Eye Care & overrides ReaderSettingsStore cleanly
+        eyeCare.resetToDefault()
+        #expect(eyeCare.isEnabled == false)
+        eyeCare.eInkEnabled = true
+        #expect(eyeCare.isEnabled == true)
+
+        let readerSuite = "test.eyecare.reader.\(UUID().uuidString)"
+        let readerDefaults = UserDefaults(suiteName: readerSuite)!
+        defer { readerDefaults.removePersistentDomain(forName: readerSuite) }
+        let readerSettings = ReaderSettingsStore(defaults: readerDefaults, eyeCare: eyeCare)
+        readerSettings.theme = .paper
+        readerSettings.pageTurnMode = .curl
+
+        #expect(readerSettings.isEInkHighContrastPaperActive == true)
+        #expect(readerSettings.effectivePageTurnMode == .eInkFlash)
+        #expect(readerSettings.effectiveBackgroundUIColor.hexString == EyeCareSettingsStore.eInkLightPaperHex)
+        #expect(readerSettings.effectiveTextUIColor.hexString == EyeCareSettingsStore.eInkLightInkHex)
+        #expect(readerSettings.typographyConfig.paperBackgroundImageFilename == nil)
+
+        // Turning E-Ink off restores user's original page turn mode
+        eyeCare.eInkEnabled = false
+        #expect(readerSettings.isEInkHighContrastPaperActive == false)
+        #expect(readerSettings.effectivePageTurnMode == .curl)
+
+        // Persistence round-trip
+        eyeCare.applyPreset(.eInkWarm)
+        let reloaded = EyeCareSettingsStore(defaults: defaults)
+        #expect(reloaded.isEnabled == true)
+        #expect(reloaded.eInkEnabled == true)
+        #expect(abs(reloaded.colorTemperature - 0.45) < 0.001)
     }
 }

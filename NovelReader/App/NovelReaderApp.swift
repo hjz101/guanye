@@ -7,6 +7,7 @@ struct NovelReaderApp: App {
     @State private var settings = ReaderSettingsStore()
     @State private var apiConfig = CustomAPIConfigStore()
     @State private var themeManager = ThemeManager.shared
+    @State private var eyeCare = EyeCareSettingsStore.shared
     @State private var ttsPlayer = TTSPlayer()
 
     init() {
@@ -46,9 +47,11 @@ struct NovelReaderApp: App {
     var body: some Scene {
         WindowGroup {
             MainTabView()
+                .eyeCareDisplay(eyeCare, surface: .global)
                 .environment(settings)
                 .environment(apiConfig)
                 .environment(themeManager)
+                .environment(eyeCare)
                 .environment(ttsPlayer)
                 .preferredColorScheme(themeManager.effectivePreferredColorScheme)
         }

@@ -23,13 +23,14 @@
    - `chrome.settingsCard`：设置页与二级卡片主题化（`iconBadgeStyle`、`titleColorHex`、`subtitleColorHex`、`cardTintHex`、`cardOpacity`、`borderColorHex`、`borderWidth`、`decorationSVG`、`decorationPosition`、`customCSS`）
    - `readerPaper`：正文浅/深双模纸色与字色（`linkPaperColors: true`）、内置纸纹（`texture`/`textureIntensity`）、对话专属色（`dialogueColorHex`）、听书朗读高亮（`ttsHighlightStyle`/`ttsHighlightHex`）
    - `chapterTitle` + `chapterTitleCSS`：章节标题兜底配置（含 `splitChapterNumber`、`dropCapEnabled`）+ 完整 CSS/SVG 样式（含 `.chapter-kicker`、`.chapter-title`、浅/深双模 `@media (prefers-color-scheme: dark)`）
-   - `commentStyle` + `commentBubbleCSS` + `godCommentCSS`：段评气泡与神评卡片的兜底配置 + 完整 CSS/SVG 样式（含 `.comment-bubble`、`.god-comment`、`.god-comment-tag`、`.god-comment-text` 与深色适配）
+   - `commentStyle` + `commentBubbleCSS` + `godCommentCSS`：段评气泡、神评卡片兜底配置、**章末「本章说」液态玻璃热评栏 `commentStyle.chapterBar`**（`isEnabled`/`style`/`previewCount`/`cornerRadius`/`fillOpacity`/`fillColorHex`/`borderColorHex`/`borderWidth`/`accentColorHex`/`textColorHex`/`showAuthorAndLikes`/`headerTitle`/`decorationSVG`/`customCSS`）+ 完整 CSS/SVG 样式（含 `.comment-bubble`、`.god-comment`、`.god-comment-tag`、`.god-comment-text` 与深色适配）
    - `headerFooter`：页眉左中右 + 页脚左中右 6 个槽位、`fontSize`、`opacity`、`showHeaderDivider`、`chromeStyle`、`progressBarStyle`
-   - `typographyPreset`：正文字体、字号、行距、段距、字距、上下左右独立边距、首行缩进、对齐方式
+   - `typographyPreset`：正文字体（含可选 `customFontPostScriptName`）、字号、行距、段距、字距、上下左右独立边距、首行缩进、对齐方式
    - `iconOverrides`：覆盖全部 **40 个图标槽位**（含底部导航栏「手账」`tabJournal`；仅使用 iOS 官方真实存在的 SF Symbols 名称，严禁编造不存在的符号名）
-2. （可选加分）再分别输出 2 个独立离线动效 JSON：
+2. （可选加分）再输出配套动效与手帐小组件（均可直接打包进同一个 `.qtheme` / `.zip`）：
    - 配套启动动画 `launch.guanyesplash`（`kind: "htmlBundle"`，纯内联 HTML+CSS+SVG，严禁任何外链）
    - 配套加载动画 `loader.guanyeloader`（`kind: "htmlBundle"`，纯内联 HTML+CSS+SVG，严禁任何外链）
+   - 配套阅读手帐小组件 `widget.guanyewidget.json`（`engine: "html"` 或 `"declarative"`，严禁 `<script>` 与外链）
 3. 所有字段名、枚举值、数值区间、CSS 属性与 SVG 规范必须 100% 严格遵守我提供的「观页全量 Schema 规范」；不得杜撰不存在的枚举或 CSS 属性。
 4. 对比度红线：
    - 浅色正文背景与文字对比度 ≥ 7:1，深色正文背景与文字对比度 ≥ 6:1；
@@ -213,6 +214,7 @@
 | 字段 | 类型 | 取值范围 / 枚举 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `fontFamily` | `Enum` | `"system"` \| `"pingfang"` \| `"songti"` \| `"kaiti"` | 正文字体 |
+| `customFontPostScriptName` | `String?` | PostScript 名称或 `null` | 配套自定义字体名称（若 `.qtheme` 的 `fonts/` 中附带了 `.ttf/.otf`，导入后会自动注册并绑定） |
 | `fontSize` | `Double` | `12` – `40` | 正文字号 pt（推荐 `18`–`21`） |
 | `lineSpacing` | `Double` | `0` – `40` | 行距 pt（推荐 `9`–`13`） |
 | `paragraphSpacing` | `Double` | `0` – `60` | 段距 pt（推荐 `12`–`18`） |
@@ -239,6 +241,7 @@
 ```
 - **纯 JSON 主题**：只填 `symbolName`（必须是 iOS 官方真实存在的 SF Symbols 名称，严禁杜撰不存在的符号如 `compass`/`anchor`/`scroll`；若填错观页会自动兜底回退为默认图标），`imageFilename` 填 `null`。
 - **`.qtheme` ZIP 主题**：可把自定义透明 PNG 放到 `assets/icon_xxx.png`，填 `"imageFilename": "icon_xxx.png"`；彩色贴纸图标设 `"useOriginalColors": true`，单色剪影跟随主题强调色设 `false`。
+  - **画布尺寸建议**：底部导航栏自定义 PNG 图标渲染尺寸为 `27×27pt`（搜索球 `30×30pt`），设置行图标为 `28×28pt`。建议输出 `128×128px` 或 `256×256px` 透明背景正方形 PNG，且**主体图案占画布 80%–90%**（切勿留过大透明白边，否则图标会显小）。
 
 ### 全部 40 个精确 Key（按分组）
 
@@ -373,24 +376,34 @@
 
 ---
 
-## 六、打包 `.qtheme`（带壁纸 / 自定义 PNG 图标时）
+## 六、打包统一 `.qtheme` 一体包（壁纸 + 图标 + 动效 + 小组件 + 字体）
 
-如果除了 `theme.json` 还配了壁纸或自定义 PNG 图标，按如下结构打成 ZIP 并把后缀改为 `.qtheme`：
+所有主题资源均支持打包进**同一个 `.qtheme`（标准 ZIP，即使改名成 `.zip` 也可直接识别导入）**：
 
 ```text
 我的主题.qtheme（标准 ZIP）
-├── theme.json
-└── assets/
-    ├── bg_light.jpg        # 对应 chrome.backgroundImageFilename
-    ├── bg_dark.jpg         # 对应 chrome.darkBackgroundImageFilename
-    ├── paper_light.jpg     # 对应 readerPaper.backgroundImageFilename
-    ├── paper_dark.jpg      # 对应 readerPaper.darkBackgroundImageFilename
-    ├── card_texture.png    # 对应 chrome.settingsCard.backgroundImageFilename
-    └── icon_bookshelf.png  # 对应 iconOverrides.tabBookshelf.imageFilename
+├── theme.json                 # 必填：主题完整配置（Schema v4）
+├── assets/                    # 可选：双模壁纸、底纹与自定义 PNG 图标
+│   ├── bg_light.jpg           # 对应 chrome.backgroundImageFilename
+│   ├── bg_dark.jpg            # 对应 chrome.darkBackgroundImageFilename
+│   ├── paper_light.jpg        # 对应 readerPaper.backgroundImageFilename
+│   ├── paper_dark.jpg         # 对应 readerPaper.darkBackgroundImageFilename
+│   ├── card_texture.png       # 对应 chrome.settingsCard.backgroundImageFilename
+│   ├── icon_bookshelf.png     # 对应 iconOverrides.tabBookshelf.imageFilename
+│   └── icon_journal.png       # 对应 iconOverrides.tabJournal.imageFilename
+├── splash/                    # 可选：启动动画（.guanyesplash / .mp4 / .gif / .html / .svg）
+│   └── splash.guanyesplash
+├── loader/                    # 可选：加载动画（.guanyeloader / .gif / .png / .html / .svg）
+│   └── loader.guanyeloader
+├── widgets/                   # 可选：手帐小组件（*.guanyewidget.json，最多 24 个）
+│   └── daily_card.guanyewidget.json
+├── fonts/                     # 可选：自定义阅读字体（.ttf / .otf / .ttc，最多 8 个，单文件 ≤ 25 MB）
+│   └── MyFont.ttf
+└── bundle.json                # 可选：内置动效绑定元数据（手打 ZIP 可省略）
 ```
 
 **安全限制**：
-- 包内总文件数 ≤ `64` 个，解压后总体积 ≤ `30 MB`
+- 包内总文件数 ≤ `128` 个，解压后总体积 ≤ `80 MB`
 - 禁止符号链接与 `../` 路径穿越
 
 ---
@@ -484,7 +497,23 @@
     "bubbleOpacity": 0.95,
     "bubbleShowIcon": false,
     "minHotCommentCount": 1,
-    "godCommentStyle": "tintedCard"
+    "godCommentStyle": "tintedCard",
+    "chapterBar": {
+      "isEnabled": true,
+      "style": "liquidGlass",
+      "previewCount": 3,
+      "cornerRadius": 18,
+      "fillOpacity": 0.62,
+      "fillColorHex": null,
+      "borderColorHex": null,
+      "borderWidth": 0.8,
+      "accentColorHex": null,
+      "textColorHex": null,
+      "showAuthorAndLikes": true,
+      "headerTitle": "本章说",
+      "decorationSVG": null,
+      "customCSS": null
+    }
   },
   "headerFooter": {
     "headerLeft": "chapterTitle",
@@ -501,6 +530,7 @@
   },
   "typographyPreset": {
     "fontFamily": "songti",
+    "customFontPostScriptName": null,
     "fontSize": 19,
     "lineSpacing": 11,
     "paragraphSpacing": 14,
@@ -584,6 +614,6 @@
 
 ### 8.2 导入观页的 3 种方式
 
-1. **导入一体包 `.qtheme`（推荐）**：通过系统「用观页打开」、Wi-Fi 传书或「外观与主题 → 导入主题文件」导入同一个 `.qtheme`，自动还原主题 + 绑定启动/加载动画 + 导入手帐小组件 + 注册字体。
+1. **导入一体包 `.qtheme` / `.zip`（推荐）**：通过系统「文件」App 分享到观页、Wi-Fi 传书、书架「+」或「外观与主题 → 导入主题文件」均可直接导入 `.qtheme` 或 `.zip`（自动还原主题 + 绑定启动/加载动画 + 导入手帐小组件 + 注册字体）。
 2. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→「外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样自动识别。
 3. **单文件兼容**：仍支持单独导入 `.json`、`.guanyesplash`、`.guanyeloader`、`.guanyewidget`、`.ttf/.otf` 文件。

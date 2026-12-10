@@ -45,6 +45,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsOPDS
     case settingsTypography
     case settingsEyeCare
+    case settingsLaunchAnimation
     case settingsTTS
     case settingsAI
     case settingsNotes
@@ -70,7 +71,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
              .readerAI, .readerHighlight:
             return .readerHUD
         case .settingsTheme, .settingsSources, .settingsAPI, .settingsOPDS,
-             .settingsTypography, .settingsEyeCare, .settingsTTS, .settingsAI, .settingsNotes,
+             .settingsTypography, .settingsEyeCare, .settingsLaunchAnimation, .settingsTTS, .settingsAI, .settingsNotes,
              .settingsReplace, .settingsHighlight, .settingsWebDAV, .settingsWiFi,
              .settingsDownloads, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
@@ -105,6 +106,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsOPDS: return "私有书库 OPDS"
         case .settingsTypography: return "默认排版"
         case .settingsEyeCare: return "护眼模式"
+        case .settingsLaunchAnimation: return "启动动画"
         case .settingsTTS: return "听书语音"
         case .settingsAI: return "AI 伴读"
         case .settingsNotes: return "摘录划线"
@@ -147,6 +149,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsOPDS: return "books.vertical.circle"
         case .settingsTypography: return "textformat.size"
         case .settingsEyeCare: return "eye.circle"
+        case .settingsLaunchAnimation: return "sparkles.tv"
         case .settingsTTS: return "headphones"
         case .settingsAI: return "sparkles"
         case .settingsNotes: return "quote.opening"
@@ -215,6 +218,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["textformat.size", "textformat", "character.book.closed.fill", "a.circle.fill", "slider.horizontal.3"]
         case .settingsEyeCare:
             return ["eye.circle", "eye.fill", "sun.haze.fill", "book.pages.fill", "sparkles.rectangle.stack"]
+        case .settingsLaunchAnimation:
+            return ["sparkles.tv", "play.rectangle.fill", "film.fill", "wand.and.stars", "sparkles"]
         case .settingsTTS:
             return ["headphones", "headphones.circle.fill", "waveform", "speaker.wave.2.fill", "mic.fill"]
         case .settingsAI:

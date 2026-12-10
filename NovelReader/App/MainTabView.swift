@@ -160,6 +160,10 @@ struct MainTabView: View {
     @Environment(TTSPlayer.self) private var ttsPlayer
 
     @State private var uiBridge = LegadoUIBridge.shared
+    @State private var launchAnimationStore = LaunchAnimationStore.shared
+    @State private var activeLaunchAnimation: LaunchAnimationItem?
+    @State private var didPlayColdLaunch = false
+    @State private var lastBackgroundDate: Date?
     @State private var lockManager = AppLockManager()
     @State private var ingress = AppIngressCoordinator<ImportedLocalBook?>()
     @State private var pendingAudioReaderBook: Book?
@@ -286,6 +290,21 @@ struct MainTabView: View {
                 }
             }
 
+            if let splash = activeLaunchAnimation, !privacyLocked {
+                LaunchAnimationOverlayView(
+                    item: splash,
+                    store: launchAnimationStore,
+                    palette: palette,
+                    duration: launchAnimationStore.durationSeconds,
+                    allowSkip: launchAnimationStore.allowSkip,
+                    muteVideo: launchAnimationStore.muteVideoAudio
+                ) {
+                    activeLaunchAnimation = nil
+                }
+                .transition(.opacity)
+                .zIndex(95)
+            }
+
             if privacyLocked {
                 studyLockOverlay
                     .transition(.opacity)
@@ -295,6 +314,7 @@ struct MainTabView: View {
         .onAppear {
             themeManager.refreshScheduleTick()
             configurePrivacy(authenticate: true)
+            triggerLaunchAnimationIfNeeded(isWarmResume: false)
             OfflineDownloadManager.shared.configureProduction(modelContext: modelContext, apiSnapshot: { apiConfig.snapshot })
             syncOfflinePlaybackProtection()
             BookshelfPreviewCoordinator.cleanupOrphanPreviewBooks(
@@ -314,6 +334,7 @@ struct MainTabView: View {
         .onChange(of: ttsPlayer.isAudioStreamMode) { _, _ in syncOfflinePlaybackProtection() }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
+                lastBackgroundDate = Date()
                 CredentialVault.shared.flush()
                 lockManager.lockIfNeeded(enabled: settings.appLockEnabled)
                 configurePrivacy()
@@ -321,6 +342,7 @@ struct MainTabView: View {
             } else if newPhase == .active {
                 themeManager.refreshScheduleTick()
                 configurePrivacy(authenticate: true)
+                triggerLaunchAnimationIfNeeded(isWarmResume: true)
             } else {
                 configurePrivacy()
             }
@@ -420,6 +442,26 @@ struct MainTabView: View {
             ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
             configurePrivacy(authenticate: true)
         }
+    }
+
+    private func triggerLaunchAnimationIfNeeded(isWarmResume: Bool) {
+        #if DEBUG
+        if FeatureUITestFixture.enabled { return }
+        #endif
+        guard launchAnimationStore.isEnabled, !privacyLocked, activeLaunchAnimation == nil else { return }
+
+        if isWarmResume {
+            guard launchAnimationStore.playOnWarmResume,
+                  let bg = lastBackgroundDate,
+                  Date().timeIntervalSince(bg) >= 30 else { return }
+            lastBackgroundDate = nil
+        } else {
+            guard !didPlayColdLaunch else { return }
+            didPlayColdLaunch = true
+        }
+
+        let packID = themeManager.effectivePack(for: colorScheme).id
+        activeLaunchAnimation = launchAnimationStore.resolvedAnimation(forThemePackID: packID)
     }
 
     private func configurePrivacy(authenticate: Bool = false) {

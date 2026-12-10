@@ -1,0 +1,578 @@
+import AVFoundation
+import ImageIO
+import SwiftUI
+import UIKit
+import WebKit
+
+/// Full-screen launch animation overlay used on app startup and inside Settings / Asset Library preview.
+struct LaunchAnimationOverlayView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let item: LaunchAnimationItem
+    let store: LaunchAnimationStore
+    let palette: AppSkinPalette
+    let duration: Double
+    let allowSkip: Bool
+    let muteVideo: Bool
+    let onFinish: () -> Void
+
+    @State private var finished = false
+    @State private var isFadingOut = false
+    @State private var timerTask: Task<Void, Never>?
+
+    var body: some View {
+        ZStack {
+            // Base canvas matching active theme (prevents flash before media/HTML first frame)
+            LinearGradient(
+                colors: [palette.canvasTop, palette.canvasBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            contentView
+                .ignoresSafeArea()
+
+            if allowSkip {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            complete(immediate: true)
+                        } label: {
+                            Text("跳过")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .padding(.horizontal, 14)
+                                .frame(minWidth: 44, minHeight: 36)
+                                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .padding(.trailing, 18)
+                        .padding(.top, 8)
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .opacity(isFadingOut ? 0 : 1)
+        .onAppear {
+            startAutoDismissTimer()
+        }
+        .onDisappear {
+            timerTask?.cancel()
+            timerTask = nil
+        }
+    }
+
+    @ViewBuilder
+    private var contentView: some View {
+        switch item.kind {
+        case .builtInPageTurn:
+            BuiltInPageTurnSplash(palette: palette)
+        case .builtInLiquidRipple:
+            BuiltInLiquidRippleSplash(palette: palette)
+        case .builtInInkWash:
+            BuiltInInkWashSplash(palette: palette)
+        case .video:
+            if let url = store.mediaURL(for: item) {
+                SplashVideoPlayerRepresentable(url: url, isMuted: muteVideo) {
+                    complete(immediate: false)
+                }
+            } else {
+                BuiltInPageTurnSplash(palette: palette)
+            }
+        case .animatedImage:
+            if let url = store.mediaURL(for: item) {
+                SplashAnimatedImageRepresentable(url: url)
+            } else {
+                BuiltInPageTurnSplash(palette: palette)
+            }
+        case .htmlBundle:
+            if let html = item.htmlContent, !html.isEmpty {
+                SplashHTMLSandboxRepresentable(
+                    rawHTML: html,
+                    palette: palette,
+                    isDark: colorScheme == .dark
+                )
+            } else {
+                BuiltInPageTurnSplash(palette: palette)
+            }
+        }
+    }
+
+    private func startAutoDismissTimer() {
+        timerTask?.cancel()
+        let clamped = min(max(duration, 1.0), 5.0)
+        timerTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(clamped))
+            guard !Task.isCancelled else { return }
+            complete(immediate: false)
+        }
+    }
+
+    private func complete(immediate: Bool) {
+        guard !finished else { return }
+        finished = true
+        timerTask?.cancel()
+        timerTask = nil
+        withAnimation(.easeOut(duration: immediate ? 0.18 : 0.30)) {
+            isFadingOut = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(immediate ? 180 : 300))
+            onFinish()
+        }
+    }
+}
+
+// MARK: - Official Built-In Native Animations (Theme-Linked)
+
+/// 1. 书页启幕: 3D hardcover book opening + title typography reveal.
+private struct BuiltInPageTurnSplash: View {
+    let palette: AppSkinPalette
+
+    @State private var opened = false
+    @State private var showTitle = false
+
+    var body: some View {
+        VStack(spacing: 24) {
+            ZStack {
+                // Soft ambient halo
+                Circle()
+                    .fill(palette.accent.opacity(opened ? 0.16 : 0.05))
+                    .frame(width: 170, height: 170)
+                    .blur(radius: 26)
+                    .scaleEffect(opened ? 1.08 : 0.8)
+
+                // Back right page stack
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(palette.cardSurface)
+                    .frame(width: 72, height: 96)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(palette.cardBorder, lineWidth: 1)
+                    )
+                    .offset(x: opened ? 28 : 4)
+                    .opacity(opened ? 1 : 0.4)
+
+                // Turning front hardcover page
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [palette.accent, palette.accent.opacity(0.76)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    VStack(spacing: 6) {
+                        Image(systemName: "book.pages.fill")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                        Capsule()
+                            .fill(palette.primaryButtonFg.opacity(0.65))
+                            .frame(width: 24, height: 2.5)
+                    }
+                }
+                .frame(width: 74, height: 98)
+                .shadow(color: palette.shelfShadow, radius: 14, x: 0, y: 8)
+                .rotation3DEffect(
+                    .degrees(opened ? -28 : 0),
+                    axis: (x: 0, y: 1, z: 0),
+                    anchor: .leading,
+                    perspective: 0.55
+                )
+                .offset(x: opened ? -14 : 0)
+            }
+            .frame(height: 140)
+
+            VStack(spacing: 8) {
+                Text("观 页")
+                    .font(.appTitle(size: 32, weight: .bold, palette: palette))
+                    .foregroundStyle(palette.inkPrimary)
+                    .tracking(8)
+                    .opacity(showTitle ? 1 : 0)
+                    .offset(y: showTitle ? 0 : 12)
+
+                Text("静 读 万 卷 · 落 墨 生 光")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .tracking(3)
+                    .opacity(showTitle ? 0.82 : 0)
+                    .offset(y: showTitle ? 0 : 8)
+            }
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.72, dampingFraction: 0.78)) {
+                opened = true
+            }
+            withAnimation(.easeOut(duration: 0.55).delay(0.24)) {
+                showTitle = true
+            }
+        }
+    }
+}
+
+/// 2. 液态波纹: iOS 27 Liquid Glass concentric light-refraction ripple + glass orb emblem.
+private struct BuiltInLiquidRippleSplash: View {
+    let palette: AppSkinPalette
+
+    @State private var expanded = false
+    @State private var settled = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { idx in
+                let delay = Double(idx) * 0.14
+                let targetScale: CGFloat = 1.0 + CGFloat(idx) * 0.55
+                Circle()
+                    .strokeBorder(
+                        palette.accent.opacity(expanded ? (0.28 - Double(idx) * 0.08) : 0.02),
+                        lineWidth: 1.4
+                    )
+                    .frame(width: 112, height: 112)
+                    .scaleEffect(expanded ? targetScale : 0.45)
+                    .animation(.easeOut(duration: 1.05).delay(delay), value: expanded)
+            }
+
+            VStack(spacing: 22) {
+                ZStack {
+                    Circle()
+                        .fill(palette.accent.opacity(0.14))
+                        .frame(width: 96, height: 96)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: false)
+
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 32, weight: .medium))
+                        .foregroundStyle(palette.accent)
+                        .scaleEffect(settled ? 1.0 : 0.65)
+                        .rotationEffect(.degrees(settled ? 0 : -24))
+                }
+                .scaleEffect(expanded ? 1.0 : 0.72)
+
+                VStack(spacing: 6) {
+                    Text("观页")
+                        .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                        .foregroundStyle(palette.inkPrimary)
+                        .tracking(6)
+
+                    Text("清朗如纸 · 轻盈如镜")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .tracking(2.5)
+                }
+                .opacity(settled ? 1 : 0)
+                .offset(y: settled ? 0 : 10)
+            }
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.78, dampingFraction: 0.82)) {
+                expanded = true
+            }
+            withAnimation(.easeOut(duration: 0.52).delay(0.22)) {
+                settled = true
+            }
+        }
+    }
+}
+
+/// 3. 极简墨韵: Minimalist calligraphy brush sweep + vertical accent stamp seal.
+private struct BuiltInInkWashSplash: View {
+    let palette: AppSkinPalette
+
+    @State private var brushProgress: CGFloat = 0
+    @State private var showSeal = false
+
+    var body: some View {
+        VStack(spacing: 20) {
+            HStack(alignment: .center, spacing: 14) {
+                Text("观")
+                    .font(.bookSerif(size: 40, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .opacity(showSeal ? 1 : 0)
+                    .offset(x: showSeal ? 0 : -8)
+
+                // Accent stamp seal
+                Text("书\n房")
+                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .lineSpacing(1)
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .scaleEffect(showSeal ? 1.0 : 1.35)
+                    .opacity(showSeal ? 1 : 0)
+
+                Text("页")
+                    .font(.bookSerif(size: 40, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .opacity(showSeal ? 1 : 0)
+                    .offset(x: showSeal ? 0 : 8)
+            }
+
+            // Ink brush horizontal stroke
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, palette.inkPrimary.opacity(0.65), palette.accent.opacity(0.8), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(width: 180 * brushProgress, height: 2)
+
+            Text("开 卷 有 益")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+                .tracking(6)
+                .opacity(showSeal ? 0.75 : 0)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.7)) {
+                brushProgress = 1
+            }
+            withAnimation(.spring(response: 0.62, dampingFraction: 0.80).delay(0.18)) {
+                showSeal = true
+            }
+        }
+    }
+}
+
+// MARK: - Video Player (MP4 / MOV via AVPlayerLayer)
+
+private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
+    let url: URL
+    let isMuted: Bool
+    let onEnded: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onEnded: onEnded)
+    }
+
+    func makeUIView(context: Context) -> PlayerContainerView {
+        let view = PlayerContainerView()
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        player.isMuted = isMuted
+        player.actionAtItemEnd = .pause
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = .resizeAspectFill
+        context.coordinator.observe(item: item, player: player)
+        player.play()
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerContainerView, context: Context) {
+        uiView.playerLayer.player?.isMuted = isMuted
+    }
+
+    static func dismantleUIView(_ uiView: PlayerContainerView, coordinator: Coordinator) {
+        coordinator.teardown()
+        uiView.playerLayer.player?.pause()
+        uiView.playerLayer.player = nil
+    }
+
+    final class PlayerContainerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    final class Coordinator: NSObject {
+        private var observer: NSObjectProtocol?
+        private weak var player: AVPlayer?
+        private let onEnded: () -> Void
+
+        init(onEnded: @escaping () -> Void) {
+            self.onEnded = onEnded
+        }
+
+        func observe(item: AVPlayerItem, player: AVPlayer) {
+            self.player = player
+            observer = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                self?.onEnded()
+            }
+        }
+
+        func teardown() {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+                self.observer = nil
+            }
+            player?.pause()
+            player = nil
+        }
+
+        deinit {
+            teardown()
+        }
+    }
+}
+
+// MARK: - Animated Image Player (GIF / APNG / WebP via ImageIO)
+
+private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> UIImageView {
+        let imageView = UIImageView()
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.backgroundColor = .clear
+        imageView.image = Self.decodeAnimatedImage(at: url, maxPixelSize: 1200)
+        return imageView
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {}
+
+    static func decodeAnimatedImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+
+        if count == 1 {
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            return UIImage(cgImage: cg)
+        }
+
+        // Cap frame decoding to avoid memory spikes on ultra-long GIFs while preserving smooth animation.
+        let maxFrames = 90
+        let strideStep = max(1, count / maxFrames)
+        var frames: [UIImage] = []
+        var totalDuration: Double = 0
+
+        for idx in Swift.stride(from: 0, to: count, by: strideStep) {
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, idx, thumbOpts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, idx, nil) else { continue }
+            frames.append(UIImage(cgImage: cg))
+            totalDuration += frameDelay(source: source, index: idx) * Double(strideStep)
+        }
+        guard !frames.isEmpty else { return nil }
+        return UIImage.animatedImage(with: frames, duration: max(totalDuration, 0.4))
+    }
+
+    private static func frameDelay(source: CGImageSource, index: Int) -> Double {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
+            return 0.08
+        }
+        if let gif = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+            if let unclamped = gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped > 0.01 {
+                return unclamped
+            }
+            if let delay = gif[kCGImagePropertyGIFDelayTime] as? Double, delay > 0.01 {
+                return delay
+            }
+        }
+        if let png = props[kCGImagePropertyPNGDictionary] as? [CFString: Any] {
+            if let delay = png[kCGImagePropertyAPNGDelayTime] as? Double, delay > 0.01 {
+                return delay
+            }
+        }
+        if let webp = props[kCGImagePropertyWebPDictionary] as? [CFString: Any] {
+            if let delay = webp[kCGImagePropertyWebPDelayTime] as? Double, delay > 0.01 {
+                return delay
+            }
+        }
+        return 0.08
+    }
+}
+
+// MARK: - Strictly Offline Sandboxed HTML / CSS / SVG Splash Renderer
+
+private struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
+    let rawHTML: String
+    let palette: AppSkinPalette
+    let isDark: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.isUserInteractionEnabled = false
+        let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
+        webView.loadHTMLString(wrapped, baseURL: nil)
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func buildSandboxedDocument(rawHTML: String, palette: AppSkinPalette, isDark: Bool) -> String {
+        let trait = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let accentHex = UIColor(palette.accent).resolvedColor(with: trait).hexString
+        let bgHex = UIColor(palette.canvasTop).resolvedColor(with: trait).hexString
+        let inkHex = UIColor(palette.inkPrimary).resolvedColor(with: trait).hexString
+        let secHex = UIColor(palette.inkSecondary).resolvedColor(with: trait).hexString
+
+        let resolvedBody = rawHTML
+            .replacingOccurrences(of: "{{accent}}", with: accentHex)
+            .replacingOccurrences(of: "{{bg}}", with: bgHex)
+            .replacingOccurrences(of: "{{ink}}", with: inkHex)
+            .replacingOccurrences(of: "{{inkSecondary}}", with: secHex)
+            .replacingOccurrences(of: "{{appName}}", with: "观页")
+
+        return """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+          <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'unsafe-inline';">
+          <style>
+            :root {
+              --accent: \(accentHex);
+              --bg: \(bgHex);
+              --ink: \(inkHex);
+              --ink-secondary: \(secHex);
+            }
+            html, body {
+              margin: 0; padding: 0; width: 100%; height: 100%;
+              overflow: hidden; background: transparent;
+            }
+          </style>
+        </head>
+        <body>
+        \(resolvedBody)
+        </body>
+        </html>
+        """
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            if let scheme = navigationAction.request.url?.scheme?.lowercased(), scheme == "about" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+    }
+}

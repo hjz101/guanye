@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
     @State private var eyeCare = EyeCareSettingsStore.shared
+    @State private var launchAnimationStore = LaunchAnimationStore.shared
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -238,6 +239,21 @@ struct SettingsView: View {
                                 title: "护眼模式",
                                 badge: eyeCare.statusBadgeText,
                                 accentBadge: eyeCare.isEnabled
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().opacity(0.28).padding(.leading, 44)
+
+                        NavigationLink {
+                            LaunchAnimationSettingsView()
+                        } label: {
+                            SettingsCompactRow(
+                                palette: palette,
+                                slot: .settingsLaunchAnimation,
+                                title: "启动动画",
+                                badge: launchAnimationStore.statusBadgeText(forThemePackID: activePack.id),
+                                accentBadge: launchAnimationStore.isEnabled
                             )
                         }
                         .buttonStyle(.plain)

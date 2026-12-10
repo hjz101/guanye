@@ -327,6 +327,11 @@ struct MainTabView: View {
             StudyPrivacyShield(locked: privacyLocked) { studyLockOverlay }
         }
         .environment(\.appPrivacyLocked, privacyLocked)
+        .onChange(of: privacyLocked) { oldLocked, newLocked in
+            if oldLocked && !newLocked {
+                triggerLaunchAnimationIfNeeded(isWarmResume: false)
+            }
+        }
         .onChange(of: lockManager.isLocked) { _, _ in configurePrivacy() }
         .onChange(of: settings.appLockEnabled) { _, _ in configurePrivacy(authenticate: true) }
         .onChange(of: ttsPlayer.activeBook?.id) { _, _ in syncOfflinePlaybackProtection() }

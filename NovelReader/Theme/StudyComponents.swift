@@ -150,31 +150,47 @@ extension View {
 
         Group {
             if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
-                self.liquidGlassSurface(
-                    palette,
-                    in: shape,
-                    interactive: false,
-                    tintOverride: customTintColor?.opacity(min(effectiveOpacity, 0.55))
-                )
+                self
+                    .background {
+                        if let bgName = sc.backgroundImageFilename,
+                           let uiImg = ThemeAssetStore.shared.image(named: bgName) {
+                            GeometryReader { geo in
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .opacity(sc.backgroundImageOpacity)
+                                    .clipped()
+                            }
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+                        }
+                    }
+                    .liquidGlassSurface(
+                        palette,
+                        in: shape,
+                        interactive: false,
+                        tintOverride: customTintColor?.opacity(min(effectiveOpacity, 0.55))
+                    )
             } else {
                 self.background {
-                    shape.fill((customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(effectiveOpacity))
+                    ZStack {
+                        shape.fill((customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(effectiveOpacity))
+                        if let bgName = sc.backgroundImageFilename,
+                           let uiImg = ThemeAssetStore.shared.image(named: bgName) {
+                            GeometryReader { geo in
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .opacity(sc.backgroundImageOpacity)
+                                    .clipped()
+                            }
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+                        }
+                    }
                 }
-            }
-        }
-        .background {
-            if let bgName = sc.backgroundImageFilename,
-               let uiImg = ThemeAssetStore.shared.image(named: bgName) {
-                GeometryReader { geo in
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .opacity(sc.backgroundImageOpacity)
-                        .clipped()
-                }
-                .clipShape(shape)
-                .allowsHitTesting(false)
             }
         }
         .overlay {

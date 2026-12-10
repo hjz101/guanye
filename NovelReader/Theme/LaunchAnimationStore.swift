@@ -183,6 +183,7 @@ final class LaunchAnimationStore {
     private let defaults: UserDefaults
     private let fileManager = FileManager.default
     let directoryURL: URL
+    @ObservationIgnored private let animatedImageCache = NSCache<NSString, UIImage>()
 
     var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
@@ -238,6 +239,7 @@ final class LaunchAnimationStore {
             self.directoryURL = appSupport.appendingPathComponent("LaunchAnimations", isDirectory: true)
         }
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
+        animatedImageCache.countLimit = 4
 
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
         self.activeAnimationID = defaults.string(forKey: Keys.activeAnimationID) ?? LaunchAnimationItem.builtInPageTurnID
@@ -264,6 +266,14 @@ final class LaunchAnimationStore {
         guard let filename = item.mediaFilename, !filename.isEmpty else { return nil }
         let url = directoryURL.appendingPathComponent(filename)
         return fileManager.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func cachedAnimatedImage(forFilename filename: String) -> UIImage? {
+        animatedImageCache.object(forKey: filename as NSString)
+    }
+
+    func storeCachedAnimatedImage(_ image: UIImage, forFilename filename: String) {
+        animatedImageCache.setObject(image, forKey: filename as NSString)
     }
 
     /// Resolves the effective launch animation for the given active `ThemePack.id`,
@@ -609,6 +619,7 @@ final class LaunchAnimationStore {
         guard let idx = customItems.firstIndex(where: { $0.id == id }) else { return }
         let removed = customItems.remove(at: idx)
         if let filename = removed.mediaFilename {
+            animatedImageCache.removeObject(forKey: filename as NSString)
             try? fileManager.removeItem(at: directoryURL.appendingPathComponent(filename))
         }
         if activeAnimationID == id {

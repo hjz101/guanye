@@ -82,7 +82,9 @@ struct AppLoadingIndicator: View {
 
         case .customSticker:
             if let img = store.cachedMediaImage(for: item) {
-                StickerMotionLoader(image: img, motion: item.stickerMotion ?? .bounce, size: indicatorDimension)
+                let motion = item.stickerMotion ?? .bounce
+                StickerMotionLoader(image: img, motion: motion, size: indicatorDimension)
+                    .id("\(item.id)-\(motion.rawValue)")
             } else {
                 BuiltInOrbitRingLoader(accent: effectiveAccent, size: indicatorDimension)
             }
@@ -218,6 +220,7 @@ private struct BuiltInOrbitRingLoader: View {
 // MARK: - Sticker Motion & Cached Animated Image Renderers
 
 private struct StickerMotionLoader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: UIImage
     let motion: LoadingStickerMotion
     let size: CGFloat
@@ -230,10 +233,17 @@ private struct StickerMotionLoader: View {
             .scaledToFit()
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-            .offset(y: motion == .bounce ? (active ? -size * 0.12 : size * 0.06) : 0)
-            .scaleEffect(motion == .pulse ? (active ? 1.08 : 0.86) : 1.0)
-            .rotationEffect(motion == .spin ? .degrees(active ? 360 : 0) : .zero)
+            .offset(y: (!reduceMotion && motion == .bounce) ? (active ? -size * 0.12 : size * 0.06) : 0)
+            .scaleEffect((!reduceMotion && motion == .pulse) ? (active ? 1.08 : 0.86) : 1.0)
+            .rotationEffect((!reduceMotion && motion == .spin) ? .degrees(active ? 360 : 0) : .zero)
+            .opacity(reduceMotion ? (active ? 1.0 : 0.55) : 1.0)
             .onAppear {
+                if reduceMotion {
+                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                        active = true
+                    }
+                    return
+                }
                 switch motion {
                 case .bounce:
                     withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {

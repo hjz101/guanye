@@ -224,9 +224,13 @@ final class LoadingAnimationStore {
     private let fileManager = FileManager.default
     let directoryURL: URL
     @ObservationIgnored private let imageCache = NSCache<NSString, UIImage>()
+    private(set) var mediaCacheRevision: Int = 0
 
     var activeAnimationID: String {
-        didSet { defaults.set(activeAnimationID, forKey: Keys.activeAnimationID) }
+        didSet {
+            defaults.set(activeAnimationID, forKey: Keys.activeAnimationID)
+            prewarmActiveMedia()
+        }
     }
 
     var indicatorSize: LoadingIndicatorSize {
@@ -274,6 +278,7 @@ final class LoadingAnimationStore {
         if item(forID: activeAnimationID) == nil {
             activeAnimationID = LoadingAnimationItem.builtInFlipBookID
         }
+        prewarmActiveMedia()
     }
 
     // MARK: - Resolution & Cached Media
@@ -289,22 +294,54 @@ final class LoadingAnimationStore {
     }
 
     func cachedMediaImage(for item: LoadingAnimationItem) -> UIImage? {
+        _ = mediaCacheRevision
         guard let filename = item.mediaFilename, !filename.isEmpty else { return nil }
         let key = filename as NSString
         if let hit = imageCache.object(forKey: key) {
             return hit
         }
         guard let url = mediaURL(for: item) else { return nil }
-        let decoded: UIImage?
         if item.kind == .animatedImage {
-            decoded = Self.decodeCompactAnimatedImage(at: url, maxPixelSize: 240)
-        } else {
-            decoded = Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
+            // Return frame 0 immediately (<2ms) and decode full animation off MainActor to prevent frame drops.
+            let firstFrame = Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
+            prewarmMedia(for: item)
+            return firstFrame
         }
+        let decoded = Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
         if let decoded {
             imageCache.setObject(decoded, forKey: key)
         }
         return decoded
+    }
+
+    func prewarmActiveMedia() {
+        if let active = item(forID: activeAnimationID) {
+            prewarmMedia(for: active)
+        }
+        for boundID in Set(themeBindings.values) {
+            if let bound = item(forID: boundID) {
+                prewarmMedia(for: bound)
+            }
+        }
+    }
+
+    func prewarmMedia(for item: LoadingAnimationItem) {
+        guard item.kind == .animatedImage || item.kind == .customSticker,
+              let filename = item.mediaFilename, !filename.isEmpty,
+              imageCache.object(forKey: filename as NSString) == nil,
+              let url = mediaURL(for: item) else { return }
+        let isAnimated = (item.kind == .animatedImage)
+        Task.detached(priority: .utility) { [weak self] in
+            let decoded = isAnimated
+                ? Self.decodeCompactAnimatedImage(at: url, maxPixelSize: 240)
+                : Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
+            guard let decoded else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.imageCache.setObject(decoded, forKey: filename as NSString)
+                self.mediaCacheRevision &+= 1
+            }
+        }
     }
 
     func resolvedAnimation(forThemePackID packID: String?) -> LoadingAnimationItem {
@@ -623,6 +660,7 @@ final class LoadingAnimationStore {
     private func insertCustomItem(_ item: LoadingAnimationItem) {
         customItems.insert(item, at: 0)
         saveManifest()
+        prewarmMedia(for: item)
     }
 
     private func updateCustomItem(_ item: LoadingAnimationItem) {
@@ -688,7 +726,7 @@ final class LoadingAnimationStore {
         """
     }
 
-    private static func decodeStaticThumbnail(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
+    nonisolated private static func decodeStaticThumbnail(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -702,7 +740,7 @@ final class LoadingAnimationStore {
         return UIImage(contentsOfFile: url.path)
     }
 
-    private static func decodeCompactAnimatedImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
+    nonisolated private static func decodeCompactAnimatedImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { return nil }
@@ -729,7 +767,7 @@ final class LoadingAnimationStore {
         return UIImage.animatedImage(with: frames, duration: max(totalDuration, 0.4))
     }
 
-    private static func frameDelay(source: CGImageSource, index: Int) -> Double {
+    nonisolated private static func frameDelay(source: CGImageSource, index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.08 }
         if let gif = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
             if let unclamped = gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped > 0.01 { return unclamped }

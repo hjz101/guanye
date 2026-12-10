@@ -85,8 +85,8 @@ struct LaunchAnimationOverlayView: View {
                 BuiltInPageTurnSplash(palette: palette)
             }
         case .animatedImage:
-            if let url = store.mediaURL(for: item) {
-                SplashAnimatedImageRepresentable(url: url)
+            if let url = store.mediaURL(for: item), let filename = item.mediaFilename {
+                SplashAnimatedImageRepresentable(url: url, filename: filename, store: store)
             } else {
                 BuiltInPageTurnSplash(palette: palette)
             }
@@ -132,6 +132,7 @@ struct LaunchAnimationOverlayView: View {
 
 /// 1. 书页启幕: 3D hardcover book opening + title typography reveal.
 private struct BuiltInPageTurnSplash: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let palette: AppSkinPalette
 
     @State private var opened = false
@@ -206,11 +207,16 @@ private struct BuiltInPageTurnSplash: View {
             }
         }
         .onAppear {
-            withAnimation(.spring(response: 0.72, dampingFraction: 0.78)) {
+            if reduceMotion {
                 opened = true
-            }
-            withAnimation(.easeOut(duration: 0.55).delay(0.24)) {
-                showTitle = true
+                withAnimation(.easeOut(duration: 0.35)) { showTitle = true }
+            } else {
+                withAnimation(.spring(response: 0.72, dampingFraction: 0.78)) {
+                    opened = true
+                }
+                withAnimation(.easeOut(duration: 0.55).delay(0.24)) {
+                    showTitle = true
+                }
             }
         }
     }
@@ -218,6 +224,7 @@ private struct BuiltInPageTurnSplash: View {
 
 /// 2. 液态波纹: iOS 27 Liquid Glass concentric light-refraction ripple + glass orb emblem.
 private struct BuiltInLiquidRippleSplash: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let palette: AppSkinPalette
 
     @State private var expanded = false
@@ -269,11 +276,16 @@ private struct BuiltInLiquidRippleSplash: View {
             }
         }
         .onAppear {
-            withAnimation(.spring(response: 0.78, dampingFraction: 0.82)) {
+            if reduceMotion {
                 expanded = true
-            }
-            withAnimation(.easeOut(duration: 0.52).delay(0.22)) {
-                settled = true
+                withAnimation(.easeOut(duration: 0.35)) { settled = true }
+            } else {
+                withAnimation(.spring(response: 0.78, dampingFraction: 0.82)) {
+                    expanded = true
+                }
+                withAnimation(.easeOut(duration: 0.52).delay(0.22)) {
+                    settled = true
+                }
             }
         }
     }
@@ -281,6 +293,7 @@ private struct BuiltInLiquidRippleSplash: View {
 
 /// 3. 极简墨韵: Minimalist calligraphy brush sweep + vertical accent stamp seal.
 private struct BuiltInInkWashSplash: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let palette: AppSkinPalette
 
     @State private var brushProgress: CGFloat = 0
@@ -331,11 +344,16 @@ private struct BuiltInInkWashSplash: View {
                 .opacity(showSeal ? 0.75 : 0)
         }
         .onAppear {
-            withAnimation(.easeInOut(duration: 0.7)) {
+            if reduceMotion {
                 brushProgress = 1
-            }
-            withAnimation(.spring(response: 0.62, dampingFraction: 0.80).delay(0.18)) {
-                showSeal = true
+                withAnimation(.easeOut(duration: 0.35)) { showSeal = true }
+            } else {
+                withAnimation(.easeInOut(duration: 0.7)) {
+                    brushProgress = 1
+                }
+                withAnimation(.spring(response: 0.62, dampingFraction: 0.80).delay(0.18)) {
+                    showSeal = true
+                }
             }
         }
     }
@@ -353,10 +371,15 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PlayerContainerView {
+        if isMuted {
+            // Mix silently with user's background music/podcasts so muted launch videos never interrupt audio.
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        }
         let view = PlayerContainerView()
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.isMuted = isMuted
+        player.preventsDisplaySleepDuringVideoPlayback = false
         player.actionAtItemEnd = .pause
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspectFill
@@ -419,19 +442,64 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
 
 private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
     let url: URL
+    let filename: String
+    let store: LaunchAnimationStore
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIImageView {
         let imageView = UIImageView()
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         imageView.backgroundColor = .clear
-        imageView.image = Self.decodeAnimatedImage(at: url, maxPixelSize: 1200)
+
+        if let cached = store.cachedAnimatedImage(forFilename: filename) {
+            imageView.image = cached
+            return imageView
+        }
+
+        // Paint frame 0 immediately (<10ms) and decode remaining frames off MainActor.
+        imageView.image = Self.decodeFirstFrame(at: url, maxPixelSize: 1200)
+        let targetURL = url
+        let key = filename
+        context.coordinator.decodeTask = Task.detached(priority: .userInitiated) { [weak imageView, store] in
+            guard let full = Self.decodeAnimatedImage(at: targetURL, maxPixelSize: 1200) else { return }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                store.storeCachedAnimatedImage(full, forFilename: key)
+                imageView?.image = full
+            }
+        }
         return imageView
     }
 
     func updateUIView(_ uiView: UIImageView, context: Context) {}
 
-    static func decodeAnimatedImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
+    static func dismantleUIView(_ uiView: UIImageView, coordinator: Coordinator) {
+        coordinator.decodeTask?.cancel()
+        coordinator.decodeTask = nil
+    }
+
+    final class Coordinator {
+        var decodeTask: Task<Void, Never>?
+        deinit { decodeTask?.cancel() }
+    }
+
+    nonisolated static func decodeFirstFrame(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary)
+            ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    nonisolated static func decodeAnimatedImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { return nil }
@@ -465,7 +533,7 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
         return UIImage.animatedImage(with: frames, duration: max(totalDuration, 0.4))
     }
 
-    private static func frameDelay(source: CGImageSource, index: Int) -> Double {
+    nonisolated private static func frameDelay(source: CGImageSource, index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
             return 0.08
         }

@@ -631,9 +631,9 @@ private struct FloatingMorphTabDock: View {
         let displayedTabs = collapsed ? [activeDockTab] : primaryTabs
         let isFourPlusOne = primaryTabs.count >= 4
 
-        GlassEffectContainer(spacing: 12) {
+        GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                HStack(spacing: isFourPlusOne ? 2 : 4) {
+                HStack(spacing: 0) {
                     ForEach(displayedTabs) { tab in
                         let isSelected = (selectedTab == tab)
                         Button {
@@ -645,7 +645,12 @@ private struct FloatingMorphTabDock: View {
                             Group {
                                 if collapsed {
                                     HStack(spacing: 7) {
-                                        ThemeSlotIconView(slot: tab.iconSlot, size: 17, weight: .semibold)
+                                        ThemeSlotIconView(
+                                            slot: tab.iconSlot,
+                                            size: 20,
+                                            weight: .semibold,
+                                            customImageSize: 26
+                                        )
                                         Text(tab.title)
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
@@ -653,15 +658,19 @@ private struct FloatingMorphTabDock: View {
                                     .padding(.horizontal, 16)
                                     .frame(height: 50)
                                 } else {
-                                    VStack(spacing: 3) {
-                                        ThemeSlotIconView(slot: tab.iconSlot, size: isFourPlusOne ? 16 : 17, weight: isSelected ? .semibold : .medium)
+                                    VStack(spacing: 2) {
+                                        ThemeSlotIconView(
+                                            slot: tab.iconSlot,
+                                            size: isFourPlusOne ? 20 : 21,
+                                            weight: isSelected ? .semibold : .medium,
+                                            customImageSize: isFourPlusOne ? 27 : 28
+                                        )
+                                        .frame(height: 26)
                                         Text(tab.title)
                                             .font(.system(size: isFourPlusOne ? 10 : 10.5, weight: isSelected ? .semibold : .medium))
                                             .lineLimit(1)
                                     }
-                                    .frame(minWidth: isFourPlusOne ? 52 : 66)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 50)
+                                    .frame(width: isFourPlusOne ? 60 : 70, height: 50)
                                     .background {
                                         if isSelected {
                                             Capsule()
@@ -678,7 +687,7 @@ private struct FloatingMorphTabDock: View {
                         .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
                     }
                 }
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 4)
                 .padding(.vertical, 4)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
@@ -692,9 +701,14 @@ private struct FloatingMorphTabDock: View {
                     }
                     onSelectSearch()
                 } label: {
-                    ThemeSlotIconView(slot: .tabSearch, size: 20, weight: .semibold)
+                    ThemeSlotIconView(
+                        slot: .tabSearch,
+                        size: 22,
+                        weight: .semibold,
+                        customImageSize: 30
+                    )
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: 56, height: 56)
                         .background {
                             if selectedTab == .search {
                                 Circle()

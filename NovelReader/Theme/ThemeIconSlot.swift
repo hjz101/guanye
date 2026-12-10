@@ -366,6 +366,8 @@ struct ThemeSlotIconView: View {
     let slot: ThemeIconSlot
     var size: CGFloat = 17
     var weight: Font.Weight = .medium
+    /// Optional explicit point size for custom PNG/JPG sticker icons (which often carry transparent margins).
+    var customImageSize: CGFloat? = nil
     /// Optional dynamic state symbol (e.g. `bookmark.fill` or `sun.max.fill`) used when the slot is NOT customized.
     var fallbackSymbol: String? = nil
     /// Optional explicit pack override (used inside ThemeEditor previews).
@@ -382,11 +384,12 @@ struct ThemeSlotIconView: View {
     var body: some View {
         if let ov = activeOverride,
            let img = ThemeAssetStore.shared.image(named: ov.imageFilename) {
+            let imgSide = customImageSize ?? (size + 4)
             Image(uiImage: img)
                 .renderingMode(ov.useOriginalColors ? .original : .template)
                 .resizable()
                 .scaledToFit()
-                .frame(width: size + 2, height: size + 2)
+                .frame(width: imgSide, height: imgSide)
         } else {
             let symbolName = slot.resolvedSymbolName(in: activePack, fallback: fallbackSymbol)
             Image(systemName: symbolName)

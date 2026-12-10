@@ -566,7 +566,9 @@ final class ReaderViewModel {
             let slices = layout.slices
             let page = layout.pageIndex
             activeTypographyConfig = config
-            verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
+            if settings.effectivePageTurnMode == .vertical {
+                verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
+            }
             let startsNewViewport = renderedChapterIndex != index
             currentChapterIndex = index
             rawChapterTitle = rawTitle

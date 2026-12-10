@@ -125,11 +125,11 @@ struct ReaderView: View {
                 updateReadingSession()
             }
             .onChange(of: settings.keepScreenAwake) { _, awake in
-                UIApplication.shared.isIdleTimerDisabled = awake && !appPrivacyLocked
+                UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging) && !appPrivacyLocked
             }
             .onChange(of: appPrivacyLocked) { _, locked in
                 viewModel?.setPrivacyLocked(locked)
-                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !locked
+                UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging) && !locked
                 if locked {
                     volumeMonitor.stop()
                     stopAutoPaging()

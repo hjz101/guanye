@@ -136,6 +136,7 @@ extension ReaderView {
             scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
         }
         .onAppear {
+            vm.ensureVerticalStylingCurrent()
             scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
         }
         .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
@@ -240,6 +241,12 @@ extension ReaderView {
                                 renderToken: renderToken, currentRenderToken: vm.renderToken
                               ), vm.pendingVerticalScrollAnchor == nil else { return }
                         vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                    }
+                    .onDisappear {
+                        _ = verticalParagraphVisibility.update(
+                            paragraphIndex: idx, isVisible: false,
+                            renderToken: renderToken, currentRenderToken: vm.renderToken
+                        )
                     }
                     .font(bodyFont)
                     .lineSpacing(settings.lineSpacing)

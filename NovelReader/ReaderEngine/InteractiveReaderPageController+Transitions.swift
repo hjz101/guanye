@@ -424,11 +424,13 @@ extension InteractiveReaderPageContainerController {
                 case .nextChapter:
                     if requestedBoundaryRenderToken != state.renderToken {
                         requestedBoundaryRenderToken = state.renderToken
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
                         state.onRequestNextChapter()
                     }
                 case .previousChapter:
                     if requestedBoundaryRenderToken != state.renderToken {
                         requestedBoundaryRenderToken = state.renderToken
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
                         state.onRequestPreviousChapter()
                     }
                 }

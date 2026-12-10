@@ -67,15 +67,16 @@ final class ReaderParagraphStyler {
             guard let expression = rule.compiledExpression() else { return nil }
             return (rule, color, expression)
         }
+        let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
         paragraphs = ChapterBodyText.paragraphs(in: text).enumerated().map { index, source in
             let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled
             let display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
             var attr = AttributedString(display)
-            if let color = config.dialogueColorHex.flatMap({ UIColor(hexString: $0) }).map({ Color(uiColor: $0) }) {
+            if let dialogueColor {
                 for range in TextPaginator.dialogueRanges(in: display) {
                     if let start = AttributedString.Index(range.lowerBound, within: attr),
                        let end = AttributedString.Index(range.upperBound, within: attr) {
-                        attr[start..<end].foregroundColor = color
+                        attr[start..<end].foregroundColor = dialogueColor
                     }
                 }
             }

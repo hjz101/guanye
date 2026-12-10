@@ -498,7 +498,7 @@ final class ThemeManager {
     }
 
     /// Extracts a top-level `{...}` JSON object even when wrapped in AI Markdown code fences or prose.
-    static func extractJSONObjectString(from rawText: String) -> String? {
+    nonisolated static func extractJSONObjectString(from rawText: String) -> String? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 

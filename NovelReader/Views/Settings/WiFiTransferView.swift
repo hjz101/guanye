@@ -298,31 +298,29 @@ struct WiFiTransferView: View {
                 transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                 return .success(msg)
 
+            case "zip":
+                let prepared = try await AppFileImport.prepareExternal(uploaded.tempFileURL)
+                let outcome = try AppFileImport.commitPreparedExternal(
+                    prepared,
+                    originalURL: uploaded.tempFileURL,
+                    themeManager: themeManager,
+                    settings: settings,
+                    modelContext: modelContext
+                )
+                transferLogs.insert("✓ \(uploaded.fileName) → \(outcome.message)", at: 0)
+                return .success(outcome.message)
+
             case "json":
                 let data = try Data(contentsOf: uploaded.tempFileURL)
-                let isLegadoSources = !uploaded.fileName.lowercased().contains(".qtheme")
-                    && ((try? LegadoBookSource.decodeSources(from: data))?.isEmpty == false)
-                if !isLegadoSources && (uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil) {
-                    let imported = try themeManager.importPackJSON(data)
-                    settings.appSkin = imported.baseSkin
-                    let msg = "已导入并启用主题「\(imported.name)」"
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
-                    return .success(msg)
-                }
-                if let pkgMsg = Self.tryImportCustomPackageJSON(data, fileName: uploaded.fileName) {
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(pkgMsg)", at: 0)
-                    return .success(pkgMsg)
-                }
-                if let sources = try? LegadoBookSource.decodeSources(from: data) {
-                    let msg = try Self.importBookSources(sources, into: modelContext)
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
-                    return .success(msg)
-                } else {
-                    let rules = try ReplaceRuleEngine.decodeLegadoRules(from: data)
-                    let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
-                    return .success(msg)
-                }
+                let msg = try AppFileImport.commitJSONData(
+                    data,
+                    fileName: uploaded.fileName,
+                    themeManager: themeManager,
+                    settings: settings,
+                    modelContext: modelContext
+                )
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
 
             case "ttf", "otf", "ttc":
                 let imported = try CustomFontManager.importFont(from: uploaded.tempFileURL)

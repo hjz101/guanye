@@ -16,9 +16,13 @@
 				<string>org.idpf.epub-container</string>
 				<string>com.adobe.pdf</string>
 				<string>com.comicbook.cbz</string>
+				<string>public.zip-archive</string>
 				<string>public.audio</string>
 				<string>public.mp3</string>
 				<string>public.mpeg-4-audio</string>
+				<string>public.font</string>
+				<string>public.truetype-font</string>
+				<string>public.opentype-font</string>
 			</array>
 		</dict>
 		<dict>

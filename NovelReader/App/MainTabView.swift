@@ -166,7 +166,7 @@ struct MainTabView: View {
     @State private var didPlayColdLaunch = false
     @State private var lastBackgroundDate: Date?
     @State private var lockManager = AppLockManager()
-    @State private var ingress = AppIngressCoordinator<ImportedLocalBook?>()
+    @State private var ingress = AppIngressCoordinator<PreparedExternalImport>()
     @State private var pendingAudioReaderBook: Book?
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
@@ -372,7 +372,7 @@ struct MainTabView: View {
                 if isMultiline {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("书源提示")
+                            Text("提示")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.inkSecondary)
                             Spacer()
@@ -420,6 +420,7 @@ struct MainTabView: View {
                 }
             }
         }
+        .zIndex(200)
         .animation(.easeInOut(duration: 0.2), value: uiBridge.toastMessage)
         .sheet(item: $uiBridge.activeBrowserRequest) { req in
             LegadoWebViewSheet(request: req) { result in
@@ -457,6 +458,11 @@ struct MainTabView: View {
                 .environment(\.appPrivacyLocked, privacyLocked)
         }
         .onOpenURL { url in
+            if url.isFileURL {
+                activeLaunchAnimation = nil
+                didPlayColdLaunch = true
+                AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
+            }
             ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
             configurePrivacy(authenticate: true)
         }
@@ -499,10 +505,13 @@ struct MainTabView: View {
                 localSearchTarget = pending
             }
             ingress.resume(
-                prepare: { try await AppFileImport.prepare($0) },
-                commit: { try commitIncomingFile($0, imported: $1) },
+                prepare: { try await AppFileImport.prepareExternal($0) },
+                commit: { try commitIncomingFile($0, prepared: $1) },
                 navigate: handleDeepLinkURL,
-                reportFailure: { uiBridge.showToast($0) }
+                reportFailure: { message in
+                    AppDiagnosticLog.shared.error(.app, message)
+                    uiBridge.showToast(message, long: true)
+                }
             )
         } else if authenticate, lockManager.isLocked, scenePhase == .active {
             Task { await lockManager.authenticate() }
@@ -562,72 +571,19 @@ struct MainTabView: View {
     }
 
     /// Called only by AppIngressCoordinator after its post-await unlock check.
-    private func commitIncomingFile(_ url: URL, imported: ImportedLocalBook?) throws {
-        if let imported {
-            try AppFileImport.commitBook(imported, originalURL: url, modelContext: modelContext)
+    private func commitIncomingFile(_ url: URL, prepared: PreparedExternalImport) throws {
+        let outcome = try AppFileImport.commitPreparedExternal(
+            prepared,
+            originalURL: url,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: modelContext
+        )
+        if outcome.importedBooksCount > 0 {
             selectedTab = .bookshelf
-            uiBridge.showToast("已导入《\(imported.title)》至书架")
-            return
         }
-        let ext = url.pathExtension.lowercased()
-        switch ext {
-        case "json":
-            let data = try SystemFilePicker.readFileData(from: url)
-            if let decodedSources = try? LegadoBookSource.decodeSources(from: data), !decodedSources.isEmpty {
-                // External book sources always import disabled so untrusted JS cannot auto-run.
-                let msg = try WiFiTransferView.importBookSources(decodedSources, into: modelContext)
-                uiBridge.showToast(msg)
-            } else if let pack = try? themeManager.importPackArchive(from: url) {
-                settings.appSkin = pack.baseSkin
-                uiBridge.showToast("已导入并启用主题「\(pack.name)」")
-            } else if let importedMsg = WiFiTransferView.tryImportCustomPackageJSON(data, fileName: url.lastPathComponent) {
-                uiBridge.showToast(importedMsg)
-            } else if let rules = try? ReplaceRuleEngine.decodeLegadoRules(from: data), !rules.isEmpty {
-                let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
-                uiBridge.showToast(msg)
-            } else {
-                uiBridge.showToast("无法识别 JSON 文件格式")
-            }
-
-        case "qtheme":
-            let result = try themeManager.importPackArchiveBundle(from: url)
-            if !result.importedFontNames.isEmpty {
-                settings.refreshImportedFonts()
-            }
-            settings.appSkin = result.pack.baseSkin
-            if let preset = result.pack.typographyPreset {
-                settings.applyTypographyPreset(preset)
-            }
-            if let extras = result.extrasSummaryText {
-                uiBridge.showToast("已导入完整主题包「\(result.pack.name)」（含 \(extras)）")
-            } else {
-                uiBridge.showToast("已导入并启用主题包「\(result.pack.name)」")
-            }
-
-        case "guanyesplash":
-            let item = try LaunchAnimationStore.shared.importFile(from: url)
-            LaunchAnimationStore.shared.activeAnimationID = item.id
-            uiBridge.showToast("已导入启动动画「\(item.name)」")
-
-        case "guanyeloader":
-            let item = try LoadingAnimationStore.shared.importFile(from: url)
-            LoadingAnimationStore.shared.activeAnimationID = item.id
-            uiBridge.showToast("已导入加载动画「\(item.name)」")
-
-        case "guanyewidget":
-            let data = try SystemFilePicker.readFileData(from: url)
-            let widget = try JournalWidgetStore.shared.importWidget(from: data, addToBoard: true)
-            uiBridge.showToast("已导入手帐小组件「\(widget.name)」")
-
-        case "ttf", "otf", "ttc":
-            let font = try CustomFontManager.importFont(from: url)
-            settings.refreshImportedFonts()
-            settings.customFontPostScriptName = font.postScriptName
-            uiBridge.showToast("已导入并启用字体「\(font.displayName)」")
-
-        default:
-            uiBridge.showToast("暂不支持导入 .\(ext.isEmpty ? "未知" : ext) 文件")
-        }
+        AppDiagnosticLog.shared.info(.app, "外部文件导入完成：\(outcome.message)")
+        uiBridge.showToast(outcome.message, long: true)
     }
 
     private func submitSearch() {

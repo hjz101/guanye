@@ -25,6 +25,22 @@ struct LegadoExploreKind: Identifiable, Sendable, Hashable {
     }
 }
 
+struct LegadoBookInfoMetadata: Sendable, Equatable {
+    let author: String?
+    let intro: String?
+    let kind: String?
+    let lastChapter: String?
+    let coverURL: String?
+
+    var kindTags: [String] {
+        guard let kind, !kind.isEmpty else { return [] }
+        return kind
+            .components(separatedBy: CharacterSet(charactersIn: ",，/|·"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+}
+
 /// Executes Legado 3.0 book source rules (including `jsLib`, JS `searchUrl`, `data:;base64`,
 /// `ruleBookInfo.init`, `loginUrl` actions, TOC, chapter content, and 3-stage debugger).
 struct LegadoProvider: BookContentProvider, Sendable {
@@ -322,6 +338,15 @@ struct LegadoProvider: BookContentProvider, Sendable {
     // MARK: - Book Info & Chapters (TOC)
 
     func fetchChapters(for book: BookDescriptor) async throws -> [ChapterMeta] {
+        try await fetchChaptersAndBookInfo(for: book, extractBookInfo: false).chapters
+    }
+
+    /// Fetches chapters and optionally extracts `ruleBookInfo` metadata (intro/kind/author/cover/lastChapter)
+    /// from the exact same `ruleBookInfo` response without issuing any extra network request.
+    func fetchChaptersAndBookInfo(
+        for book: BookDescriptor,
+        extractBookInfo: Bool = true
+    ) async throws -> (chapters: [ChapterMeta], bookInfo: LegadoBookInfoMetadata?) {
         guard let ruleToc = source.ruleToc else {
             throw BookProviderError.notConfigured("书源未配置 ruleToc")
         }
@@ -338,8 +363,9 @@ struct LegadoProvider: BookContentProvider, Sendable {
         var targetTocURL = book.tocURL.isEmpty ? book.bookURL : book.tocURL
         var htmlBody = ""
         var finalURL = targetTocURL
+        var extractedBookInfo: LegadoBookInfoMetadata?
 
-        // Run `ruleBookInfo` (`init` + `tocUrl`) when configured
+        // Run `ruleBookInfo` (`init` + `tocUrl` + optional detail metadata) when configured
         if let ruleInfo = source.ruleBookInfo, !book.bookURL.isEmpty,
            (ruleInfo.tocUrl?.isEmpty == false || ruleInfo.initRule?.isEmpty == false) {
             let infoResp = try await LegadoNetwork.fetch(
@@ -364,6 +390,14 @@ struct LegadoProvider: BookContentProvider, Sendable {
             var infoPayload = infoResp.body
             if let initRule = ruleInfo.initRule, !initRule.isEmpty {
                 infoPayload = try await infoEngine.evaluateStringAsync(rule: initRule, in: infoResp.body)
+            }
+
+            if extractBookInfo {
+                extractedBookInfo = await Self.extractBookInfoMetadata(
+                    ruleInfo: ruleInfo,
+                    payload: infoPayload,
+                    engine: infoEngine
+                )
             }
 
             if let tocRule = ruleInfo.tocUrl, !tocRule.isEmpty {
@@ -424,7 +458,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
 
         guard let nextRule = ruleToc.nextTocUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
               !nextRule.isEmpty else {
-            return chapters
+            return (chapters, extractedBookInfo)
         }
 
         // 分页目录：对每页响应重新求值 `nextTocUrl`（相对于该页重定向后的实际 URL）并合并章节，
@@ -492,7 +526,45 @@ struct LegadoProvider: BookContentProvider, Sendable {
             )
         }
 
-        return merged
+        return (merged, extractedBookInfo)
+    }
+
+    private static func extractBookInfoMetadata(
+        ruleInfo: LegadoRuleBookInfo,
+        payload: String,
+        engine: LegadoRuleEngine
+    ) async -> LegadoBookInfoMetadata? {
+        func evalOptional(_ rule: String?, isURL: Bool = false) async -> String? {
+            guard let trimmed = rule?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            guard let value = try? await engine.evaluateStringAsync(
+                rule: trimmed,
+                in: payload,
+                isURL: isURL,
+                parseJSResultAsJSON: false
+            ) else {
+                return nil
+            }
+            let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cleaned.isEmpty ? nil : cleaned
+        }
+
+        let author = await evalOptional(ruleInfo.author)
+        let intro = await evalOptional(ruleInfo.intro)
+        let kind = await evalOptional(ruleInfo.kind)
+        let lastChapter = await evalOptional(ruleInfo.lastChapter)
+        let coverURL = await evalOptional(ruleInfo.coverUrl, isURL: true)
+        guard author != nil || intro != nil || kind != nil || lastChapter != nil || coverURL != nil else {
+            return nil
+        }
+        return LegadoBookInfoMetadata(
+            author: author,
+            intro: intro,
+            kind: kind,
+            lastChapter: lastChapter,
+            coverURL: coverURL
+        )
     }
 
     /// `nextTocUrl` / `nextContentUrl` 可能一次返回多页（换行分隔），且多为相对路径。

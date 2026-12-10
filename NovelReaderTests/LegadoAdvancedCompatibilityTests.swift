@@ -158,7 +158,7 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertEqual(capturedHeaders["x-device-id"], "dev-xyz")
         XCTAssertEqual(capturedHeaders["user-agent"], "yuedu_app")
 
-        // 4. TOC (`ruleBookInfo.init` + `tocUrl` template+<js> + `ruleToc.chapterList` + `chapterUrl` with `java.get('sourceType')`)
+        // 4. TOC + enriched `ruleBookInfo` metadata in a single fetch (`init` + `intro`/`kind` + `tocUrl` + `chapterUrl`)
         let descriptor = BookDescriptor(
             id: UUID(),
             title: explored[0].title,
@@ -167,10 +167,14 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             bookURL: explored[0].bookURL,
             tocURL: explored[0].tocURL
         )
-        let chapters = try await provider.fetchChapters(for: descriptor)
+        let (chapters, bookInfo) = try await provider.fetchChaptersAndBookInfo(for: descriptor)
         XCTAssertEqual(chapters.count, 2)
         XCTAssertEqual(chapters[0].title, "第一章 初入仙途")
         XCTAssertTrue(chapters[0].url.hasPrefix("data:;base64,"))
+        XCTAssertEqual(bookInfo?.author, "季越人")
+        XCTAssertEqual(bookInfo?.kindTags, ["仙侠", "连载"])
+        XCTAssertTrue(bookInfo?.intro?.contains("源站：fanqie") == true)
+        XCTAssertEqual(MowanMockURLProtocol.requestCount(forPath: "/api/book/detail"), 1)
 
         // 5. Structured chapter content (`Content(res)`): lowercase `"style":"text"` 段评 + `showChapter` 本章说
         let structured = try await provider.fetchStructuredContent(for: descriptor, chapter: chapters[0])
@@ -240,6 +244,8 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             "ruleBookInfo": {
               "author": "$.data.author",
               "init": "<js>\nlet url = java.hexDecodeToString(result);\njava.ajax(Api(url));\n</js>",
+              "intro": "<js>\nresult = JSON.parse(result);\n`源站：${result.data.source}\\n${result.data.description}`\n</js>",
+              "kind": "{{$.data.category}},{{$.data.status}}",
               "name": "$.data.name",
               "tocUrl": "/api/book/chapters?source={{$.data.source}}&book_id={{$.data.id}}&type={{$.data.type}}\n<js>\n`data:;base64,${java.base64Encode(result)},{\"type\":\"mw\"}`\n</js>"
             },
@@ -262,9 +268,17 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
 private final class MowanMockURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var headersByPath: [String: [String: String]] = [:]
+    private nonisolated(unsafe) static var countsByPath: [String: Int] = [:]
 
     static func reset() {
-        lock.withLock { headersByPath.removeAll() }
+        lock.withLock {
+            headersByPath.removeAll()
+            countsByPath.removeAll()
+        }
+    }
+
+    static func requestCount(forPath path: String) -> Int {
+        lock.withLock { countsByPath[path] ?? 0 }
     }
 
     static func lastHeaders(forPathPrefix prefix: String) -> [String: String] {
@@ -286,7 +300,10 @@ private final class MowanMockURLProtocol: URLProtocol {
         for (k, v) in request.allHTTPHeaderFields ?? [:] {
             lowerHeaders[k.lowercased()] = v
         }
-        Self.lock.withLock { Self.headersByPath[path] = lowerHeaders }
+        Self.lock.withLock {
+            Self.headersByPath[path] = lowerHeaders
+            Self.countsByPath[path, default: 0] += 1
+        }
 
         let body: String
         switch path {

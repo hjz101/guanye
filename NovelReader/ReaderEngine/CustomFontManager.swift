@@ -45,11 +45,39 @@ enum CustomFontManager {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Registers all persisted custom fonts at app launch so saved typography renders immediately.
+    /// Registers all persisted custom fonts synchronously.
     static func registerAllStoredFonts(defaults: UserDefaults = .standard) {
         for font in listImportedFonts(defaults: defaults) {
             let fileURL = fontsDirectory.appendingPathComponent(font.fileName)
             CTFontManagerRegisterFontsForURL(fileURL as CFURL, .process, nil)
+        }
+    }
+
+    /// Registers active custom fonts synchronously before frame 0 so saved typography renders immediately,
+    /// and defers remaining imported fonts to a background utility task to keep cold launch fast.
+    static func registerStoredFontsForLaunch(
+        priorityPostScriptNames: Set<String>,
+        defaults: UserDefaults = .standard,
+        directory: URL? = nil
+    ) {
+        let dir = directory ?? fontsDirectory
+        let all = listImportedFonts(defaults: defaults, directory: dir)
+        guard !all.isEmpty else { return }
+
+        var deferredURLs: [URL] = []
+        for font in all {
+            let fileURL = dir.appendingPathComponent(font.fileName)
+            if priorityPostScriptNames.contains(font.postScriptName) {
+                CTFontManagerRegisterFontsForURL(fileURL as CFURL, .process, nil)
+            } else {
+                deferredURLs.append(fileURL)
+            }
+        }
+        guard !deferredURLs.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for url in deferredURLs {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
         }
     }
 

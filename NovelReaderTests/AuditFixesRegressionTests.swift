@@ -480,4 +480,18 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertEqual(trackPage.items.first?.isPinned, true)
         XCTAssertFalse(trackPage.hasMore)
     }
+
+    func testDownsampledCoverJPEGResizesLargeImageWithinLimit() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let pngData = UIGraphicsImageRenderer(size: CGSize(width: 2400, height: 3200), format: format).pngData { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2400, height: 3200))
+        }
+        let jpeg = try XCTUnwrap(BookshelfView.downsampledCoverJPEG(from: pngData, maxPixelSize: 900))
+        let decoded = try XCTUnwrap(UIImage(data: jpeg))
+        let maxDim = max(decoded.size.width * decoded.scale, decoded.size.height * decoded.scale)
+        XCTAssertLessThanOrEqual(maxDim, 900)
+        XCTAssertGreaterThan(maxDim, 400)
+    }
 }

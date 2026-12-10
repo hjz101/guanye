@@ -15,6 +15,7 @@ struct BookDetailView: View {
     let alternateSources: [SearchBookResult]
 
     @State private var activeResult: SearchBookResult
+    @State private var detailKindTags: [String] = []
     @State private var chapters: [ChapterMeta] = []
     @State private var isLoadingChapters = false
     @State private var errorMessage: String?
@@ -147,6 +148,19 @@ struct BookDetailView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(palette.inkSecondary)
 
+                                if !detailKindTags.isEmpty {
+                                    HStack(spacing: 6) {
+                                        ForEach(detailKindTags.prefix(3), id: \.self) { tag in
+                                            Text(tag)
+                                                .font(.system(size: 10.5, weight: .medium))
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 2.5)
+                                                .background(palette.cardElevated, in: Capsule())
+                                        }
+                                    }
+                                }
+
                                 if !chapters.isEmpty {
                                     Text("共 \(chapters.count) 章")
                                         .font(.caption.monospacedDigit())
@@ -175,6 +189,7 @@ struct BookDetailView: View {
                                                 tocLoadTask?.cancel()
                                                 tocLoadGeneration = UUID()
                                                 activeResult = candidate
+                                                detailKindTags = []
                                                 chapters = []
                                                 errorMessage = nil
                                                 shelfFeedback = nil
@@ -571,6 +586,7 @@ struct BookDetailView: View {
 
         do {
             let fetched: [ChapterMeta]
+            var fetchedBookInfo: LegadoBookInfoMetadata?
             switch target.sourceType {
             case .customAPI:
                 fetched = try await CustomAPIProvider(config: apiConfig.snapshot).fetchChapters(for: descriptor)
@@ -578,12 +594,36 @@ struct BookDetailView: View {
                 guard let source = matchingLegadoSource else {
                     throw BookProviderError.notConfigured("未找到对应的书源 3.0 配置")
                 }
-                fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+                let loaded = try await LegadoProvider(source: source).fetchChaptersAndBookInfo(for: descriptor)
+                fetched = loaded.chapters
+                fetchedBookInfo = loaded.bookInfo
             case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
                 fetched = []
             }
             guard !Task.isCancelled, tocLoadGeneration == generation else { return }
             chapters = fetched
+            if let info = fetchedBookInfo {
+                let mergedIntro = (info.intro?.isEmpty == false) ? info.intro! : activeResult.intro
+                let mergedAuthor = (info.author?.isEmpty == false && (activeResult.author.isEmpty || activeResult.author == "未知作者"))
+                    ? info.author!
+                    : (info.author ?? activeResult.author)
+                let mergedLatest = (info.lastChapter?.isEmpty == false) ? info.lastChapter : activeResult.latestChapter
+                let mergedCover = (info.coverURL?.isEmpty == false) ? info.coverURL : activeResult.coverURL
+                activeResult = SearchBookResult(
+                    id: activeResult.id,
+                    title: activeResult.title,
+                    author: mergedAuthor,
+                    intro: mergedIntro,
+                    coverURL: mergedCover,
+                    bookURL: activeResult.bookURL,
+                    tocURL: activeResult.tocURL,
+                    latestChapter: mergedLatest,
+                    sourceName: activeResult.sourceName,
+                    sourceIdentifier: activeResult.sourceIdentifier,
+                    sourceType: activeResult.sourceType
+                )
+                detailKindTags = info.kindTags
+            }
 
             // If user already added the book to shelf while TOC was loading, sync chapters automatically
             if let existing = existingBook, existing.chapters.isEmpty, !fetched.isEmpty {

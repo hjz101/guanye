@@ -18,6 +18,7 @@ struct LaunchAnimationOverlayView: View {
 
     @State private var finished = false
     @State private var isFadingOut = false
+    @State private var didStartActiveCountdown = false
     @State private var timerTask: Task<Void, Never>?
 
     var body: some View {
@@ -60,7 +61,11 @@ struct LaunchAnimationOverlayView: View {
         }
         .opacity(isFadingOut ? 0 : 1)
         .onAppear {
-            startAutoDismissTimer()
+            if requiresAsyncContentReady {
+                startReadyFallbackTimer()
+            } else {
+                startAutoDismissTimer()
+            }
         }
         .onDisappear {
             timerTask?.cancel()
@@ -79,9 +84,12 @@ struct LaunchAnimationOverlayView: View {
             BuiltInInkWashSplash(palette: palette)
         case .video:
             if let url = store.mediaURL(for: item) {
-                SplashVideoPlayerRepresentable(url: url, isMuted: muteVideo) {
-                    complete(immediate: false)
-                }
+                SplashVideoPlayerRepresentable(
+                    url: url,
+                    isMuted: muteVideo,
+                    onReady: { handleContentReady() },
+                    onEnded: { complete(immediate: false) }
+                )
             } else {
                 BuiltInPageTurnSplash(palette: palette)
             }
@@ -96,7 +104,8 @@ struct LaunchAnimationOverlayView: View {
                 SplashHTMLSandboxRepresentable(
                     rawHTML: html,
                     palette: palette,
-                    isDark: colorScheme == .dark
+                    isDark: colorScheme == .dark,
+                    onReady: { handleContentReady() }
                 )
             } else {
                 BuiltInPageTurnSplash(palette: palette)
@@ -104,7 +113,35 @@ struct LaunchAnimationOverlayView: View {
         }
     }
 
+    private var requiresAsyncContentReady: Bool {
+        switch item.kind {
+        case .video:
+            return store.mediaURL(for: item) != nil
+        case .htmlBundle:
+            return !(item.htmlContent?.isEmpty ?? true)
+        default:
+            return false
+        }
+    }
+
+    private func handleContentReady() {
+        guard !finished, !didStartActiveCountdown else { return }
+        startAutoDismissTimer()
+    }
+
+    /// Waits up to 1.2s for WebView/AVPlayer first frame before starting the full splash duration,
+    /// guaranteeing the countdown never hangs even if media fails to decode.
+    private func startReadyFallbackTimer() {
+        timerTask?.cancel()
+        timerTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled, !finished, !didStartActiveCountdown else { return }
+            startAutoDismissTimer()
+        }
+    }
+
     private func startAutoDismissTimer() {
+        didStartActiveCountdown = true
         timerTask?.cancel()
         let clamped = min(max(duration, 1.0), 5.0)
         timerTask = Task { @MainActor in
@@ -365,10 +402,11 @@ private struct BuiltInInkWashSplash: View {
 private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
     let url: URL
     let isMuted: Bool
+    let onReady: () -> Void
     let onEnded: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onEnded: onEnded)
+        Coordinator(onReady: onReady, onEnded: onEnded)
     }
 
     func makeUIView(context: Context) -> PlayerContainerView {
@@ -404,37 +442,58 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 
+    @MainActor
     final class Coordinator: NSObject {
         private var observer: NSObjectProtocol?
+        private var statusObservation: NSKeyValueObservation?
         private weak var player: AVPlayer?
+        private let onReady: () -> Void
         private let onEnded: () -> Void
+        private var didSignalReady = false
 
-        init(onEnded: @escaping () -> Void) {
+        init(onReady: @escaping () -> Void, onEnded: @escaping () -> Void) {
+            self.onReady = onReady
             self.onEnded = onEnded
+        }
+
+        private nonisolated static func observeReadyStatus(
+            _ item: AVPlayerItem,
+            coordinator: Coordinator
+        ) -> NSKeyValueObservation {
+            item.observe(\.status, options: [.initial, .new]) { [weak coordinator] observedItem, _ in
+                let status = observedItem.status
+                guard status == .readyToPlay || status == .failed else { return }
+                Task { @MainActor [weak coordinator] in
+                    guard let coordinator, !coordinator.didSignalReady else { return }
+                    coordinator.didSignalReady = true
+                    coordinator.onReady()
+                }
+            }
         }
 
         func observe(item: AVPlayerItem, player: AVPlayer) {
             self.player = player
+            statusObservation = Self.observeReadyStatus(item, coordinator: self)
             observer = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime,
                 object: item,
                 queue: .main
             ) { [weak self] _ in
-                self?.onEnded()
+                Task { @MainActor [weak self] in
+                    self?.onEnded()
+                }
             }
         }
 
         func teardown() {
+            statusObservation?.invalidate()
+            statusObservation = nil
             if let observer {
                 NotificationCenter.default.removeObserver(observer)
                 self.observer = nil
             }
             player?.pause()
             player = nil
-        }
-
-        deinit {
-            teardown()
         }
     }
 }
@@ -566,9 +625,14 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
     let rawHTML: String
     let palette: AppSkinPalette
     let isDark: Bool
+    var onReady: (() -> Void)? = nil
+
+    @MainActor private static var cachedOfflineRuleList: WKContentRuleList?
+    private static let offlineRuleIdentifier = "com.novelreader.splash.offline"
+    private static let offlineRulesJSON = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(onReady: onReady)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -587,18 +651,36 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         webView.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         webView.isUserInteractionEnabled = false
         let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
-        // Enforce hard WebKit network isolation via WKContentRuleList in addition to CSP meta tags,
-        // so subresource loads (img/script/fetch/xhr) to http/https/ws/ftp are blocked at the engine layer.
-        let rulesJSON = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
-        WKContentRuleListStore.default()?.compileContentRuleList(
-            forIdentifier: "com.novelreader.splash.offline",
-            encodedContentRuleList: rulesJSON
-        ) { [weak webView] ruleList, _ in
-            guard let webView else { return }
-            if let ruleList {
-                webView.configuration.userContentController.add(ruleList)
-            }
+
+        // Reuse in-memory or persisted WKContentRuleList to avoid recompiling JSON on every launch.
+        if let cached = Self.cachedOfflineRuleList {
+            webView.configuration.userContentController.add(cached)
             webView.loadHTMLString(wrapped, baseURL: nil)
+            return webView
+        }
+        guard let store = WKContentRuleListStore.default() else {
+            webView.loadHTMLString(wrapped, baseURL: nil)
+            return webView
+        }
+        store.lookUpContentRuleList(forIdentifier: Self.offlineRuleIdentifier) { [weak webView] existing, _ in
+            guard let webView else { return }
+            if let existing {
+                Self.cachedOfflineRuleList = existing
+                webView.configuration.userContentController.add(existing)
+                webView.loadHTMLString(wrapped, baseURL: nil)
+            } else {
+                store.compileContentRuleList(
+                    forIdentifier: Self.offlineRuleIdentifier,
+                    encodedContentRuleList: Self.offlineRulesJSON
+                ) { [weak webView] compiled, _ in
+                    guard let webView else { return }
+                    if let compiled {
+                        Self.cachedOfflineRuleList = compiled
+                        webView.configuration.userContentController.add(compiled)
+                    }
+                    webView.loadHTMLString(wrapped, baseURL: nil)
+                }
+            }
         }
         return webView
     }
@@ -697,6 +779,13 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        private let onReady: (() -> Void)?
+        private var didSignalReady = false
+
+        init(onReady: (() -> Void)?) {
+            self.onReady = onReady
+        }
+
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
@@ -707,6 +796,24 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
             } else {
                 decisionHandler(.cancel)
             }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            signalReadyOnce()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            signalReadyOnce()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            signalReadyOnce()
+        }
+
+        private func signalReadyOnce() {
+            guard !didSignalReady else { return }
+            didSignalReady = true
+            onReady?()
         }
     }
 }

@@ -127,6 +127,12 @@ final class BookshelfUpdateCoordinator {
         resumeWaiters()
     }
 
+    /// Cancels any active check and clears batch results so the radar panel can be fully dismissed.
+    func dismiss() {
+        cancel()
+        entries.removeAll()
+    }
+
     func waitForCompletion() async {
         let waiterID = UUID()
         await withTaskCancellationHandler {

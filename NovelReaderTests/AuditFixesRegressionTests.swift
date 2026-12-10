@@ -679,4 +679,56 @@ final class AuditFixesRegressionTests: XCTestCase {
         let books = try ModelContext(reopened).fetch(FetchDescriptor<Book>())
         XCTAssertEqual(books.map(\.title), ["沙盒藏书"])
     }
+
+    func testBookshelfUpdateRadarDismissCancelsAndClearsEntries() async throws {
+        struct HangingProvider: BookContentProvider {
+            func fetchChapters(for book: BookDescriptor) async throws -> [ChapterMeta] {
+                try await Task.sleep(for: .seconds(5))
+                return []
+            }
+            func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String { "" }
+        }
+
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let book = Book(title: "追更关闭测试", author: "作者", sourceType: .customAPI, sourceIdentifier: "api")
+        container.mainContext.insert(book)
+        try container.mainContext.save()
+
+        let radar = BookshelfUpdateCoordinator()
+        radar.start(jobs: [.init(book: book, provider: HangingProvider())], context: container.mainContext)
+        XCTAssertTrue(radar.isRunning)
+        XCTAssertEqual(radar.entries.count, 1)
+
+        radar.dismiss()
+        XCTAssertFalse(radar.isRunning)
+        XCTAssertTrue(radar.entries.isEmpty)
+    }
+
+    func testLaunchHTMLBackdropColorMatchesDarkAndGradientCSS() {
+        let palette = ThemeManager.shared.resolvedPalette(colorScheme: .light)
+        let darkHTML = """
+        <!doctype html><html><head><style>
+        body { margin: 0; background: #0d1117; color: #fff; }
+        </style></head><body><div>观页</div></body></html>
+        """
+        let extractedDark = SplashHTMLSandboxRepresentable.extractBackdropColor(
+            from: darkHTML,
+            palette: palette,
+            isDark: false
+        )
+        XCTAssertEqual(extractedDark.hexString.uppercased(), "#0D1117")
+
+        let gradientHTML = """
+        <html><head><style>
+        html, body { background: radial-gradient(circle at center, #1a2234 0%, #090c14 100%); }
+        </style></head><body></body></html>
+        """
+        let extractedGradient = SplashHTMLSandboxRepresentable.extractBackdropColor(
+            from: gradientHTML,
+            palette: palette,
+            isDark: false
+        )
+        XCTAssertEqual(extractedGradient.hexString.uppercased(), "#1A2234")
+    }
 }

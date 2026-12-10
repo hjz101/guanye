@@ -14,22 +14,19 @@ struct LaunchAnimationOverlayView: View {
     let duration: Double
     let allowSkip: Bool
     let muteVideo: Bool
+    var onWillFadeOut: (() -> Void)? = nil
     let onFinish: () -> Void
 
     @State private var finished = false
     @State private var isFadingOut = false
     @State private var didStartActiveCountdown = false
+    @State private var contentReady = false
     @State private var timerTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
-            // Base canvas matching active theme (prevents flash before media/HTML first frame)
-            LinearGradient(
-                colors: [palette.canvasTop, palette.canvasBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            backdropView
+                .ignoresSafeArea()
 
             contentView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -57,6 +54,8 @@ struct LaunchAnimationOverlayView: View {
                     }
                     Spacer()
                 }
+                .opacity((contentReady || !requiresAsyncContentReady) ? 1 : 0)
+                .animation(.easeOut(duration: 0.2), value: contentReady)
             }
         }
         .opacity(isFadingOut ? 0 : 1)
@@ -64,12 +63,43 @@ struct LaunchAnimationOverlayView: View {
             if requiresAsyncContentReady {
                 startReadyFallbackTimer()
             } else {
+                contentReady = true
                 startAutoDismissTimer()
             }
         }
         .onDisappear {
             timerTask?.cancel()
             timerTask = nil
+        }
+    }
+
+    @ViewBuilder
+    private var backdropView: some View {
+        switch item.kind {
+        case .htmlBundle:
+            if let html = item.htmlContent, !html.isEmpty {
+                Color(
+                    SplashHTMLSandboxRepresentable.extractBackdropColor(
+                        from: html,
+                        palette: palette,
+                        isDark: colorScheme == .dark
+                    )
+                )
+            } else {
+                LinearGradient(
+                    colors: [palette.canvasTop, palette.canvasBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        case .video:
+            Color.black
+        case .builtInPageTurn, .builtInLiquidRipple, .builtInInkWash, .animatedImage:
+            LinearGradient(
+                colors: [palette.canvasTop, palette.canvasBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
     }
 
@@ -125,6 +155,7 @@ struct LaunchAnimationOverlayView: View {
     }
 
     private func handleContentReady() {
+        contentReady = true
         guard !finished, !didStartActiveCountdown else { return }
         startAutoDismissTimer()
     }
@@ -134,7 +165,10 @@ struct LaunchAnimationOverlayView: View {
     private func startReadyFallbackTimer() {
         timerTask?.cancel()
         timerTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1200))
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, !finished else { return }
+            contentReady = true
+            try? await Task.sleep(for: .milliseconds(850))
             guard !Task.isCancelled, !finished, !didStartActiveCountdown else { return }
             startAutoDismissTimer()
         }
@@ -156,6 +190,7 @@ struct LaunchAnimationOverlayView: View {
         finished = true
         timerTask?.cancel()
         timerTask = nil
+        onWillFadeOut?()
         withAnimation(.easeOut(duration: immediate ? 0.18 : 0.30)) {
             isFadingOut = true
         }
@@ -415,6 +450,8 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
             try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
         }
         let view = PlayerContainerView()
+        view.backgroundColor = .black
+        view.setPoster(Self.loadOrGeneratePoster(for: url))
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.isMuted = isMuted
@@ -422,9 +459,28 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         player.actionAtItemEnd = .pause
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspectFill
-        context.coordinator.observe(item: item, player: player)
+        context.coordinator.observe(item: item, player: player, container: view)
         player.play()
         return view
+    }
+
+    private static func loadOrGeneratePoster(for videoURL: URL) -> UIImage? {
+        let posterDir = videoURL.deletingLastPathComponent().appendingPathComponent("posters", isDirectory: true)
+        let posterURL = posterDir.appendingPathComponent(videoURL.lastPathComponent + ".jpg")
+        if let data = try? Data(contentsOf: posterURL), let cached = UIImage(data: data) {
+            return cached
+        }
+        let asset = AVURLAsset(url: videoURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1200, height: 1200)
+        guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else { return nil }
+        let image = UIImage(cgImage: cgImage)
+        if let jpeg = image.jpegData(compressionQuality: 0.85) {
+            try? FileManager.default.createDirectory(at: posterDir, withIntermediateDirectories: true)
+            try? jpeg.write(to: posterURL, options: .atomic)
+        }
+        return image
     }
 
     func updateUIView(_ uiView: PlayerContainerView, context: Context) {
@@ -440,6 +496,40 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
     final class PlayerContainerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        private let posterImageView: UIImageView = {
+            let iv = UIImageView()
+            iv.contentMode = .scaleAspectFill
+            iv.clipsToBounds = true
+            iv.backgroundColor = .black
+            return iv
+        }()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            addSubview(posterImageView)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            posterImageView.frame = bounds
+        }
+
+        func setPoster(_ image: UIImage?) {
+            posterImageView.image = image
+            posterImageView.isHidden = (image == nil)
+            posterImageView.alpha = 1
+        }
+
+        func hidePoster() {
+            guard !posterImageView.isHidden else { return }
+            UIView.animate(withDuration: 0.14) {
+                self.posterImageView.alpha = 0
+            } completion: { _ in
+                self.posterImageView.isHidden = true
+            }
+        }
     }
 
     @MainActor
@@ -447,6 +537,7 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         private var observer: NSObjectProtocol?
         private var statusObservation: NSKeyValueObservation?
         private weak var player: AVPlayer?
+        private weak var container: PlayerContainerView?
         private let onReady: () -> Void
         private let onEnded: () -> Void
         private var didSignalReady = false
@@ -466,13 +557,15 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
                 Task { @MainActor [weak coordinator] in
                     guard let coordinator, !coordinator.didSignalReady else { return }
                     coordinator.didSignalReady = true
+                    coordinator.container?.hidePoster()
                     coordinator.onReady()
                 }
             }
         }
 
-        func observe(item: AVPlayerItem, player: AVPlayer) {
+        func observe(item: AVPlayerItem, player: AVPlayer, container: PlayerContainerView) {
             self.player = player
+            self.container = container
             statusObservation = Self.observeReadyStatus(item, coordinator: self)
             observer = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime,
@@ -636,56 +729,186 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
+        let backdrop = Self.extractBackdropColor(from: rawHTML, palette: palette, isDark: isDark)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
+        if let cached = Self.cachedOfflineRuleList {
+            config.userContentController.add(cached)
+        } else {
+            Self.warmOfflineRuleListInBackground()
+        }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.underPageBackgroundColor = .clear
+        webView.backgroundColor = backdrop
+        webView.underPageBackgroundColor = backdrop
+        webView.alpha = 0
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         webView.isUserInteractionEnabled = false
-        let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
+        context.coordinator.attach(webView: webView)
 
-        // Reuse in-memory or persisted WKContentRuleList to avoid recompiling JSON on every launch.
-        if let cached = Self.cachedOfflineRuleList {
-            webView.configuration.userContentController.add(cached)
-            webView.loadHTMLString(wrapped, baseURL: nil)
-            return webView
-        }
-        guard let store = WKContentRuleListStore.default() else {
-            webView.loadHTMLString(wrapped, baseURL: nil)
-            return webView
-        }
-        store.lookUpContentRuleList(forIdentifier: Self.offlineRuleIdentifier) { [weak webView] existing, _ in
-            guard let webView else { return }
-            if let existing {
-                Self.cachedOfflineRuleList = existing
-                webView.configuration.userContentController.add(existing)
-                webView.loadHTMLString(wrapped, baseURL: nil)
-            } else {
-                store.compileContentRuleList(
-                    forIdentifier: Self.offlineRuleIdentifier,
-                    encodedContentRuleList: Self.offlineRulesJSON
-                ) { [weak webView] compiled, _ in
-                    guard let webView else { return }
-                    if let compiled {
-                        Self.cachedOfflineRuleList = compiled
-                        webView.configuration.userContentController.add(compiled)
-                    }
-                    webView.loadHTMLString(wrapped, baseURL: nil)
-                }
-            }
-        }
+        // Strict CSP (`default-src 'none'`) + `decidePolicyFor` enforce offline isolation synchronously,
+        // so start loading immediately on frame 0 without blocking on async WKContentRuleList IPC.
+        let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
+        webView.loadHTMLString(wrapped, baseURL: nil)
         return webView
     }
 
+    @MainActor
+    private static func warmOfflineRuleListInBackground() {
+        guard cachedOfflineRuleList == nil, let store = WKContentRuleListStore.default() else { return }
+        store.lookUpContentRuleList(forIdentifier: offlineRuleIdentifier) { existing, _ in
+            if let existing {
+                cachedOfflineRuleList = existing
+            } else {
+                store.compileContentRuleList(
+                    forIdentifier: offlineRuleIdentifier,
+                    encodedContentRuleList: offlineRulesJSON
+                ) { compiled, _ in
+                    if let compiled {
+                        cachedOfflineRuleList = compiled
+                    }
+                }
+            }
+        }
+    }
+
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    /// Extracts an explicit CSS background color from `html`/`body` (or first `background` declaration)
+    /// so frame 0 behind `WKWebView` matches dark or themed HTML splashes without a white/cream flash.
+    static func extractBackdropColor(from rawHTML: String, palette: AppSkinPalette, isDark: Bool) -> UIColor {
+        let trait = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let fallback = UIColor(palette.canvasTop).resolvedColor(with: trait)
+        let bgHex = fallback.hexString
+        let accentHex = UIColor(palette.accent).resolvedColor(with: trait).hexString
+        let inkHex = UIColor(palette.inkPrimary).resolvedColor(with: trait).hexString
+        let secHex = UIColor(palette.inkSecondary).resolvedColor(with: trait).hexString
+
+        let resolved = rawHTML
+            .replacingOccurrences(of: "{{bg}}", with: bgHex)
+            .replacingOccurrences(of: "{{accent}}", with: accentHex)
+            .replacingOccurrences(of: "{{ink}}", with: inkHex)
+            .replacingOccurrences(of: "{{inkSecondary}}", with: secHex)
+
+        let patterns = [
+            #"(?:^|[}\s,])(?:html\s*,\s*body|body|html)\s*\{([^}]*)\}"#,
+            #"<body\b[^>]*style\s*=\s*["']([^"']*)["']"#,
+            #"background(?:-color)?\s*:\s*([^;}\n]+)"#
+        ]
+        let ns = resolved as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .anchorsMatchLines]) else {
+                continue
+            }
+            let matches = regex.matches(in: resolved, options: [], range: fullRange)
+            for match in matches {
+                guard match.numberOfRanges > 1 else { continue }
+                let block = ns.substring(with: match.range(at: 1))
+                if let bgMatch = firstBackgroundDeclarationColor(in: block) {
+                    return bgMatch
+                }
+            }
+        }
+        return fallback
+    }
+
+    private static func firstBackgroundDeclarationColor(in cssText: String) -> UIColor? {
+        let ns = cssText as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        let bgRegex = try? NSRegularExpression(
+            pattern: #"background(?:-color)?\s*:\s*([^;}\n]+)"#,
+            options: [.caseInsensitive]
+        )
+        let candidateValues: [String]
+        if let matches = bgRegex?.matches(in: cssText, options: [], range: range), !matches.isEmpty {
+            candidateValues = matches.compactMap { m in
+                m.numberOfRanges > 1 ? ns.substring(with: m.range(at: 1)) : nil
+            }
+        } else {
+            candidateValues = [cssText]
+        }
+
+        for value in candidateValues {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if trimmed == "transparent" || trimmed == "none" { continue }
+            if let color = parseFirstCSSColor(in: value) {
+                return color
+            }
+        }
+        return nil
+    }
+
+    private static func parseFirstCSSColor(in value: String) -> UIColor? {
+        let ns = value as NSString
+        let range = NSRange(location: 0, length: ns.length)
+
+        if let hexRegex = try? NSRegularExpression(pattern: #"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b"#),
+           let match = hexRegex.firstMatch(in: value, options: [], range: range),
+           match.numberOfRanges > 1 {
+            let hex = ns.substring(with: match.range(at: 1))
+            if let color = uiColorFromHex(hex) {
+                return color
+            }
+        }
+
+        if let rgbRegex = try? NSRegularExpression(
+            pattern: #"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)"#,
+            options: [.caseInsensitive]
+        ),
+           let match = rgbRegex.firstMatch(in: value, options: [], range: range),
+           match.numberOfRanges >= 4 {
+            let r = CGFloat(min(255, Int(ns.substring(with: match.range(at: 1))) ?? 0)) / 255.0
+            let g = CGFloat(min(255, Int(ns.substring(with: match.range(at: 2))) ?? 0)) / 255.0
+            let b = CGFloat(min(255, Int(ns.substring(with: match.range(at: 3))) ?? 0)) / 255.0
+            var a: CGFloat = 1.0
+            if match.numberOfRanges > 4, match.range(at: 4).location != NSNotFound,
+               let parsedAlpha = Double(ns.substring(with: match.range(at: 4))) {
+                a = CGFloat(min(max(parsedAlpha, 0), 1))
+            }
+            if a >= 0.5 {
+                return UIColor(red: r, green: g, blue: b, alpha: 1.0)
+            }
+        }
+        return nil
+    }
+
+    private static func uiColorFromHex(_ raw: String) -> UIColor? {
+        let hex: String
+        if raw.count == 3 {
+            hex = raw.map { "\($0)\($0)" }.joined()
+        } else {
+            hex = raw
+        }
+        var value: UInt64 = 0
+        guard Scanner(string: hex).scanHexInt64(&value) else { return nil }
+        if hex.count == 6 {
+            return UIColor(
+                red: CGFloat((value >> 16) & 0xFF) / 255.0,
+                green: CGFloat((value >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(value & 0xFF) / 255.0,
+                alpha: 1.0
+            )
+        }
+        if hex.count == 8 {
+            let alpha = CGFloat(value & 0xFF) / 255.0
+            guard alpha >= 0.5 else { return nil }
+            return UIColor(
+                red: CGFloat((value >> 24) & 0xFF) / 255.0,
+                green: CGFloat((value >> 16) & 0xFF) / 255.0,
+                blue: CGFloat((value >> 8) & 0xFF) / 255.0,
+                alpha: 1.0
+            )
+        }
+        return nil
+    }
 
     static func buildSandboxedDocument(rawHTML: String, palette: AppSkinPalette, isDark: Bool) -> String {
         let trait = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
@@ -778,12 +1001,29 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         """
     }
 
+    @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let onReady: (() -> Void)?
+        private weak var webView: WKWebView?
+        private var revealFallbackTask: Task<Void, Never>?
         private var didSignalReady = false
 
         init(onReady: (() -> Void)?) {
             self.onReady = onReady
+        }
+
+        deinit {
+            revealFallbackTask?.cancel()
+        }
+
+        func attach(webView: WKWebView) {
+            self.webView = webView
+            revealFallbackTask?.cancel()
+            revealFallbackTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(260))
+                guard let self, !Task.isCancelled else { return }
+                self.revealWebViewIfNeeded()
+            }
         }
 
         func webView(
@@ -810,7 +1050,16 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
             signalReadyOnce()
         }
 
+        private func revealWebViewIfNeeded() {
+            guard let webView, webView.alpha < 1 else { return }
+            UIView.animate(withDuration: 0.14) {
+                webView.alpha = 1
+            }
+        }
+
         private func signalReadyOnce() {
+            revealFallbackTask?.cancel()
+            revealWebViewIfNeeded()
             guard !didSignalReady else { return }
             didSignalReady = true
             onReady?()

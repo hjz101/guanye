@@ -164,6 +164,7 @@ struct MainTabView: View {
     @State private var launchAnimationStore = LaunchAnimationStore.shared
     @State private var activeLaunchAnimation: LaunchAnimationItem?
     @State private var didPlayColdLaunch = false
+    @State private var isMainContentMounted = true
     @State private var lastBackgroundDate: Date?
     @State private var lockManager = AppLockManager()
     @State private var ingress = AppIngressCoordinator<PreparedExternalImport>()
@@ -193,18 +194,21 @@ struct MainTabView: View {
             #endif
         }()
         let appLockEnabled = UserDefaults.standard.bool(forKey: "security.appLockEnabled")
-        if !skipForUITest && store.isEnabled && !appLockEnabled {
-            let initialScheme: ColorScheme = {
-                switch ThemeManager.shared.appearanceMode {
-                case .dark: return .dark
-                case .light: return .light
-                case .system:
-                    return UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
-                }
-            }()
-            let packID = ThemeManager.shared.effectivePack(for: initialScheme).id
-            _activeLaunchAnimation = State(initialValue: store.resolvedAnimation(forThemePackID: packID))
-            _didPlayColdLaunch = State(initialValue: true)
+        if !skipForUITest && store.isEnabled {
+            _isMainContentMounted = State(initialValue: false)
+            if !appLockEnabled {
+                let initialScheme: ColorScheme = {
+                    switch ThemeManager.shared.appearanceMode {
+                    case .dark: return .dark
+                    case .light: return .light
+                    case .system:
+                        return UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
+                    }
+                }()
+                let packID = ThemeManager.shared.effectivePack(for: initialScheme).id
+                _activeLaunchAnimation = State(initialValue: store.resolvedAnimation(forThemePackID: packID))
+                _didPlayColdLaunch = State(initialValue: true)
+            }
         }
     }
 
@@ -228,101 +232,105 @@ struct MainTabView: View {
         let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
 
         ZStack {
-            ZStack {
-                tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
-                    BookshelfView()
-                }
-                tabRootPage(for: .discover, active: selectedTab == .discover) {
-                    DiscoverView()
-                }
-                if settings.tabBarFourPlusOneEnabled {
-                    tabRootPage(for: .journal, active: selectedTab == .journal) {
-                        NavigationStack {
-                            ReadingStatsView(isRootTab: true)
+            if isMainContentMounted {
+                ZStack {
+                    tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
+                        BookshelfView()
+                    }
+                    tabRootPage(for: .discover, active: selectedTab == .discover) {
+                        DiscoverView()
+                    }
+                    if settings.tabBarFourPlusOneEnabled {
+                        tabRootPage(for: .journal, active: selectedTab == .journal) {
+                            NavigationStack {
+                                ReadingStatsView(isRootTab: true)
+                            }
                         }
                     }
+                    tabRootPage(for: .settings, active: selectedTab == .settings) {
+                        SettingsView()
+                    }
+                    tabRootPage(for: .search, active: selectedTab == .search) {
+                        SourceSearchView(
+                            searchText: $searchQuery,
+                            submitToken: searchSubmitToken,
+                            focusToken: searchFocusToken,
+                            onSubmitSearch: submitSearch,
+                            onOpenLocalBook: { book, readingTarget in
+                                selectedTab = .bookshelf
+                                if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                                else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                            }
+                        )
+                    }
                 }
-                tabRootPage(for: .settings, active: selectedTab == .settings) {
-                    SettingsView()
-                }
-                tabRootPage(for: .search, active: selectedTab == .search) {
-                    SourceSearchView(
-                        searchText: $searchQuery,
-                        submitToken: searchSubmitToken,
-                        focusToken: searchFocusToken,
-                        onSubmitSearch: submitSearch,
-                        onOpenLocalBook: { book, readingTarget in
-                            selectedTab = .bookshelf
-                            if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                            else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                        }
-                    )
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !dockVisibility.isHidden(for: selectedTab) {
-                    VStack(spacing: 8) {
-                        if ttsPlayer.isActive && selectedTab != .search {
-                            TTSMiniPlayerBar(
-                                player: ttsPlayer,
-                                onExpand: { showAudioPlayer = true },
-                                onClose: {
-                                    withAnimation(AppMotion.gentle) {
-                                        ttsPlayer.stop()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !dockVisibility.isHidden(for: selectedTab) {
+                        VStack(spacing: 8) {
+                            if ttsPlayer.isActive && selectedTab != .search {
+                                TTSMiniPlayerBar(
+                                    player: ttsPlayer,
+                                    onExpand: { showAudioPlayer = true },
+                                    onClose: {
+                                        withAnimation(AppMotion.gentle) {
+                                            ttsPlayer.stop()
+                                        }
                                     }
+                                )
+                                .padding(.horizontal, 16)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
+                            Color.clear
+                                .frame(height: 68)
+                                .allowsHitTesting(false)
+                        }
+                        .animation(AppMotion.snappy, value: ttsPlayer.isActive)
+                        .animation(AppMotion.snappy, value: selectedTab)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    let dockHidden = dockVisibility.isHidden(for: selectedTab)
+                    Group {
+                        if !dockHidden {
+                            FloatingMorphTabDock(
+                                dockVisibility: dockVisibility,
+                                primaryTabs: primaryTabs,
+                                activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
+                                selectedTab: $selectedTab,
+                                palette: palette,
+                                onSelectSearch: {
+                                    withAnimation(AppMotion.snappy) {
+                                        selectedTab = .search
+                                    }
+                                    searchFocusToken = UUID()
                                 }
                             )
                             .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        Color.clear
-                            .frame(height: 68)
-                            .allowsHitTesting(false)
                     }
-                    .animation(AppMotion.snappy, value: ttsPlayer.isActive)
-                    .animation(AppMotion.snappy, value: selectedTab)
+                    .animation(AppMotion.snappy, value: dockHidden)
                 }
-            }
-            .overlay(alignment: .bottom) {
-                let dockHidden = dockVisibility.isHidden(for: selectedTab)
-                Group {
-                    if !dockHidden {
-                        FloatingMorphTabDock(
-                            dockVisibility: dockVisibility,
-                            primaryTabs: primaryTabs,
-                            activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
-                            selectedTab: $selectedTab,
-                            palette: palette,
-                            onSelectSearch: {
-                                withAnimation(AppMotion.snappy) {
-                                    selectedTab = .search
-                                }
-                                searchFocusToken = UUID()
-                            }
-                        )
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                .tint(palette.accent)
+                .environment(dockVisibility)
+                .onChange(of: selectedTab) { _, newValue in
+                    if newValue != .search {
+                        lastPrimaryTab = newValue
+                    }
+                    visitedTabs.insert(newValue)
+                    dockVisibility.resetScroll()
+                }
+                .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
+                    if !enabled && selectedTab == .journal {
+                        selectedTab = .bookshelf
+                    }
+                    if !enabled && lastPrimaryTab == .journal {
+                        lastPrimaryTab = .bookshelf
                     }
                 }
-                .animation(AppMotion.snappy, value: dockHidden)
-            }
-            .tint(palette.accent)
-            .environment(dockVisibility)
-            .onChange(of: selectedTab) { _, newValue in
-                if newValue != .search {
-                    lastPrimaryTab = newValue
-                }
-                visitedTabs.insert(newValue)
-                dockVisibility.resetScroll()
-            }
-            .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
-                if !enabled && selectedTab == .journal {
-                    selectedTab = .bookshelf
-                }
-                if !enabled && lastPrimaryTab == .journal {
-                    lastPrimaryTab = .bookshelf
-                }
+            } else {
+                Color.clear.ignoresSafeArea()
             }
 
             if let splash = activeLaunchAnimation, !privacyLocked {
@@ -332,8 +340,12 @@ struct MainTabView: View {
                     palette: palette,
                     duration: launchAnimationStore.durationSeconds,
                     allowSkip: launchAnimationStore.allowSkip,
-                    muteVideo: launchAnimationStore.muteVideoAudio
+                    muteVideo: launchAnimationStore.muteVideoAudio,
+                    onWillFadeOut: {
+                        isMainContentMounted = true
+                    }
                 ) {
+                    isMainContentMounted = true
                     activeLaunchAnimation = nil
                 }
                 .transition(.identity)
@@ -364,9 +376,23 @@ struct MainTabView: View {
             StudyPrivacyShield(locked: privacyLocked) { studyLockOverlay }
         }
         .environment(\.appPrivacyLocked, privacyLocked)
+        .task(id: activeLaunchAnimation?.id) {
+            if activeLaunchAnimation != nil {
+                // Mount Bookshelf behind the opaque splash after frame 0 paints so fade-out is seamless.
+                try? await Task.sleep(for: .milliseconds(240))
+                if !isMainContentMounted {
+                    isMainContentMounted = true
+                }
+            } else if !privacyLocked && !isMainContentMounted {
+                isMainContentMounted = true
+            }
+        }
         .onChange(of: privacyLocked) { oldLocked, newLocked in
             if oldLocked && !newLocked {
                 triggerLaunchAnimationIfNeeded(isWarmResume: false)
+                if activeLaunchAnimation == nil && !isMainContentMounted {
+                    isMainContentMounted = true
+                }
             }
         }
         .onChange(of: lockManager.isLocked) { _, _ in configurePrivacy() }
@@ -387,6 +413,9 @@ struct MainTabView: View {
                 triggerLaunchAnimationIfNeeded(isWarmResume: true)
             } else {
                 configurePrivacy()
+                if lastBackgroundDate != nil {
+                    triggerLaunchAnimationIfNeeded(isWarmResume: true)
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -483,6 +512,7 @@ struct MainTabView: View {
         }
         .onOpenURL { url in
             if url.isFileURL {
+                isMainContentMounted = true
                 activeLaunchAnimation = nil
                 didPlayColdLaunch = true
                 AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")

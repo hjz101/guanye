@@ -41,73 +41,14 @@ extension ReaderView {
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if isAutoPaging {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Button {
-                                adjustAutoPageInterval(by: -1, vm: vm)
-                            } label: {
-                                Image(systemName: "minus")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(settings.autoPageIntervalSeconds <= 2 ? palette.inkMuted : palette.inkPrimary)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .disabled(settings.autoPageIntervalSeconds <= 2)
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("加快自动翻页")
-
-                            Text(isAutoPagePaused ? "已暂停 · \(Int(settings.autoPageIntervalSeconds))s" : "\(Int(settings.autoPageIntervalSeconds))s/页")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                                .frame(minWidth: 56)
-
-                            Button {
-                                adjustAutoPageInterval(by: 1, vm: vm)
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(settings.autoPageIntervalSeconds >= 30 ? palette.inkMuted : palette.inkPrimary)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .disabled(settings.autoPageIntervalSeconds >= 30)
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("减慢自动翻页")
-
-                            Divider()
-                                .frame(height: 18)
-                                .opacity(0.28)
-
-                            Button {
-                                toggleAutoPagePause(vm: vm)
-                            } label: {
-                                Image(systemName: isAutoPagePaused ? "play.fill" : "pause.fill")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(palette.accent)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(isAutoPagePaused ? "继续自动翻页" : "暂停自动翻页")
-
-                            Button {
-                                stopAutoPaging()
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("退出自动翻页")
-                        }
-                        .padding(.horizontal, 6)
-                        .liquidGlassSurface(palette, in: Capsule())
-                        .shadow(color: palette.shelfShadow, radius: 10, y: 4)
-                        .padding(.bottom, 22)
-                    }
+                    ReaderAutoPageControlPill(
+                        palette: palette,
+                        intervalSeconds: settings.autoPageIntervalSeconds,
+                        isPaused: isAutoPagePaused,
+                        onAdjustInterval: { delta in adjustAutoPageInterval(by: delta, vm: vm) },
+                        onTogglePause: { toggleAutoPagePause(vm: vm) },
+                        onStop: { stopAutoPaging() }
+                    )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 

@@ -70,6 +70,7 @@ struct LegadoJSContextConfig: Sendable {
     let store: LegadoRuntimeStore
     let session: URLSession
     let executionTimeout: TimeInterval
+    let suppressExploreRefreshBridge: Bool
 
     init(
         source: LegadoBookSource? = nil,
@@ -84,7 +85,8 @@ struct LegadoJSContextConfig: Sendable {
         varBag: LegadoVarBag = LegadoVarBag(),
         store: LegadoRuntimeStore = .shared,
         session: URLSession = LegadoNetwork.session,
-        executionTimeout: TimeInterval = 30
+        executionTimeout: TimeInterval = 30,
+        suppressExploreRefreshBridge: Bool = false
     ) {
         self.source = source
         self.baseUrl = baseUrl
@@ -99,6 +101,7 @@ struct LegadoJSContextConfig: Sendable {
         self.store = store
         self.session = session
         self.executionTimeout = executionTimeout
+        self.suppressExploreRefreshBridge = suppressExploreRefreshBridge
     }
 }
 

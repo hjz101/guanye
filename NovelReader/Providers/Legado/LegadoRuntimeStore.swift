@@ -484,6 +484,7 @@ final class LegadoUIBridge {
 
     var toastMessage: String?
     var suppressToastOverlayCount: Int = 0
+    var suppressExploreCacheInvalidationCount: Int = 0
     var recentLogs: [String] = []
     var activeBrowserRequest: LegadoBrowserRequest?
     private(set) var exploreRefreshTokens: [String: UUID] = [:]
@@ -492,7 +493,9 @@ final class LegadoUIBridge {
     func refreshExplore(sourceKey: String) {
         guard !sourceKey.isEmpty else { return }
         exploreRefreshTokens[sourceKey] = UUID()
-        DiscoverExploreCache.shared.invalidate(sourceURL: sourceKey)
+        if suppressExploreCacheInvalidationCount == 0 {
+            DiscoverExploreCache.shared.invalidate(sourceURL: sourceKey)
+        }
     }
 
     func reLoginView(sourceKey: String) {

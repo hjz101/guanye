@@ -20,17 +20,20 @@ extension DiscoverView {
             if let modeFilter = primaryModeFilter {
                 HStack(spacing: 6) {
                     ForEach(modeFilter.options, id: \.self) { option in
-                        let isSelected = (modeFilter.selectedValue == option)
-                        Button {
-                            guard !isSelected, !isApplyingFilter else { return }
-                            Task {
-                                await applyExploreFilter(
-                                    source: source,
-                                    filter: modeFilter,
-                                    option: option,
-                                    allFilters: filters
-                                )
+                        let isSelected: Bool = {
+                            if selection == .allAggregated, let activeMode = aggregatedMediaMode {
+                                return AggregatedMediaMode.match(label: option) == activeMode
                             }
+                            return modeFilter.selectedValue == option
+                        }()
+                        Button {
+                            guard !isSelected else { return }
+                            startExploreFilter(
+                                source: source,
+                                filter: modeFilter,
+                                option: option,
+                                allFilters: filters
+                            )
                         } label: {
                             HStack(spacing: 3.5) {
                                 if !Self.startsWithEmoji(option) {
@@ -52,28 +55,30 @@ extension DiscoverView {
                             )
                         }
                         .buttonStyle(.plain)
-                        .disabled(isApplyingFilter)
                     }
                 }
             } else if !modeButtons.isEmpty {
                 // Row 1B: Direct 1-tap mode switcher from `type: "button"` items (e.g. UXX 📖小说 / 🎧有声 / 🖼漫画 / 🎬视频)
                 HStack(spacing: 6) {
                     ForEach(modeButtons) { btn in
-                        let isSelected = btn.title.contains("✅") || btn.title.contains("✓")
                         let cleanLabel = btn.title
                             .replacingOccurrences(of: "✅", with: "")
                             .replacingOccurrences(of: "✓", with: "")
                             .trimmingCharacters(in: .whitespacesAndNewlines)
-                        Button {
-                            guard !isSelected, !isApplyingFilter else { return }
-                            Task {
-                                await applyExploreFilter(
-                                    source: source,
-                                    filter: btn,
-                                    option: cleanLabel,
-                                    allFilters: filters
-                                )
+                        let isSelected: Bool = {
+                            if selection == .allAggregated, let activeMode = aggregatedMediaMode {
+                                return AggregatedMediaMode.match(label: cleanLabel) == activeMode
                             }
+                            return btn.title.contains("✅") || btn.title.contains("✓")
+                        }()
+                        Button {
+                            guard !isSelected else { return }
+                            startExploreFilter(
+                                source: source,
+                                filter: btn,
+                                option: cleanLabel,
+                                allFilters: filters
+                            )
                         } label: {
                             Text(cleanLabel)
                                 .font(.caption.weight(isSelected ? .bold : .medium))
@@ -89,7 +94,6 @@ extension DiscoverView {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .disabled(isApplyingFilter)
                     }
                 }
             }
@@ -117,14 +121,12 @@ extension DiscoverView {
                                 ForEach(filter.options, id: \.self) { option in
                                     Button {
                                         guard option != filter.selectedValue else { return }
-                                        Task {
-                                            await applyExploreFilter(
-                                                source: source,
-                                                filter: filter,
-                                                option: option,
-                                                allFilters: filters
-                                            )
-                                        }
+                                        startExploreFilter(
+                                            source: source,
+                                            filter: filter,
+                                            option: option,
+                                            allFilters: filters
+                                        )
                                     } label: {
                                         HStack {
                                             Text(Self.menuOptionLabel(for: option, filterTitle: filter.title))
@@ -155,7 +157,6 @@ extension DiscoverView {
                                 .background(palette.cardElevated, in: Capsule())
                                 .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
                             }
-                            .disabled(isApplyingFilter)
                         }
 
                         if source.hasLoginConfig {
@@ -190,51 +191,122 @@ extension DiscoverView {
         .studyCard(palette, cornerRadius: 16)
     }
 
-    private func applyExploreFilter(
+    private func startExploreFilter(
         source: LegadoBookSource,
         filter: LegadoExploreKind,
         option: String,
         allFilters: [LegadoExploreKind]
+    ) {
+        // Cancel any in-flight filter or shelf fetch immediately so LegadoExecutor workers free up within ~25ms.
+        activeFilterTask?.cancel()
+        activeReloadTask?.cancel()
+        let opID = UUID()
+        filterOperationID = opID
+        activeFilterTask = Task { @MainActor in
+            await applyExploreFilter(
+                source: source,
+                filter: filter,
+                option: option,
+                allFilters: allFilters,
+                operationID: opID
+            )
+        }
+    }
+
+    private func applyExploreFilter(
+        source: LegadoBookSource,
+        filter: LegadoExploreKind,
+        option: String,
+        allFilters: [LegadoExploreKind],
+        operationID: UUID
     ) async {
         isApplyingFilter = true
         filterStatusNotice = nil
-        defer { isApplyingFilter = false }
-
-        do {
-            _ = try await LegadoProvider(source: source).executeExploreFilterAction(
-                kind: filter,
-                selectedOption: option,
-                allFilters: allFilters
-            )
-            exploreCache.invalidate(sourceURL: source.bookSourceUrl, notify: false)
-
-            // In 「全部聚合」 mode, switching 小说/听书/漫画/短剧 must broadcast to ALL multi-mode sources
-            // and filter out pure-novel sources so the aggregated storefront actually shows the chosen media type!
-            let isModeAction = filter.title.contains("模式")
-                || Self.isModeSwitchButton(filter)
-                || filter.options.contains(where: { Self.mediaModeMatchesAny($0) })
-            if selection == .allAggregated, isModeAction, let targetMode = AggregatedMediaMode.match(label: option) {
-                aggregatedMediaMode = targetMode
-                for other in exploreSources where other.bookSourceUrl != source.bookSourceUrl {
-                    let otherKinds = exploreCache.kindsBySource[other.bookSourceUrl] ?? []
-                    if let (otherFilter, matchedOpt, otherSelects) = Self.matchingModeControl(in: otherKinds, for: targetMode) {
-                        _ = try? await LegadoProvider(source: other).executeExploreFilterAction(
-                            kind: otherFilter,
-                            selectedOption: matchedOpt,
-                            allFilters: otherSelects
-                        )
-                        exploreCache.invalidate(sourceURL: other.bookSourceUrl, notify: false)
-                    }
-                }
-                filterStatusNotice = "已切换全部聚合为「\(targetMode.rawValue)」模式"
+        let uiBridge = LegadoUIBridge.shared
+        uiBridge.suppressExploreCacheInvalidationCount += 1
+        defer {
+            uiBridge.suppressExploreCacheInvalidationCount = max(0, uiBridge.suppressExploreCacheInvalidationCount - 1)
+            if filterOperationID == operationID {
+                isApplyingFilter = false
             }
-
-            focusedKind = nil
-            spotlightIndex = 0
-            await triggerReload(forceRefresh: true)
-        } catch {
-            filterStatusNotice = "切换「\(filter.title)」失败：\(error.localizedDescription)"
         }
+
+        let isModeAction = filter.title.contains("模式")
+            || Self.isModeSwitchButton(filter)
+            || filter.options.contains(where: { Self.mediaModeMatchesAny($0) })
+        let targetAggregatedMode: AggregatedMediaMode? =
+            (selection == .allAggregated && isModeAction) ? AggregatedMediaMode.match(label: option) : nil
+
+        // Immediate 0ms UI feedback so the active mode/filter pill updates instantaneously and never feels stuck.
+        if let targetAggregatedMode {
+            aggregatedMediaMode = targetAggregatedMode
+        }
+        exploreCache.optimisticallySelectFilter(sourceURL: source.bookSourceUrl, filterID: filter.id, option: option)
+        exploreCache.invalidateBooks(sourceURL: source.bookSourceUrl)
+
+        // Snapshot broadcast targets BEFORE any async work so all multi-mode sources switch concurrently.
+        var broadcastTargets: [(source: LegadoBookSource, filter: LegadoExploreKind, option: String, selects: [LegadoExploreKind])] = []
+        if let targetAggregatedMode {
+            for other in exploreSources where other.bookSourceUrl != source.bookSourceUrl {
+                let otherKinds = exploreCache.kindsBySource[other.bookSourceUrl] ?? []
+                if let matched = Self.matchingModeControl(in: otherKinds, for: targetAggregatedMode) {
+                    exploreCache.optimisticallySelectFilter(sourceURL: other.bookSourceUrl, filterID: matched.filter.id, option: matched.option)
+                    exploreCache.invalidateBooks(sourceURL: other.bookSourceUrl)
+                    broadcastTargets.append((other, matched.filter, matched.option, matched.allFilters))
+                }
+            }
+        }
+
+        // Execute primary + broadcast JS filter actions concurrently with a tight 10s timeout
+        // (local source-variable mutation finishes in <100ms; never blocks 30-90s).
+        var primaryError: Error?
+        await withTaskGroup(of: (Bool, Error?).self) { group in
+            group.addTask {
+                do {
+                    _ = try await LegadoProvider(source: source).executeExploreFilterAction(
+                        kind: filter,
+                        selectedOption: option,
+                        allFilters: allFilters,
+                        executionTimeout: 10
+                    )
+                    return (true, nil)
+                } catch {
+                    return (true, error)
+                }
+            }
+            for target in broadcastTargets {
+                group.addTask {
+                    _ = try? await LegadoProvider(source: target.source).executeExploreFilterAction(
+                        kind: target.filter,
+                        selectedOption: target.option,
+                        allFilters: target.selects,
+                        executionTimeout: 10
+                    )
+                    return (false, nil)
+                }
+            }
+            for await (isPrimary, err) in group {
+                if isPrimary, let err {
+                    primaryError = err
+                }
+            }
+        }
+
+        guard !Task.isCancelled, filterOperationID == operationID else { return }
+
+        if let primaryError, !(primaryError is CancellationError) {
+            filterStatusNotice = "切换「\(filter.title)」失败：\(primaryError.localizedDescription)"
+        } else if let targetAggregatedMode {
+            filterStatusNotice = "已切换全部聚合为「\(targetAggregatedMode.rawValue)」模式"
+        }
+
+        focusedKind = nil
+        spotlightIndex = 0
+
+        // Release `isApplyingFilter` BEFORE streaming fresh shelves so the UI stays 100% interactive
+        // while slow sources load asynchronously in the background.
+        isApplyingFilter = false
+        launchBackgroundReload(forceRefresh: true)
     }
 
     private static func mediaModeMatchesAny(_ label: String) -> Bool {

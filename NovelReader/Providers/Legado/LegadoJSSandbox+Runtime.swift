@@ -317,7 +317,9 @@ extension LegadoJSSandbox {
                 return ["body": bodyFn, "url": urlFn]
             }
             let noopFn: @convention(block) () -> Void = {}
+            let suppressRefreshBridge = config.suppressExploreRefreshBridge
             let refreshExploreFn: @convention(block) () -> Void = {
+                guard !suppressRefreshBridge else { return }
                 guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
                 Task { @MainActor in
                     guard (try? execution.check()) != nil else { return }

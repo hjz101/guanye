@@ -9,7 +9,8 @@ extension LegadoProvider {
     func executeExploreFilterAction(
         kind: LegadoExploreKind,
         selectedOption: String,
-        allFilters: [LegadoExploreKind]
+        allFilters: [LegadoExploreKind],
+        executionTimeout: TimeInterval = 12
     ) async throws -> String {
         guard let action = kind.action?.trimmingCharacters(in: .whitespacesAndNewlines), !action.isEmpty else {
             return ""
@@ -28,7 +29,9 @@ extension LegadoProvider {
             source: source,
             baseUrl: source.bookSourceUrl,
             store: store,
-            session: session
+            session: session,
+            executionTimeout: executionTimeout,
+            suppressExploreRefreshBridge: true
         )
 
         var prelude = source.loginUrl ?? ""

@@ -191,47 +191,123 @@ extension ReaderSettingsSheet {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
-                // Card 2: Theme Binding & Wallpaper Customization
-                VStack(spacing: 0) {
-                    Menu {
-                        Button {
-                            themeManager.selectReaderPack(nil)
-                            onTypographyChanged()
-                        } label: {
-                            HStack {
-                                Text("跟随全局主题")
-                                if dedicatedReaderPack == nil { Image(systemName: "checkmark") }
-                            }
+                // Card 2: Direct Visual Reader Theme Gallery (Imported Custom Packs First + Built-In)
+                let orderedThemePacks = themeManager.customPacks + ThemePack.builtInPacks
+                let isDarkMode = settings.effectiveIsDark
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("阅读主题")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkSecondary)
+
+                        if !themeManager.customPacks.isEmpty {
+                            Text("已导入 \(themeManager.customPacks.count) 套")
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
                         }
-                        Divider()
-                        ForEach(themeManager.allPacks) { pack in
+
+                        Spacer(minLength: 4)
+
+                        if dedicatedReaderPack != nil {
                             Button {
-                                themeManager.selectReaderPack(pack.id)
-                                if pack.readerPaper.linkPaperColors {
-                                    settings.followThemePaperColors = true
+                                withAnimation(AppMotion.snappy) {
+                                    themeManager.selectReaderPack(nil)
+                                    onTypographyChanged()
                                 }
-                                if let preset = pack.typographyPreset {
-                                    settings.applyTypographyPreset(preset)
-                                }
-                                onTypographyChanged()
                             } label: {
-                                HStack {
-                                    Text(pack.name)
-                                    if dedicatedReaderPack?.id == pack.id { Image(systemName: "checkmark") }
-                                }
+                                Text("恢复跟随全局")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(palette.accent.opacity(0.10), in: Capsule())
                             }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text("跟随全局：\(activePack.name)")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
                         }
-                    } label: {
-                        appearanceActionRow(
-                            icon: dedicatedReaderPack == nil ? "paintpalette" : "paintpalette.fill",
-                            title: "阅读独立主题",
-                            value: dedicatedReaderPack?.name ?? "跟随全局主题"
-                        )
                     }
 
-                    if let bookID {
-                        Divider().opacity(0.35).padding(.horizontal, 14)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(orderedThemePacks) { pack in
+                                let isDedicatedSelected = (dedicatedReaderPack?.id == pack.id)
+                                let isEffectiveSelected = (dedicatedReaderPack == nil && activePack.id == pack.id)
+                                let isSelected = isDedicatedSelected || isEffectiveSelected
+                                Button {
+                                    withAnimation(AppMotion.snappy) {
+                                        themeManager.selectReaderPack(pack.id)
+                                        if pack.readerPaper.linkPaperColors {
+                                            settings.followThemePaperColors = true
+                                        }
+                                        if let preset = pack.typographyPreset {
+                                            settings.applyTypographyPreset(preset)
+                                        }
+                                        onTypographyChanged()
+                                    }
+                                } label: {
+                                    readerThemeMiniCard(
+                                        pack: pack,
+                                        isDark: isDarkMode,
+                                        isSelected: isSelected,
+                                        isDedicated: isDedicatedSelected
+                                    )
+                                }
+                                .buttonStyle(StudyCardPressStyle(pressedScale: 0.96))
+                                .contextMenu {
+                                    Button {
+                                        themeManager.selectReaderPack(pack.id)
+                                        if pack.readerPaper.linkPaperColors {
+                                            settings.followThemePaperColors = true
+                                        }
+                                        if let preset = pack.typographyPreset {
+                                            settings.applyTypographyPreset(preset)
+                                        }
+                                        onTypographyChanged()
+                                    } label: {
+                                        Label("设为阅读主题", systemImage: "paintpalette")
+                                    }
 
+                                    if let bookID {
+                                        Button {
+                                            themeManager.bindTheme(pack.id, for: bookID)
+                                            if pack.readerPaper.linkPaperColors {
+                                                settings.followThemePaperColors = true
+                                            }
+                                            if let preset = pack.typographyPreset {
+                                                settings.applyTypographyPreset(preset)
+                                            }
+                                            onTypographyChanged()
+                                        } label: {
+                                            Label("设为本书专属主题", systemImage: "book.pages")
+                                        }
+                                    }
+
+                                    if !pack.isBuiltIn {
+                                        Button {
+                                            openThemeEditor(pack)
+                                        } label: {
+                                            Label("编辑此主题", systemImage: "slider.horizontal.3")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                // Card 3: Per-Book Binding & Wallpaper Editor
+                VStack(spacing: 0) {
+                    if let bookID {
                         Menu {
                             Button {
                                 themeManager.bindTheme(nil, for: bookID)
@@ -243,7 +319,7 @@ extension ReaderSettingsSheet {
                                 }
                             }
                             Divider()
-                            ForEach(themeManager.allPacks) { pack in
+                            ForEach(orderedThemePacks) { pack in
                                 Button {
                                     themeManager.bindTheme(pack.id, for: bookID)
                                     if pack.readerPaper.linkPaperColors {
@@ -269,9 +345,9 @@ extension ReaderSettingsSheet {
                                 value: boundName ?? "未单独绑定"
                             )
                         }
-                    }
 
-                    Divider().opacity(0.35).padding(.horizontal, 14)
+                        Divider().opacity(0.35).padding(.horizontal, 14)
+                    }
 
                     Button {
                         if activePack.isBuiltIn {
@@ -296,7 +372,7 @@ extension ReaderSettingsSheet {
                             value: activePack.name
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
                 }
                 .studyCard(palette, cornerRadius: 16)
 
@@ -378,6 +454,88 @@ extension ReaderSettingsSheet {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(selected ? palette.accent : palette.cardBorder, lineWidth: selected ? 2.2 : 0.9)
         )
+    }
+
+    private func readerThemeMiniCard(
+        pack: ThemePack,
+        isDark: Bool,
+        isSelected: Bool,
+        isDedicated: Bool
+    ) -> some View {
+        let packPalette = AppSkinPalette.palette(for: pack, colorScheme: isDark ? .dark : .light)
+        let paperPair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark)
+        let cardBg = paperPair.flatMap { UIColor(hexString: $0.backgroundHex) }.map(Color.init(uiColor:))
+            ?? packPalette.cardSurface
+        let cardFg = paperPair.flatMap { UIColor(hexString: $0.textHex) }.map(Color.init(uiColor:))
+            ?? packPalette.inkPrimary
+        let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
+            ?? (isDark ? pack.chrome.darkBackgroundImageFilename : pack.chrome.backgroundImageFilename)
+        let bgImage = themeManager.assetStore.image(named: bgFilename)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        return VStack(spacing: 5) {
+            ZStack {
+                cardBg
+                if let bgImage {
+                    Image(uiImage: bgImage)
+                        .resizable()
+                        .scaledToFill()
+                    cardBg.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.25), 0.72))
+                }
+
+                VStack(spacing: 4) {
+                    Text("观页")
+                        .font(.bookSerif(size: 13.5, weight: .bold))
+                        .foregroundStyle(cardFg)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(packPalette.accent)
+                            .frame(width: 6, height: 6)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(cardFg.opacity(0.42))
+                            .frame(width: 24, height: 2.5)
+                    }
+                }
+            }
+            .frame(width: 84, height: 54)
+            .clipShape(shape)
+            .overlay(alignment: .topTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.primaryButtonFg, palette.accent)
+                        .padding(4)
+                } else if !pack.isBuiltIn {
+                    Text("导入")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(cardFg.opacity(0.85))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(cardBg.opacity(0.82), in: Capsule())
+                        .padding(4)
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    isSelected ? palette.accent : palette.cardBorder,
+                    lineWidth: isSelected ? 2.0 : 0.85
+                )
+            }
+
+            HStack(spacing: 3) {
+                Text(pack.name)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                    .lineLimit(1)
+                if isDedicated {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 4, height: 4)
+                }
+            }
+            .frame(width: 84)
+        }
+        .contentShape(Rectangle())
     }
 
     private func appearanceActionRow(icon: String, title: String, value: String) -> some View {

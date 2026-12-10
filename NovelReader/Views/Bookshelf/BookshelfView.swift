@@ -79,8 +79,8 @@ struct BookshelfView: View {
         return result
     }
 
-    private var orderedBooks: [Book] {
-        books.sorted { lhs, rhs in
+    private func sortedBooks(_ source: [Book]) -> [Book] {
+        source.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
             switch settings.shelfSortOrder {
             case .recentRead:
@@ -95,14 +95,19 @@ struct BookshelfView: View {
         }
     }
 
-    private var baseFilteredBooks: [Book] {
+    private var orderedBooks: [Book] {
+        sortedBooks(books)
+    }
+
+    /// Unsorted group + search match set used for O(N) category counts without redundant sorting.
+    private var unsortedBaseFilteredBooks: [Book] {
         let byGroup: [Book]
         if selectedGroup == "全部" {
-            byGroup = orderedBooks
+            byGroup = books
         } else if selectedGroup == "已置顶" {
-            byGroup = orderedBooks.filter(\.isPinned)
+            byGroup = books.filter(\.isPinned)
         } else {
-            byGroup = orderedBooks.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
+            byGroup = books.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
         }
 
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -114,13 +119,17 @@ struct BookshelfView: View {
     }
 
     var filteredBooks: [Book] {
-        guard let selectedMediaFilter else { return baseFilteredBooks }
-        return baseFilteredBooks.filter { $0.resolvedMediaCategory == selectedMediaFilter }
+        let base = unsortedBaseFilteredBooks
+        let matched = selectedMediaFilter.map { filter in
+            base.filter { $0.resolvedMediaCategory == filter }
+        } ?? base
+        return sortedBooks(matched)
     }
 
     func mediaCount(for category: BookMediaCategory?) -> Int {
-        guard let category else { return baseFilteredBooks.count }
-        return baseFilteredBooks.filter { $0.resolvedMediaCategory == category }.count
+        let base = unsortedBaseFilteredBooks
+        guard let category else { return base.count }
+        return base.reduce(0) { $0 + ($1.resolvedMediaCategory == category ? 1 : 0) }
     }
 
     private var supportedImportTypes: [UTType] {

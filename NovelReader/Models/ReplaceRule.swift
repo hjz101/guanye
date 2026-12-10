@@ -55,6 +55,28 @@ struct ReplaceRuleSnapshot: Sendable, Hashable {
 }
 
 /// Applies text purification/replacement rules and imports standard Legado 3.0 replace-rule JSON files.
+/// Thread-safe cache of compiled ICU regular expressions shared by replace & highlight rules
+/// so chapter loads, prefetches, and typography changes never recompile unchanged regexes.
+enum CompiledRegexCache {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, NSRegularExpression> = {
+        let c = NSCache<NSString, NSRegularExpression>()
+        c.countLimit = 256
+        return c
+    }()
+
+    static func regex(pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        let key = "\(options.rawValue)|\(pattern)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return nil
+        }
+        cache.setObject(compiled, forKey: key)
+        return compiled
+    }
+}
+
 enum ReplaceRuleEngine {
     struct LegadoReplaceRuleDTO: Codable, Sendable {
         let name: String?
@@ -102,7 +124,7 @@ enum ReplaceRuleEngine {
             if !matchesScope(rule.scope, bookTitle: bookTitle) { continue }
 
             if rule.isRegex {
-                if let regex = try? NSRegularExpression(pattern: rule.pattern, options: [.anchorsMatchLines]) {
+                if let regex = CompiledRegexCache.regex(pattern: rule.pattern, options: [.anchorsMatchLines]) {
                     let string = result as NSString
                     let range = NSRange(location: 0, length: string.length)
                     if !tracked.isEmpty {

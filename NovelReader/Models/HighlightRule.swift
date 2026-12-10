@@ -78,7 +78,7 @@ struct HighlightRule: Identifiable, Codable, Hashable, Sendable {
         guard isEnabled, !trimmed.isEmpty else { return nil }
 
         if isRegex {
-            return try? NSRegularExpression(pattern: trimmed, options: [])
+            return CompiledRegexCache.regex(pattern: trimmed, options: [])
         }
 
         // Plain keyword mode: allow separating multiple keywords via `|`, `,`, `，`, `、`, or newline
@@ -93,7 +93,7 @@ struct HighlightRule: Identifiable, Codable, Hashable, Sendable {
             .sorted { $0.count > $1.count }
             .map { NSRegularExpression.escapedPattern(for: $0) }
             .joined(separator: "|")
-        return try? NSRegularExpression(pattern: escaped, options: [])
+        return CompiledRegexCache.regex(pattern: escaped, options: [])
     }
 
     static let starterTemplates: [HighlightRule] = [

@@ -79,10 +79,16 @@ struct SourceSearchView: View {
     @State private var activeSearchTask: Task<Void, Never>?
     @State private var localService = LocalLibrarySearchService()
     @State private var localHits: [LocalLibraryHit] = []
+    @State private var cachedSourceFilter: (signature: String, sources: [LegadoBookSource])?
     @FocusState private var isSearchFieldFocused: Bool
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var sourceFilterSignature: String {
+        let newest = enabledBookSources.max(by: { $0.updatedAt < $1.updatedAt })?.updatedAt.timeIntervalSince1970 ?? 0
+        return "\(enabledBookSources.count)|\(newest)|\(selectedMediaCategory?.rawValue ?? "all")"
     }
 
     private var parsedSources: [LegadoBookSource] {
@@ -90,7 +96,13 @@ struct SourceSearchView: View {
     }
 
     private var filteredParsedSources: [LegadoBookSource] {
-        parsedSources.filter { SourceSearchMediaFilter.matches($0, category: selectedMediaCategory) }
+        let sig = sourceFilterSignature
+        if let cached = cachedSourceFilter, cached.signature == sig {
+            return cached.sources
+        }
+        return enabledBookSources.compactMap(\.parsedSource).filter {
+            SourceSearchMediaFilter.matches($0, category: selectedMediaCategory)
+        }
     }
 
     private var hasConfiguredCustomAPI: Bool {
@@ -150,7 +162,7 @@ struct SourceSearchView: View {
                         if scope == .localLibrary {
                             localResultsSection
                         } else if !aggregatedResults.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
+                            LazyVStack(alignment: .leading, spacing: 12) {
                                 HStack {
                                     Text("聚合结果（\(aggregatedResults.count) 本 · \(rawResults.count) 条源记录）")
                                         .font(.bookSerif(size: 16, weight: .semibold))
@@ -210,6 +222,15 @@ struct SourceSearchView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 loadRecentQueries()
+            }
+            .task(id: sourceFilterSignature) {
+                let sig = sourceFilterSignature
+                if cachedSourceFilter?.signature != sig {
+                    let matched = enabledBookSources.compactMap(\.parsedSource).filter {
+                        SourceSearchMediaFilter.matches($0, category: selectedMediaCategory)
+                    }
+                    cachedSourceFilter = (sig, matched)
+                }
             }
             .onDisappear {
                 activeSearchTask?.cancel()

@@ -77,7 +77,9 @@ extension MangaReaderView {
             resetZoom()
             currentChapterIndex = section.chapterIndex
             resources.commit(section.images, at: section.chapterIndex)
-            persistProgress(chapterIndex: section.chapterIndex)
+            persistProgress(chapterIndex: section.chapterIndex, pageIndex: pageIndex, force: true)
+        } else {
+            persistProgress(chapterIndex: section.chapterIndex, pageIndex: pageIndex, force: false)
         }
 
         // Seamless infinite scroll: when reaching the last 3 pages of the final loaded chapter,
@@ -88,9 +90,16 @@ extension MangaReaderView {
         }
     }
 
-    private func persistProgress(chapterIndex: Int) {
+    private func persistProgress(chapterIndex: Int, pageIndex: Int = 0, force: Bool = true) {
         guard canCommit(epoch: loads.epoch) else { return }
+        let safePage = max(0, pageIndex)
+        let changed = force
+            || book.currentChapterIndex != chapterIndex
+            || book.currentCharOffset != safePage
+            || book.unreadUpdateCount > 0
+        guard changed else { return }
         book.currentChapterIndex = chapterIndex
+        book.currentCharOffset = safePage
         book.lastReadAt = .now
         if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
         try? modelContext.save()
@@ -130,16 +139,17 @@ extension MangaReaderView {
         }
 
         guard canCommit(epoch: epoch) else { return }
+        let savedPage = max(0, book.currentCharOffset)
         await resources.bootstrap(at: currentChapterIndex, use: { images in
             let title = chapters.indices.contains(currentChapterIndex) ? chapters[currentChapterIndex].title : book.title
-            commitChapter(images, index: currentChapterIndex, title: title, epoch: epoch)
+            commitChapter(images, index: currentChapterIndex, title: title, epoch: epoch, initialPageIndex: savedPage)
         }, resolve: {
-            await jumpToChapter(currentChapterIndex)
+            await jumpToChapter(currentChapterIndex, initialPageIndex: savedPage)
         })
     }
 
     /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
-    func jumpToChapter(_ index: Int) async {
+    func jumpToChapter(_ index: Int, initialPageIndex: Int = 0) async {
         guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
         resources.beginChapter()
         let epoch = beginLoad()
@@ -165,7 +175,7 @@ extension MangaReaderView {
         await loads.load(epoch: epoch, resolve: {
             try await resolveImages(for: meta)
         }, success: { resolved in
-            commitChapter(resolved, index: index, title: ch.title, epoch: epoch)
+            commitChapter(resolved, index: index, title: ch.title, epoch: epoch, initialPageIndex: initialPageIndex)
         }, failure: { error in
             guard canCommit(epoch: epoch) else { return }
             initialErrorMessage = error.localizedDescription
@@ -173,20 +183,39 @@ extension MangaReaderView {
         })
     }
 
-    private func commitChapter(_ images: [LegadoProvider.ResolvedMangaImage], index: Int, title: String, epoch: UUID) {
+    private func commitChapter(
+        _ images: [LegadoProvider.ResolvedMangaImage],
+        index: Int,
+        title: String,
+        epoch: UUID,
+        initialPageIndex: Int = 0
+    ) {
         guard canCommit(epoch: epoch) else { return }
         MangaImageCache.shared.register(images, for: book.id)
         resources.commit(images, at: index)
         resetZoom()
-        visiblePageIndex = 0
-        scrollTarget = nil
-        loadedSections = [LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)]
+        let clampedPage = images.isEmpty ? 0 : min(max(0, initialPageIndex), images.count - 1)
+        let section = LoadedChapterSection(epoch: epoch, chapterIndex: index, chapterTitle: title, images: images)
+        visiblePageIndex = clampedPage
+        loadedSections = [section]
         currentChapterIndex = index
         visibleChapterTotalPages = images.count
         scrollResetToken = UUID()
+        if clampedPage > 0 {
+            scrollTarget = PageTarget(sectionID: section.id, pageIndex: clampedPage)
+            scrollRequestToken = UUID()
+        } else {
+            scrollTarget = nil
+        }
         isLoadingInitial = false
-        persistProgress(chapterIndex: index)
-        prewarmImages(Array(images.prefix(4)), epoch: epoch)
+        persistProgress(chapterIndex: index, pageIndex: clampedPage)
+        prewarmImages(Array(images.dropFirst(clampedPage).prefix(4)), epoch: epoch)
+    }
+
+    func reloadAfterSourceSwitch() async {
+        chapters = book.sortedChapters
+        currentChapterIndex = min(max(book.currentChapterIndex, 0), max(0, chapters.count - 1))
+        await jumpToChapter(currentChapterIndex, initialPageIndex: 0)
     }
 
     /// Seamlessly appends the chapter immediately following `loadedSections.last` for uninterrupted vertical scrolling.

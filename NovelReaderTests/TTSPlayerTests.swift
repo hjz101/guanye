@@ -508,4 +508,43 @@ struct TTSPlayerTests {
         #expect(generatedSpec.hasPrefix("https://tts.demo/v1?role=beta,"))
         #expect(generatedSpec.contains("&s=12"))
     }
+
+    @Test @MainActor func audiobookChapterSleepTimerSkipStepTonePresetAndFineRateWork() {
+        let player = TTSPlayer()
+        defer {
+            player.cancelSleepTimer()
+            player.audioSkipStepSeconds = 15
+            player.audioTonePreset = .standard
+            player.rateMultiplier = 1.0
+        }
+
+        // N-chapter sleep timer decrements cleanly and stops on the final chapter
+        player.setSleepAfterChapters(3)
+        #expect(player.sleepTimerMode == .chaptersRemaining(3))
+        #expect(player.formattedSleepRemaining == "剩 3 章")
+        #expect(player.consumeChapterSleepTimerOnEnd() == false)
+        #expect(player.sleepTimerMode == .chaptersRemaining(2))
+        #expect(player.consumeChapterSleepTimerOnEnd() == false)
+        #expect(player.sleepTimerMode == .chaptersRemaining(1))
+        #expect(player.consumeChapterSleepTimerOnEnd() == true)
+        #expect(player.sleepTimerMode == .off)
+
+        // Skip step validates allowed values {10, 15, 30}
+        player.audioSkipStepSeconds = 30
+        #expect(player.audioSkipStepSeconds == 30)
+        player.audioSkipStepSeconds = 99
+        #expect(player.audioSkipStepSeconds == 15)
+
+        // Tone preset stays synchronized with voiceBoostEnabled
+        player.audioTonePreset = .voiceBoost
+        #expect(player.voiceBoostEnabled == true)
+        player.audioTonePreset = .bedtimeSoft
+        #expect(player.voiceBoostEnabled == false)
+
+        // Fine 0.05x rate formatting
+        player.rateMultiplier = 1.25
+        #expect(player.formattedRate == "1.25x")
+        player.rateMultiplier = 1.5
+        #expect(player.formattedRate == "1.5x")
+    }
 }

@@ -124,4 +124,18 @@ final class ShortDramaPlayerEngineTests: XCTestCase {
         XCTAssertFalse(engine.isPlaying)
         XCTAssertFalse(engine.isBuffering)
     }
+
+    func testSkipIntroAndSkipOutroBoundsAndResumePrecedence() {
+        // Skip intro applies when no resume position exists and video is long enough
+        XCTAssertEqual(ShortDramaPlayerEngine.effectiveStartPosition(resumeSeconds: nil, skipIntroSeconds: 15, duration: 90), 15)
+        // Resume position wins over skip intro
+        XCTAssertEqual(ShortDramaPlayerEngine.effectiveStartPosition(resumeSeconds: 42, skipIntroSeconds: 15, duration: 90), 42)
+        // Guard against skipping past short clips
+        XCTAssertEqual(ShortDramaPlayerEngine.effectiveStartPosition(resumeSeconds: nil, skipIntroSeconds: 20, duration: 22), 0)
+
+        // Skip outro triggers only once remaining duration <= skipOutroSeconds on sufficiently long episodes
+        XCTAssertFalse(ShortDramaPlayerEngine.shouldTriggerSkipOutro(currentTime: 65, duration: 90, skipOutroSeconds: 15))
+        XCTAssertTrue(ShortDramaPlayerEngine.shouldTriggerSkipOutro(currentTime: 75, duration: 90, skipOutroSeconds: 15))
+        XCTAssertFalse(ShortDramaPlayerEngine.shouldTriggerSkipOutro(currentTime: 10, duration: 15, skipOutroSeconds: 15))
+    }
 }

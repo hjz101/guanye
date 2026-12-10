@@ -106,6 +106,12 @@ final class MangaImageCache: @unchecked Sendable {
     func cacheKey(for item: LegadoProvider.ResolvedMangaImage) -> String { mediaRequestKey(request(for: item)) }
     func memoryImage(for item: LegadoProvider.ResolvedMangaImage) -> UIImage? { memory.object(forKey: cacheKey(for: item) as NSString) }
 
+    func evict(for item: LegadoProvider.ResolvedMangaImage) {
+        let key = cacheKey(for: item)
+        memory.removeObject(forKey: key as NSString)
+        disk.remove(disk.directory.appendingPathComponent(key + ".img"))
+    }
+
     func fetchImage(_ item: LegadoProvider.ResolvedMangaImage,
                     beforeCommit: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> UIImage {
         try Task.checkCancellation()
@@ -276,6 +282,7 @@ final class MangaImageCache: @unchecked Sendable {
 struct MangaPageTileView: View {
     let item: LegadoProvider.ResolvedMangaImage
     let palette: AppSkinPalette
+    var onToast: ((String) -> Void)? = nil
 
     @State private var loadedImage: UIImage?
     @State private var loadError: String?
@@ -292,6 +299,21 @@ struct MangaPageTileView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity)
+                    .contextMenu {
+                        Button {
+                            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                            onToast?("已保存第 \(item.index + 1) 页到相册")
+                        } label: {
+                            Label("保存原图到相册", systemImage: "square.and.arrow.down")
+                        }
+                        Button {
+                            MangaImageCache.shared.evict(for: item)
+                            retryTask?.cancel()
+                            retryTask = Task { await load() }
+                        } label: {
+                            Label("重新加载此页", systemImage: "arrow.clockwise")
+                        }
+                    }
             } else if loadedKey == requestKey, let loadError {
                 VStack(spacing: 8) {
                     Image(systemName: "photo")

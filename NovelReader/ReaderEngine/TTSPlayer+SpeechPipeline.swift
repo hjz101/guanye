@@ -404,7 +404,7 @@ extension TTSPlayer {
         if paragraphs.indices.contains(nextIndex) {
             speakParagraph(at: nextIndex)
         } else {
-            if sleepTimerMode == .endOfChapter {
+            if consumeChapterSleepTimerOnEnd() {
                 stop()
                 return
             }

@@ -101,6 +101,7 @@ extension TTSPlayer {
                 switch sleepTimerMode {
                 case .off: return ""
                 case .endOfChapter: return "本章停"
+                case .chaptersRemaining(let n): return n <= 1 ? "本章停" : "剩\(n)章"
                 case .countdown(let secs):
                     let m = max(0, secs) / 60
                     let s = max(0, secs) % 60

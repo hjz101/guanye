@@ -160,7 +160,7 @@ struct AudiobookPlayerView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: stageMode)
         .sheet(isPresented: $showSpeedSheet) {
             speedPickerSheet
-                .presentationDetents([.height(250)])
+                .presentationDetents([.height(290)])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }

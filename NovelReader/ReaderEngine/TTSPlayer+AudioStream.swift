@@ -53,6 +53,8 @@ extension TTSPlayer {
 
         currentBookSkipIntro = defaults.integer(forKey: Keys.skipIntro(book.id))
         currentBookSkipOutro = defaults.integer(forKey: Keys.skipOutro(book.id))
+        lastSeekAnchor = nil
+        applyPerBookRateIfAvailable(for: book.id)
         cachedEpisodeIndices = AudioEpisodeCache.shared.cachedIndices(for: book.id)
         cachedArtworkBookID = nil
         cachedNowPlayingArtwork = nil
@@ -125,10 +127,18 @@ extension TTSPlayer {
         loadAndPlayAudioChapter(at: safeIdx, resumeSeconds: startSec, preResolvedStream: preResolvedStream)
     }
 
-    func seekAudio(to seconds: Double) {
+    func seekAudio(to seconds: Double, recordUndo: Bool = true) {
         guard isAudioStreamMode, let sp = streamPlayer else { return }
         let upper = audioDuration > 0 ? audioDuration : max(seconds, 0)
         let clamped = min(max(0, seconds), upper)
+        if recordUndo && abs(clamped - audioCurrentTime) >= 5.0 {
+            lastSeekAnchor = TTSSeekUndoAnchor(
+                chapterIndex: currentChapterIndex,
+                seconds: audioCurrentTime,
+                paragraphIndex: currentParagraphIndex,
+                isAudioStream: true
+            )
+        }
         let absoluteTarget = currentChapterBaseOffset + clamped
         audioCurrentTime = clamped
         sp.seek(to: CMTime(seconds: absoluteTarget, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -249,8 +259,8 @@ extension TTSPlayer {
 
                 let item = AVPlayerItem(asset: asset)
                 item.audioTimePitchAlgorithm = .timeDomain
-                if self.voiceBoostEnabled {
-                    item.audioMix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset)
+                if self.audioTonePreset != .standard {
+                    item.audioMix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset, preset: self.audioTonePreset)
                 }
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
 
@@ -308,7 +318,7 @@ extension TTSPlayer {
     private func handleAudioEpisodeFinished() {
         guard isAudioStreamMode, wantsPlayback, previewToken == nil else { return }
         listeningRecorder.suspend(at: environment.now())
-        if sleepTimerMode == .endOfChapter {
+        if consumeChapterSleepTimerOnEnd() {
             stop()
             return
         }
@@ -379,24 +389,46 @@ extension TTSPlayer {
 
     func applyVoiceBoostToActiveStream() {
         guard let item = streamPlayer?.currentItem else { return }
-        if !voiceBoostEnabled {
+        let preset = audioTonePreset
+        if preset == .standard {
             item.audioMix = nil
             return
         }
         let asset = item.asset
         Task { [weak self, weak item] in
-            let mix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset)
-            guard let self, self.voiceBoostEnabled, let item, self.streamPlayer?.currentItem === item else { return }
+            let mix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset, preset: preset)
+            guard let self, self.audioTonePreset == preset, let item, self.streamPlayer?.currentItem === item else { return }
             item.audioMix = mix
         }
     }
 
     private func scheduleNextEpisodePrefetch(for book: Book, afterIndex index: Int) {
         nextEpisodePrefetchTask?.cancel()
-        let nextIdx = index + 1
-        guard chapters.indices.contains(nextIdx) else { return }
-        let nextChapter = chapters[nextIdx]
-        if AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: nextChapter.index) != nil {
+        let configured = defaults.object(forKey: "reader.chapterPreloadCount") as? Int
+            ?? ReaderSettingsStore.defaultChapterPreloadCount
+        // Honor user's Chapter Cache setting (0 disables prefetch; cap audio background download to 3 episodes)
+        let prefetchCount = min(3, ReaderSettingsStore.clampedChapterPreloadCount(configured))
+        guard prefetchCount > 0 else { return }
+
+        let targetIndices = ReaderViewModel.preloadTargetIndices(
+            around: index,
+            chapterCount: chapters.count,
+            preloadCount: prefetchCount
+        )
+        let pendingMetas: [ChapterMeta] = targetIndices.compactMap { idx in
+            let ch = chapters[idx]
+            guard AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: ch.index) == nil else {
+                return nil
+            }
+            return ChapterMeta(
+                index: ch.index,
+                title: ch.title,
+                url: ch.url,
+                byteOffset: ch.byteOffset,
+                byteLength: ch.byteLength
+            )
+        }
+        guard !pendingMetas.isEmpty else {
             refreshCachedEpisodeIndices()
             return
         }
@@ -407,28 +439,25 @@ extension TTSPlayer {
 
         let bookID = book.id
         let descriptor = BookDescriptor(book: book)
-        let meta = ChapterMeta(
-            index: nextChapter.index,
-            title: nextChapter.title,
-            url: nextChapter.url,
-            byteOffset: nextChapter.byteOffset,
-            byteLength: nextChapter.byteLength
-        )
 
         nextEpisodePrefetchTask = Task { [weak self] in
-            do {
-                let resolved = try await LegadoProvider(source: source).fetchAudioStream(for: descriptor, chapter: meta)
+            let provider = LegadoProvider(source: source)
+            for meta in pendingMetas {
                 if Task.isCancelled { return }
-                if let savedURL = try await AudioEpisodeCache.shared.downloadEpisode(
-                    bookID: bookID,
-                    chapterIndex: meta.index,
-                    stream: resolved
-                ), savedURL.isFileURL {
-                    guard self?.activeBook?.id == bookID, !Task.isCancelled else { return }
-                    self?.refreshCachedEpisodeIndices()
+                do {
+                    let resolved = try await provider.fetchAudioStream(for: descriptor, chapter: meta)
+                    if Task.isCancelled { return }
+                    if let savedURL = try await AudioEpisodeCache.shared.downloadEpisode(
+                        bookID: bookID,
+                        chapterIndex: meta.index,
+                        stream: resolved
+                    ), savedURL.isFileURL {
+                        guard self?.activeBook?.id == bookID, !Task.isCancelled else { return }
+                        self?.refreshCachedEpisodeIndices()
+                    }
+                } catch {
+                    // Silent background prefetch failure
                 }
-            } catch {
-                // Silent background prefetch failure
             }
         }
     }

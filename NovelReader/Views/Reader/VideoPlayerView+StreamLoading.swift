@@ -18,6 +18,15 @@ extension VideoPlayerView {
 
         engine.onEpisodeEnded = { endedIndex in
             guard isVisible, !isPrivacyLocked, !privacyRequiresPlay else { return }
+            if case .episodes(let remaining) = videoSleepMode {
+                if remaining <= 1 {
+                    videoSleepMode = .off
+                    showToast("定时集数已播完，已暂停")
+                    return
+                } else {
+                    videoSleepMode = .episodes(remaining - 1)
+                }
+            }
             let nextIndex = endedIndex + 1
             guard nextIndex < chapters.count else {
                 showToast("已是最后一集")
@@ -152,6 +161,12 @@ extension VideoPlayerView {
         currentIndex = index
         scrollTriggerID = UUID()
         engine.activateEpisode(at: index, autoPlay: true)
+    }
+
+    func reloadVideoAfterSourceSwitch() async {
+        engine.teardown()
+        resources.clear()
+        await bootstrap()
     }
 
     func handleSettledPage(_ index: Int) {

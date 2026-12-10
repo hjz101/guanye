@@ -45,6 +45,7 @@ final class ShortDramaPlayerEngine {
         var duration: Double = 0
         var bufferedTime: Double = 0
         var isFirstFrameReady = false
+        var didTriggerSkipOutro = false
         var loadEpoch = UUID()
 
         var resolveTask: Task<Void, Never>?
@@ -71,6 +72,7 @@ final class ShortDramaPlayerEngine {
             loadedRangesObservation = nil
             durationObservation?.invalidate()
             durationObservation = nil
+            didTriggerSkipOutro = false
             if let endObserver {
                 NotificationCenter.default.removeObserver(endObserver)
                 self.endObserver = nil
@@ -124,6 +126,32 @@ final class ShortDramaPlayerEngine {
     }
     var isAspectFill = true {
         didSet { onVideoGravityChanged?(isAspectFill) }
+    }
+    var skipIntroSeconds: Int = 0 {
+        didSet {
+            let clamped = min(max(0, skipIntroSeconds), 120)
+            if clamped != skipIntroSeconds { skipIntroSeconds = clamped }
+        }
+    }
+    var skipOutroSeconds: Int = 0 {
+        didSet {
+            let clamped = min(max(0, skipOutroSeconds), 120)
+            if clamped != skipOutroSeconds { skipOutroSeconds = clamped }
+        }
+    }
+
+    static func effectiveStartPosition(resumeSeconds: Double?, skipIntroSeconds: Int, duration: Double) -> Double {
+        if let resumeSeconds, resumeSeconds > 0.5 { return resumeSeconds }
+        let intro = Double(min(max(0, skipIntroSeconds), 120))
+        guard intro > 0 else { return 0 }
+        if duration > 0, intro >= duration - 5 { return 0 }
+        return intro
+    }
+
+    static func shouldTriggerSkipOutro(currentTime: Double, duration: Double, skipOutroSeconds: Int) -> Bool {
+        let outro = Double(min(max(0, skipOutroSeconds), 120))
+        guard outro > 0, duration > outro + 6 else { return false }
+        return currentTime >= duration - outro
     }
 
     private(set) var isPiPSupported = false
@@ -709,6 +737,20 @@ final class ShortDramaPlayerEngine {
                 liveSlot.currentTime = max(0, seconds)
                 if self.activeIndex == slotIndex {
                     self.currentTime = liveSlot.currentTime
+                    if !liveSlot.didTriggerSkipOutro,
+                       liveSlot.status == .playing,
+                       Self.shouldTriggerSkipOutro(
+                           currentTime: liveSlot.currentTime,
+                           duration: liveSlot.duration,
+                           skipOutroSeconds: self.skipOutroSeconds
+                       ) {
+                        liveSlot.didTriggerSkipOutro = true
+                        liveSlot.player.pause()
+                        liveSlot.status = .ended
+                        self.episodePositions.removeValue(forKey: slotIndex)
+                        self.syncActiveState(from: liveSlot)
+                        self.onEpisodeEnded?(slotIndex)
+                    }
                 }
             }
         }
@@ -739,8 +781,13 @@ final class ShortDramaPlayerEngine {
                 switch status {
                 case .readyToPlay:
                     liveSlot.isFirstFrameReady = true
-                    if let pendingSeek, pendingSeek > 0.5 {
-                        let cm = CMTime(seconds: pendingSeek, preferredTimescale: 600)
+                    let startTarget = Self.effectiveStartPosition(
+                        resumeSeconds: pendingSeek,
+                        skipIntroSeconds: self.skipIntroSeconds,
+                        duration: liveSlot.duration
+                    )
+                    if startTarget > 0.5 {
+                        let cm = CMTime(seconds: startTarget, preferredTimescale: 600)
                         liveSlot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
                     }
                     if self.activeIndex == slotIndex && !self.isPrivacyPaused {

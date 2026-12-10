@@ -19,16 +19,16 @@ extension AudiobookPlayerView {
             Slider(
                 value: Binding(
                     get: { player.rateMultiplier },
-                    set: { player.rateMultiplier = ($0 * 10).rounded() / 10 }
+                    set: { player.rateMultiplier = ($0 * 20).rounded() / 20 }
                 ),
                 in: 0.5...2.0,
-                step: 0.1
+                step: 0.05
             )
             .tint(palette.accent)
 
             HStack(spacing: 8) {
                 ForEach(presets, id: \.self) { val in
-                    let selected = abs(player.rateMultiplier - val) < 0.05
+                    let selected = abs(player.rateMultiplier - val) < 0.03
                     Button {
                         player.rateMultiplier = val
                     } label: {
@@ -45,6 +45,16 @@ extension AudiobookPlayerView {
                     .buttonStyle(.plain)
                 }
             }
+
+            Toggle(isOn: Binding(
+                get: { player.perBookRateEnabled },
+                set: { player.perBookRateEnabled = $0 }
+            )) {
+                Text("按每本书独立记忆倍速")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .tint(palette.accent)
         }
         .padding(.horizontal, 22)
         .padding(.top, 22)
@@ -133,22 +143,59 @@ extension AudiobookPlayerView {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
-                // Voice Clarity Boost Toggle
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: Binding(
-                        get: { player.voiceBoostEnabled },
-                        set: { player.voiceBoostEnabled = $0 }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("人声增强与音量放大")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                            Text("滤除低频沉闷并柔限提升人声响度，适合声音偏小的评书/旧录音")
-                                .font(.caption2)
-                                .foregroundStyle(palette.inkMuted)
+                // Skip Forward/Backward Step Picker (10s / 15s / 30s)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("快进 / 后退步长")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    HStack(spacing: 8) {
+                        ForEach([10, 15, 30], id: \.self) { step in
+                            let selected = player.audioSkipStepSeconds == step
+                            Button {
+                                player.audioSkipStepSeconds = step
+                            } label: {
+                                Text("\(step) 秒")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(
+                                        selected ? palette.primaryButtonBg : palette.cardElevated,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .tint(palette.accent)
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                // Audio Tone Preset (Standard / Voice Boost / Bedtime Soft)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("音色增强预设")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    HStack(spacing: 8) {
+                        ForEach(AudioTonePreset.allCases) { preset in
+                            let selected = player.audioTonePreset == preset
+                            Button {
+                                player.audioTonePreset = preset
+                            } label: {
+                                Text(preset.displayName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(
+                                        selected ? palette.primaryButtonBg : palette.cardElevated,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text(player.audioTonePreset.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
                 }
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)

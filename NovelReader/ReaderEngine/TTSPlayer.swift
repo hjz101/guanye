@@ -15,6 +15,14 @@ enum TTSSleepTimerMode: Equatable, Sendable {
     case off
     case countdown(Int) // remaining seconds
     case endOfChapter
+    case chaptersRemaining(Int) // stop after N chapters/episodes finish
+}
+
+struct TTSSeekUndoAnchor: Equatable, Sendable {
+    let chapterIndex: Int
+    let seconds: Double
+    let paragraphIndex: Int
+    let isAudioStream: Bool
 }
 
 /// App-wide native iOS audiobook controller supporting 4 pluggable engines:
@@ -33,6 +41,10 @@ final class TTSPlayer: NSObject {
         static let legacyRate = "tts.speechRate"
         static let voiceID = "tts.voiceIdentifier"
         static let voiceBoost = "audio.voiceBoostEnabled"
+        static let tonePreset = "audio.tonePreset"
+        static let skipStepSeconds = "audio.skipStepSeconds"
+        static let perBookRateEnabled = "tts.perBookRateEnabled"
+        static func bookRate(_ bookID: UUID) -> String { "tts.bookRate.\(bookID.uuidString)" }
         static func skipIntro(_ bookID: UUID) -> String { "audio.skipIntro.\(bookID.uuidString)" }
         static func skipOutro(_ bookID: UUID) -> String { "audio.skipOutro.\(bookID.uuidString)" }
     }
@@ -119,9 +131,42 @@ final class TTSPlayer: NSObject {
     var voiceBoostEnabled: Bool {
         didSet {
             defaults.set(voiceBoostEnabled, forKey: Keys.voiceBoost)
+            let desiredPreset: AudioTonePreset = voiceBoostEnabled ? .voiceBoost : (audioTonePreset == .voiceBoost ? .standard : audioTonePreset)
+            if audioTonePreset != desiredPreset {
+                audioTonePreset = desiredPreset
+                return
+            }
             applyVoiceBoostToActiveStream()
         }
     }
+
+    var audioTonePreset: AudioTonePreset {
+        didSet {
+            defaults.set(audioTonePreset.rawValue, forKey: Keys.tonePreset)
+            let boostFlag = (audioTonePreset == .voiceBoost)
+            if voiceBoostEnabled != boostFlag {
+                voiceBoostEnabled = boostFlag
+            }
+            applyVoiceBoostToActiveStream()
+        }
+    }
+
+    /// Quick skip forward/backward step in seconds (`10`, `15`, or `30`).
+    var audioSkipStepSeconds: Int {
+        didSet {
+            let valid = [10, 15, 30].contains(audioSkipStepSeconds) ? audioSkipStepSeconds : 15
+            if valid != audioSkipStepSeconds { audioSkipStepSeconds = valid; return }
+            defaults.set(valid, forKey: Keys.skipStepSeconds)
+        }
+    }
+
+    /// Remembers playback speed separately per book when enabled.
+    var perBookRateEnabled: Bool {
+        didSet { defaults.set(perBookRateEnabled, forKey: Keys.perBookRateEnabled) }
+    }
+
+    /// Most recent position before a scrub/chapter jump so accidental drags can be undone in 1 tap.
+    var lastSeekAnchor: TTSSeekUndoAnchor? = nil
 
     /// Offline episode caching progress & cached chapter index set for the active online audiobook.
     var isCachingEpisodes: Bool = false
@@ -165,6 +210,9 @@ final class TTSPlayer: NSObject {
                 return
             }
             defaults.set(clamped, forKey: Keys.rateMultiplier)
+            if perBookRateEnabled, let id = activeBook?.id {
+                defaults.set(clamped, forKey: Keys.bookRate(id))
+            }
             applyRateMultiplierChange(clamped)
         }
     }
@@ -275,7 +323,10 @@ final class TTSPlayer: NSObject {
     }
 
     var formattedRate: String {
-        String(format: "%.1fx", rateMultiplier)
+        let rounded = (rateMultiplier * 20).rounded() / 20
+        return abs(rounded * 10 - (rounded * 10).rounded()) < 0.01
+            ? String(format: "%.1fx", rounded)
+            : String(format: "%.2fx", rounded)
     }
 
     var sleepSecondsRemaining: Int? {
@@ -291,6 +342,8 @@ final class TTSPlayer: NSObject {
             return nil
         case .endOfChapter:
             return "播完本章"
+        case .chaptersRemaining(let count):
+            return count <= 1 ? "播完本章" : "剩 \(count) 章"
         case .countdown(let sec):
             guard sec > 0 else { return nil }
             let mins = (sec + 59) / 60
@@ -336,7 +389,14 @@ final class TTSPlayer: NSObject {
             }
         }
         self.selectedVoiceIdentifier = UserDefaults.standard.string(forKey: Keys.voiceID) ?? ""
-        self.voiceBoostEnabled = UserDefaults.standard.bool(forKey: Keys.voiceBoost)
+        let savedBoost = UserDefaults.standard.bool(forKey: Keys.voiceBoost)
+        let savedPreset = AudioTonePreset(rawValue: UserDefaults.standard.string(forKey: Keys.tonePreset) ?? "")
+            ?? (savedBoost ? .voiceBoost : .standard)
+        self.audioTonePreset = savedPreset
+        self.voiceBoostEnabled = savedPreset == .voiceBoost
+        let savedStep = UserDefaults.standard.integer(forKey: Keys.skipStepSeconds)
+        self.audioSkipStepSeconds = [10, 15, 30].contains(savedStep) ? savedStep : 15
+        self.perBookRateEnabled = UserDefaults.standard.object(forKey: Keys.perBookRateEnabled) as? Bool ?? true
         super.init()
         engineConfig.onDualVoiceChange = { [weak self] in self?.applyDualVoiceChange() }
         installAudioSessionObservers()
@@ -408,6 +468,8 @@ final class TTSPlayer: NSObject {
         self.boundModelContext = modelContext
         self.boundSettings = settings
         self.boundAPIConfig = apiConfigSnapshot
+        self.lastSeekAnchor = nil
+        applyPerBookRateIfAvailable(for: book.id)
 
         startTextPlayback(
             bookTitle: book.title,

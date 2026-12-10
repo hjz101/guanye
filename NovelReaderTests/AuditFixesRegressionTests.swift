@@ -569,4 +569,114 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertEqual(vm.currentPageIndex, 0)
         XCTAssertNotEqual(vm.scrollAnchor, afterForwardAnchor)
     }
+
+    func testSwiftDataStoreResolverMigratesPopulatedLegacyAppGroupStoreIntoEmptySandbox() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("store-migrate-\(UUID().uuidString)", isDirectory: true)
+        let sandboxDir = root.appendingPathComponent("sandbox", isDirectory: true)
+        let legacyDir = root.appendingPathComponent("appgroup", isDirectory: true)
+        try fm.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let sandboxURL = sandboxDir.appendingPathComponent("default.store")
+        let legacyURL = legacyDir.appendingPathComponent("default.store")
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, ReadingSession.self, LocalReaderNote.self,
+            PendingTXTRecovery.self, BookCharacterEntry.self
+        ])
+
+        do {
+            let legacyContainer = try ModelContainer(
+                for: schema,
+                configurations: [ModelConfiguration(schema: schema, url: legacyURL, cloudKitDatabase: .none)]
+            )
+            let ctx = ModelContext(legacyContainer)
+            ctx.insert(Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, sourceIdentifier: "local"))
+            ctx.insert(BookSourceRecord(
+                sourceURL: "https://example.com/source",
+                name: "测试书源",
+                rawJSON: #"{"bookSourceUrl":"https://example.com/source","bookSourceName":"测试书源"}"#
+            ))
+            try ctx.save()
+        }
+
+        do {
+            // Simulate an empty store created in sandbox before recovery ran.
+            let emptySandbox = try ModelContainer(
+                for: schema,
+                configurations: [ModelConfiguration(schema: schema, url: sandboxURL, cloudKitDatabase: .none)]
+            )
+            _ = ModelContext(emptySandbox)
+        }
+
+        let resolved = SwiftDataStoreResolver.resolveCanonicalStoreURL(
+            sandboxURL: sandboxURL,
+            candidateLegacyURLs: [legacyURL],
+            fileManager: fm
+        )
+        XCTAssertEqual(resolved.standardizedFileURL, sandboxURL.standardizedFileURL)
+
+        let reopened = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, url: resolved, cloudKitDatabase: .none)]
+        )
+        let ctx = ModelContext(reopened)
+        let books = try ctx.fetch(FetchDescriptor<Book>())
+        let sources = try ctx.fetch(FetchDescriptor<BookSourceRecord>())
+        XCTAssertEqual(books.map(\.title), ["绍宋"])
+        XCTAssertEqual(sources.map(\.name), ["测试书源"])
+        XCTAssertGreaterThan(SwiftDataStoreResolver.countUserRecords(at: legacyURL, fileManager: fm), 0)
+    }
+
+    func testSwiftDataStoreResolverPreservesPopulatedSandboxOverLegacyStore() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("store-keep-\(UUID().uuidString)", isDirectory: true)
+        let sandboxDir = root.appendingPathComponent("sandbox", isDirectory: true)
+        let legacyDir = root.appendingPathComponent("appgroup", isDirectory: true)
+        try fm.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let sandboxURL = sandboxDir.appendingPathComponent("default.store")
+        let legacyURL = legacyDir.appendingPathComponent("default.store")
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, ReadingSession.self, LocalReaderNote.self,
+            PendingTXTRecovery.self, BookCharacterEntry.self
+        ])
+
+        do {
+            let sandboxContainer = try ModelContainer(
+                for: schema,
+                configurations: [ModelConfiguration(schema: schema, url: sandboxURL, cloudKitDatabase: .none)]
+            )
+            let ctx = ModelContext(sandboxContainer)
+            ctx.insert(Book(title: "沙盒藏书", author: "作者", sourceType: .localTXT, sourceIdentifier: "local"))
+            try ctx.save()
+        }
+
+        do {
+            let emptyLegacy = try ModelContainer(
+                for: schema,
+                configurations: [ModelConfiguration(schema: schema, url: legacyURL, cloudKitDatabase: .none)]
+            )
+            _ = ModelContext(emptyLegacy)
+        }
+
+        let resolved = SwiftDataStoreResolver.resolveCanonicalStoreURL(
+            sandboxURL: sandboxURL,
+            candidateLegacyURLs: [legacyURL],
+            fileManager: fm
+        )
+        XCTAssertEqual(resolved.standardizedFileURL, sandboxURL.standardizedFileURL)
+
+        let reopened = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, url: resolved, cloudKitDatabase: .none)]
+        )
+        let books = try ModelContext(reopened).fetch(FetchDescriptor<Book>())
+        XCTAssertEqual(books.map(\.title), ["沙盒藏书"])
+    }
 }

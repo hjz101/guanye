@@ -193,7 +193,10 @@ extension LaunchAnimationSettingsView {
                 .buttonStyle(.plain)
 
                 Button {
-                    showLoaderFileImporter = true
+                    SystemFilePicker.present(contentTypes: Self.supportedLoaderImportTypes, allowsMultipleSelection: false) { urls in
+                        guard let first = urls.first else { return }
+                        handleLoaderFileImport(.success([first]))
+                    }
                 } label: {
                     Image(systemName: "folder.badge.plus")
                         .font(.caption.weight(.bold))

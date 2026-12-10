@@ -310,14 +310,15 @@ enum ChapterCommentParser {
 
             let svgTexts = extractSVGTexts(fromImgSrc: src)
 
-            // 1. Chapter comment card (`showFanqieComment`, `showQdChapter`, `本章说`, `本章讨论`, `type":"chapter"`, `qtbzs`)
+            // 1. Chapter comment card (`showFanqieComment`, `showQdChapter`, `showChapter`, `本章说`, `本章讨论`, `type":"chapter"`, `qtbzs`)
             let isChapterCard = src.contains("showFanqieComment")
                 || src.contains("showQdChapter")
+                || src.contains("showChapter(")
                 || src.contains("\"type\":\"chapter\"")
                 || src.contains("本章说")
                 || src.contains("本章讨论")
                 || src.contains("qtbzs")
-                || svgTexts.contains("本章说")
+                || svgTexts.contains(where: { $0.contains("本章说") || $0.contains("本章讨论") || $0.contains("章评") })
 
             if isChapterCard {
                 let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianChapterURL(from: src, baseURL: sourceBaseURL)
@@ -339,17 +340,20 @@ enum ChapterCommentParser {
 
             let targetParagraph = attachedParagraph ?? max(0, paragraphs.count - 1)
 
-            // 2. Android-style inline SVG paragraph comment bubble (`"style":"TEXT"`, e.g. `showQdCmt`/`showFqCmt`)
-            if src.contains("\"style\":\"TEXT\"") || src.contains("style\":\"TEXT\"") {
+            // 2. Android-style inline SVG paragraph comment bubble (`"style":"TEXT"` / `"style":"text"` / `showPara(...)`, e.g. `showQdCmt`/`showFqCmt`/`showPara`)
+            let lowerSrc = src.lowercased()
+            if lowerSrc.contains("\"style\":\"text\"")
+                || lowerSrc.contains("style\":\"text\"")
+                || src.contains("showPara(") {
                 let count = svgTexts.compactMap { Int($0.filter(\.isNumber)) }.first ?? 0
                 let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
-                if count > 0 {
+                if count > 0 || targetURL != nil {
                     let excerpt = paragraphs.indices.contains(targetParagraph) ? String(paragraphs[targetParagraph].prefix(60)) : ""
                     anchors.append(CommentAnchor(
                         id: "para-\(targetParagraph)",
                         paragraphIndex: targetParagraph,
                         kind: .paragraph,
-                        count: count,
+                        count: max(1, count),
                         previewText: excerpt,
                         remoteURL: targetURL,
                         title: "段评"
@@ -478,7 +482,7 @@ enum ChapterCommentParser {
     }
 
     private static let rawImgTagRegex = try? NSRegularExpression(pattern: #"<img\b[^>]*>"#, options: [.caseInsensitive])
-    private static let secondQuotedArgRegex = try? NSRegularExpression(pattern: #"['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
+    private static let secondQuotedArgRegex = try? NSRegularExpression(pattern: #"\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)"#)
     private static let qidianParaURLRegex = try? NSRegularExpression(pattern: #"showQdCmt\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
     private static let qidianChapterURLRegex = try? NSRegularExpression(pattern: #"showQdChapter\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
 

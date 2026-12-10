@@ -322,10 +322,48 @@ extension LegadoRuleEngine {
             .replacingOccurrences(of: ">", with: "\\u003e")
     }
 
+    /// Evaluates the rule prefix before `<js>` / `@js:`, expanding `{{...}}` templates
+    /// (e.g. `/api/book/detail?source={{$.source}}&book_id={{$.id}}`) when present.
+    func evaluatePrefixRule(_ prefix: String, in content: String) throws -> String {
+        var session: LegadoJSSandbox.LegadoJSSession?
+        return try evaluatePrefixRule(prefix, in: content, sharedSession: &session)
+    }
+
+    func evaluatePrefixRule(
+        _ prefix: String,
+        in content: String,
+        sharedSession: inout LegadoJSSandbox.LegadoJSSession?
+    ) throws -> String {
+        if prefix.contains("{{") && prefix.contains("}}") {
+            return try expandTemplates(
+                in: prefix,
+                content: content,
+                preserveNetworkPlaceholders: false,
+                sharedSession: &sharedSession
+            )
+        }
+        return try evaluateRuleChainString(prefix, in: content)
+    }
+
     func expandTemplates(
         in template: String,
         content: String,
         preserveNetworkPlaceholders: Bool
+    ) throws -> String {
+        var sharedSession: LegadoJSSandbox.LegadoJSSession?
+        return try expandTemplates(
+            in: template,
+            content: content,
+            preserveNetworkPlaceholders: preserveNetworkPlaceholders,
+            sharedSession: &sharedSession
+        )
+    }
+
+    func expandTemplates(
+        in template: String,
+        content: String,
+        preserveNetworkPlaceholders: Bool,
+        sharedSession: inout LegadoJSSandbox.LegadoJSSession?
     ) throws -> String {
         let chars = Array(template)
         let count = chars.count
@@ -334,7 +372,6 @@ extension LegadoRuleEngine {
 
         let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let isJSONContent = trimmedContent.hasPrefix("{") || trimmedContent.hasPrefix("[")
-        var sharedSession: LegadoJSSandbox.LegadoJSSession?
 
         while i < count {
             if i + 1 < count && chars[i] == "{" && chars[i + 1] == "{" {

@@ -53,6 +53,10 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: InteractiveReaderPageContainerController, context: Context) {
         uiViewController.apply(state: self, animatedIfSameChapter: true)
     }
+
+    static func dismantleUIViewController(_ uiViewController: InteractiveReaderPageContainerController, coordinator: ()) {
+        uiViewController.teardownActiveTransitions()
+    }
 }
 
 @MainActor
@@ -101,6 +105,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     /// renderToken a chapter hand-off was already requested for; blocks duplicate boundary swipes.
     var requestedBoundaryRenderToken: UUID?
     nonisolated(unsafe) var displayLink: CADisplayLink?
+    var transitionEpoch: UInt64 = 0
     var notifyOnCompletion: Bool = true
     var panRecognizer: UIPanGestureRecognizer?
 
@@ -325,7 +330,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                     pageAttributedText: preview.pageAttributedText,
                     config: state.config,
                     boundaryRole: .nextChapter,
-                    fallbackSafeAreaInsets: view.safeAreaInsets
+                    fallbackSafeAreaInsets: view.safeAreaInsets,
+                    renderToken: state.renderToken
                 )
             }
             let loadingAttr = NSAttributedString(
@@ -357,7 +363,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                     pageAttributedText: preview.pageAttributedText,
                     config: state.config,
                     boundaryRole: .previousChapter,
-                    fallbackSafeAreaInsets: view.safeAreaInsets
+                    fallbackSafeAreaInsets: view.safeAreaInsets,
+                    renderToken: state.renderToken
                 )
             }
             let loadingAttr = NSAttributedString(

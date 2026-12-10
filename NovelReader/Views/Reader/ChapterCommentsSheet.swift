@@ -11,6 +11,7 @@ struct ChapterCommentsSheet: View {
 
     let chapterTitle: String
     let anchorID: String
+    let sourceKey: String?
     let chapterGodHighlights: [CommentAnchor]
     let localNotes: [LocalNoteRow]
     let onAddLocalNote: (String) -> Void
@@ -78,7 +79,7 @@ struct ChapterCommentsSheet: View {
                 }
 
                 if hasRemoteURL && selectedTab == .remote, let urlString = anchor?.remoteURL {
-                    RemoteCommentWebView(urlString: urlString, reloadToken: webReloadToken)
+                    RemoteCommentWebView(urlString: urlString, sourceKey: sourceKey, reloadToken: webReloadToken)
                         .ignoresSafeArea(edges: .bottom)
                         .transition(.opacity)
                 } else {
@@ -394,6 +395,7 @@ struct ChapterCommentsSheet: View {
 
 private struct RemoteCommentWebView: UIViewRepresentable {
     let urlString: String
+    let sourceKey: String?
     let reloadToken: UUID
 
     func makeCoordinator() -> Coordinator {
@@ -402,7 +404,7 @@ private struct RemoteCommentWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = LegadoNetwork.defaultUserAgent
         webView.allowsBackForwardNavigationGestures = true
@@ -411,26 +413,47 @@ private struct RemoteCommentWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if context.coordinator.lastURL != urlString || context.coordinator.lastReloadToken != reloadToken {
+        if context.coordinator.lastURL != urlString
+            || context.coordinator.lastSourceKey != sourceKey
+            || context.coordinator.lastReloadToken != reloadToken {
             loadRequest(into: uiView, coordinator: context.coordinator)
         }
     }
 
     private func loadRequest(into webView: WKWebView, coordinator: Coordinator) {
         coordinator.lastURL = urlString
+        coordinator.lastSourceKey = sourceKey
         coordinator.lastReloadToken = reloadToken
         guard let url = URL(string: urlString) else { return }
-        var request = URLRequest(url: url)
-        request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
-        let cookie = LegadoRuntimeStore.shared.getCookie(for: urlString)
-        if !cookie.isEmpty {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+
+        let targetSourceKey = sourceKey
+        let targetURL = url
+        let rawURLString = urlString
+        let requestID = UUID()
+        coordinator.activeLoadID = requestID
+
+        Task { @MainActor in
+            let cookieStore = webView.configuration.websiteDataStore.httpCookieStore
+            if let key = targetSourceKey, !key.isEmpty {
+                for cookie in LegadoRuntimeStore.shared.allCookies(sourceKey: key) where !cookie.isHTTPOnly {
+                    await cookieStore.setCookie(cookie)
+                }
+            }
+            guard coordinator.activeLoadID == requestID else { return }
+            var request = URLRequest(url: targetURL)
+            request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+            let cookieHeader = LegadoRuntimeStore.shared.getCookie(for: rawURLString, sourceKey: targetSourceKey)
+            if !cookieHeader.isEmpty {
+                request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+            }
+            webView.load(request)
         }
-        webView.load(request)
     }
 
     final class Coordinator {
         var lastURL: String = ""
+        var lastSourceKey: String?
         var lastReloadToken: UUID = UUID()
+        var activeLoadID = UUID()
     }
 }

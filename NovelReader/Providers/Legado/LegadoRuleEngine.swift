@@ -33,7 +33,7 @@ struct LegadoRuleEngine: Sendable {
         if let split = extractJSSection(from: rawRule) {
             var intermediate = content
             if !split.prefix.isEmpty {
-                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+                intermediate = try evaluatePrefixRule(split.prefix, in: content)
             }
             let effectiveScript = try expandJSONPathPlaceholdersInScript(split.script, content: content)
             let jsOutput = try LegadoJSSandbox.evaluateSync(
@@ -71,7 +71,7 @@ struct LegadoRuleEngine: Sendable {
         if let split = extractJSSection(from: rawRule) {
             var intermediate = content
             if !split.prefix.isEmpty {
-                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+                intermediate = try evaluatePrefixRule(split.prefix, in: content)
             }
             let jsOutput = try LegadoJSSandbox.evaluateSync(
                 script: expandJSONPathPlaceholdersInScript(split.script, content: content),
@@ -98,7 +98,10 @@ struct LegadoRuleEngine: Sendable {
         if let split = extractJSSection(from: rawRule) {
             var intermediate = content
             if !split.prefix.isEmpty {
-                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+                let engineCopy = self
+                intermediate = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+                    try engineCopy.evaluatePrefixRule(split.prefix, in: content)
+                }
             }
             let effectiveScript = try expandJSONPathPlaceholdersInScript(split.script, content: content)
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
@@ -139,7 +142,10 @@ struct LegadoRuleEngine: Sendable {
         if let split = extractJSSection(from: rawRule) {
             var intermediate = content
             if !split.prefix.isEmpty {
-                intermediate = try evaluateRuleChainString(split.prefix, in: content)
+                let engineCopy = self
+                intermediate = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+                    try engineCopy.evaluatePrefixRule(split.prefix, in: content)
+                }
             }
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
                 script: expandJSONPathPlaceholdersInScript(split.script, content: content),
@@ -180,7 +186,7 @@ struct LegadoRuleEngine: Sendable {
             if !split.prefix.isEmpty {
                 let engineCopy = self
                 intermediate = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
-                    try engineCopy.evaluateRuleChainString(split.prefix, in: content)
+                    try engineCopy.evaluatePrefixRule(split.prefix, in: content)
                 }
             }
             let jsOutput = try await LegadoJSSandbox.evaluateAsync(
@@ -320,7 +326,7 @@ struct LegadoRuleEngine: Sendable {
                     } else {
                         var intermediate = itemRaw
                         if !split.prefix.isEmpty {
-                            intermediate = try engineCopy.evaluateRuleChainString(split.prefix, in: itemRaw)
+                            intermediate = try engineCopy.evaluatePrefixRule(split.prefix, in: itemRaw, sharedSession: &sharedJSSession)
                         }
                         jsOutput = try session.evaluate(
                             script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw),
@@ -520,7 +526,7 @@ struct LegadoRuleEngine: Sendable {
                     } else {
                         var intermediate = item
                         if !split.prefix.isEmpty {
-                            intermediate = try engineCopy.evaluateRuleChainString(split.prefix, in: item)
+                            intermediate = try engineCopy.evaluatePrefixRule(split.prefix, in: item, sharedSession: &sharedJSSession)
                         }
                         jsOut = try session.evaluate(
                             script: expandJSONPathPlaceholdersInScript(split.script, content: item),

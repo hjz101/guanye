@@ -177,6 +177,7 @@ struct BookOpenTransitionOverlay: View {
 
     @MainActor
     private func runChoreography() async {
+        defer { onComplete() }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.7)
 
         // Beat 1: Lift book from shelf to center & straighten
@@ -207,8 +208,6 @@ struct BookOpenTransitionOverlay: View {
         }
 
         try? await Task.sleep(for: .milliseconds(125))
-        guard !Task.isCancelled else { return }
-        onComplete()
     }
 }
 

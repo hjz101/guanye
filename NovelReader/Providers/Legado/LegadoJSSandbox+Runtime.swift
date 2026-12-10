@@ -277,18 +277,22 @@ extension LegadoJSSandbox {
                     }
                 }
             }
-            let showBrowserFn: @convention(block) (String, JSValue?) -> Void = { urlOrHTML, titleVal in
+            let showBrowserFn: @convention(block) (String, JSValue?, JSValue?, JSValue?) -> Void = { urlOrHTML, secondArg, _, _ in
                 guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
-                let title = LegadoJSSandbox.jsValueToString(titleVal)
+                let second = LegadoJSSandbox.jsValueToString(secondArg)
                 let trimmed = urlOrHTML.trimmingCharacters(in: .whitespacesAndNewlines)
                 let lower = trimmed.lowercased()
                 let isURL = lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:")
+                let secondTrimmed = second.trimmingCharacters(in: .whitespacesAndNewlines)
+                let secondLooksLikeHTML = isURL && secondTrimmed.contains("<") && secondTrimmed.contains(">")
                 Task { @MainActor in
                     guard (try? execution.check()) != nil else { return }
-                    if isURL {
-                        LegadoUIBridge.shared.openBrowser(url: trimmed, title: title.isEmpty ? "内置浏览器" : title, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
+                    if secondLooksLikeHTML {
+                        LegadoUIBridge.shared.openBrowser(url: trimmed, title: "详情", htmlContent: secondTrimmed, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
+                    } else if isURL {
+                        LegadoUIBridge.shared.openBrowser(url: trimmed, title: secondTrimmed.isEmpty ? "内置浏览器" : secondTrimmed, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
                     } else {
-                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: title.isEmpty ? "网页内容" : title, htmlContent: trimmed, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
+                        LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: secondTrimmed.isEmpty ? "网页内容" : secondTrimmed, htmlContent: trimmed, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
                     }
                 }
             }
@@ -570,8 +574,8 @@ extension LegadoJSSandbox {
             let cachePutMemFn: @convention(block) (String, JSValue?) -> Void = { k, v in
                 config.store.putMemory(key: "\(sourceKey)::\(k)", value: LegadoJSSandbox.jsValueToString(v))
             }
-            let cacheGetMemFn: @convention(block) (String) -> String = { k in
-                config.store.getFromMemory(key: "\(sourceKey)::\(k)")
+            let cacheGetMemFn: @convention(block) (String) -> Any = { k in
+                config.store.getFromMemoryOptional(key: "\(sourceKey)::\(k)") ?? NSNull()
             }
             let cacheDelMemFn: @convention(block) (String) -> Void = { k in
                 config.store.deleteMemory(key: "\(sourceKey)::\(k)")
@@ -580,8 +584,8 @@ extension LegadoJSSandbox {
                 let ttl = Int(LegadoJSSandbox.jsValueToString(t)) ?? 0
                 config.store.putDiskCache(key: "\(sourceKey)::\(k)", value: LegadoJSSandbox.jsValueToString(v), ttlSeconds: ttl)
             }
-            let cacheGetFn: @convention(block) (String) -> String = { k in
-                config.store.getDiskCache(key: "\(sourceKey)::\(k)")
+            let cacheGetFn: @convention(block) (String) -> Any = { k in
+                config.store.getDiskCacheOptional(key: "\(sourceKey)::\(k)") ?? NSNull()
             }
             let cacheDelFn: @convention(block) (String) -> Void = { k in
                 config.store.deleteDiskCache(key: "\(sourceKey)::\(k)")

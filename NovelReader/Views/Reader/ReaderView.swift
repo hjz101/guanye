@@ -43,6 +43,7 @@ struct ReaderView: View {
     @State var volumeMonitor = VolumeKeyMonitor()
     @State var chapterSyncOwner = UUID()
     @State var restoreChapterSyncOnAppear = false
+    @State private var deferredInitialBootstrap = false
     @State var showHUD = false
     @State var showTOC = false
     @State var showSettings = false
@@ -102,56 +103,64 @@ struct ReaderView: View {
     var body: some View {
         Group {
             if book.sourceType == .localPDF {
-                // PDF has its own PDFKit-based reader; the CoreText pipeline has no text to paginate.
+                // PDF has its own PDFKit-based reader, Eye Care overlay, and reading-session recorder.
                 PDFReaderView(book: book, initialPageIndex: localSearchTarget?.chapterIndex ?? jumpToChapterIndex)
+                    .onAppear {
+                        RecentBookBridge.remember(book.id)
+                    }
             } else {
                 readerRootStage
+                    .eyeCareDisplay(eyeCare, surface: .reader)
+                    .onAppear {
+                        isReaderVisible = true
+                        RecentBookBridge.remember(book.id)
+                        updateReadingSession()
+                        UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
+                        AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.pageTurnMode.rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
+                    }
+                    .onDisappear {
+                        isReaderVisible = false
+                        recordReadingSession()
+                        UIApplication.shared.isIdleTimerDisabled = false
+                        AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.pageTurnMode.rawValue)")
+                    }
+                    .onChange(of: shouldTrackReading) { _, _ in
+                        updateReadingSession()
+                    }
+                    .onChange(of: settings.keepScreenAwake) { _, awake in
+                        UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging) && !appPrivacyLocked
+                    }
+                    .onChange(of: appPrivacyLocked) { _, locked in
+                        viewModel?.setPrivacyLocked(locked)
+                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging) && !locked
+                        if locked {
+                            volumeMonitor.stop()
+                            stopAutoPaging()
+                        } else if deferredInitialBootstrap,
+                                  let vm = viewModel,
+                                  vm.renderedChapterIndex == nil,
+                                  !vm.isChapterLoadInFlight {
+                            Task { await bootstrapReaderIfNeeded(vm: vm) }
+                        }
+                    }
+                    .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
+                        if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase != .active { volumeMonitor.stop() }
+                        else if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+                    }
+                    .onChange(of: ttsPlayer.isActive) { _, _ in
+                        if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+                    }
+                    .onChange(of: settings.typographyConfig(forBookTitle: book.title)) { _, _ in
+                        viewModel?.applyTypographyChange()
+                    }
+                    .onChange(of: settings.readerPalette.accent) { _, _ in
+                        viewModel?.applyTypographyChange()
+                    }
             }
         }
-            .eyeCareDisplay(eyeCare, surface: .reader)
-            .onAppear {
-                isReaderVisible = true
-                RecentBookBridge.remember(book.id)
-                updateReadingSession()
-                UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
-                AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.pageTurnMode.rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
-            }
-            .onDisappear {
-                isReaderVisible = false
-                recordReadingSession()
-                UIApplication.shared.isIdleTimerDisabled = false
-                AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.pageTurnMode.rawValue)")
-            }
-            .onChange(of: shouldTrackReading) { _, _ in
-                updateReadingSession()
-            }
-            .onChange(of: settings.keepScreenAwake) { _, awake in
-                UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging) && !appPrivacyLocked
-            }
-            .onChange(of: appPrivacyLocked) { _, locked in
-                viewModel?.setPrivacyLocked(locked)
-                UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging) && !locked
-                if locked {
-                    volumeMonitor.stop()
-                    stopAutoPaging()
-                }
-            }
-            .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
-                if let vm = viewModel { syncVolumeMonitor(vm: vm) }
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase != .active { volumeMonitor.stop() }
-                else if let vm = viewModel { syncVolumeMonitor(vm: vm) }
-            }
-            .onChange(of: ttsPlayer.isActive) { _, _ in
-                if let vm = viewModel { syncVolumeMonitor(vm: vm) }
-            }
-            .onChange(of: settings.typographyConfig(forBookTitle: book.title)) { _, _ in
-                viewModel?.applyTypographyChange()
-            }
-            .onChange(of: settings.readerPalette.accent) { _, _ in
-                viewModel?.applyTypographyChange()
-            }
     }
 
     private var readerCoreCanvas: some View {
@@ -263,34 +272,7 @@ struct ReaderView: View {
                 }
                 viewModel = vm
                 vm.setPrivacyLocked(appPrivacyLocked)
-                let privacyGeneration = vm.currentPrivacyGeneration()
-                guard !vm.isPrivacyLocked else { return }
-                await vm.loadInitialChapter()
-                guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
-                if let localSearchTarget {
-                    await vm.loadLocalLibraryTarget(localSearchTarget)
-                    guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
-                } else if let targetChapter = jumpToChapterIndex, vm.chapters.indices.contains(targetChapter) {
-                    await vm.loadChapter(at: targetChapter, targetCharOffset: 0, jumpToLastPage: false)
-                    guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled else { return }
-                }
-                if let audioStream = vm.detectedAudioStream {
-                    launchDetectedAudioStream(audioStream, vm: vm)
-                } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {
-                    showMangaReader = true
-                } else if vm.detectedVideoStream != nil {
-                    showVideoPlayer = true
-                } else {
-                    bindTTSChapterSync(vm: vm)
-                    syncVolumeMonitor(vm: vm)
-                }
-                switch initialPresentation {
-                case .toc: showTOC = true
-                case .settings: showSettings = true
-                case .search: showInBookSearch = true
-                case .body, .hud: break
-                }
-                onReaderReady?()
+                await bootstrapReaderIfNeeded(vm: vm)
             }
         }
         .onChange(of: viewModel?.detectedAudioStream) { _, newStream in
@@ -311,19 +293,54 @@ struct ReaderView: View {
                 showVideoPlayer = true
             }
         }
-        .onChange(of: ttsPlayer.currentParagraphIndex) { _, newChunkIdx in
-            guard let vm = viewModel,
-                  ttsPlayer.isActive,
-                  !ttsPlayer.isAudioStreamMode,
-                  ttsPlayer.activeBook?.id == book.id,
-                  ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
-            let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-            if settings.effectivePageTurnMode != .vertical,
-               let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
-               targetPage != vm.currentPageIndex {
-                vm.jumpToPage(targetPage)
+            .onChange(of: ttsPlayer.currentParagraphIndex) { _, newChunkIdx in
+                guard let vm = viewModel,
+                      ttsPlayer.isActive,
+                      !ttsPlayer.isAudioStreamMode,
+                      ttsPlayer.activeBook?.id == book.id,
+                      ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
+                let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
+                if settings.effectivePageTurnMode != .vertical,
+                   let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
+                   targetPage != vm.currentPageIndex {
+                    vm.jumpToPage(targetPage)
+                }
             }
+    }
+
+    private func bootstrapReaderIfNeeded(vm: ReaderViewModel) async {
+        let privacyGeneration = vm.currentPrivacyGeneration()
+        guard !appPrivacyLocked, !vm.isPrivacyLocked else {
+            deferredInitialBootstrap = true
+            return
         }
+        deferredInitialBootstrap = false
+        await vm.loadInitialChapter()
+        guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
+        if let localSearchTarget {
+            await vm.loadLocalLibraryTarget(localSearchTarget)
+            guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled, !vm.isPrivacyLocked else { return }
+        } else if let targetChapter = jumpToChapterIndex, vm.chapters.indices.contains(targetChapter) {
+            await vm.loadChapter(at: targetChapter, targetCharOffset: 0, jumpToLastPage: false)
+            guard vm.currentPrivacyGeneration() == privacyGeneration, !Task.isCancelled else { return }
+        }
+        if let audioStream = vm.detectedAudioStream {
+            launchDetectedAudioStream(audioStream, vm: vm)
+        } else if let imgs = vm.detectedMangaImages, !imgs.isEmpty {
+            showMangaReader = true
+        } else if vm.detectedVideoStream != nil {
+            showVideoPlayer = true
+        } else {
+            bindTTSChapterSync(vm: vm)
+            syncVolumeMonitor(vm: vm)
+        }
+        switch initialPresentation {
+        case .toc: showTOC = true
+        case .settings: showSettings = true
+        case .search: showInBookSearch = true
+        case .body, .hud: break
+        }
+        onReaderReady?()
     }
 
     @ViewBuilder

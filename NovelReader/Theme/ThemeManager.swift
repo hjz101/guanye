@@ -376,6 +376,7 @@ final class ThemeManager {
         var chromeCopy = source.chrome
         chromeCopy.backgroundImageFilename = cloneAsset(source.chrome.backgroundImageFilename)
         chromeCopy.darkBackgroundImageFilename = cloneAsset(source.chrome.darkBackgroundImageFilename)
+        chromeCopy.settingsCard.backgroundImageFilename = cloneAsset(source.chrome.settingsCard.backgroundImageFilename)
 
         var paperCopy = source.readerPaper
         paperCopy.backgroundImageFilename = cloneAsset(source.readerPaper.backgroundImageFilename)
@@ -480,6 +481,7 @@ final class ThemeManager {
         stripped.isBuiltIn = false
         stripped.chrome.backgroundImageFilename = nil
         stripped.chrome.darkBackgroundImageFilename = nil
+        stripped.chrome.settingsCard.backgroundImageFilename = nil
         stripped.readerPaper.backgroundImageFilename = nil
         stripped.readerPaper.darkBackgroundImageFilename = nil
         var strippedIcons: [String: ThemeIconOverride] = [:]
@@ -623,6 +625,7 @@ final class ThemeManager {
         var chrome = decoded.chrome
         chrome.backgroundImageFilename = nil
         chrome.darkBackgroundImageFilename = nil
+        chrome.settingsCard.backgroundImageFilename = nil
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = nil
         paper.darkBackgroundImageFilename = nil

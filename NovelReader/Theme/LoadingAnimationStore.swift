@@ -253,6 +253,9 @@ final class LoadingAnimationStore {
         LoadingAnimationItem.builtInItems + customItems
     }
 
+    @ObservationIgnored private var prewarmingFilenames: Set<String> = []
+    @ObservationIgnored private var failedMediaFilenames: Set<String> = []
+
     private var manifestURL: URL {
         directoryURL.appendingPathComponent("manifest.json")
     }
@@ -329,17 +332,24 @@ final class LoadingAnimationStore {
         guard item.kind == .animatedImage || item.kind == .customSticker,
               let filename = item.mediaFilename, !filename.isEmpty,
               imageCache.object(forKey: filename as NSString) == nil,
+              !prewarmingFilenames.contains(filename),
+              !failedMediaFilenames.contains(filename),
               let url = mediaURL(for: item) else { return }
+        prewarmingFilenames.insert(filename)
         let isAnimated = (item.kind == .animatedImage)
         Task.detached(priority: .utility) { [weak self] in
             let decoded = isAnimated
                 ? Self.decodeCompactAnimatedImage(at: url, maxPixelSize: 240)
                 : Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
-            guard let decoded else { return }
             await MainActor.run {
                 guard let self else { return }
-                self.imageCache.setObject(decoded, forKey: filename as NSString)
-                self.mediaCacheRevision &+= 1
+                self.prewarmingFilenames.remove(filename)
+                if let decoded {
+                    self.imageCache.setObject(decoded, forKey: filename as NSString)
+                    self.mediaCacheRevision &+= 1
+                } else {
+                    self.failedMediaFilenames.insert(filename)
+                }
             }
         }
     }
@@ -430,7 +440,8 @@ final class LoadingAnimationStore {
     func importAnimatedImageData(_ data: Data, fileExtension: String = "gif", name: String? = nil) throws -> LoadingAnimationItem {
         guard !data.isEmpty else { throw LoadingAnimationError.invalidPackage("动图数据为空") }
         guard data.count <= Self.maxMediaBytes else { throw LoadingAnimationError.fileTooLarge("8 MB") }
-        guard CGImageSourceCreateWithData(data as CFData, nil) != nil else {
+        guard let imgSource = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(imgSource) > 0 else {
             throw LoadingAnimationError.invalidPackage("无法解码所选动图")
         }
         let safeExt = ["gif", "apng", "png", "webp"].contains(fileExtension.lowercased()) ? fileExtension.lowercased() : "gif"

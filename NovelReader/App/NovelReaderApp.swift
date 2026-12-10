@@ -11,7 +11,20 @@ struct NovelReaderApp: App {
     @State private var ttsPlayer = TTSPlayer()
 
     init() {
-        CustomFontManager.registerAllStoredFonts()
+        var priorityFonts: Set<String> = []
+        if let activeReaderFont = UserDefaults.standard.string(forKey: "reader.customFontPSName"),
+           !activeReaderFont.isEmpty {
+            priorityFonts.insert(activeReaderFont)
+        }
+        if let activeThemeFont = ThemeManager.shared.activePack.typographyPreset?.customFontPostScriptName,
+           !activeThemeFont.isEmpty {
+            priorityFonts.insert(activeThemeFont)
+        }
+        if let readerThemeFont = ThemeManager.shared.readerPack?.typographyPreset?.customFontPostScriptName,
+           !readerThemeFont.isEmpty {
+            priorityFonts.insert(readerThemeFont)
+        }
+        CustomFontManager.registerStoredFontsForLaunch(priorityPostScriptNames: priorityFonts)
         #if DEBUG
         if FeatureUITestFixture.enabled {
             do { try FeatureUITestFixture.install(in: sharedModelContainer.mainContext) }

@@ -395,9 +395,13 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     func getFromMemory(key: String) -> String {
+        getFromMemoryOptional(key: key) ?? ""
+    }
+
+    func getFromMemoryOptional(key: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        return memoryCache[key] ?? ""
+        return memoryCache[key]
     }
 
     func deleteMemory(key: String) {
@@ -419,16 +423,20 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     func getDiskCache(key: String) -> String {
+        getDiskCacheOptional(key: key) ?? ""
+    }
+
+    func getDiskCacheOptional(key: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
         let storeKey = Prefix.diskCache + normalizedKey(key)
-        guard let raw = defaults.string(forKey: storeKey) else { return "" }
+        guard let raw = defaults.string(forKey: storeKey) else { return nil }
         guard raw.hasPrefix(Self.ttlMarker) else { return raw }
         let body = raw.dropFirst(Self.ttlMarker.count)
         guard let sep = body.firstIndex(of: "\u{1}"), let expiry = Int(body[..<sep]) else { return raw }
         if Int(Date().timeIntervalSince1970) >= expiry {
             defaults.removeObject(forKey: storeKey)
-            return ""
+            return nil
         }
         return String(body[body.index(after: sep)...])
     }

@@ -1023,8 +1023,8 @@ struct ThemePackTests {
         let srcWidgets = JournalWidgetStore(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcWidgets", isDirectory: true))
         let dstWidgets = JournalWidgetStore(defaults: dstDefaults, storageDirectory: root.appendingPathComponent("dstWidgets", isDirectory: true))
 
-        let srcManager = ThemeManager(defaults: srcDefaults, assetStore: srcAssets)
-        let dstManager = ThemeManager(defaults: dstDefaults, assetStore: dstAssets)
+        let srcManager = ThemeManager(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcPacks", isDirectory: true), assetStore: srcAssets)
+        let dstManager = ThemeManager(defaults: dstDefaults, storageDirectory: root.appendingPathComponent("dstPacks", isDirectory: true), assetStore: dstAssets)
 
         // 1. Create theme + custom splash + custom loader + custom journal widget
         let pack = try srcManager.duplicatePack(ThemePack.builtInPacks[0], name: "一体测试主题", activateGlobal: false)
@@ -1120,7 +1120,7 @@ struct ThemePackTests {
         let dstLoader = LoadingAnimationStore(defaults: dstDefaults, directoryURL: root.appendingPathComponent("dstD", isDirectory: true))
         let srcAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("srcA", isDirectory: true))
         let dstAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("dstA", isDirectory: true))
-        let srcManager = ThemeManager(defaults: srcDefaults, assetStore: srcAssets)
+        let srcManager = ThemeManager(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcPacks", isDirectory: true), assetStore: srcAssets)
 
         let builtInSplash = try #require(LaunchAnimationItem.builtInItems.last)
         let builtInLoader = try #require(LoadingAnimationItem.builtInItems.last)
@@ -1257,5 +1257,45 @@ struct ThemePackTests {
             safeTop: entry.safeTop
         )
         #expect(hitID == "chapter-main")
+    }
+
+    @Test @MainActor func themeAssetStoreAndJSONImportBlockPathTraversalAndCorruptAnimatedImages() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("audit-security-\(UUID().uuidString)", isDirectory: true)
+        let assetsDir = root.appendingPathComponent("ThemeAssets", isDirectory: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let outsideSecret = root.appendingPathComponent("secret.txt")
+        try Data("sensitive".utf8).write(to: outsideSecret)
+
+        let store = ThemeAssetStore(directoryURL: assetsDir)
+        #expect(store.fileURL(for: "../secret.txt") == nil)
+        #expect(store.image(named: "../secret.txt") == nil)
+        store.deleteImage(named: "../secret.txt")
+        #expect(fm.fileExists(atPath: outsideSecret.path))
+
+        let suite = "audit.theme.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("Packs", isDirectory: true), assetStore: store)
+
+        var crafted = ThemePack.builtInPacks[0]
+        crafted.name = "路径测试"
+        crafted.chrome.settingsCard.backgroundImageFilename = "../secret.txt"
+        let jsonData = try JSONEncoder().encode(crafted)
+        let imported = try manager.importPackJSON(jsonData, activateGlobal: false)
+        #expect(imported.chrome.settingsCard.backgroundImageFilename == nil)
+
+        // Corrupt non-image bytes renamed .gif must be rejected by both animation stores
+        let launchStore = LaunchAnimationStore(defaults: defaults, directoryURL: root.appendingPathComponent("Launch", isDirectory: true))
+        let loaderStore = LoadingAnimationStore(defaults: defaults, directoryURL: root.appendingPathComponent("Loader", isDirectory: true))
+        let bogus = Data("not a real gif".utf8)
+        #expect(throws: Error.self) {
+            _ = try launchStore.importAnimatedImageData(bogus, fileExtension: "gif", name: "坏图")
+        }
+        #expect(throws: Error.self) {
+            _ = try loaderStore.importAnimatedImageData(bogus, fileExtension: "gif", name: "坏图")
+        }
     }
 }

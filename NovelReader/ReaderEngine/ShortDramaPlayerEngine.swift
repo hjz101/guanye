@@ -702,13 +702,16 @@ final class ShortDramaPlayerEngine {
 
     // MARK: - Observers
 
-    private func installPlayerObservers(on slot: EpisodeSlot) {
-        let slotIndex = slot.episodeIndex
-        slot.timeControlObservation = slot.player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let controlStatus = player.timeControlStatus
-            Task { @MainActor [weak self] in
-                guard let self, let liveSlot = self.slots[slotIndex] else { return }
-                guard self.activeIndex == slotIndex else { return }
+    private nonisolated static func observePlayerTimeControlStatus(
+        _ player: AVPlayer,
+        slotIndex: Int,
+        engine: ShortDramaPlayerEngine
+    ) -> NSKeyValueObservation {
+        player.observe(\.timeControlStatus, options: [.new]) { [weak engine] observedPlayer, _ in
+            let controlStatus = observedPlayer.timeControlStatus
+            Task { @MainActor [weak engine] in
+                guard let engine, let liveSlot = engine.slots[slotIndex] else { return }
+                guard engine.activeIndex == slotIndex else { return }
                 switch controlStatus {
                 case .playing:
                     liveSlot.status = .playing
@@ -724,9 +727,131 @@ final class ShortDramaPlayerEngine {
                 @unknown default:
                     break
                 }
-                self.syncActiveState(from: liveSlot)
+                engine.syncActiveState(from: liveSlot)
             }
         }
+    }
+
+    private nonisolated static func observeItemStatus(
+        _ item: AVPlayerItem,
+        slotIndex: Int,
+        epoch: UUID,
+        pendingSeek: Double?,
+        autoPlay: Bool,
+        engine: ShortDramaPlayerEngine
+    ) -> NSKeyValueObservation {
+        item.observe(\.status, options: [.initial, .new]) { [weak engine] observedItem, _ in
+            let status = observedItem.status
+            let errorDesc = observedItem.error?.localizedDescription
+            let itemDuration = observedItem.duration.seconds
+            Task { @MainActor [weak engine] in
+                engine?.handleObservedItemStatus(
+                    status,
+                    errorDesc: errorDesc,
+                    itemDuration: itemDuration,
+                    slotIndex: slotIndex,
+                    epoch: epoch,
+                    pendingSeek: pendingSeek,
+                    autoPlay: autoPlay
+                )
+            }
+        }
+    }
+
+    private nonisolated static func observeItemDuration(
+        _ item: AVPlayerItem,
+        slotIndex: Int,
+        epoch: UUID,
+        engine: ShortDramaPlayerEngine
+    ) -> NSKeyValueObservation {
+        item.observe(\.duration, options: [.new]) { [weak engine] observedItem, _ in
+            let dur = observedItem.duration.seconds
+            guard dur.isFinite && dur > 0 else { return }
+            Task { @MainActor [weak engine] in
+                guard let engine, let liveSlot = engine.slots[slotIndex], liveSlot.loadEpoch == epoch else { return }
+                liveSlot.duration = dur
+                if engine.activeIndex == slotIndex {
+                    engine.duration = dur
+                }
+            }
+        }
+    }
+
+    private nonisolated static func observeItemLoadedRanges(
+        _ item: AVPlayerItem,
+        slotIndex: Int,
+        epoch: UUID,
+        engine: ShortDramaPlayerEngine
+    ) -> NSKeyValueObservation {
+        item.observe(\.loadedTimeRanges, options: [.new]) { [weak engine] observedItem, _ in
+            let ranges = observedItem.loadedTimeRanges.map(\.timeRangeValue)
+            let maxEnd = ranges.map { ($0.start + $0.duration).seconds }.filter(\.isFinite).max() ?? 0
+            Task { @MainActor [weak engine] in
+                guard let engine, let liveSlot = engine.slots[slotIndex], liveSlot.loadEpoch == epoch else { return }
+                liveSlot.bufferedTime = max(0, maxEnd)
+                if engine.activeIndex == slotIndex {
+                    engine.bufferedTime = liveSlot.bufferedTime
+                }
+            }
+        }
+    }
+
+    private func handleObservedItemStatus(
+        _ status: AVPlayerItem.Status,
+        errorDesc: String?,
+        itemDuration: Double,
+        slotIndex: Int,
+        epoch: UUID,
+        pendingSeek: Double?,
+        autoPlay: Bool
+    ) {
+        guard let liveSlot = slots[slotIndex],
+              liveSlot.loadEpoch == epoch else { return }
+
+        if itemDuration.isFinite && itemDuration > 0 {
+            liveSlot.duration = itemDuration
+        }
+
+        switch status {
+        case .readyToPlay:
+            liveSlot.isFirstFrameReady = true
+            let startTarget = Self.effectiveStartPosition(
+                resumeSeconds: pendingSeek,
+                skipIntroSeconds: skipIntroSeconds,
+                duration: liveSlot.duration
+            )
+            if startTarget > 0.5 {
+                let cm = CMTime(seconds: startTarget, preferredTimescale: 600)
+                liveSlot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            if activeIndex == slotIndex && !isPrivacyPaused {
+                if autoPlay, let currentItem = liveSlot.player.currentItem {
+                    startPlayback(on: liveSlot, item: currentItem)
+                    liveSlot.status = .playing
+                } else {
+                    liveSlot.status = .ready
+                }
+                syncActiveState(from: liveSlot)
+            } else {
+                liveSlot.status = .ready
+                liveSlot.player.pause()
+            }
+        case .failed:
+            let message = Self.friendlyErrorMessage(from: errorDesc)
+            liveSlot.status = .failed(message)
+            if activeIndex == slotIndex {
+                syncActiveState(from: liveSlot)
+            }
+        case .unknown:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func installPlayerObservers(on slot: EpisodeSlot) {
+        let slotIndex = slot.episodeIndex
+        slot.timeControlObservation = Self.observePlayerTimeControlStatus(slot.player, slotIndex: slotIndex, engine: self)
 
         let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
         slot.timeObserver = slot.player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
@@ -765,80 +890,16 @@ final class ShortDramaPlayerEngine {
         let slotIndex = slot.episodeIndex
         let epoch = slot.loadEpoch
 
-        slot.statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] observedItem, _ in
-            let status = observedItem.status
-            let errorDesc = observedItem.error?.localizedDescription
-            let itemDuration = observedItem.duration.seconds
-            Task { @MainActor [weak self] in
-                guard let self,
-                      let liveSlot = self.slots[slotIndex],
-                      liveSlot.loadEpoch == epoch else { return }
-
-                if itemDuration.isFinite && itemDuration > 0 {
-                    liveSlot.duration = itemDuration
-                }
-
-                switch status {
-                case .readyToPlay:
-                    liveSlot.isFirstFrameReady = true
-                    let startTarget = Self.effectiveStartPosition(
-                        resumeSeconds: pendingSeek,
-                        skipIntroSeconds: self.skipIntroSeconds,
-                        duration: liveSlot.duration
-                    )
-                    if startTarget > 0.5 {
-                        let cm = CMTime(seconds: startTarget, preferredTimescale: 600)
-                        liveSlot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
-                    }
-                    if self.activeIndex == slotIndex && !self.isPrivacyPaused {
-                        if autoPlay {
-                            self.startPlayback(on: liveSlot, item: observedItem)
-                            liveSlot.status = .playing
-                        } else {
-                            liveSlot.status = .ready
-                        }
-                        self.syncActiveState(from: liveSlot)
-                    } else {
-                        liveSlot.status = .ready
-                        liveSlot.player.pause()
-                    }
-                case .failed:
-                    let message = Self.friendlyErrorMessage(from: errorDesc)
-                    liveSlot.status = .failed(message)
-                    if self.activeIndex == slotIndex {
-                        self.syncActiveState(from: liveSlot)
-                    }
-                case .unknown:
-                    break
-                @unknown default:
-                    break
-                }
-            }
-        }
-
-        slot.durationObservation = item.observe(\.duration, options: [.new]) { [weak self] observedItem, _ in
-            let dur = observedItem.duration.seconds
-            guard dur.isFinite && dur > 0 else { return }
-            Task { @MainActor [weak self] in
-                guard let self, let liveSlot = self.slots[slotIndex], liveSlot.loadEpoch == epoch else { return }
-                liveSlot.duration = dur
-                if self.activeIndex == slotIndex {
-                    self.duration = dur
-                }
-            }
-        }
-
-        slot.loadedRangesObservation = item.observe(\.loadedTimeRanges, options: [.new]) { [weak self] observedItem, _ in
-            let ranges = observedItem.loadedTimeRanges.map(\.timeRangeValue)
-            let maxEnd = ranges.map { ($0.start + $0.duration).seconds }.filter(\.isFinite).max() ?? 0
-            Task { @MainActor [weak self] in
-                guard let self, let liveSlot = self.slots[slotIndex], liveSlot.loadEpoch == epoch else { return }
-                liveSlot.bufferedTime = max(0, maxEnd)
-                if self.activeIndex == slotIndex {
-                    self.bufferedTime = liveSlot.bufferedTime
-                }
-            }
-        }
+        slot.statusObservation = Self.observeItemStatus(
+            item,
+            slotIndex: slotIndex,
+            epoch: epoch,
+            pendingSeek: pendingSeek,
+            autoPlay: autoPlay,
+            engine: self
+        )
+        slot.durationObservation = Self.observeItemDuration(item, slotIndex: slotIndex, epoch: epoch, engine: self)
+        slot.loadedRangesObservation = Self.observeItemLoadedRanges(item, slotIndex: slotIndex, epoch: epoch, engine: self)
 
         slot.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,

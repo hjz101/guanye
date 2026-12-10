@@ -68,15 +68,10 @@ struct ThemeAssetLibraryView: View {
     @State private var launchStore = LaunchAnimationStore.shared
     @State private var loaderStore = LoadingAnimationStore.shared
     @State private var selectedFilter: FilterTab = .all
-    @State private var wallpaperPickerItems: [PhotosPickerItem] = []
-    @State private var texturePickerItems: [PhotosPickerItem] = []
-    @State private var iconPickerItems: [PhotosPickerItem] = []
-    @State private var showWallpaperPicker = false
-    @State private var showTexturePicker = false
-    @State private var showIconPicker = false
+    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var activePhotoImportKind: ThemeAssetKind = .wallpaper
+    @State private var showPhotoPicker = false
     @State private var showSVGImportSheet = false
-    @State private var showLaunchFileImporter = false
-    @State private var showLoaderFileImporter = false
     @State private var previewLaunchItem: LaunchAnimationItem?
     @State private var launchExportURL: URL?
     @State private var renamingAsset: ThemeLibraryAsset?
@@ -205,17 +200,17 @@ struct ThemeAssetLibraryView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        showWallpaperPicker = true
+                        presentPhotoPicker(for: .wallpaper)
                     } label: {
                         Label("导入壁纸（相册多选）", systemImage: "photo.on.rectangle.angled")
                     }
                     Button {
-                        showTexturePicker = true
+                        presentPhotoPicker(for: .texture)
                     } label: {
                         Label("导入底纹（卡片 / 纸纹）", systemImage: "square.grid.3x3.fill")
                     }
                     Button {
-                        showIconPicker = true
+                        presentPhotoPicker(for: .icon)
                     } label: {
                         Label("导入图标（透明 PNG）", systemImage: "app.grid")
                     }
@@ -225,12 +220,12 @@ struct ThemeAssetLibraryView: View {
                         Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
                     }
                     Button {
-                        showLaunchFileImporter = true
+                        presentLaunchFilePicker()
                     } label: {
                         Label("导入启动动画（视频 / GIF / .guanyesplash）", systemImage: "sparkles.tv")
                     }
                     Button {
-                        showLoaderFileImporter = true
+                        presentLoaderFilePicker()
                     } label: {
                         Label("导入加载动画（GIF / 贴纸 / .guanyeloader）", systemImage: "rays")
                     }
@@ -253,20 +248,16 @@ struct ThemeAssetLibraryView: View {
                 .accessibilityLabel("导入主题素材")
             }
         }
-        .photosPicker(isPresented: $showWallpaperPicker, selection: $wallpaperPickerItems, maxSelectionCount: 8, matching: .images)
-        .photosPicker(isPresented: $showTexturePicker, selection: $texturePickerItems, maxSelectionCount: 8, matching: .images)
-        .photosPicker(isPresented: $showIconPicker, selection: $iconPickerItems, maxSelectionCount: 12, matching: .images)
-        .onChange(of: wallpaperPickerItems) { _, items in
+        .photosPicker(
+            isPresented: $showPhotoPicker,
+            selection: $photoPickerItems,
+            maxSelectionCount: activePhotoImportKind == .icon ? 12 : 8,
+            matching: .images
+        )
+        .onChange(of: photoPickerItems) { _, items in
             guard !items.isEmpty else { return }
-            Task { await importPhotoItems(items, kind: .wallpaper) }
-        }
-        .onChange(of: texturePickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            Task { await importPhotoItems(items, kind: .texture) }
-        }
-        .onChange(of: iconPickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            Task { await importPhotoItems(items, kind: .icon) }
+            let kind = activePhotoImportKind
+            Task { await importPhotoItems(items, kind: kind) }
         }
         .sheet(isPresented: $showSVGImportSheet) {
             ThemeLibrarySVGImportSheet(palette: palette) { name, rawSVG in
@@ -281,18 +272,6 @@ struct ThemeAssetLibraryView: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $showLaunchFileImporter,
-            allowedContentTypes: Self.launchImportTypes,
-            allowsMultipleSelection: false,
-            onCompletion: handleLaunchAnimationImport
-        )
-        .fileImporter(
-            isPresented: $showLoaderFileImporter,
-            allowedContentTypes: LaunchAnimationSettingsView.supportedLoaderImportTypes,
-            allowsMultipleSelection: false,
-            onCompletion: handleLoadingAnimationImport
-        )
         .fullScreenCover(item: $previewLaunchItem) { item in
             LaunchAnimationOverlayView(
                 item: item,
@@ -339,7 +318,7 @@ struct ThemeAssetLibraryView: View {
     private var wallpaperSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("壁纸", count: wallpapers.count, actionTitle: "+ 选图") {
-                showWallpaperPicker = true
+                presentPhotoPicker(for: .wallpaper)
             }
 
             if wallpapers.isEmpty {
@@ -360,7 +339,7 @@ struct ThemeAssetLibraryView: View {
     private var textureSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("卡片与纸张底纹", count: textures.count, actionTitle: "+ 选图") {
-                showTexturePicker = true
+                presentPhotoPicker(for: .texture)
             }
 
             if textures.isEmpty {
@@ -420,7 +399,7 @@ struct ThemeAssetLibraryView: View {
     private var iconSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义图标", count: icons.count, actionTitle: "+ 选图") {
-                showIconPicker = true
+                presentPhotoPicker(for: .icon)
             }
 
             if icons.isEmpty {
@@ -627,7 +606,7 @@ struct ThemeAssetLibraryView: View {
     private var launchAnimationSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义启动动画", count: launchStore.customItems.count, actionTitle: "+ 导入") {
-                showLaunchFileImporter = true
+                presentLaunchFilePicker()
             }
 
             if launchStore.customItems.isEmpty {
@@ -735,7 +714,7 @@ struct ThemeAssetLibraryView: View {
     private var loadingAnimationSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义加载动画", count: loaderStore.customItems.count, actionTitle: "+ 导入") {
-                showLoaderFileImporter = true
+                presentLoaderFilePicker()
             }
 
             if loaderStore.customItems.isEmpty {
@@ -841,13 +820,34 @@ struct ThemeAssetLibraryView: View {
                 }
             }
         }
-        wallpaperPickerItems = []
-        texturePickerItems = []
-        iconPickerItems = []
+        photoPickerItems = []
         if success > 0 {
             themeManager.bumpAssetLibraryRevision()
             storageBytes = themeManager.assetStore.totalStorageBytes()
             statusMessage = "已导入 \(success) 项\(kind.displayName)到主题素材库"
+        }
+    }
+
+    private func presentPhotoPicker(for kind: ThemeAssetKind) {
+        activePhotoImportKind = kind
+        photoPickerItems = []
+        showPhotoPicker = true
+    }
+
+    private func presentLaunchFilePicker() {
+        SystemFilePicker.present(contentTypes: Self.launchImportTypes, allowsMultipleSelection: false) { urls in
+            guard let first = urls.first else { return }
+            handleLaunchAnimationImport(.success([first]))
+        }
+    }
+
+    private func presentLoaderFilePicker() {
+        SystemFilePicker.present(
+            contentTypes: LaunchAnimationSettingsView.supportedLoaderImportTypes,
+            allowsMultipleSelection: false
+        ) { urls in
+            guard let first = urls.first else { return }
+            handleLoadingAnimationImport(.success([first]))
         }
     }
 }

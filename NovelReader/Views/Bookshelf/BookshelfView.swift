@@ -1,4 +1,5 @@
 import PhotosUI
+import ImageIO
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
@@ -287,15 +288,18 @@ struct BookshelfView: View {
             .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem, let targetBook = coverPickingBook else { return }
+                let targetBookID = targetBook.id
+                let oldRel = targetBook.coverLocalPath
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
-                       let uiImage = UIImage(data: data),
-                       let jpeg = uiImage.jpegData(compressionQuality: 0.82),
-                       let relPath = try? LocalFileStorage.saveCustomCover(jpeg, for: targetBook.id) {
-                        if let oldRel = targetBook.coverLocalPath {
-                            LocalCoverImageCache.invalidate(bookID: targetBook.id, relativePath: oldRel)
+                       let jpeg = await Task.detached(priority: .userInitiated, operation: {
+                           Self.downsampledCoverJPEG(from: data, maxPixelSize: 900)
+                       }).value,
+                       let relPath = try? LocalFileStorage.saveCustomCover(jpeg, for: targetBookID) {
+                        if let oldRel {
+                            LocalCoverImageCache.invalidate(bookID: targetBookID, relativePath: oldRel)
                         }
-                        LocalCoverImageCache.invalidate(bookID: targetBook.id, relativePath: relPath)
+                        LocalCoverImageCache.invalidate(bookID: targetBookID, relativePath: relPath)
                         targetBook.coverLocalPath = relPath
                         try? modelContext.save()
                     }
@@ -412,5 +416,20 @@ struct BookshelfView: View {
                 Button("取消", role: .cancel) {}
             }
         }
+    }
+
+    nonisolated static func downsampledCoverJPEG(from data: Data, maxPixelSize: CGFloat = 900) -> Data? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return UIImage(cgImage: cg).jpegData(compressionQuality: 0.82)
+            }
+        }
+        return UIImage(data: data)?.jpegData(compressionQuality: 0.82)
     }
 }

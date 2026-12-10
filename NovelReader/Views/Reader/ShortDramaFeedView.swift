@@ -315,6 +315,10 @@ final class ShortDramaPagingContainerView: UIView, UIScrollViewDelegate, UIGestu
 
     // MARK: - UIScrollViewDelegate
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        isProgrammaticScroll = false
+    }
+
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         commitSettledPageIfNeeded()
     }

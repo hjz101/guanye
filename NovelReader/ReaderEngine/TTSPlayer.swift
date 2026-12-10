@@ -666,6 +666,40 @@ final class TTSPlayer: NSObject {
         releaseAudioSessionIfIdle()
     }
 
+    /// Retries the current chapter/episode after an error, restoring playback intent and resume position.
+    func retryCurrentChapter() {
+        guard !isPrivacyLocked, let book = activeBook else { return }
+        wantsPlayback = true
+        isPaused = false
+        errorMessage = nil
+
+        if isAudioStreamMode || book.isAudioBook {
+            isAudioStreamMode = true
+            if chapters.isEmpty,
+               let ctx = boundModelContext,
+               let settings = boundSettings,
+               let api = boundAPIConfig {
+                startAudioBook(
+                    book: book,
+                    chapterIndex: currentChapterIndex,
+                    resumeSeconds: max(0, audioCurrentTime),
+                    modelContext: ctx,
+                    settings: settings,
+                    apiConfig: api
+                )
+                return
+            }
+            if chapters.indices.contains(currentChapterIndex) {
+                loadAndPlayAudioChapter(at: currentChapterIndex, resumeSeconds: max(0, audioCurrentTime))
+            }
+            return
+        }
+
+        if chapters.indices.contains(currentChapterIndex) {
+            jumpToChapter(at: currentChapterIndex, paragraphIndex: currentParagraphIndex)
+        }
+    }
+
     func previousParagraph() {
         guard isActive else { return }
         if currentParagraphIndex > 0 {

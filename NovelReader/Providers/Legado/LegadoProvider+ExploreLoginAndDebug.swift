@@ -34,12 +34,7 @@ extension LegadoProvider {
             suppressExploreRefreshBridge: true
         )
 
-        var prelude = source.loginUrl ?? ""
-        if prelude.hasPrefix("@js:") {
-            prelude = String(prelude.dropFirst(4))
-        } else if let s = prelude.range(of: "<js>"), let e = prelude.range(of: "</js>") {
-            prelude = String(prelude[s.upperBound..<e.lowerBound])
-        }
+        let prelude = strippedLoginURLPrelude()
 
         let script = """
         var infoMap = result || {};
@@ -206,13 +201,19 @@ extension LegadoProvider {
     }
 
     private func strippedLoginURLPrelude() -> String {
-        var prelude = source.loginUrl ?? ""
-        if prelude.hasPrefix("@js:") {
-            prelude = String(prelude.dropFirst(4))
-        } else if let s = prelude.range(of: "<js>"), let e = prelude.range(of: "</js>") {
-            prelude = String(prelude[s.upperBound..<e.lowerBound])
+        let raw = (source.loginUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        if raw.hasPrefix("@js:") {
+            return String(raw.dropFirst(4))
         }
-        return prelude
+        if let s = raw.range(of: "<js>"), let e = raw.range(of: "</js>") {
+            return String(raw[s.upperBound..<e.lowerBound])
+        }
+        let lower = raw.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            return ""
+        }
+        return raw
     }
 
     // MARK: - 3-Stage Source Debugger

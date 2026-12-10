@@ -183,6 +183,31 @@ struct MainTabView: View {
     @State private var localSearchTarget: LocalSearchTarget?
     @State private var pendingLocalSearchTarget: LocalSearchTarget?
 
+    init() {
+        let store = LaunchAnimationStore.shared
+        let skipForUITest: Bool = {
+            #if DEBUG
+            return FeatureUITestFixture.enabled
+            #else
+            return false
+            #endif
+        }()
+        let appLockEnabled = UserDefaults.standard.bool(forKey: "security.appLockEnabled")
+        if !skipForUITest && store.isEnabled && !appLockEnabled {
+            let initialScheme: ColorScheme = {
+                switch ThemeManager.shared.appearanceMode {
+                case .dark: return .dark
+                case .light: return .light
+                case .system:
+                    return UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
+                }
+            }()
+            let packID = ThemeManager.shared.effectivePack(for: initialScheme).id
+            _activeLaunchAnimation = State(initialValue: store.resolvedAnimation(forThemePackID: packID))
+            _didPlayColdLaunch = State(initialValue: true)
+        }
+    }
+
     /// A book opened from local-library search with its exact reading anchor.
     private struct LocalSearchTarget: Identifiable {
         let book: Book
@@ -311,7 +336,7 @@ struct MainTabView: View {
                 ) {
                     activeLaunchAnimation = nil
                 }
-                .transition(.opacity)
+                .transition(.identity)
                 .zIndex(95)
             }
 
@@ -321,7 +346,6 @@ struct MainTabView: View {
                     .zIndex(100)
             }
         }
-        .animation(AppMotion.gentle, value: activeLaunchAnimation?.id)
         .animation(AppMotion.gentle, value: privacyLocked)
         .animation(AppMotion.gentle, value: themeManager.activePackID)
         .onAppear {

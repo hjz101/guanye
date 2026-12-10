@@ -563,7 +563,12 @@ struct BookSourceLoginView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("网页登录")
             Button {
-                uiBridge.openBrowser(url: url, title: source.bookSourceName, sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
+                let sourceKey = source.bookSourceUrl
+                uiBridge.openBrowser(url: url, title: source.bookSourceName, sourceKey: sourceKey, enabledCookieJar: source.enabledCookieJar) { _ in
+                    Task { @MainActor in
+                        LegadoUIBridge.shared.refreshExplore(sourceKey: sourceKey)
+                    }
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "safari")

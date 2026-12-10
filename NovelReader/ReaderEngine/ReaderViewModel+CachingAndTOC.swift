@@ -15,8 +15,17 @@ extension ReaderViewModel {
         tocRefreshMessage = tasks.isEmpty ? "所选章节均已缓存" : "已加入下载中心：\(tasks.count) 章"
     }
 
-    /// Quietly caches the next 2 online chapters and pre-paginates adjacent boundary pages
-    /// so horizontal swipe/curl smoothly turns across chapters without getting stuck.
+    static func preloadTargetIndices(around index: Int, chapterCount: Int, preloadCount: Int) -> [Int] {
+        let clamped = ReaderSettingsStore.clampedChapterPreloadCount(preloadCount)
+        guard clamped > 0, chapterCount > 0 else { return [] }
+        let start = index + 1
+        let end = min(chapterCount - 1, index + clamped)
+        guard start >= 0, start <= end else { return [] }
+        return Array(start...end)
+    }
+
+    /// Quietly caches the next N online chapters (user-configurable, 0...10) and pre-paginates
+    /// adjacent boundary pages so horizontal swipe/curl smoothly turns across chapters without getting stuck.
     func schedulePreloadAndAdjacentPages(around index: Int) {
         let generation = currentPrivacyGeneration()
         guard canContinue(privacyGeneration: generation) else { return }
@@ -25,23 +34,27 @@ extension ReaderViewModel {
         nextChapterFirstPage = nil
 
         preloadTask = Task { [weak self] in
-            guard let self, self.canContinue(privacyGeneration: generation) else { return }
+            guard let self, !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
             // 1. Build previews immediately for any already-cached / local neighbors
             await self.refreshAdjacentPagePreview(forChapterIndex: index + 1, isNext: true)
-            guard self.canContinue(privacyGeneration: generation) else { return }
+            guard !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
             await self.refreshAdjacentPagePreview(forChapterIndex: index - 1, isNext: false)
-            guard self.canContinue(privacyGeneration: generation) else { return }
+            guard !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
 
-            // 2. For online books, quietly cache the next 2 chapters and refresh next-chapter preview once ready
+            // 2. For online books, quietly cache the next N chapters and refresh next-chapter preview once ready
             guard self.book.sourceType == .customAPI || self.book.sourceType == .legadoSource else { return }
-            let targets = [index + 1, index + 2].filter { self.chapters.indices.contains($0) }
+            let targets = Self.preloadTargetIndices(
+                around: index,
+                chapterCount: self.chapters.count,
+                preloadCount: self.settings.chapterPreloadCount
+            )
             for idx in targets {
-                guard self.canContinue(privacyGeneration: generation) else { return }
+                guard !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
                 let ch = self.chapters[idx]
                 if ch.cachedContent?.isEmpty != false {
                     _ = try? await self.resolveStructuredContent(for: ch)
                 }
-                guard self.canContinue(privacyGeneration: generation) else { return }
+                guard !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
                 if idx == index + 1 {
                     await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
                 }

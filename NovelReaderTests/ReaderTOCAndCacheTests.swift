@@ -109,6 +109,39 @@ final class ReaderTOCAndCacheTests: XCTestCase {
         XCTAssertEqual(vm.currentChapterIndex, 1)
     }
 
+    func testChapterPreloadCountSettingPersistsAndClampsToTen() throws {
+        let suite = "chapter-preload.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = ReaderSettingsStore(defaults: defaults)
+        XCTAssertEqual(store.chapterPreloadCount, 2)
+        XCTAssertEqual(store.chapterPreloadBadgeText, "后续 2 章")
+
+        store.chapterPreloadCount = 3
+        XCTAssertEqual(ReaderSettingsStore(defaults: defaults).chapterPreloadCount, 3)
+
+        store.chapterPreloadCount = 15
+        XCTAssertEqual(store.chapterPreloadCount, 10)
+        XCTAssertEqual(ReaderSettingsStore(defaults: defaults).chapterPreloadCount, 10)
+
+        store.chapterPreloadCount = -2
+        XCTAssertEqual(store.chapterPreloadCount, 0)
+        XCTAssertEqual(store.chapterPreloadBadgeText, "已关闭")
+        XCTAssertEqual(ReaderSettingsStore(defaults: defaults).chapterPreloadCount, 0)
+    }
+
+    func testPreloadTargetIndicesRespectConfiguredCountAndChapterBounds() {
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 0, chapterCount: 20, preloadCount: 2), [1, 2])
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 0, chapterCount: 20, preloadCount: 3), [1, 2, 3])
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 0, chapterCount: 20, preloadCount: 10), Array(1...10))
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 0, chapterCount: 20, preloadCount: 25), Array(1...10))
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 0, chapterCount: 20, preloadCount: 0), [])
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 17, chapterCount: 20, preloadCount: 5), [18, 19])
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 19, chapterCount: 20, preloadCount: 3), [])
+        XCTAssertEqual(ReaderViewModel.preloadTargetIndices(around: 0, chapterCount: 0, preloadCount: 2), [])
+    }
+
     private func descendants(of view: UIView) -> [UIView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }

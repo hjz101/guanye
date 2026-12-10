@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 38 icon slots remain available (including every Level-1 Settings row)
-        #expect(ThemeIconSlot.allCases.count == 38)
+        // All 39 icon slots remain available (including every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 39)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {

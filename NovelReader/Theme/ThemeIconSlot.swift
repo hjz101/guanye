@@ -54,6 +54,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsWebDAV
     case settingsWiFi
     case settingsDownloads
+    case settingsChapterCache
     case settingsStorage
     case settingsPrivacy
     case settingsLogs
@@ -73,7 +74,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsTheme, .settingsSources, .settingsAPI, .settingsOPDS,
              .settingsTypography, .settingsEyeCare, .settingsLaunchAnimation, .settingsTTS, .settingsAI, .settingsNotes,
              .settingsReplace, .settingsHighlight, .settingsWebDAV, .settingsWiFi,
-             .settingsDownloads, .settingsStorage, .settingsPrivacy, .settingsLogs:
+             .settingsDownloads, .settingsChapterCache, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
         }
     }
@@ -115,6 +116,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsWebDAV: return "WebDAV 备份"
         case .settingsWiFi: return "Wi-Fi 传书"
         case .settingsDownloads: return "离线下载"
+        case .settingsChapterCache: return "章节缓存"
         case .settingsStorage: return "缓存存储"
         case .settingsPrivacy: return "隐私锁"
         case .settingsLogs: return "诊断日志"
@@ -158,6 +160,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsWebDAV: return "externaldrive.badge.icloud"
         case .settingsWiFi: return "wifi"
         case .settingsDownloads: return "arrow.down.circle"
+        case .settingsChapterCache: return "square.stack.3d.down.right"
         case .settingsStorage: return "internaldrive"
         case .settingsPrivacy: return "faceid"
         case .settingsLogs: return "stethoscope"
@@ -236,6 +239,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["wifi", "wifi.circle.fill", "laptopcomputer.and.iphone", "arrow.up.arrow.down.circle.fill", "antenna.radiowaves.left.and.right"]
         case .settingsDownloads:
             return ["arrow.down.circle", "arrow.down.circle.fill", "icloud.and.arrow.down.fill", "tray.and.arrow.down.fill", "square.and.arrow.down"]
+        case .settingsChapterCache:
+            return ["square.stack.3d.down.right", "square.stack.3d.down.right.fill", "arrow.down.doc", "tray.and.arrow.down", "bolt.horizontal.circle"]
         case .settingsStorage:
             return ["internaldrive", "externaldrive.fill", "cylinder.split.1x2.fill", "chart.pie.fill", "trash.circle"]
         case .settingsPrivacy:

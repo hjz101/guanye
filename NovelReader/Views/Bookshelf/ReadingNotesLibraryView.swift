@@ -13,7 +13,29 @@ struct ReadingNotesLibraryView: View {
 
     @State private var searchText = ""
     @State private var selectedColorFilter: HighlightInkColor? = nil
+    @State private var selectedBookID: UUID? = nil
     @State private var quoteNote: LocalReaderNote?
+    @State private var exportBanner: String? = nil
+
+    private struct BookFilterItem: Identifiable {
+        let id: UUID
+        let title: String
+        let count: Int
+    }
+
+    private var booksWithNotes: [BookFilterItem] {
+        var counts: [UUID: (title: String, count: Int)] = [:]
+        for note in allNotes {
+            let resolvedTitle = note.bookTitle.isEmpty ? (bookLookup[note.bookID]?.title ?? "未命名书籍") : note.bookTitle
+            let prev = counts[note.bookID]
+            counts[note.bookID] = (prev?.title ?? resolvedTitle, (prev?.count ?? 0) + 1)
+        }
+        return counts.map { BookFilterItem(id: $0.key, title: $0.value.title, count: $0.value.count) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.title < rhs.title
+            }
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -25,6 +47,9 @@ struct ReadingNotesLibraryView: View {
 
     private var filteredNotes: [LocalReaderNote] {
         allNotes.filter { note in
+            if let selectedBookID, note.bookID != selectedBookID {
+                return false
+            }
             if let color = selectedColorFilter, note.highlightColorHex != color.hex {
                 return false
             }
@@ -41,6 +66,36 @@ struct ReadingNotesLibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let exportBanner {
+                    Text(exportBanner)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studyCard(palette, cornerRadius: 12)
+                }
+
+                // Book filter bar (shown when notes span multiple books)
+                if booksWithNotes.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            filterChip(title: "全部书籍", dotHex: nil, selected: selectedBookID == nil) {
+                                selectedBookID = nil
+                            }
+                            ForEach(booksWithNotes) { item in
+                                filterChip(
+                                    title: "\(item.title)（\(item.count)）",
+                                    dotHex: nil,
+                                    selected: selectedBookID == item.id
+                                ) {
+                                    selectedBookID = (selectedBookID == item.id) ? nil : item.id
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Color filter bar
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -86,6 +141,33 @@ struct ReadingNotesLibraryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "搜索摘录、批注或书名")
         .hidesMainDock()
+        .toolbar {
+            if !filteredNotes.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ShareLink(
+                            item: Self.renderMarkdown(notes: filteredNotes, bookTitles: bookLookup.mapValues(\.title)),
+                            subject: Text("观页读书笔记")
+                        ) {
+                            Label("分享 Markdown 笔记", systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            UIPasteboard.general.string = Self.renderMarkdown(
+                                notes: filteredNotes,
+                                bookTitles: bookLookup.mapValues(\.title)
+                            )
+                            exportBanner = "已复制 \(filteredNotes.count) 条摘录为 Markdown 格式"
+                        } label: {
+                            Label("复制 Markdown 到剪贴板", systemImage: "doc.on.clipboard")
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(palette.accent)
+                    }
+                    .accessibilityLabel("导出读书笔记")
+                }
+            }
+        }
         .sheet(item: $quoteNote) { note in
             let book = bookLookup[note.bookID]
             QuoteCardSheet(
@@ -186,5 +268,36 @@ struct ReadingNotesLibraryView: View {
         }
         .padding(14)
         .studyCard(palette)
+    }
+
+    static func renderMarkdown(notes: [LocalReaderNote], bookTitles: [UUID: String]) -> String {
+        guard !notes.isEmpty else { return "" }
+        let grouped = Dictionary(grouping: notes) { note -> String in
+            let title = note.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty { return title }
+            return bookTitles[note.bookID] ?? "未命名书籍"
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+
+        var lines: [String] = ["# 观页书房摘录与划线", ""]
+        for bookTitle in grouped.keys.sorted() {
+            lines.append("## 《\(bookTitle)》")
+            lines.append("")
+            for note in (grouped[bookTitle] ?? []).sorted(by: { $0.createdAt > $1.createdAt }) {
+                let metaParts = [note.chapterTitle, formatter.string(from: note.createdAt)].filter { !$0.isEmpty }
+                if !metaParts.isEmpty {
+                    lines.append("*\(metaParts.joined(separator: " · "))*")
+                }
+                if !note.paragraphExcerpt.isEmpty {
+                    lines.append("> \(note.paragraphExcerpt)")
+                }
+                if !note.content.isEmpty {
+                    lines.append("- 批注：\(note.content)")
+                }
+                lines.append("")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }

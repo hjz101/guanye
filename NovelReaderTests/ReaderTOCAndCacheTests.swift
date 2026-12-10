@@ -158,6 +158,19 @@ final class ReaderTOCAndCacheTests: XCTestCase {
         XCTAssertEqual(atEnd.remainingCount, 0)
     }
 
+    func testNotesLibraryRenderMarkdownGroupsByBookAndIncludesExcerptsAndNotes() {
+        let bookA = UUID()
+        let bookB = UUID()
+        let n1 = LocalReaderNote(bookID: bookA, chapterIndex: 0, paragraphIndex: 1, paragraphExcerpt: "山川异域", content: "好句", bookTitle: "书A", chapterTitle: "第一章")
+        let n2 = LocalReaderNote(bookID: bookB, chapterIndex: 2, paragraphIndex: 3, paragraphExcerpt: "风月同天", content: "", bookTitle: "", chapterTitle: "第三章")
+        let md = ReadingNotesLibraryView.renderMarkdown(notes: [n1, n2], bookTitles: [bookB: "书B"])
+        XCTAssertTrue(md.contains("## 《书A》"))
+        XCTAssertTrue(md.contains("## 《书B》"))
+        XCTAssertTrue(md.contains("> 山川异域"))
+        XCTAssertTrue(md.contains("- 批注：好句"))
+        XCTAssertTrue(md.contains("> 风月同天"))
+    }
+
     private func descendants(of view: UIView) -> [UIView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }

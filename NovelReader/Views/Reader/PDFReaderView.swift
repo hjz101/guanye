@@ -8,10 +8,13 @@ import SwiftUI
 struct PDFReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(TTSPlayer.self) private var ttsPlayer
+    private let eyeCare = EyeCareSettingsStore.shared
 
     let book: Book
     /// Jump straight to a chapter's page (from TOC or search).
@@ -32,6 +35,8 @@ struct PDFReaderView: View {
     @State private var navigationTab = NavigationTab.outline
     @State private var bookmarkError: String?
     @State private var loadError: String?
+    @State private var pdfReadRecorder = ReadingIntervalRecorder()
+    @State private var isPDFVisible = false
 
     private enum NavigationTab: String, CaseIterable, Identifiable {
         case outline = "目录", bookmarks = "书签"
@@ -87,10 +92,46 @@ struct PDFReaderView: View {
                 hud
             }
         }
+        .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
-        .task { load() }
-        .onDisappear { persistProgress(); searchController?.cancel() }
+        .task {
+            isPDFVisible = true
+            syncPDFIdleTimer()
+            if !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
+                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
+            load()
+        }
+        .onChange(of: settings.keepScreenAwake) { _, _ in syncPDFIdleTimer() }
+        .onChange(of: appPrivacyLocked) { _, locked in
+            syncPDFIdleTimer()
+            if locked {
+                pdfReadRecorder.suspend(at: .now)
+            } else if isPDFVisible && !ttsPlayer.isPrivacyLocked {
+                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                pdfReadRecorder.suspend(at: .now)
+            } else if isPDFVisible && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
+                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
+        }
+        .onDisappear {
+            isPDFVisible = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            for interval in pdfReadRecorder.finish(at: .now, minimumSeconds: 5) {
+                modelContext.insert(ReadingSession(
+                    bookID: interval.bookID, bookTitle: interval.bookTitle,
+                    dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
+                    startedAt: interval.startedAt, activityKind: .reading
+                ))
+            }
+            persistProgress()
+            searchController?.cancel()
+        }
         .sheet(isPresented: $showTOC) { tocSheet }
         .sheet(isPresented: $showSearch, onDismiss: { searchController?.cancel() }) { searchSheet }
         .alert("书签未能保存", isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
@@ -351,6 +392,10 @@ struct PDFReaderView: View {
                 try? modelContext.save()
             }
         }
+    }
+
+    private func syncPDFIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = isPDFVisible && settings.keepScreenAwake && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked
     }
 
     private func persistProgress() {

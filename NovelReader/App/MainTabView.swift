@@ -567,6 +567,8 @@ struct MainTabView: View {
             } else if let pack = try? themeManager.importPackArchive(from: url) {
                 settings.appSkin = pack.baseSkin
                 uiBridge.showToast("已导入并启用主题「\(pack.name)」")
+            } else if let importedMsg = WiFiTransferView.tryImportCustomPackageJSON(data, fileName: url.lastPathComponent) {
+                uiBridge.showToast(importedMsg)
             } else if let rules = try? ReplaceRuleEngine.decodeLegadoRules(from: data), !rules.isEmpty {
                 let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
                 uiBridge.showToast(msg)
@@ -578,6 +580,21 @@ struct MainTabView: View {
             let pack = try themeManager.importPackArchive(from: url)
             settings.appSkin = pack.baseSkin
             uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
+
+        case "guanyesplash":
+            let item = try LaunchAnimationStore.shared.importFile(from: url)
+            LaunchAnimationStore.shared.activeAnimationID = item.id
+            uiBridge.showToast("已导入启动动画「\(item.name)」")
+
+        case "guanyeloader":
+            let item = try LoadingAnimationStore.shared.importFile(from: url)
+            LoadingAnimationStore.shared.activeAnimationID = item.id
+            uiBridge.showToast("已导入加载动画「\(item.name)」")
+
+        case "guanyewidget":
+            let data = try SystemFilePicker.readFileData(from: url)
+            let widget = try JournalWidgetStore.shared.importWidget(from: data, addToBoard: true)
+            uiBridge.showToast("已导入手帐小组件「\(widget.name)」")
 
         case "ttf", "otf", "ttc":
             let font = try CustomFontManager.importFont(from: url)

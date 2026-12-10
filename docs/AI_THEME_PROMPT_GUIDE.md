@@ -1,6 +1,6 @@
 # 观页（NovelReader）全量自定义主题 AI 生成提示词指南
 
-> 本文档严格对照 `ThemePack` (Schema v4)、`ReaderCSSStyleSheet`、`ReaderSVGRenderer`、`ThemeIconSlot` (39 槽位)、`ThemeArchiveService` (`.qtheme`)、`.guanyesplash`、`.guanyeloader` 源码编写。
+> 本文档严格对照 `ThemePack` (Schema v4)、`ReaderCSSStyleSheet`、`ReaderSVGRenderer`、`ThemeIconSlot` (40 槽位)、`ThemeArchiveService` (`.qtheme`)、`.guanyesplash`、`.guanyeloader` 源码编写。
 > 你可以直接**复制「一、开箱即用 AI 提示词」**发给任意大模型（ChatGPT / Claude / Gemini），也可以把**整份文档作为附件/上下文**丢给 AI，让它一次性输出可直接导入观页的全量自定义主题。
 
 ---
@@ -26,7 +26,7 @@
    - `commentStyle` + `commentBubbleCSS` + `godCommentCSS`：段评气泡与神评卡片的兜底配置 + 完整 CSS/SVG 样式（含 `.comment-bubble`、`.god-comment`、`.god-comment-tag`、`.god-comment-text` 与深色适配）
    - `headerFooter`：页眉左中右 + 页脚左中右 6 个槽位、`fontSize`、`opacity`、`showHeaderDivider`、`chromeStyle`、`progressBarStyle`
    - `typographyPreset`：正文字体、字号、行距、段距、字距、上下左右独立边距、首行缩进、对齐方式
-   - `iconOverrides`：覆盖全部 **39 个图标槽位**（使用合法的 iOS SF Symbols 名称，确保风格统一）
+   - `iconOverrides`：覆盖全部 **40 个图标槽位**（含底部导航栏「手账」`tabJournal`；仅使用 iOS 官方真实存在的 SF Symbols 名称，严禁编造不存在的符号名）
 2. （可选加分）再分别输出 2 个独立离线动效 JSON：
    - 配套启动动画 `launch.guanyesplash`（`kind: "htmlBundle"`，纯内联 HTML+CSS+SVG，严禁任何外链）
    - 配套加载动画 `loader.guanyeloader`（`kind: "htmlBundle"`，纯内联 HTML+CSS+SVG，严禁任何外链）
@@ -60,7 +60,7 @@
 | `commentStyle` | `Object` | 是 | 段评与神评结构化配置（含 `minHotCommentCount` 阈值） |
 | `headerFooter` | `Object` | 是 | 阅读器页眉页脚 6 槽位与进度条样式 |
 | `typographyPreset` | `Object?` | 建议填 | 联动正文排版预设（字号、行段字距、四向边距等） |
-| `iconOverrides` | `Map` | 建议填 | 39 个交互图标槽位覆盖字典（Key 见第三章） |
+| `iconOverrides` | `Map` | 建议填 | 40 个交互图标槽位覆盖字典（Key 见第三章） |
 | `chapterTitleCSS` | `String?` | 建议填 | 章节标题自定义 CSS（含 `.chapter-kicker` 与内联 SVG） |
 | `commentBubbleCSS` | `String?` | 建议填 | 段评气泡自定义 CSS（支持 9-slice SVG `svg-cap-insets`） |
 | `godCommentCSS` | `String?` | 建议填 | 神评卡片自定义 CSS（含 `.god-comment-tag` / `.god-comment-text`） |
@@ -227,7 +227,7 @@
 
 ---
 
-## 三、`iconOverrides` 全量 39 个图标槽位清单
+## 三、`iconOverrides` 全量 40 个图标槽位清单
 
 每个槽位的值格式为：
 ```json
@@ -237,15 +237,16 @@
   "useOriginalColors": false
 }
 ```
-- **纯 JSON 主题**：只填 `symbolName`（合法的 iOS SF Symbols 名称），`imageFilename` 填 `null`。
+- **纯 JSON 主题**：只填 `symbolName`（必须是 iOS 官方真实存在的 SF Symbols 名称，严禁杜撰不存在的符号如 `compass`/`anchor`/`scroll`；若填错观页会自动兜底回退为默认图标），`imageFilename` 填 `null`。
 - **`.qtheme` ZIP 主题**：可把自定义透明 PNG 放到 `assets/icon_xxx.png`，填 `"imageFilename": "icon_xxx.png"`；彩色贴纸图标设 `"useOriginalColors": true`，单色剪影跟随主题强调色设 `false`。
 
-### 全部 39 个精确 Key（按分组）
+### 全部 40 个精确 Key（按分组）
 
 | 分组 | 精确 Key | 界面位置 | 默认 SF Symbol |
 | :--- | :--- | :--- | :--- |
-| **底部导航（4）** | `tabBookshelf` | 书架 | `books.vertical.fill` |
+| **底部导航（5）** | `tabBookshelf` | 书架 | `books.vertical.fill` |
 | | `tabDiscover` | 发现 | `safari` |
+| | `tabJournal` | 手账 | `chart.bar.xaxis` |
 | | `tabSettings` | 设置 | `gearshape` |
 | | `tabSearch` | 搜索 | `magnifyingglass` |
 | **书架与发现（4）** | `bookshelfImport` | 导入书籍 | `plus` |
@@ -518,6 +519,7 @@
   "iconOverrides": {
     "tabBookshelf": { "symbolName": "book.closed.fill", "imageFilename": null, "useOriginalColors": false },
     "tabDiscover": { "symbolName": "safari.fill", "imageFilename": null, "useOriginalColors": false },
+    "tabJournal": { "symbolName": "chart.bar.xaxis", "imageFilename": null, "useOriginalColors": false },
     "tabSettings": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
     "tabSearch": { "symbolName": "magnifyingglass", "imageFilename": null, "useOriginalColors": false },
     "bookshelfImport": { "symbolName": "plus.circle.fill", "imageFilename": null, "useOriginalColors": false },

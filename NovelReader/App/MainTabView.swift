@@ -138,7 +138,7 @@ struct MainTabView: View {
             switch self {
             case .bookshelf: return .tabBookshelf
             case .discover: return .tabDiscover
-            case .journal: return .bookshelfStats
+            case .journal: return .tabJournal
             case .settings: return .tabSettings
             case .search: return .tabSearch
             }

@@ -260,7 +260,7 @@ extension ThemeStudioView {
             Spacer(minLength: 2)
 
             HStack(spacing: 0) {
-                ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabSettings], id: \.self) { slot in
+                ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings], id: \.self) { slot in
                     ThemeSlotIconView(slot: slot, size: 9, weight: .semibold, explicitPack: pack)
                         .foregroundStyle(slot == .tabBookshelf ? cardPalette.accent : cardPalette.inkMuted)
                         .frame(maxWidth: .infinity)

@@ -652,8 +652,17 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 39 icon slots remain available (including every Level-1 Settings row)
-        #expect(ThemeIconSlot.allCases.count == 39)
+        // All 40 icon slots remain available (including 5 tab-bar slots with tabJournal + every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 40)
+
+        // Verify tabJournal falls back to legacy bookshelfStats and invalid AI-hallucinated SF Symbols never go blank
+        var legacyPack = ThemePack(name: "旧主题兜底")
+        legacyPack.iconOverrides[ThemeIconSlot.bookshelfStats.rawValue] = ThemeIconOverride(symbolName: "calendar")
+        #expect(ThemeIconSlot.tabJournal.resolvedSymbolName(in: legacyPack) == "calendar")
+
+        var invalidPack = ThemePack(name: "AI错名兜底")
+        invalidPack.iconOverrides[ThemeIconSlot.tabJournal.rawValue] = ThemeIconOverride(symbolName: "not.a.real.sf.symbol.xyz")
+        #expect(ThemeIconSlot.tabJournal.resolvedSymbolName(in: invalidPack) == ThemeIconSlot.tabJournal.defaultSymbol)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {

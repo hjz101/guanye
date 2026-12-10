@@ -15,6 +15,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     // Tab Bar
     case tabBookshelf
     case tabDiscover
+    case tabJournal
     case tabSettings
     case tabSearch
 
@@ -63,7 +64,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var group: ThemeIconGroup {
         switch self {
-        case .tabBookshelf, .tabDiscover, .tabSettings, .tabSearch:
+        case .tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch:
             return .tabBar
         case .bookshelfImport, .bookshelfRadar, .bookshelfStats, .discoverFilter:
             return .bookshelf
@@ -83,6 +84,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf: return "书架"
         case .tabDiscover: return "发现"
+        case .tabJournal: return "手账"
         case .tabSettings: return "设置"
         case .tabSearch: return "搜索"
         case .bookshelfImport: return "导入书籍"
@@ -127,6 +129,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf: return "books.vertical.fill"
         case .tabDiscover: return "safari"
+        case .tabJournal: return "chart.bar.xaxis"
         case .tabSettings: return "gearshape"
         case .tabSearch: return "magnifyingglass"
         case .bookshelfImport: return "plus"
@@ -173,6 +176,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["books.vertical.fill", "books.vertical", "book.closed.fill", "book.pages", "text.book.closed.fill", "bookmark.square.fill"]
         case .tabDiscover:
             return ["safari", "safari.fill", "flame", "flame.fill", "sparkles", "globe.asia.australia.fill"]
+        case .tabJournal:
+            return ["chart.bar.xaxis", "book.pages.fill", "calendar", "flame.fill", "note.text", "clock.fill"]
         case .tabSettings:
             return ["gearshape", "gearshape.fill", "slider.horizontal.3", "paintpalette.fill", "wrench.and.screwdriver.fill", "switch.2"]
         case .tabSearch:
@@ -271,6 +276,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
             return [
                 ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: "book.closed.fill"),
                 ThemeIconSlot.tabDiscover.rawValue: ThemeIconOverride(symbolName: "safari.fill"),
+                ThemeIconSlot.tabJournal.rawValue: ThemeIconOverride(symbolName: "chart.bar.xaxis"),
                 ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: "gearshape.fill"),
                 ThemeIconSlot.tabSearch.rawValue: ThemeIconOverride(symbolName: "text.magnifyingglass"),
                 ThemeIconSlot.readerAutoPage.rawValue: ThemeIconOverride(symbolName: "play.circle.fill"),
@@ -285,6 +291,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
             return [
                 ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: "bookmark.square.fill"),
                 ThemeIconSlot.tabDiscover.rawValue: ThemeIconOverride(symbolName: "sparkles"),
+                ThemeIconSlot.tabJournal.rawValue: ThemeIconOverride(symbolName: "book.pages.fill"),
                 ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: "slider.horizontal.3"),
                 ThemeIconSlot.tabSearch.rawValue: ThemeIconOverride(symbolName: "magnifyingglass.circle.fill"),
                 ThemeIconSlot.readerBack.rawValue: ThemeIconOverride(symbolName: "chevron.left.circle.fill"),
@@ -298,6 +305,55 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
                 ThemeIconSlot.settingsWiFi.rawValue: ThemeIconOverride(symbolName: "wifi.circle.fill")
             ]
         }
+    }
+}
+
+extension ThemeIconSlot {
+    private static let symbolValidityLock = NSLock()
+    nonisolated(unsafe) private static var symbolValidityCache: [String: Bool] = [:]
+
+    /// Validates that an SF Symbol actually exists on this iOS runtime so AI-generated
+    /// or typo'd symbol names never render blank icons.
+    static func isValidSystemSymbol(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        symbolValidityLock.lock()
+        if let cached = symbolValidityCache[trimmed] {
+            symbolValidityLock.unlock()
+            return cached
+        }
+        symbolValidityLock.unlock()
+
+        let valid = UIImage(systemName: trimmed) != nil
+        symbolValidityLock.lock()
+        symbolValidityCache[trimmed] = valid
+        symbolValidityLock.unlock()
+        return valid
+    }
+
+    /// Resolves the active `ThemeIconOverride` for this slot, allowing `tabJournal` to
+    /// fall back seamlessly to legacy `bookshelfStats` overrides on older theme packs.
+    func resolvedOverride(in pack: ThemePack) -> ThemeIconOverride? {
+        if let direct = pack.iconOverrides[rawValue] {
+            return direct
+        }
+        if self == .tabJournal {
+            return pack.iconOverrides[ThemeIconSlot.bookshelfStats.rawValue]
+        }
+        return nil
+    }
+
+    /// Resolves a guaranteed-valid SF Symbol name for this slot (falling back to `fallback`
+    /// or `defaultSymbol` if a theme override specifies an unrecognized SF Symbol name).
+    func resolvedSymbolName(in pack: ThemePack, fallback: String? = nil) -> String {
+        if let customSymbol = resolvedOverride(in: pack)?.symbolName,
+           Self.isValidSystemSymbol(customSymbol) {
+            return customSymbol.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let fallback, Self.isValidSystemSymbol(fallback) {
+            return fallback
+        }
+        return defaultSymbol
     }
 }
 
@@ -315,9 +371,12 @@ struct ThemeSlotIconView: View {
     /// Optional explicit pack override (used inside ThemeEditor previews).
     var explicitPack: ThemePack? = nil
 
+    private var activePack: ThemePack {
+        explicitPack ?? themeManager.effectivePack(for: colorScheme)
+    }
+
     private var activeOverride: ThemeIconOverride? {
-        let pack = explicitPack ?? themeManager.effectivePack(for: colorScheme)
-        return pack.iconOverrides[slot.rawValue]
+        slot.resolvedOverride(in: activePack)
     }
 
     var body: some View {
@@ -329,12 +388,7 @@ struct ThemeSlotIconView: View {
                 .scaledToFit()
                 .frame(width: size + 2, height: size + 2)
         } else {
-            let symbolName: String = {
-                if let customSymbol = activeOverride?.symbolName, !customSymbol.isEmpty {
-                    return customSymbol
-                }
-                return fallbackSymbol ?? slot.defaultSymbol
-            }()
+            let symbolName = slot.resolvedSymbolName(in: activePack, fallback: fallbackSymbol)
             Image(systemName: symbolName)
                 .font(.system(size: size, weight: weight))
         }
@@ -351,9 +405,12 @@ struct SettingsThemedIconBadge: View {
     let palette: AppSkinPalette
     var explicitPack: ThemePack? = nil
 
+    private var activePack: ThemePack {
+        explicitPack ?? themeManager.effectivePack(for: colorScheme)
+    }
+
     private var activeOverride: ThemeIconOverride? {
-        let pack = explicitPack ?? themeManager.effectivePack(for: colorScheme)
-        return pack.iconOverrides[slot.rawValue]
+        slot.resolvedOverride(in: activePack)
     }
 
     var body: some View {
@@ -368,9 +425,7 @@ struct SettingsThemedIconBadge: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .frame(width: 30, height: 30)
         } else {
-            let symbolName = (activeOverride?.symbolName?.isEmpty == false)
-                ? (activeOverride?.symbolName ?? slot.defaultSymbol)
-                : slot.defaultSymbol
+            let symbolName = slot.resolvedSymbolName(in: activePack)
             let badgeStyle = palette.settingsCard.iconBadgeStyle
 
             Group {
@@ -416,7 +471,8 @@ struct ThemeTabLabel: View {
     let slot: ThemeIconSlot
 
     var body: some View {
-        let ov = themeManager.effectivePack(for: colorScheme).iconOverrides[slot.rawValue]
+        let pack = themeManager.effectivePack(for: colorScheme)
+        let ov = slot.resolvedOverride(in: pack)
         if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
             Label {
                 Text(title)
@@ -424,8 +480,7 @@ struct ThemeTabLabel: View {
                 Image(uiImage: scaled)
             }
         } else {
-            let symbol = (ov?.symbolName?.isEmpty == false) ? ov!.symbolName! : slot.defaultSymbol
-            Label(title, systemImage: symbol)
+            Label(title, systemImage: slot.resolvedSymbolName(in: pack))
         }
     }
 }
@@ -440,7 +495,8 @@ struct ThemeMenuLabel: View {
     var fallbackSymbol: String? = nil
 
     var body: some View {
-        let ov = themeManager.effectivePack(for: colorScheme).iconOverrides[slot.rawValue]
+        let pack = themeManager.effectivePack(for: colorScheme)
+        let ov = slot.resolvedOverride(in: pack)
         if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
             Label {
                 Text(title)
@@ -448,8 +504,7 @@ struct ThemeMenuLabel: View {
                 Image(uiImage: scaled)
             }
         } else {
-            let symbol = (ov?.symbolName?.isEmpty == false) ? ov!.symbolName! : (fallbackSymbol ?? slot.defaultSymbol)
-            Label(title, systemImage: symbol)
+            Label(title, systemImage: slot.resolvedSymbolName(in: pack, fallback: fallbackSymbol))
         }
     }
 }

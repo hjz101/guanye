@@ -1,5 +1,199 @@
+import SQLite3
 import SwiftData
 import SwiftUI
+
+enum SwiftDataStoreResolver {
+    private static let trackedTables = [
+        "ZBOOK",
+        "ZBOOKSOURCERECORD",
+        "ZREADINGSESSION",
+        "ZLOCALREADERNOTE",
+        "ZREPLACERULE",
+        "ZBOOKMARK"
+    ]
+
+    static func defaultSandboxStoreURL(fileManager: FileManager = .default) -> URL {
+        let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL.applicationSupportDirectory
+        return appSupport.appendingPathComponent("default.store")
+    }
+
+    static func defaultLegacyCandidateURLs(
+        schema: Schema,
+        sandboxURL: URL,
+        fileManager: FileManager = .default,
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) -> [URL] {
+        var candidates: [URL] = []
+        let automaticURL = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false).url
+        candidates.append(automaticURL)
+
+        var groupIDs = ["group.com.novelreader.app"]
+        if let bundleIdentifier, !bundleIdentifier.isEmpty {
+            groupIDs.append("group.\(bundleIdentifier)")
+        }
+        for groupID in groupIDs {
+            if let container = fileManager.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+                candidates.append(
+                    container
+                        .appendingPathComponent("Library", isDirectory: true)
+                        .appendingPathComponent("Application Support", isDirectory: true)
+                        .appendingPathComponent("default.store")
+                )
+            }
+        }
+
+        let canonicalPath = sandboxURL.standardizedFileURL.path
+        var seen = Set<String>([canonicalPath])
+        return candidates.filter { url in
+            let path = url.standardizedFileURL.path
+            return seen.insert(path).inserted
+        }
+    }
+
+    /// Pins SwiftData to App Sandbox (`Library/Application Support/default.store`) so re-signing
+    /// with different App Group entitlements never silently switches to an empty database.
+    /// If Sandbox is empty while an accessible App Group store has user data, copies it over safely.
+    static func resolveCanonicalStoreURL(
+        sandboxURL: URL,
+        candidateLegacyURLs: [URL],
+        fileManager: FileManager = .default
+    ) -> URL {
+        let parentDir = sandboxURL.deletingLastPathComponent()
+        try? fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
+
+        if countUserRecords(at: sandboxURL, fileManager: fileManager) > 0 {
+            return sandboxURL
+        }
+
+        var bestLegacy: (url: URL, count: Int)?
+        for legacyURL in candidateLegacyURLs {
+            guard legacyURL.standardizedFileURL.path != sandboxURL.standardizedFileURL.path else { continue }
+            let count = countUserRecords(at: legacyURL, fileManager: fileManager)
+            if count > 0, count > (bestLegacy?.count ?? 0) {
+                bestLegacy = (legacyURL, count)
+            }
+        }
+
+        guard let source = bestLegacy else {
+            return sandboxURL
+        }
+
+        if migrateSQLiteStore(from: source.url, to: sandboxURL, fileManager: fileManager) {
+            return sandboxURL
+        }
+        return source.url
+    }
+
+    static func countUserRecords(at storeURL: URL, fileManager: FileManager = .default) -> Int {
+        guard fileManager.fileExists(atPath: storeURL.path) else { return 0 }
+        var db: OpaquePointer?
+        let openResult = sqlite3_open_v2(storeURL.path, &db, SQLITE_OPEN_READWRITE, nil)
+        if openResult != SQLITE_OK {
+            if db != nil { sqlite3_close(db); db = nil }
+            guard sqlite3_open_v2(storeURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+                if db != nil { sqlite3_close(db) }
+                return 0
+            }
+        }
+        defer { sqlite3_close(db) }
+
+        var total = 0
+        for table in trackedTables {
+            var stmt: OpaquePointer?
+            let sql = "SELECT COUNT(*) FROM \"\(table)\";"
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                if sqlite3_step(stmt) == SQLITE_ROW {
+                    total += Int(sqlite3_column_int64(stmt, 0))
+                }
+            }
+            sqlite3_finalize(stmt)
+        }
+        return total
+    }
+
+    private static func migrateSQLiteStore(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        fileManager: FileManager
+    ) -> Bool {
+        let stagingURL = destinationURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("default.store.migrating")
+        removeStoreSidecars(for: stagingURL, fileManager: fileManager)
+        try? fileManager.removeItem(at: stagingURL)
+
+        var srcDB: OpaquePointer?
+        var dstDB: OpaquePointer?
+        var openSrc = sqlite3_open_v2(sourceURL.path, &srcDB, SQLITE_OPEN_READWRITE, nil)
+        if openSrc != SQLITE_OK {
+            if srcDB != nil { sqlite3_close(srcDB); srcDB = nil }
+            openSrc = sqlite3_open_v2(sourceURL.path, &srcDB, SQLITE_OPEN_READONLY, nil)
+        }
+        guard openSrc == SQLITE_OK, let srcDB else {
+            if srcDB != nil { sqlite3_close(srcDB) }
+            return false
+        }
+        defer { sqlite3_close(srcDB) }
+
+        guard sqlite3_open_v2(
+            stagingURL.path,
+            &dstDB,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+            nil
+        ) == SQLITE_OK, let dstDB else {
+            if dstDB != nil { sqlite3_close(dstDB) }
+            try? fileManager.removeItem(at: stagingURL)
+            return false
+        }
+
+        let backupOK: Bool
+        if let backup = sqlite3_backup_init(dstDB, "main", srcDB, "main") {
+            let stepResult = sqlite3_backup_step(backup, -1)
+            let finishResult = sqlite3_backup_finish(backup)
+            backupOK = (stepResult == SQLITE_DONE) && (finishResult == SQLITE_OK)
+        } else {
+            backupOK = false
+        }
+        sqlite3_close(dstDB)
+
+        guard backupOK, countUserRecords(at: stagingURL, fileManager: fileManager) > 0 else {
+            removeStoreSidecars(for: stagingURL, fileManager: fileManager)
+            try? fileManager.removeItem(at: stagingURL)
+            return false
+        }
+
+        let backupEmptyURL = destinationURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("default.store.empty-backup")
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            try? fileManager.removeItem(at: backupEmptyURL)
+            try? fileManager.moveItem(at: destinationURL, to: backupEmptyURL)
+        }
+        removeStoreSidecars(for: destinationURL, fileManager: fileManager)
+
+        do {
+            try fileManager.moveItem(at: stagingURL, to: destinationURL)
+            removeStoreSidecars(for: stagingURL, fileManager: fileManager)
+            return true
+        } catch {
+            if fileManager.fileExists(atPath: backupEmptyURL.path),
+               !fileManager.fileExists(atPath: destinationURL.path) {
+                try? fileManager.moveItem(at: backupEmptyURL, to: destinationURL)
+            }
+            removeStoreSidecars(for: stagingURL, fileManager: fileManager)
+            try? fileManager.removeItem(at: stagingURL)
+            return false
+        }
+    }
+
+    private static func removeStoreSidecars(for storeURL: URL, fileManager: FileManager) {
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = URL(fileURLWithPath: storeURL.path + suffix)
+            try? fileManager.removeItem(at: sidecar)
+        }
+    }
+}
 
 @main
 struct NovelReaderApp: App {
@@ -49,7 +243,21 @@ struct NovelReaderApp: App {
         #if DEBUG
         inMemory = FeatureUITestFixture.enabled
         #endif
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory)
+        let configuration: ModelConfiguration
+        if inMemory {
+            configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        } else {
+            let sandboxURL = SwiftDataStoreResolver.defaultSandboxStoreURL()
+            let legacyURLs = SwiftDataStoreResolver.defaultLegacyCandidateURLs(
+                schema: schema,
+                sandboxURL: sandboxURL
+            )
+            let resolvedURL = SwiftDataStoreResolver.resolveCanonicalStoreURL(
+                sandboxURL: sandboxURL,
+                candidateLegacyURLs: legacyURLs
+            )
+            configuration = ModelConfiguration(schema: schema, url: resolvedURL, cloudKitDatabase: .none)
+        }
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
         } catch {

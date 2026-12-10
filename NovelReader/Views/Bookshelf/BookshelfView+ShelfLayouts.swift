@@ -264,8 +264,9 @@ extension BookshelfView {
     // MARK: - Wooden Bookshelf Ledges (3 books per plank)
 
     var woodenShelfGrid: some View {
-        let chunked = stride(from: 0, to: filteredBooks.count, by: 3).map { start in
-            Array(filteredBooks[start..<min(start + 3, filteredBooks.count)])
+        let list = filteredBooks
+        let chunked = stride(from: 0, to: list.count, by: 3).map { start in
+            Array(list[start..<min(start + 3, list.count)])
         }
 
         return LazyVStack(alignment: .leading, spacing: 14) {
@@ -319,13 +320,14 @@ extension BookshelfView {
     }
 
     var linenListSection: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        let list = filteredBooks
+        return LazyVStack(alignment: .leading, spacing: 12) {
             shelfSectionHeader
 
-            if filteredBooks.isEmpty {
+            if list.isEmpty {
                 emptyFilteredShelfView
             } else {
-                ForEach(filteredBooks) { book in
+                ForEach(list) { book in
                     let isSelected = selectedBookIDs.contains(book.id)
                     Button {
                         if isBatchEditing {

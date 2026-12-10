@@ -71,28 +71,25 @@ extension ReaderView {
                         if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
                     }
 
-                // Chapter-level 本章说 card
-                Button {
-                    activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
-                } label: {
-                    let chapterAnchor = vm.chapterCommentAnchor()
-                    HStack(spacing: 8) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .foregroundStyle(accentColor)
-                        Text(chapterAnchor.count > 0 ? "本章说 · \(chapterAnchor.count) 条热评与书评" : "本章说 · 写下你的本章书评")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(settings.effectiveTextColor)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(settings.effectiveTextColor.opacity(0.5))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(settings.effectiveTextColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                // Chapter-level 本章说 customizable glass bar with inline hot comment previews
+                let chapterAnchor = vm.chapterCommentAnchor()
+                let localChapterNotes = vm.localNotes(for: -1).map(\.content)
+                let hotPreviews = vm.chapterComments.hotCommentPreviews(
+                    limit: cStyle.chapterBar.previewCount,
+                    localNotes: localChapterNotes
+                )
+                ChapterEndCommentsGlassCard(
+                    config: cStyle.chapterBar,
+                    totalCount: chapterAnchor.count,
+                    previews: hotPreviews,
+                    palette: palette,
+                    paperColor: settings.effectiveBackgroundColor,
+                    inkColor: settings.effectiveTextColor,
+                    isDark: settings.effectiveIsDark
+                ) {
+                    activeCommentSelection = vm.commentSelection(for: chapterAnchor)
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 12)
+                .padding(.top, 14)
 
                 HStack(spacing: 14) {
                     Button {

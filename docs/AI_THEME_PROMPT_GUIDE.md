@@ -171,6 +171,26 @@
 | `bubbleShowIcon` | `Bool` | `true` / `false` | 是否显示段评图标 |
 | `minHotCommentCount` | `Int` | `≥ 1` | 热门段评显示阈值（默认 `1`） |
 | `godCommentStyle` | `Enum` | `"accentBar"` \| `"tintedCard"` \| `"classicBox"` | 兜底神评样式（竖线引用 / 淡底卡片 / 古籍批注框） |
+| `chapterBar` | `Object` | 可选，见下表 | 章末「本章说」液态玻璃热评预览栏（默认开启，直接展示前 N 条热评，点击展开） |
+
+#### `commentStyle.chapterBar` 字段表
+
+| 字段 | 类型 | 取值范围 / 枚举 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `isEnabled` | `Bool` | `true` / `false` | 是否启用玻璃热评栏（默认 `true`；关闭恢复单行 `〔 本章说 〕`） |
+| `style` | `Enum` | `"liquidGlass"` \| `"frostedCard"` \| `"paperCard"` \| `"minimalBanner"` | 玻璃材质风格（液态玻璃 / 磨砂卡片 / 纸面卡片 / 极简横条） |
+| `previewCount` | `Int` | `0` – `5` | 栏内直接展示的热评条数（默认 `3`） |
+| `cornerRadius` | `Double` | `6` – `28` | 玻璃圆角 pt（默认 `18`） |
+| `fillOpacity` | `Double` | `0.08` – `1.0` | 玻璃填充透明度（默认 `0.62`） |
+| `fillColorHex` | `String?` | `#RRGGBB` | 自定义玻璃染色底色（`null` 自动适配浅/深玻璃） |
+| `borderColorHex` | `String?` | `#RRGGBB` | 自定义玻璃边框色（`null` 自动使用高光描边） |
+| `borderWidth` | `Double` | `0.0` – `2.5` | 边框线宽 pt（默认 `0.8`） |
+| `accentColorHex` | `String?` | `#RRGGBB` | 标题与热评计数强调色 |
+| `textColorHex` | `String?` | `#RRGGBB` | 热评正文文字色 |
+| `showAuthorAndLikes` | `Bool` | `true` / `false` | 是否显示作者/神评标签与点赞数（默认 `true`） |
+| `headerTitle` | `String?` | 1–16 字 | 自定义栏目标题（默认 `"本章说"`） |
+| `decorationSVG` | `String?` | 内联 `<svg ...>` | 右上角花装饰矢量图（支持 `var(--accent)`） |
+| `customCSS` | `String?` | 轻量盒模型 CSS | 额外容器样式覆盖 |
 
 ---
 

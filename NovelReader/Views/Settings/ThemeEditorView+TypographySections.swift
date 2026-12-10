@@ -331,6 +331,203 @@ extension ThemeEditorView {
         }
     }
 
+    var chapterBarDeckControls: some View {
+        let bar = session.draft.commentStyle.chapterBar
+        let p = previewPalette
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // 1. Toggle + Style Material
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(isOn: $session.draft.commentStyle.chapterBar.isEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("章末玻璃热评栏")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Text("关闭后恢复为极简「〔 本章说 〕」单行提示")
+                            .font(.caption2)
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                    }
+                }
+                .tint(editorChromePalette.accent)
+
+                if bar.isEnabled {
+                    Divider().opacity(0.22)
+
+                    Text("玻璃材质风格")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+
+                    HStack(spacing: 6) {
+                        ForEach(ChapterCommentBarStyle.allCases) { style in
+                            let selected = (bar.style == style)
+                            Button {
+                                withAnimation(AppMotion.snappy) {
+                                    session.draft.commentStyle.chapterBar.style = style
+                                }
+                            } label: {
+                                Text(style.displayName)
+                                    .font(.caption.weight(selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                    .background(
+                                        selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    labeledSlider(
+                        "展示热评条数",
+                        valueText: bar.previewCount == 0 ? "仅显示标题" : "\(bar.previewCount) 条"
+                    ) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(session.draft.commentStyle.chapterBar.previewCount) },
+                                set: { session.draft.commentStyle.chapterBar.previewCount = Int($0.rounded()) }
+                            ),
+                            in: 0...5,
+                            step: 1
+                        )
+                        .tint(editorChromePalette.accent)
+                    }
+
+                    Toggle(isOn: $session.draft.commentStyle.chapterBar.showAuthorAndLikes) {
+                        Text("显示作者/神评标签与点赞数")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                    }
+                    .tint(editorChromePalette.accent)
+                }
+            }
+            .padding(12)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            if bar.isEnabled {
+                // 2. Geometry, Transparency & Colors
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("圆角、通透度与配色")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+
+                    labeledSlider("玻璃圆角", valueText: "\(Int(bar.cornerRadius)) pt") {
+                        Slider(value: $session.draft.commentStyle.chapterBar.cornerRadius, in: 6...28, step: 1)
+                            .tint(editorChromePalette.accent)
+                    }
+
+                    labeledSlider("玻璃填充透明度", valueText: "\(Int((bar.fillOpacity * 100).rounded()))%") {
+                        Slider(value: $session.draft.commentStyle.chapterBar.fillOpacity, in: 0.10...1.0, step: 0.05)
+                            .tint(editorChromePalette.accent)
+                    }
+
+                    labeledSlider("边框线宽", valueText: String(format: "%.1f pt", bar.borderWidth)) {
+                        Slider(value: $session.draft.commentStyle.chapterBar.borderWidth, in: 0...2.5, step: 0.2)
+                            .tint(editorChromePalette.accent)
+                    }
+
+                    optionalColorPickerRow(
+                        title: "玻璃染色底色",
+                        hex: $session.draft.commentStyle.chapterBar.fillColorHex,
+                        fallbackColor: p.cardSurface
+                    )
+                    optionalColorPickerRow(
+                        title: "玻璃边框色",
+                        hex: $session.draft.commentStyle.chapterBar.borderColorHex,
+                        fallbackColor: p.cardBorder
+                    )
+                    optionalColorPickerRow(
+                        title: "标题与热评强调色",
+                        hex: $session.draft.commentStyle.chapterBar.accentColorHex,
+                        fallbackColor: p.accent
+                    )
+                    optionalColorPickerRow(
+                        title: "热评文字色",
+                        hex: $session.draft.commentStyle.chapterBar.textColorHex,
+                        fallbackColor: p.inkPrimary
+                    )
+                }
+                .padding(12)
+                .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                // 3. Header Title, SVG Ornament & Reset
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("栏目标题与 SVG 装饰")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+
+                    HStack(spacing: 8) {
+                        Text("标题文字")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        TextField("默认：本章说", text: Binding(
+                            get: { session.draft.commentStyle.chapterBar.headerTitle ?? "" },
+                            set: { val in
+                                let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                                session.draft.commentStyle.chapterBar.headerTitle = trimmed.isEmpty ? nil : String(trimmed.prefix(16))
+                            }
+                        ))
+                        .font(.caption)
+                        .textFieldStyle(.roundedBorder)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            assetPickerRequest = AssetPickerRequest(
+                                kind: .svg,
+                                title: "选择本章说玻璃栏角花 SVG",
+                                selectedFilename: nil
+                            ) { asset in
+                                if let xml = asset.svgContent, !xml.isEmpty {
+                                    session.draft.commentStyle.chapterBar.decorationSVG = xml
+                                    feedbackNotice = "已为本章说栏套用角花「\(asset.name)」"
+                                }
+                            }
+                        } label: {
+                            Label(
+                                bar.decorationSVG == nil ? "从素材库选 SVG 装饰" : "更换 SVG 装饰",
+                                systemImage: "scribble.variable"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.primaryButtonFg)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(editorChromePalette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        if bar.decorationSVG != nil {
+                            Button("清除角花") {
+                                session.draft.commentStyle.chapterBar.decorationSVG = nil
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(editorChromePalette.destructiveInk)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 36)
+                            .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            session.draft.commentStyle.chapterBar = .default
+                            feedbackNotice = "已恢复本章说玻璃栏默认样式"
+                        }
+                    } label: {
+                        Text("恢复默认玻璃栏样式")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(editorChromePalette.cardElevated.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(12)
+                .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+    }
+
     // MARK: - Reusable Inline CSS + SVG Editor Panel (Auto-Expands Deck on Focus + Asset Library Call)
 
     private func optionalCSSBinding(_ keyPath: WritableKeyPath<ThemePack, String?>) -> Binding<String> {

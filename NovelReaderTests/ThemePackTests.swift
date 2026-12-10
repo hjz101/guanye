@@ -1137,4 +1137,116 @@ struct ThemePackTests {
         #expect(dstLaunch.boundAnimationID(forThemePackID: result.pack.id) == builtInSplash.id)
         #expect(dstLoader.boundAnimationID(forThemePackID: result.pack.id) == builtInLoader.id)
     }
+
+    @Test @MainActor func chapterCommentGlassBarConfigPreviewsPaginationAndFullBoxHitTesting() throws {
+        // 1. Config round-trip & clamping
+        let customBar = ChapterCommentBarThemeConfig(
+            isEnabled: true,
+            style: .liquidGlass,
+            previewCount: 3,
+            cornerRadius: 20,
+            fillOpacity: 0.7,
+            fillColorHex: "#FFF8F0",
+            borderColorHex: "#B83D2B",
+            borderWidth: 1.2,
+            accentColorHex: "#B83D2B",
+            textColorHex: "#2C2621",
+            showAuthorAndLikes: true,
+            headerTitle: "书友热议",
+            decorationSVG: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='6' stroke='var(--accent)'/></svg>"
+        )
+        var pack = ThemePack(name: "章末玻璃测试")
+        pack.commentStyle.chapterBar = customBar
+        let encoded = try JSONEncoder().encode(pack)
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: encoded)
+        #expect(decoded.commentStyle.chapterBar == customBar)
+
+        // 2. Hot comment previews prioritize native chapter comments + inline god comments + deduplicate
+        let bundle = ChapterCommentsBundle(anchors: [
+            CommentAnchor(
+                id: "god-1",
+                paragraphIndex: 0,
+                kind: .godComment,
+                count: 520,
+                previewText: "马蹄南去人北望，气势磅礴。",
+                title: "悬赏神评"
+            ),
+            CommentAnchor(
+                id: "chapter-main",
+                paragraphIndex: -1,
+                kind: .chapter,
+                count: 2403,
+                previewText: "查看本章说",
+                title: "本章说",
+                nativeComments: [
+                    ChapterCommentItem(author: "书友甲", content: "这一章写得太好了", likes: 88, isGodComment: false),
+                    ChapterCommentItem(author: "书友乙", content: "伏笔回收神来之笔", likes: 310, isGodComment: true)
+                ]
+            )
+        ])
+        let previews = bundle.hotCommentPreviews(limit: 3)
+        #expect(previews.count == 3)
+        #expect(previews[0].content == "伏笔回收神来之笔")
+        #expect(previews[1].content == "这一章写得太好了")
+        #expect(previews[2].content == "马蹄南去人北望，气势磅礴。")
+
+        // 3. TextPaginator embeds hot previews inside the customizable chapter glass bar & CoreText renders + hit-tests full box
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 8,
+            paragraphSpacing: 12,
+            horizontalMargin: 20,
+            verticalInsetTop: 40,
+            verticalInsetBottom: 40,
+            theme: .paper,
+            commentStyle: pack.commentStyle
+        )
+        let attributed = TextPaginator.buildAttributedChapter(
+            title: "第33章 星汉",
+            content: "张宪重重颔首不及。",
+            config: config,
+            comments: bundle,
+            showComments: true
+        )
+        let fullText = attributed.string
+        #expect(fullText.contains("书友热议"))
+        #expect(fullText.contains("2403 条热评"))
+        #expect(fullText.contains("伏笔回收神来之笔"))
+        #expect(fullText.contains("马蹄南去人北望"))
+
+        let pageSize = CGSize(width: 390, height: 760)
+        let slices = TextPaginator.paginate(attributedText: attributed, pageSize: pageSize, config: config)
+        let lastSlice = try #require(slices.last)
+        let pageText = TextPaginator.pageAttributedSubstring(from: attributed, range: lastSlice.range)
+        let entry = ReaderPageRenderCache.shared.renderSynchronously(
+            cacheKey: "chapter-bar-test-\(UUID().uuidString)",
+            attributedText: pageText,
+            config: config,
+            size: pageSize,
+            scale: 2,
+            safeTop: 48,
+            safeBottom: 34,
+            highlightedParagraphIndex: nil,
+            paragraphHighlights: [:],
+            ttsSpokenParagraphIndex: nil
+        )
+        #expect(entry.image.cgImage != nil)
+
+        // Tap on the far right side of the glass bar (empty trailing area inside full card width) still hits chapter-main
+        let lines = CTFrameGetLines(entry.ctFrame) as NSArray
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(entry.ctFrame, CFRange(location: 0, length: 0), &origins)
+        let lastOrigin = origins[lines.count - 1]
+        let tapY = (entry.safeTop + entry.drawRect.minY + entry.drawRect.height) - lastOrigin.y
+        let farRightPoint = CGPoint(x: entry.drawRect.maxX - 8, y: tapY)
+        let hitID = CoreTextPageRenderer.commentAnchorID(
+            at: farRightPoint,
+            frame: entry.ctFrame,
+            attributedText: pageText,
+            drawRect: entry.drawRect,
+            safeTop: entry.safeTop
+        )
+        #expect(hitID == "chapter-main")
+    }
 }

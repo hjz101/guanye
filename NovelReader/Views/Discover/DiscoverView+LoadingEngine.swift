@@ -365,9 +365,11 @@ extension DiscoverView {
     }
 
     func openFocusedCategory(_ kind: LegadoExploreKind, from source: LegadoBookSource) {
+        focusedLoadTask?.cancel()
+        focusedLoadGeneration = UUID()
         focusedKind = kind
         focusedPage = 1
-        Task {
+        focusedLoadTask = Task {
             await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: false)
         }
     }
@@ -382,6 +384,8 @@ extension DiscoverView {
         let cache = DiscoverExploreCache.shared
         let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
         let generation = loadGeneration
+        let focusedGen = append ? focusedLoadGeneration : UUID()
+        if !append { focusedLoadGeneration = focusedGen }
 
         if !append && !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
             focusedBooks = cached
@@ -393,11 +397,18 @@ extension DiscoverView {
         isLoadingFocused = true
         focusedError = nil
         if !append { focusedBooks = [] }
-        defer { if loadGeneration == generation { isLoadingFocused = false } }
+        defer {
+            if loadGeneration == generation && focusedLoadGeneration == focusedGen {
+                isLoadingFocused = false
+            }
+        }
 
         do {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: page)
-            guard !Task.isCancelled, loadGeneration == generation else { return }
+            guard !Task.isCancelled,
+                  loadGeneration == generation,
+                  focusedLoadGeneration == focusedGen,
+                  focusedKind?.id == kind.id else { return }
             if append {
                 let existing = Set(focusedBooks.map(\.id))
                 focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
@@ -408,7 +419,10 @@ extension DiscoverView {
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled, loadGeneration == generation else { return }
+            guard !Task.isCancelled,
+                  loadGeneration == generation,
+                  focusedLoadGeneration == focusedGen,
+                  focusedKind?.id == kind.id else { return }
             focusedError = error.localizedDescription
         }
     }

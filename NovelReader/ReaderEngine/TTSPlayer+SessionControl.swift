@@ -78,7 +78,7 @@ extension TTSPlayer {
             }
         } else {
             if anchor.chapterIndex != currentChapterIndex {
-                jumpToChapter(at: anchor.chapterIndex)
+                jumpToChapter(at: anchor.chapterIndex, paragraphIndex: anchor.paragraphIndex)
             } else {
                 jumpToParagraph(anchor.paragraphIndex)
             }

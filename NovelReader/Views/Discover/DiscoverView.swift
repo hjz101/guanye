@@ -81,6 +81,8 @@ struct DiscoverView: View {
     @State var filterOperationID = UUID()
     @State var activeFilterTask: Task<Void, Never>?
     @State var activeReloadTask: Task<Void, Never>?
+    @State var focusedLoadTask: Task<Void, Never>?
+    @State var focusedLoadGeneration = UUID()
     @State var exploreCache = DiscoverExploreCache.shared
 
     var palette: AppSkinPalette {

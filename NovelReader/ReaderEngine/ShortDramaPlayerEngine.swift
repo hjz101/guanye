@@ -46,6 +46,7 @@ final class ShortDramaPlayerEngine {
         var bufferedTime: Double = 0
         var isFirstFrameReady = false
         var didTriggerSkipOutro = false
+        var wantsAutoPlay = false
         var loadEpoch = UUID()
 
         var resolveTask: Task<Void, Never>?
@@ -179,6 +180,7 @@ final class ShortDramaPlayerEngine {
     private var sessionEpoch = UUID()
     private var pendingResumeSeconds: Double?
     private var isPrivacyPaused = false
+    private var wasPlayingBeforeInterruption = false
 
     // Audio session & PiP observers
     private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
@@ -318,6 +320,7 @@ final class ShortDramaPlayerEngine {
             onActiveEpisodeCommitted?(index, existingStream)
 
             if slot.status == .ended {
+                slot.didTriggerSkipOutro = false
                 slot.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                 slot.currentTime = 0
                 slot.status = .ready
@@ -327,6 +330,7 @@ final class ShortDramaPlayerEngine {
                 slot.currentTime = targetResume
             }
 
+            slot.wantsAutoPlay = autoPlay
             if autoPlay {
                 startPlayback(on: slot, item: existingItem)
                 slot.status = (existingItem.status == .readyToPlay) ? .playing : .buffering
@@ -470,7 +474,8 @@ final class ShortDramaPlayerEngine {
         item.audioTimePitchAlgorithm = .timeDomain
         slot.item = item
 
-        installItemObservers(on: item, slot: slot, pendingSeek: seconds, autoPlay: isActive && autoPlay)
+        slot.wantsAutoPlay = isActive && autoPlay
+        installItemObservers(on: item, slot: slot, pendingSeek: seconds)
 
         slot.player.isMuted = !isActive
         slot.player.preventsDisplaySleepDuringVideoPlayback = isActive && autoPlay
@@ -560,10 +565,12 @@ final class ShortDramaPlayerEngine {
             pause()
         } else {
             if slot.status == .ended {
+                slot.didTriggerSkipOutro = false
                 slot.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                 slot.currentTime = 0
             }
             if let item = slot.item {
+                slot.wantsAutoPlay = true
                 startPlayback(on: slot, item: item)
                 slot.status = .playing
                 syncActiveState(from: slot)
@@ -575,6 +582,8 @@ final class ShortDramaPlayerEngine {
 
     func play() {
         guard !isPrivacyPaused, let slot = slots[activeIndex], let item = slot.item else { return }
+        slot.wantsAutoPlay = true
+        wasPlayingBeforeInterruption = false
         startPlayback(on: slot, item: item)
         slot.status = .playing
         syncActiveState(from: slot)
@@ -582,6 +591,8 @@ final class ShortDramaPlayerEngine {
 
     func pause() {
         guard let slot = slots[activeIndex] else { return }
+        slot.wantsAutoPlay = false
+        wasPlayingBeforeInterruption = false
         slot.player.pause()
         slot.player.preventsDisplaySleepDuringVideoPlayback = false
         slot.status = .paused
@@ -596,6 +607,9 @@ final class ShortDramaPlayerEngine {
         let tolerance: CMTime = accurate ? .zero : CMTime(seconds: 0.25, preferredTimescale: 600)
         slot.player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
         slot.currentTime = clamped
+        if !Self.shouldTriggerSkipOutro(currentTime: clamped, duration: slot.duration, skipOutroSeconds: skipOutroSeconds) {
+            slot.didTriggerSkipOutro = false
+        }
         if slot.episodeIndex == activeIndex {
             currentTime = clamped
         }
@@ -612,6 +626,7 @@ final class ShortDramaPlayerEngine {
 
     func pauseForPrivacyLock() {
         isPrivacyPaused = true
+        wasPlayingBeforeInterruption = false
         if activeStream != nil, currentTime > 0 {
             pendingResumeSeconds = currentTime
         }
@@ -632,6 +647,7 @@ final class ShortDramaPlayerEngine {
 
     func teardown() {
         isPrivacyPaused = false
+        wasPlayingBeforeInterruption = false
         pendingResumeSeconds = nil
         episodePositions.removeAll()
         invalidateAllSlots(clearStreams: true)
@@ -737,7 +753,6 @@ final class ShortDramaPlayerEngine {
         slotIndex: Int,
         epoch: UUID,
         pendingSeek: Double?,
-        autoPlay: Bool,
         engine: ShortDramaPlayerEngine
     ) -> NSKeyValueObservation {
         item.observe(\.status, options: [.initial, .new]) { [weak engine] observedItem, _ in
@@ -751,8 +766,7 @@ final class ShortDramaPlayerEngine {
                     itemDuration: itemDuration,
                     slotIndex: slotIndex,
                     epoch: epoch,
-                    pendingSeek: pendingSeek,
-                    autoPlay: autoPlay
+                    pendingSeek: pendingSeek
                 )
             }
         }
@@ -802,8 +816,7 @@ final class ShortDramaPlayerEngine {
         itemDuration: Double,
         slotIndex: Int,
         epoch: UUID,
-        pendingSeek: Double?,
-        autoPlay: Bool
+        pendingSeek: Double?
     ) {
         guard let liveSlot = slots[slotIndex],
               liveSlot.loadEpoch == epoch else { return }
@@ -825,7 +838,7 @@ final class ShortDramaPlayerEngine {
                 liveSlot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
             }
             if activeIndex == slotIndex && !isPrivacyPaused {
-                if autoPlay, let currentItem = liveSlot.player.currentItem {
+                if liveSlot.wantsAutoPlay, let currentItem = liveSlot.player.currentItem {
                     startPlayback(on: liveSlot, item: currentItem)
                     liveSlot.status = .playing
                 } else {
@@ -884,8 +897,7 @@ final class ShortDramaPlayerEngine {
     private func installItemObservers(
         on item: AVPlayerItem,
         slot: EpisodeSlot,
-        pendingSeek: Double?,
-        autoPlay: Bool
+        pendingSeek: Double?
     ) {
         let slotIndex = slot.episodeIndex
         let epoch = slot.loadEpoch
@@ -895,7 +907,6 @@ final class ShortDramaPlayerEngine {
             slotIndex: slotIndex,
             epoch: epoch,
             pendingSeek: pendingSeek,
-            autoPlay: autoPlay,
             engine: self
         )
         slot.durationObservation = Self.observeItemDuration(item, slotIndex: slotIndex, epoch: epoch, engine: self)
@@ -950,11 +961,15 @@ final class ShortDramaPlayerEngine {
                       let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
                 switch type {
                 case .began:
-                    if self.isPlaying {
+                    let activePlayback = self.isPlaying
+                    if activePlayback {
                         self.pause()
                     }
+                    self.wasPlayingBeforeInterruption = activePlayback
                 case .ended:
-                    guard !self.isPrivacyPaused, let optionsRaw else { return }
+                    let shouldRestore = self.wasPlayingBeforeInterruption
+                    self.wasPlayingBeforeInterruption = false
+                    guard shouldRestore, !self.isPrivacyPaused, let optionsRaw else { return }
                     let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
                     if options.contains(.shouldResume) {
                         self.play()

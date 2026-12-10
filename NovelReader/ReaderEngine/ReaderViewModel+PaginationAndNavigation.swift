@@ -236,6 +236,9 @@ extension ReaderViewModel {
     func turnPageForward() async {
         if currentPageIndex + 1 < pageSlices.count {
             handlePageChanged(to: currentPageIndex + 1)
+            if settings.effectivePageTurnMode == .vertical {
+                publishScrollAnchor()
+            }
         } else {
             await goToNextChapter()
         }
@@ -244,6 +247,9 @@ extension ReaderViewModel {
     func turnPageBackward() async {
         if currentPageIndex > 0 {
             handlePageChanged(to: currentPageIndex - 1)
+            if settings.effectivePageTurnMode == .vertical {
+                publishScrollAnchor()
+            }
         } else {
             await goToPreviousChapter(jumpToLastPage: true)
         }

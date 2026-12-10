@@ -333,6 +333,7 @@ extension TTSPlayer {
             persistAudioProgress(force: true)
             flushListeningSession()
             updateNowPlayingInfo()
+            releaseAudioSessionIfIdle()
         }
     }
 

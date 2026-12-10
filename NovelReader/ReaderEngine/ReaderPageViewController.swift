@@ -550,6 +550,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         private func requestChapterBoundaryOnce(forward: Bool) {
+            guard (forward ? parent.hasNextChapter : parent.hasPreviousChapter) else { return }
             guard requestedBoundaryRenderToken != parent.renderToken else { return }
             requestedBoundaryRenderToken = parent.renderToken
             AppDiagnosticLog.shared.debug(.reader, "触发边界切章 direction=\(forward ? "next" : "prev") page=\(lastDisplayedPage)")
@@ -714,6 +715,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     try? await Task.sleep(for: .milliseconds(550))
                     guard let self, self.isTransitioning, self.transitionGeneration == gen else { return }
                     AppDiagnosticLog.shared.warn(.reader, "UIPageViewController 编程翻页动画回调丢失，已强制解锁")
+                    self.transitionGeneration &+= 1
                     self.isTransitioning = false
                     completion?()
                     self.prewarmAdjacentPages(around: self.lastDisplayedPage)
@@ -734,6 +736,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 }
                 return
             }
+            guard parent.hasPreviousChapter else { return }
             // First page of the chapter: curl into the previous chapter's last page so crossing a
             // chapter boundary reads as a page turn instead of an instant switch.
             if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
@@ -759,6 +762,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 }
                 return
             }
+            guard parent.hasNextChapter else { return }
             // Last page of the chapter: curl into the next chapter's first page (the real preview
             // when it is cached, a loading page otherwise) before asking for the chapter.
             if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,

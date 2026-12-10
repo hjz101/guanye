@@ -494,4 +494,79 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertLessThanOrEqual(maxDim, 900)
         XCTAssertGreaterThan(maxDim, 400)
     }
+
+    func testQuickPurifyRuleMatchesOriginalTextInTraditionalMode() async throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let ctx = ModelContext(container)
+
+        let book = Book(title: "繁体净化测试", author: "作者", sourceType: .localTXT, sourceIdentifier: "local")
+        let ch = Chapter(index: 0, title: "第一章", url: "ch0", book: book)
+        ctx.insert(book)
+        ctx.insert(ch)
+        try ctx.save()
+
+        let suiteName = "purify-trad-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = ReaderSettingsStore(defaults: defaults)
+        settings.chineseScriptMode = .traditional
+
+        let noisySimplified = "请收藏最新阅读网站获取免费更新"
+        let bodySimplified = "长安夜雨落青砖。\n\(noisySimplified)\n少年独步孤灯下。"
+        let vm = ReaderViewModel(
+            book: book,
+            modelContext: ctx,
+            settings: settings,
+            chapterResolver: { _ in ParsedStructuredChapter(plainText: bodySimplified, comments: .empty) }
+        )
+        vm.viewportSize = CGSize(width: 390, height: 760)
+        await vm.loadInitialChapter()
+
+        let displayedTraditionalAd = settings.chineseScriptMode.convert(noisySimplified)
+        XCTAssertTrue(vm.currentChapterText.contains(displayedTraditionalAd))
+
+        vm.addQuickReplaceRule(for: displayedTraditionalAd)
+        XCTAssertFalse(vm.rawChapterText.contains(noisySimplified))
+        XCTAssertFalse(vm.currentChapterText.contains(displayedTraditionalAd))
+    }
+
+    func testVerticalModeTurnPagePublishesScrollAnchor() async throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let ctx = ModelContext(container)
+
+        let book = Book(title: "竖滑翻页测试", author: "作者", sourceType: .localTXT, sourceIdentifier: "local")
+        let ch = Chapter(index: 0, title: "第一章", url: "ch0", book: book)
+        ctx.insert(book)
+        ctx.insert(ch)
+        try ctx.save()
+
+        let suiteName = "vertical-turn-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = ReaderSettingsStore(defaults: defaults)
+        settings.pageTurnMode = .vertical
+
+        let longBody = (0..<60).map { "第\($0)段：长安夜雨落青砖，少年独步孤灯下，细雨微风拂过长街。" }.joined(separator: "\n")
+        let vm = ReaderViewModel(
+            book: book,
+            modelContext: ctx,
+            settings: settings,
+            chapterResolver: { _ in ParsedStructuredChapter(plainText: longBody, comments: .empty) }
+        )
+        vm.viewportSize = CGSize(width: 390, height: 760)
+        await vm.loadInitialChapter()
+        XCTAssertGreaterThan(vm.pageSlices.count, 1)
+
+        let initialAnchor = vm.scrollAnchor
+        await vm.turnPageForward()
+        XCTAssertEqual(vm.currentPageIndex, 1)
+        XCTAssertNotEqual(vm.scrollAnchor, initialAnchor)
+
+        let afterForwardAnchor = vm.scrollAnchor
+        await vm.turnPageBackward()
+        XCTAssertEqual(vm.currentPageIndex, 0)
+        XCTAssertNotEqual(vm.scrollAnchor, afterForwardAnchor)
+    }
 }

@@ -462,7 +462,7 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
     }()
 
     private var webView: WKWebView?
-    private var ruleListLoaded = false
+    private var offlineRuleList: WKContentRuleList?
     private var activeNavigationContinuation: CheckedContinuation<Bool, Never>?
     private var queueTail: Task<Void, Never>?
 
@@ -510,7 +510,8 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
 
         // Strictly block all outbound network protocols (http/https/ws/wss) at WebKit content-rule level
-        if !ruleListLoaded {
+        if offlineRuleList == nil {
+            let identifier = "guanye.journalWidget.offlineSandbox"
             let rulesJSON = """
             [
               {
@@ -519,13 +520,17 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
               }
             ]
             """
-            if let list = try? await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "guanye.journalWidget.offlineSandbox",
+            if let existing = try? await WKContentRuleListStore.default().contentRuleList(forIdentifier: identifier) {
+                offlineRuleList = existing
+            } else if let compiled = try? await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: identifier,
                 encodedContentRuleList: rulesJSON
             ) {
-                config.userContentController.add(list)
-                ruleListLoaded = true
+                offlineRuleList = compiled
             }
+        }
+        if let list = offlineRuleList {
+            config.userContentController.add(list)
         }
 
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 164), configuration: config)

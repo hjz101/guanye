@@ -229,10 +229,11 @@ extension ReaderViewModel {
     func addQuickReplaceRule(for targetText: String) {
         let trimmed = targetText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let effectivePattern = resolvedRawPurifyPattern(for: trimmed)
         let shortLabel = String(trimmed.prefix(16))
         let rule = ReplaceRule(
             name: "快捷净化：\(shortLabel)",
-            pattern: trimmed,
+            pattern: effectivePattern,
             replacement: "",
             isRegex: false,
             isEnabled: true,
@@ -245,6 +246,31 @@ extension ReaderViewModel {
         rawChapterText = cleaned
         currentChapterText = settings.chineseScriptMode.convert(cleaned)
         repaginate(preservingOffset: true)
+    }
+
+    /// Maps displayed Traditional/converted text back to its pre-conversion substring in `rawChapterText`
+    /// because `ReplaceRule` runs before `chineseScriptMode.convert`.
+    private func resolvedRawPurifyPattern(for displayedText: String) -> String {
+        guard settings.chineseScriptMode != .original, !rawChapterText.contains(displayedText) else {
+            return displayedText
+        }
+        let rawLines = rawChapterText.components(separatedBy: .newlines)
+        for rawLine in rawLines {
+            let trimmedRaw = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedRaw.isEmpty else { continue }
+            let converted = settings.chineseScriptMode.convert(trimmedRaw)
+            if converted == displayedText {
+                return trimmedRaw
+            }
+            if let range = converted.range(of: displayedText), converted.count == trimmedRaw.count {
+                let startOffset = converted.distance(from: converted.startIndex, to: range.lowerBound)
+                let length = converted.distance(from: range.lowerBound, to: range.upperBound)
+                let rawStart = trimmedRaw.index(trimmedRaw.startIndex, offsetBy: startOffset)
+                let rawEnd = trimmedRaw.index(rawStart, offsetBy: length)
+                return String(trimmedRaw[rawStart..<rawEnd])
+            }
+        }
+        return displayedText
     }
 
     private func reloadLocalNotesAndMergeComments() {

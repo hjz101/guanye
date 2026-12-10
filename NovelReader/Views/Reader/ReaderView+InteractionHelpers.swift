@@ -114,14 +114,16 @@ extension ReaderView {
     func startAutoPaging(vm: ReaderViewModel) {
         let privacyGeneration = vm.currentPrivacyGeneration()
         guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
-        stopAutoPaging()
+        autoPageTask?.cancel()
+        autoPageTask = nil
         isAutoPaging = true
+        isAutoPagePaused = false
         UIApplication.shared.isIdleTimerDisabled = true
         autoPageTask = Task {
-            while !Task.isCancelled && isAutoPaging {
+            while !Task.isCancelled && isAutoPaging && !isAutoPagePaused {
                 let seconds = max(2.0, settings.autoPageIntervalSeconds)
                 try? await Task.sleep(for: .seconds(seconds))
-                if Task.isCancelled || !isAutoPaging { break }
+                if Task.isCancelled || !isAutoPaging || isAutoPagePaused { break }
                 guard vm.currentPrivacyGeneration() == privacyGeneration, !vm.isPrivacyLocked else {
                     stopAutoPaging()
                     break
@@ -136,10 +138,32 @@ extension ReaderView {
         }
     }
 
+    func toggleAutoPagePause(vm: ReaderViewModel) {
+        guard isAutoPaging else { return }
+        if isAutoPagePaused {
+            startAutoPaging(vm: vm)
+        } else {
+            autoPageTask?.cancel()
+            autoPageTask = nil
+            isAutoPagePaused = true
+            UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
+        }
+    }
+
+    func adjustAutoPageInterval(by delta: Double, vm: ReaderViewModel) {
+        let updated = min(max(2.0, (settings.autoPageIntervalSeconds + delta).rounded()), 30.0)
+        guard updated != settings.autoPageIntervalSeconds else { return }
+        settings.autoPageIntervalSeconds = updated
+        if isAutoPaging && !isAutoPagePaused {
+            startAutoPaging(vm: vm)
+        }
+    }
+
     func stopAutoPaging() {
         autoPageTask?.cancel()
         autoPageTask = nil
         isAutoPaging = false
+        isAutoPagePaused = false
         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
     }
 

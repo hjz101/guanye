@@ -260,7 +260,7 @@ extension ThemeStudioView {
             Spacer(minLength: 2)
 
             HStack(spacing: 0) {
-                ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabSettings], id: \.self) { slot in
+                ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings], id: \.self) { slot in
                     ThemeSlotIconView(slot: slot, size: 9, weight: .semibold, explicitPack: pack)
                         .foregroundStyle(slot == .tabBookshelf ? cardPalette.accent : cardPalette.inkMuted)
                         .frame(maxWidth: .infinity)
@@ -438,6 +438,20 @@ extension ThemeStudioView {
     }
 
     func exportPack(_ pack: ThemePack) {
+        let launchStore = LaunchAnimationStore.shared
+        let loadingStore = LoadingAnimationStore.shared
+        let widgetStore = JournalWidgetStore.shared
+        let hasSplashOption = launchStore.boundAnimationID(forThemePackID: pack.id) != nil
+            || !launchStore.customItems.isEmpty
+        let hasLoaderOption = loadingStore.boundAnimationID(forThemePackID: pack.id) != nil
+            || !loadingStore.customItems.isEmpty
+        let hasCustomWidgets = widgetStore.customWidgets.contains(where: { !$0.isBuiltInTemplate })
+        let hasCustomFonts = !CustomFontManager.listImportedFonts().isEmpty
+
+        if hasSplashOption || hasLoaderOption || hasCustomWidgets || hasCustomFonts {
+            packPendingExport = pack
+            return
+        }
         do {
             exportItem = ShareableURL(url: try themeManager.exportPackArchive(pack))
         } catch {
@@ -457,10 +471,45 @@ extension ThemeStudioView {
 
     func importFromClipboardCode() {
         guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            statusBanner = "剪贴板为空，请先复制主题口令或 JSON"
+            statusBanner = "剪贴板为空，请先复制主题口令、JSON 或动效包"
             return
         }
         do {
+            if let extracted = ThemeManager.extractJSONObjectString(from: text),
+               let jsonData = extracted.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+               obj["schemaVersion"] != nil,
+               let kindRaw = obj["kind"] as? String {
+                let isThemeLike = obj["chrome"] != nil || obj["readerPaper"] != nil || obj["baseSkin"] != nil
+                if !isThemeLike {
+                    let isLoader = kindRaw == LoadingAnimationKind.customSticker.rawValue
+                        || kindRaw == LoadingAnimationKind.systemSpinner.rawValue
+                        || kindRaw == LoadingAnimationKind.builtInFlipBook.rawValue
+                        || kindRaw == LoadingAnimationKind.builtInInkDots.rawValue
+                        || kindRaw == LoadingAnimationKind.builtInOrbitRing.rawValue
+                        || obj["stickerMotion"] != nil
+                    let isLaunch = kindRaw == LaunchAnimationKind.video.rawValue
+                        || kindRaw == LaunchAnimationKind.builtInPageTurn.rawValue
+                        || kindRaw == LaunchAnimationKind.builtInLiquidRipple.rawValue
+                        || kindRaw == LaunchAnimationKind.builtInInkWash.rawValue
+                        || obj["suggestedDuration"] != nil
+                        || obj["tagline"] != nil
+                        || (obj["htmlContent"] as? String)?.contains("{{appName}}") == true
+
+                    if isLaunch && !isLoader {
+                        let item = try LaunchAnimationStore.shared.importPackageData(jsonData)
+                        LaunchAnimationStore.shared.activeAnimationID = item.id
+                        statusBanner = "已识别并导入启动动画「\(item.name)」"
+                        return
+                    } else if isLoader || LoadingAnimationKind(rawValue: kindRaw) != nil {
+                        let item = try LoadingAnimationStore.shared.importPackageData(jsonData)
+                        LoadingAnimationStore.shared.activeAnimationID = item.id
+                        statusBanner = "已识别并导入加载动画「\(item.name)」"
+                        return
+                    }
+                }
+            }
+
             let imported = try themeManager.importShareCode(text)
             settings.appSkin = imported.baseSkin
             statusBanner = "已导入主题「\(imported.name)」"
@@ -479,21 +528,256 @@ extension ThemeStudioView {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
                 let imported: ThemePack
+                var extrasSummary: String?
                 if url.pathExtension.lowercased() == "json" {
                     let data = try Data(contentsOf: url)
                     imported = try themeManager.importPackJSON(data, activateGlobal: selectedScope != .reader)
                 } else {
-                    imported = try themeManager.importPackArchive(from: url, activateGlobal: selectedScope != .reader)
+                    let result = try themeManager.importPackArchiveBundle(from: url, activateGlobal: selectedScope != .reader)
+                    imported = result.pack
+                    extrasSummary = result.extrasSummaryText
+                    if !result.importedFontNames.isEmpty {
+                        settings.refreshImportedFonts()
+                    }
                 }
                 if selectedScope == .reader {
                     themeManager.selectReaderPack(imported.id)
                 } else {
                     settings.appSkin = imported.baseSkin
                 }
+                if let preset = imported.typographyPreset {
+                    settings.applyTypographyPreset(preset)
+                }
                 storageBytes = themeManager.assetStorageBytes()
-                statusBanner = "已导入主题「\(imported.name)」"
+                if let extrasSummary {
+                    statusBanner = "已导入完整主题包「\(imported.name)」（含 \(extrasSummary)）"
+                } else {
+                    statusBanner = "已导入主题「\(imported.name)」"
+                }
             } catch {
                 statusBanner = "主题包导入失败：\(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+// MARK: - Unified .qtheme Bundle Export Sheet
+
+struct ThemeBundleExportSheet: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ThemeManager.self) private var themeManager
+
+    let pack: ThemePack
+    let onExport: (ThemeArchiveExportBundle) -> Void
+
+    @State private var launchStore = LaunchAnimationStore.shared
+    @State private var loadingStore = LoadingAnimationStore.shared
+    @State private var widgetStore = JournalWidgetStore.shared
+
+    @State private var selectedSplashID: String?
+    @State private var selectedLoaderID: String?
+    @State private var selectedWidgetIDs: Set<String> = []
+    @State private var selectedFontPSNames: Set<String> = []
+    @State private var initialized = false
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var userWidgets: [JournalWidgetDefinition] {
+        widgetStore.customWidgets.filter { !$0.isBuiltInTemplate }
+    }
+
+    private var importedFonts: [ImportedFont] {
+        CustomFontManager.listImportedFonts()
+    }
+
+    private var splashChoices: [LaunchAnimationItem] {
+        var list = launchStore.customItems
+        if let boundID = launchStore.boundAnimationID(forThemePackID: pack.id),
+           let bound = launchStore.item(forID: boundID),
+           !list.contains(where: { $0.id == bound.id }) {
+            list.insert(bound, at: 0)
+        }
+        return list
+    }
+
+    private var loaderChoices: [LoadingAnimationItem] {
+        var list = loadingStore.customItems
+        if let boundID = loadingStore.boundAnimationID(forThemePackID: pack.id),
+           let bound = loadingStore.item(forID: boundID),
+           !list.contains(where: { $0.id == bound.id }) {
+            list.insert(bound, at: 0)
+        }
+        return list
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            Text("完整 .qtheme 主题包")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                        }
+                        Text("已自动包含「\(pack.name)」的配色、排版、双模壁纸、底纹与自定义图标。勾选需要一并打包的附加资源：")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .groupedStudyCard(palette)
+
+                    if !splashChoices.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("启动动画")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            Picker("启动动画", selection: $selectedSplashID) {
+                                Text("不打包").tag(String?.none)
+                                ForEach(splashChoices) { item in
+                                    Text(item.name).tag(Optional(item.id))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(palette.accent)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .groupedStudyCard(palette)
+                    }
+
+                    if !loaderChoices.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("加载动画")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            Picker("加载动画", selection: $selectedLoaderID) {
+                                Text("不打包").tag(String?.none)
+                                ForEach(loaderChoices) { item in
+                                    Text(item.name).tag(Optional(item.id))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(palette.accent)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .groupedStudyCard(palette)
+                    }
+
+                    if !userWidgets.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("自定义手帐小组件（\(selectedWidgetIDs.count)/\(userWidgets.count)）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            ForEach(userWidgets) { widget in
+                                Toggle(isOn: Binding(
+                                    get: { selectedWidgetIDs.contains(widget.id) },
+                                    set: { on in
+                                        if on { selectedWidgetIDs.insert(widget.id) } else { selectedWidgetIDs.remove(widget.id) }
+                                    }
+                                )) {
+                                    Text(widget.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkPrimary)
+                                }
+                                .tint(palette.accent)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .groupedStudyCard(palette)
+                    }
+
+                    if !importedFonts.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("自定义阅读字体（\(selectedFontPSNames.count)/\(importedFonts.count)）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            ForEach(importedFonts) { font in
+                                Toggle(isOn: Binding(
+                                    get: { selectedFontPSNames.contains(font.postScriptName) },
+                                    set: { on in
+                                        if on { selectedFontPSNames.insert(font.postScriptName) } else { selectedFontPSNames.remove(font.postScriptName) }
+                                    }
+                                )) {
+                                    Text(font.displayName)
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkPrimary)
+                                }
+                                .tint(palette.accent)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .groupedStudyCard(palette)
+                    }
+
+                    Button {
+                        let splashItem = selectedSplashID.flatMap { launchStore.item(forID: $0) }
+                        let loaderItem = selectedLoaderID.flatMap { loadingStore.item(forID: $0) }
+                        let pickedWidgets = userWidgets.filter { selectedWidgetIDs.contains($0.id) }
+                        let pickedFontURLs = selectedFontPSNames.compactMap { CustomFontManager.fontFileURL(forPostScriptName: $0) }
+                        let bundle = themeManager.buildExportBundle(
+                            for: pack,
+                            includeBoundSplash: false,
+                            overrideSplashItem: splashItem,
+                            includeBoundLoader: false,
+                            overrideLoaderItem: loaderItem,
+                            widgets: pickedWidgets,
+                            fontURLs: pickedFontURLs,
+                            launchStore: launchStore,
+                            loadingStore: loadingStore,
+                            widgetStore: widgetStore
+                        )
+                        onExport(bundle)
+                    } label: {
+                        Label("打包导出 .qtheme", systemImage: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(LiquidGlassProminentButtonStyle(palette: palette))
+                }
+                .padding(16)
+            }
+            .groupedStudyCanvas(palette)
+            .navigationTitle("导出完整主题包")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .onAppear {
+                guard !initialized else { return }
+                initialized = true
+                if let boundSplash = launchStore.boundAnimationID(forThemePackID: pack.id) {
+                    selectedSplashID = boundSplash
+                } else if let active = launchStore.item(forID: launchStore.activeAnimationID), !active.isBuiltIn {
+                    selectedSplashID = active.id
+                }
+                if let boundLoader = loadingStore.boundAnimationID(forThemePackID: pack.id) {
+                    selectedLoaderID = boundLoader
+                } else if let active = loadingStore.item(forID: loadingStore.activeAnimationID), !active.isBuiltIn {
+                    selectedLoaderID = active.id
+                }
+                selectedWidgetIDs = Set(userWidgets.map(\.id))
+                if let presetFont = pack.typographyPreset?.customFontPostScriptName,
+                   importedFonts.contains(where: { $0.postScriptName == presetFont }) {
+                    selectedFontPSNames.insert(presetFont)
+                } else if !settings.customFontPostScriptName.isEmpty,
+                          importedFonts.contains(where: { $0.postScriptName == settings.customFontPostScriptName }) {
+                    selectedFontPSNames.insert(settings.customFontPostScriptName)
+                }
             }
         }
     }

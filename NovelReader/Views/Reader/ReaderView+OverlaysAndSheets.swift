@@ -43,26 +43,72 @@ extension ReaderView {
                 } else if isAutoPaging {
                     VStack {
                         Spacer()
-                        HStack(spacing: 12) {
-                            Image(systemName: "play.circle.fill")
-                                .foregroundStyle(palette.accent)
-                            Text("自动翻页 · 每 \(Int(settings.autoPageIntervalSeconds)) 秒")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(palette.inkPrimary)
-                            Button("暂停") {
-                                stopAutoPaging()
+                        HStack(spacing: 4) {
+                            Button {
+                                adjustAutoPageInterval(by: -1, vm: vm)
+                            } label: {
+                                Image(systemName: "minus")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(settings.autoPageIntervalSeconds <= 2 ? palette.inkMuted : palette.inkPrimary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent)
+                            .disabled(settings.autoPageIntervalSeconds <= 2)
                             .buttonStyle(.plain)
+                            .accessibilityLabel("加快自动翻页")
+
+                            Text(isAutoPagePaused ? "已暂停 · \(Int(settings.autoPageIntervalSeconds))s" : "\(Int(settings.autoPageIntervalSeconds))s/页")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(minWidth: 56)
+
+                            Button {
+                                adjustAutoPageInterval(by: 1, vm: vm)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(settings.autoPageIntervalSeconds >= 30 ? palette.inkMuted : palette.inkPrimary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .disabled(settings.autoPageIntervalSeconds >= 30)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("减慢自动翻页")
+
+                            Divider()
+                                .frame(height: 18)
+                                .opacity(0.28)
+
+                            Button {
+                                toggleAutoPagePause(vm: vm)
+                            } label: {
+                                Image(systemName: isAutoPagePaused ? "play.fill" : "pause.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isAutoPagePaused ? "继续自动翻页" : "暂停自动翻页")
+
+                            Button {
+                                stopAutoPaging()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("退出自动翻页")
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 6)
                         .liquidGlassSurface(palette, in: Capsule())
                         .shadow(color: palette.shelfShadow, radius: 10, y: 4)
                         .padding(.bottom, 22)
                     }
-                    .transition(.opacity)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 // Left-edge vertical brightness gesture strip
@@ -101,7 +147,7 @@ extension ReaderView {
                         Spacer()
                     }
                     .allowsHitTesting(false)
-                    .transition(.opacity)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 // Brightness visual HUD pill
@@ -127,9 +173,17 @@ extension ReaderView {
                         Spacer()
                     }
                     .allowsHitTesting(false)
-                .transition(.opacity)
-            }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
         }
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: isAutoPaging)
+        .animation(AppMotion.snappy, value: isAutoPagePaused)
+        .animation(AppMotion.snappy, value: quickToast)
+        .animation(AppMotion.snappy, value: brightnessHUDValue != nil)
+        .animation(AppMotion.snappy, value: selectedText != nil)
+        .animation(AppMotion.snappy, value: selectedParagraph != nil)
+        .animation(AppMotion.snappy, value: ttsPlayer.isActive)
     }
 
     var readerRootStage: some View {
@@ -144,6 +198,13 @@ extension ReaderView {
                     onRefreshTOC: {
                         Task { await vm.refreshTOC() }
                     },
+                    preloadTargetCount: (book.sourceType == .customAPI || book.sourceType == .legadoSource)
+                        ? settings.chapterPreloadCount : nil,
+                    onQuickCacheChapters: (book.sourceType == .customAPI || book.sourceType == .legadoSource)
+                        ? { limit in
+                            guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
+                            vm.enqueueOfflineChapters(limit: limit)
+                        } : nil,
                     bookmarks: appPrivacyLocked || vm.isPrivacyLocked ? [] : book.sortedBookmarks,
                     notes: appPrivacyLocked ? [] : vm.tocNotes,
                     onSelectBookmark: { bookmark in

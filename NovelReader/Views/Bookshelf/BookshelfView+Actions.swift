@@ -111,16 +111,18 @@ extension BookshelfView {
                 }
 
                 for url in docURLs {
-                    if url.pathExtension.lowercased() == "json" {
-                        errorMessage = "「\(url.lastPathComponent)」是 JSON 文件，导入书源请前往「设置 → 书源 3.0 管理」。"
-                        continue
-                    }
                     do {
-                        guard let imported = try await AppFileImport.prepare(url) else {
-                            errorMessage = "\(url.lastPathComponent)：暂不支持的格式"
-                            continue
+                        let prepared = try await AppFileImport.prepareExternal(url)
+                        let outcome = try AppFileImport.commitPreparedExternal(
+                            prepared,
+                            originalURL: url,
+                            themeManager: themeManager,
+                            settings: settings,
+                            modelContext: modelContext
+                        )
+                        if outcome.importedBooksCount == 0 {
+                            LegadoUIBridge.shared.showToast(outcome.message, long: true)
                         }
-                        try AppFileImport.commitBook(imported, originalURL: url, modelContext: modelContext, fileName: url.lastPathComponent)
                     } catch {
                         errorMessage = "\(url.lastPathComponent)：\(error.localizedDescription)"
                     }

@@ -11,6 +11,8 @@ struct ReaderTOCView: View {
     var refreshMessage: String? = nil
     var onRefreshTOC: (() -> Void)? = nil
     var cachedIndicesOverride: Set<Int>? = nil
+    var preloadTargetCount: Int? = nil
+    var onQuickCacheChapters: ((Int) -> Void)? = nil
     var isAudioBook: Bool = false
     var bookmarks: [Bookmark]? = nil
     var notes: [LocalReaderNote]? = nil
@@ -39,6 +41,27 @@ struct ReaderTOCView: View {
         func isCached(overrideIndices: Set<Int>?) -> Bool {
             chapter.isCached || overrideIndices?.contains(position) == true
         }
+    }
+
+    static func upcomingCachedSummary(
+        chapters: [Chapter],
+        currentIndex: Int,
+        overrideIndices: Set<Int>? = nil
+    ) -> (contiguousAhead: Int, remainingCount: Int) {
+        guard currentIndex >= 0, currentIndex < chapters.count else { return (0, 0) }
+        let remaining = max(0, chapters.count - currentIndex - 1)
+        var contiguous = 0
+        if remaining > 0 {
+            for pos in (currentIndex + 1)..<chapters.count {
+                let cached = chapters[pos].isCached || overrideIndices?.contains(pos) == true
+                if cached {
+                    contiguous += 1
+                } else {
+                    break
+                }
+            }
+        }
+        return (contiguous, remaining)
     }
 
     static func chapterRows(chapters: [Chapter], query: String, isReversed: Bool) -> [ChapterRow] {
@@ -75,6 +98,53 @@ struct ReaderTOCView: View {
                         .padding(.vertical, 12)
                     }
                     if section == .chapters {
+                        if let preloadTargetCount, !chapters.isEmpty {
+                            let summary = Self.upcomingCachedSummary(
+                                chapters: chapters,
+                                currentIndex: currentChapterIndex,
+                                overrideIndices: cachedIndicesOverride
+                            )
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.accent)
+                                Group {
+                                    if summary.remainingCount == 0 {
+                                        Text("已到最新章")
+                                    } else if summary.contiguousAhead >= summary.remainingCount {
+                                        Text("后续 \(summary.remainingCount) 章已全缓存")
+                                    } else if preloadTargetCount > 0 {
+                                        Text("后续已缓存 \(summary.contiguousAhead) 章 · 自动预缓 \(preloadTargetCount) 章")
+                                    } else {
+                                        Text("后续已缓存 \(summary.contiguousAhead) 章 · 自动预缓已关")
+                                    }
+                                }
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                                Spacer(minLength: 6)
+                                if let onQuickCacheChapters, summary.contiguousAhead < summary.remainingCount {
+                                    Menu {
+                                        Button("缓存后 10 章") { onQuickCacheChapters(10) }
+                                        Button("缓存后 50 章") { onQuickCacheChapters(50) }
+                                        Button("缓存全本剩余") { onQuickCacheChapters(summary.remainingCount + 1) }
+                                    } label: {
+                                        Text("补缓存")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(palette.accent)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(palette.accent.opacity(0.12), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(palette.cardSurface.opacity(0.75))
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+
                         if let msg = refreshMessage, !msg.isEmpty {
                             HStack(spacing: 6) {
                                 Image(systemName: msg.contains("失败") ? "exclamationmark.circle" : "checkmark.circle")
@@ -89,7 +159,7 @@ struct ReaderTOCView: View {
                             .padding(.horizontal, 18)
                             .padding(.vertical, 7)
                             .background(palette.cardElevated.opacity(0.6))
-                            .transition(.opacity)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
                         ScrollViewReader { proxy in
@@ -128,13 +198,19 @@ struct ReaderTOCView: View {
                                 proxy.scrollTo(currentChapterIndex, anchor: .center)
                             }
                         }
+                        .transition(.opacity)
                     } else if section == .bookmarks {
                         bookmarkList
+                            .transition(.opacity)
                     } else {
                         noteList
+                            .transition(.opacity)
                     }
                 }
             }
+            .animation(AppMotion.snappy, value: section)
+            .animation(AppMotion.snappy, value: isReversed)
+            .animation(AppMotion.gentle, value: refreshMessage)
             .studyCanvas(palette)
             .navigationTitle(isAudioBook ? "剧集" : "目录")
             .navigationBarTitleDisplayMode(.inline)
@@ -156,13 +232,14 @@ struct ReaderTOCView: View {
                 if section == .chapters {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(AppMotion.snappy) {
                                 isReversed.toggle()
                             }
                         } label: {
                             Image(systemName: "arrow.up.arrow.down")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
+                                .rotationEffect(.degrees(isReversed ? 180 : 0))
                         }
                         .accessibilityLabel(isReversed ? "切换正序" : "切换倒序")
                     }

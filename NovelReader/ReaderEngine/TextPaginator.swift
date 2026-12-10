@@ -188,6 +188,8 @@ extension NSAttributedString.Key {
     static let novelCommentAnchorID = NSAttributedString.Key("novelCommentAnchorID")
     /// Marks visual decoration role (`"paragraph"`, `"god"`, `"chapter"`) for CoreText custom bubble rendering.
     static let novelCommentBubbleKind = NSAttributedString.Key("novelCommentBubbleKind")
+    /// Marks sub-role (`"header"` / `"item"`) inside the chapter-end glass bar.
+    static let novelChapterBarRole = NSAttributedString.Key("novelChapterBarRole")
     /// Marks chapter title lines so CoreText can draw CSS/SVG decorative title boxes & dividers.
     static let novelChapterTitleLine = NSAttributedString.Key("novelChapterTitleLine")
     /// Marks chapter kicker lines (`第十二章`) separately from the main title box.
@@ -590,22 +592,141 @@ enum TextPaginator {
         }
 
         if let chapterAnchor {
-            let chapterStyle = NSMutableParagraphStyle()
-            chapterStyle.paragraphSpacingBefore = 12
-            chapterStyle.paragraphSpacing = 8
-            chapterStyle.alignment = .center
+            let bar = cStyle.chapterBar
+            if bar.isEnabled {
+                let barAccent = bar.accentColorHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
+                let barInk = bar.textColorHex.flatMap { UIColor(hexString: $0) } ?? config.resolvedTextUIColor
+                let barMuted = barInk.withAlphaComponent(0.62)
+                let previews = comments?.hotCommentPreviews(limit: bar.previewCount) ?? []
+                let cardInset: CGFloat = bar.style == .minimalBanner ? 10 : 14
 
-            let label = chapterAnchor.count > 0
-                ? "〔 本章说 · \(chapterAnchor.count) 条热评 › 〕"
-                : "〔 本章说 · 写下本章章评 › 〕"
-            let chapterAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedDigitSystemFont(ofSize: max(12, config.fontSize * 0.78), weight: .medium),
-                .foregroundColor: defaultAccentColor,
-                .paragraphStyle: chapterStyle,
-                .novelCommentAnchorID: chapterAnchor.id,
-                .novelCommentBubbleKind: "chapter"
-            ]
-            result.append(NSAttributedString(string: label, attributes: chapterAttrs))
+                let headerStyle = NSMutableParagraphStyle()
+                headerStyle.paragraphSpacingBefore = 24
+                headerStyle.paragraphSpacing = previews.isEmpty ? 6 : 10
+                headerStyle.firstLineHeadIndent = cardInset
+                headerStyle.headIndent = cardInset
+                headerStyle.tailIndent = -cardInset
+                headerStyle.lineSpacing = 2
+
+                let headerFontSize = max(12.5, min(16, config.fontSize * 0.78))
+                let titleStr = bar.resolvedHeaderTitle
+                let countBadge = chapterAnchor.count > 0 ? " · \(chapterAnchor.count) 条热评" : " · 读者讨论"
+                let baseHeaderAttrs: [NSAttributedString.Key: Any] = [
+                    .paragraphStyle: headerStyle,
+                    .novelCommentAnchorID: chapterAnchor.id,
+                    .novelCommentBubbleKind: "chapter",
+                    .novelChapterBarRole: "header"
+                ]
+
+                var titleAttrs = baseHeaderAttrs
+                titleAttrs[.font] = UIFont.systemFont(ofSize: headerFontSize, weight: .semibold)
+                titleAttrs[.foregroundColor] = barInk
+                result.append(NSAttributedString(string: titleStr, attributes: titleAttrs))
+
+                var countAttrs = baseHeaderAttrs
+                countAttrs[.font] = UIFont.monospacedDigitSystemFont(ofSize: max(11.5, headerFontSize - 1), weight: .medium)
+                countAttrs[.foregroundColor] = barAccent
+                result.append(NSAttributedString(string: countBadge, attributes: countAttrs))
+
+                var expandAttrs = baseHeaderAttrs
+                expandAttrs[.font] = UIFont.systemFont(ofSize: max(11, headerFontSize - 1.5), weight: .medium)
+                expandAttrs[.foregroundColor] = barMuted
+                result.append(NSAttributedString(string: "   展开全部 ›\n", attributes: expandAttrs))
+
+                let itemFontSize = max(12, min(15.5, config.fontSize * 0.74))
+                if previews.isEmpty {
+                    let emptyStyle = NSMutableParagraphStyle()
+                    emptyStyle.firstLineHeadIndent = cardInset
+                    emptyStyle.headIndent = cardInset
+                    emptyStyle.tailIndent = -cardInset
+                    emptyStyle.lineSpacing = 3
+                    emptyStyle.paragraphSpacing = 4
+                    let hint = chapterAnchor.count > 0
+                        ? "点击展开查看本章 \(chapterAnchor.count) 条热评与书友讨论 ›"
+                        : "这一章很安静，点击写下你的第一条本章说 ›"
+                    let emptyAttrs: [NSAttributedString.Key: Any] = [
+                        .font: UIFont.systemFont(ofSize: itemFontSize, weight: .regular),
+                        .foregroundColor: barMuted,
+                        .paragraphStyle: emptyStyle,
+                        .novelCommentAnchorID: chapterAnchor.id,
+                        .novelCommentBubbleKind: "chapter",
+                        .novelChapterBarRole: "item"
+                    ]
+                    result.append(NSAttributedString(string: hint, attributes: emptyAttrs))
+                } else {
+                    for (pIdx, preview) in previews.enumerated() {
+                        let isLastPreview = (pIdx == previews.count - 1)
+                        let itemStyle = NSMutableParagraphStyle()
+                        itemStyle.firstLineHeadIndent = cardInset
+                        itemStyle.headIndent = cardInset
+                        itemStyle.tailIndent = -cardInset
+                        itemStyle.lineSpacing = 3.5
+                        itemStyle.paragraphSpacing = isLastPreview ? 4 : 6
+
+                        let baseItemAttrs: [NSAttributedString.Key: Any] = [
+                            .paragraphStyle: itemStyle,
+                            .novelCommentAnchorID: chapterAnchor.id,
+                            .novelCommentBubbleKind: "chapter",
+                            .novelChapterBarRole: "item"
+                        ]
+
+                        if bar.showAuthorAndLikes {
+                            let prefix: String
+                            let prefixColor: UIColor
+                            if preview.isGodComment {
+                                let label = preview.author.isEmpty ? "神评" : preview.author
+                                prefix = "\(label) · "
+                                prefixColor = barAccent
+                            } else {
+                                let author = preview.author.isEmpty ? "书友" : preview.author
+                                prefix = "\(author)："
+                                prefixColor = barMuted
+                            }
+                            var authorAttrs = baseItemAttrs
+                            authorAttrs[.font] = UIFont.systemFont(ofSize: max(11.5, itemFontSize - 0.5), weight: .semibold)
+                            authorAttrs[.foregroundColor] = prefixColor
+                            result.append(NSAttributedString(string: prefix, attributes: authorAttrs))
+                        }
+
+                        let maxLen = 58
+                        let snippet = preview.content.count > maxLen
+                            ? String(preview.content.prefix(maxLen)) + "…"
+                            : preview.content
+                        var bodyAttrs = baseItemAttrs
+                        bodyAttrs[.font] = UIFont.systemFont(ofSize: itemFontSize, weight: .regular)
+                        bodyAttrs[.foregroundColor] = barInk.withAlphaComponent(0.90)
+                        result.append(NSAttributedString(string: snippet, attributes: bodyAttrs))
+
+                        if bar.showAuthorAndLikes && preview.likes > 0 {
+                            var likeAttrs = baseItemAttrs
+                            likeAttrs[.font] = UIFont.monospacedDigitSystemFont(ofSize: max(10.5, itemFontSize - 1.5), weight: .medium)
+                            likeAttrs[.foregroundColor] = barMuted
+                            result.append(NSAttributedString(string: "  ♥ \(preview.likes)", attributes: likeAttrs))
+                        }
+
+                        if !isLastPreview {
+                            result.append(NSAttributedString(string: "\n", attributes: bodyAttrs))
+                        }
+                    }
+                }
+            } else {
+                let chapterStyle = NSMutableParagraphStyle()
+                chapterStyle.paragraphSpacingBefore = 12
+                chapterStyle.paragraphSpacing = 8
+                chapterStyle.alignment = .center
+
+                let label = chapterAnchor.count > 0
+                    ? "〔 \(bar.resolvedHeaderTitle) · \(chapterAnchor.count) 条热评 › 〕"
+                    : "〔 \(bar.resolvedHeaderTitle) · 写下本章章评 › 〕"
+                let chapterAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: max(12, config.fontSize * 0.78), weight: .medium),
+                    .foregroundColor: defaultAccentColor,
+                    .paragraphStyle: chapterStyle,
+                    .novelCommentAnchorID: chapterAnchor.id,
+                    .novelCommentBubbleKind: "chapter"
+                ]
+                result.append(NSAttributedString(string: label, attributes: chapterAttrs))
+            }
         }
 
         return result
@@ -647,9 +768,19 @@ enum TextPaginator {
             // Bound the subtraction first so adding a corrupt or non-progressing range cannot overflow.
             guard visibleRange.location == currentOffset, visibleRange.length > 0,
                   visibleRange.length <= totalLength - currentOffset else { return [] }
-            let nextOffset = currentOffset + visibleRange.length
+            var nextOffset = currentOffset + visibleRange.length
             guard nextOffset > currentOffset else { return [] }
-            let range = NSRange(location: currentOffset, length: visibleRange.length)
+            // Keep the chapter-end glass bar atomic so it never splits across two pages.
+            if nextOffset < totalLength,
+               (attributedText.attribute(.novelCommentBubbleKind, at: nextOffset, effectiveRange: nil) as? String) == "chapter",
+               (attributedText.attribute(.novelCommentBubbleKind, at: nextOffset - 1, effectiveRange: nil) as? String) == "chapter" {
+                var blockRange = NSRange(location: 0, length: 0)
+                _ = attributedText.attribute(.novelCommentBubbleKind, at: nextOffset - 1, longestEffectiveRange: &blockRange, in: NSRange(location: currentOffset, length: nextOffset - currentOffset))
+                if blockRange.location > currentOffset {
+                    nextOffset = blockRange.location
+                }
+            }
+            let range = NSRange(location: currentOffset, length: nextOffset - currentOffset)
             let previewRange = nsString.rangeOfComposedCharacterSequences(for: NSRange(location: currentOffset, length: min(60, range.length)))
             let preview = nsString.substring(with: previewRange)
                 .replacingOccurrences(of: "\n", with: " ")

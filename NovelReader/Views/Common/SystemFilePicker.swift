@@ -97,6 +97,76 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
         }
     }
 
+    /// Coordinates reading an external/iCloud/FileProvider URL and stages a local sandbox copy
+    /// preserving the original filename so downstream parsers never fail on security scopes or
+    /// unmaterialized iCloud Drive items. Caller must remove `cleanupDir` when finished.
+    nonisolated static func stageReadableCopy(from url: URL) throws -> (localURL: URL, cleanupDir: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory
+            .appendingPathComponent("IncomingImports", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        let rawName = url.lastPathComponent
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = (rawName.isEmpty || rawName == "." || rawName == "..") ? "import.bin" : rawName
+        let destURL = stagingDir.appendingPathComponent(safeName)
+
+        var coordinatorError: NSError?
+        var copyResult: Result<URL, Error>?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+            do {
+                if fm.fileExists(atPath: destURL.path) {
+                    try fm.removeItem(at: destURL)
+                }
+                do {
+                    try fm.copyItem(at: coordinatedURL, to: destURL)
+                } catch {
+                    let bytes = try Data(contentsOf: coordinatedURL)
+                    try bytes.write(to: destURL, options: .atomic)
+                }
+                copyResult = .success(destURL)
+            } catch {
+                copyResult = .failure(error)
+            }
+        }
+
+        if let coordinatorError {
+            // Fallback direct read for non-coordinated local sandbox URLs
+            if let bytes = try? Data(contentsOf: url) {
+                try bytes.write(to: destURL, options: .atomic)
+                return (destURL, stagingDir)
+            }
+            try? fm.removeItem(at: stagingDir)
+            throw coordinatorError
+        }
+
+        switch copyResult {
+        case .success(let staged):
+            return (staged, stagingDir)
+        case .failure(let error):
+            try? fm.removeItem(at: stagingDir)
+            throw error
+        case .none:
+            do {
+                let bytes = try Data(contentsOf: url)
+                try bytes.write(to: destURL, options: .atomic)
+                return (destURL, stagingDir)
+            } catch {
+                try? fm.removeItem(at: stagingDir)
+                throw error
+            }
+        }
+    }
+
     private static func topMostViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first

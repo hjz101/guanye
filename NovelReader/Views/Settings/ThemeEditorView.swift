@@ -61,6 +61,7 @@ struct ThemeEditorView: View {
         case chapterTitle = "章节标题"
         case commentBubble = "段评气泡"
         case godComment = "神评卡片"
+        case chapterBar = "本章说栏"
         case paperAndWallpaper = "壁纸纸纹"
         case colorsAndGlass = "配色玻璃"
         case settingsCards = "栏目样式"
@@ -75,6 +76,7 @@ struct ThemeEditorView: View {
             case .chapterTitle: return "text.aligncenter"
             case .commentBubble: return "bubble.left.and.text.bubble.right"
             case .godComment: return "sparkles.rectangle.stack"
+            case .chapterBar: return "text.bubble.fill"
             case .paperAndWallpaper: return "photo.on.rectangle.angled"
             case .colorsAndGlass: return "paintpalette"
             case .settingsCards: return "rectangle.stack"
@@ -484,6 +486,8 @@ struct ThemeEditorView: View {
             commentBubbleCSSDeckControls
         case .godComment:
             godCommentCSSDeckControls
+        case .chapterBar:
+            chapterBarDeckControls
         case .paperAndWallpaper:
             paperAndWallpaperDeckControls
         case .colorsAndGlass:

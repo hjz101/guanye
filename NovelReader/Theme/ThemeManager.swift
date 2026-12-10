@@ -497,6 +497,56 @@ final class ThemeManager {
         return Self.shareCodePrefix + compressed.base64EncodedString()
     }
 
+    /// Extracts a top-level `{...}` JSON object even when wrapped in AI Markdown code fences or prose.
+    nonisolated static func extractJSONObjectString(from rawText: String) -> String? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Prefer content inside a fenced block (` ```json ... ``` `) when present.
+        var candidates: [Substring] = []
+        if let fenceStart = trimmed.range(of: "```") {
+            let afterOpen = trimmed[fenceStart.upperBound...]
+            let contentStart = afterOpen.firstIndex(of: "\n").map { afterOpen.index(after: $0) } ?? afterOpen.startIndex
+            if let fenceEnd = trimmed[contentStart...].range(of: "```") {
+                candidates.append(trimmed[contentStart..<fenceEnd.lowerBound])
+            }
+        }
+        candidates.append(trimmed[...])
+
+        for candidate in candidates {
+            guard let openIndex = candidate.firstIndex(of: "{") else { continue }
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var idx = openIndex
+            while idx < candidate.endIndex {
+                let ch = candidate[idx]
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == "\"" {
+                        inString = false
+                    }
+                } else {
+                    if ch == "\"" {
+                        inString = true
+                    } else if ch == "{" {
+                        depth += 1
+                    } else if ch == "}" {
+                        depth -= 1
+                        if depth == 0 {
+                            return String(candidate[openIndex...idx])
+                        }
+                    }
+                }
+                idx = candidate.index(after: idx)
+            }
+        }
+        return nil
+    }
+
     @discardableResult
     func importShareCode(_ rawText: String) throws -> ThemePack {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -513,8 +563,8 @@ final class ThemeManager {
                 throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令编码格式无效"])
             }
             jsonData = try (compressed as NSData).decompressed(using: .zlib) as Data
-        } else if trimmed.hasPrefix("{") {
-            jsonData = Data(trimmed.utf8)
+        } else if let extracted = Self.extractJSONObjectString(from: trimmed) {
+            jsonData = Data(extracted.utf8)
         } else {
             throw NSError(domain: "ThemeManager", code: 12, userInfo: [NSLocalizedDescriptionKey: "未识别的主题口令（需以 \(Self.shareCodePrefix) 开头或为 JSON）"])
         }
@@ -523,6 +573,7 @@ final class ThemeManager {
         var sanitizedChrome = decoded.chrome
         sanitizedChrome.backgroundImageFilename = nil
         sanitizedChrome.darkBackgroundImageFilename = nil
+        sanitizedChrome.settingsCard.backgroundImageFilename = nil
         var sanitizedPaper = decoded.readerPaper
         sanitizedPaper.backgroundImageFilename = nil
         sanitizedPaper.darkBackgroundImageFilename = nil
@@ -602,20 +653,116 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil, activateGlobal: Bool = true) throws -> ThemePack {
+    func importPackArchiveBundle(
+        from fileURL: URL,
+        assetStore: ThemeAssetStore? = nil,
+        activateGlobal: Bool = true,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        widgetStore: JournalWidgetStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
+    ) throws -> ThemeArchiveImportResult {
         let store = assetStore ?? self.assetStore
-        let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: store)
+        let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
+        let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedWidgets = widgetStore ?? JournalWidgetStore.shared
+        let result = try ThemeArchiveService.importArchiveBundle(
+            from: fileURL,
+            assetStore: store,
+            launchStore: resolvedLaunch,
+            loadingStore: resolvedLoading,
+            widgetStore: resolvedWidgets,
+            fontDirectory: fontDirectory,
+            fontDefaults: fontDefaults
+        )
+        let imported = result.pack
         guard persistCustomPacks([imported] + customPacks) else {
             for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
+            resolvedLaunch.bindAnimation(nil, forThemePackID: imported.id)
+            resolvedLoading.bindAnimation(nil, forThemePackID: imported.id)
             throw persistenceFailure
         }
         if activateGlobal { activePackID = imported.id }
-        return imported
+        return result
     }
 
-    func exportPackArchive(_ pack: ThemePack, assetStore: ThemeAssetStore? = nil) throws -> URL {
+    @discardableResult
+    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil, activateGlobal: Bool = true) throws -> ThemePack {
+        try importPackArchiveBundle(from: fileURL, assetStore: assetStore, activateGlobal: activateGlobal).pack
+    }
+
+    func buildExportBundle(
+        for pack: ThemePack,
+        includeBoundSplash: Bool = true,
+        overrideSplashItem: LaunchAnimationItem? = nil,
+        includeBoundLoader: Bool = true,
+        overrideLoaderItem: LoadingAnimationItem? = nil,
+        widgets: [JournalWidgetDefinition] = [],
+        fontURLs: [URL]? = nil,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        widgetStore: JournalWidgetStore? = nil
+    ) -> ThemeArchiveExportBundle {
+        let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
+        let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedWidgets = widgetStore ?? JournalWidgetStore.shared
+
+        var bundle = ThemeArchiveExportBundle()
+
+        let splashCandidate: LaunchAnimationItem? = {
+            if let overrideSplashItem { return overrideSplashItem }
+            guard includeBoundSplash,
+                  let boundID = resolvedLaunch.boundAnimationID(forThemePackID: pack.id) else { return nil }
+            return resolvedLaunch.item(forID: boundID)
+        }()
+        if let splash = splashCandidate {
+            if splash.isBuiltIn {
+                bundle.builtInSplashID = splash.id
+            } else if let data = try? resolvedLaunch.exportPackageData(for: splash) {
+                bundle.splashPackageData = data
+            }
+        }
+
+        let loaderCandidate: LoadingAnimationItem? = {
+            if let overrideLoaderItem { return overrideLoaderItem }
+            guard includeBoundLoader,
+                  let boundID = resolvedLoading.boundAnimationID(forThemePackID: pack.id) else { return nil }
+            return resolvedLoading.item(forID: boundID)
+        }()
+        if let loader = loaderCandidate {
+            if loader.isBuiltIn {
+                bundle.builtInLoaderID = loader.id
+            } else if let data = try? resolvedLoading.exportPackageData(for: loader) {
+                bundle.loaderPackageData = data
+            }
+        }
+
+        for widget in widgets {
+            if let data = try? resolvedWidgets.exportWidgetData(widget) {
+                bundle.widgetPackages.append((filename: widget.name, data: data))
+            }
+        }
+
+        if let fontURLs {
+            bundle.fontFileURLs = fontURLs
+        } else if let psName = pack.typographyPreset?.customFontPostScriptName,
+                  !psName.isEmpty,
+                  let url = CustomFontManager.fontFileURL(forPostScriptName: psName) {
+            bundle.fontFileURLs = [url]
+        }
+
+        return bundle
+    }
+
+    func exportPackArchive(
+        _ pack: ThemePack,
+        bundle: ThemeArchiveExportBundle? = nil,
+        assetStore: ThemeAssetStore? = nil
+    ) throws -> URL {
         let store = assetStore ?? self.assetStore
-        return try ThemeArchiveService.exportArchive(pack: pack, assetStore: store)
+        let resolvedBundle = bundle ?? buildExportBundle(for: pack)
+        return try ThemeArchiveService.exportArchive(pack: pack, assetStore: store, bundle: resolvedBundle)
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {

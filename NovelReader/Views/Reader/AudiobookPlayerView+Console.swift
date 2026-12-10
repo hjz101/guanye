@@ -7,6 +7,28 @@ extension AudiobookPlayerView {
         VStack(spacing: 16) {
             // Progress Slider (Real Time Scrubber for Audio Streams vs Paragraph Scrubber for TTS)
             VStack(spacing: 6) {
+                if let anchor = player.lastSeekAnchor {
+                    HStack {
+                        Spacer()
+                        Button {
+                            player.undoLastSeek()
+                        } label: {
+                            Label(
+                                anchor.isAudioStream
+                                    ? "回到刚才 \(LocalAudioProvider.formatDuration(anchor.seconds))"
+                                    : "回到刚才位置",
+                                systemImage: "arrow.uturn.backward"
+                            )
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 if player.isAudioStreamMode {
                     let maxDur = max(1, player.audioDuration)
                     Slider(
@@ -106,15 +128,15 @@ extension AudiobookPlayerView {
 
                 Button {
                     if player.isAudioStreamMode {
-                        player.skipAudio(by: -15)
+                        player.skipAudio(by: -Double(player.audioSkipStepSeconds))
                     } else {
                         player.previousParagraph()
                     }
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: player.isAudioStreamMode ? "gobackward.15" : "gobackward")
+                        Image(systemName: player.isAudioStreamMode ? "gobackward.\(player.audioSkipStepSeconds)" : "gobackward")
                             .font(.system(size: 17, weight: .semibold))
-                        Text(player.isAudioStreamMode ? "后退15秒" : "上一段")
+                        Text(player.isAudioStreamMode ? "后退\(player.audioSkipStepSeconds)秒" : "上一段")
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(palette.inkPrimary)
@@ -151,15 +173,15 @@ extension AudiobookPlayerView {
 
                 Button {
                     if player.isAudioStreamMode {
-                        player.skipAudio(by: 15)
+                        player.skipAudio(by: Double(player.audioSkipStepSeconds))
                     } else {
                         player.nextParagraph()
                     }
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: player.isAudioStreamMode ? "goforward.15" : "goforward")
+                        Image(systemName: player.isAudioStreamMode ? "goforward.\(player.audioSkipStepSeconds)" : "goforward")
                             .font(.system(size: 17, weight: .semibold))
-                        Text(player.isAudioStreamMode ? "快进15秒" : "下一段")
+                        Text(player.isAudioStreamMode ? "快进\(player.audioSkipStepSeconds)秒" : "下一段")
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(palette.inkPrimary)
@@ -201,7 +223,8 @@ extension AudiobookPlayerView {
                 if player.isAudioStreamMode {
                     let hasEnhancement = player.currentBookSkipIntro > 0
                         || player.currentBookSkipOutro > 0
-                        || player.voiceBoostEnabled
+                        || player.audioTonePreset != .standard
+                        || player.audioSkipStepSeconds != 15
                         || player.isCachingEpisodes
                     utilityCardButton(
                         topText: player.isCachingEpisodes ? "\(player.episodeCacheCompleted)/\(player.episodeCacheTotal)" : nil,
@@ -231,7 +254,17 @@ extension AudiobookPlayerView {
                     Button {
                         player.setSleepAfterCurrentChapter()
                     } label: {
-                        Label("播完本章停止", systemImage: player.sleepTimerMode == .endOfChapter ? "checkmark" : "book.closed")
+                        Label(player.isAudioStreamMode ? "播完本集停止" : "播完本章停止", systemImage: player.sleepTimerMode == .endOfChapter ? "checkmark" : "book.closed")
+                    }
+                    Button {
+                        player.setSleepAfterChapters(2)
+                    } label: {
+                        Label(player.isAudioStreamMode ? "播完 2 集停止" : "播完 2 章停止", systemImage: player.sleepTimerMode == .chaptersRemaining(2) ? "checkmark" : "books.vertical")
+                    }
+                    Button {
+                        player.setSleepAfterChapters(3)
+                    } label: {
+                        Label(player.isAudioStreamMode ? "播完 3 集停止" : "播完 3 章停止", systemImage: player.sleepTimerMode == .chaptersRemaining(3) ? "checkmark" : "books.vertical")
                     }
                     Divider()
                     ForEach([15, 30, 45, 60], id: \.self) { mins in

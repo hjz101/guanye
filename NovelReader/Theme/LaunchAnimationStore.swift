@@ -508,7 +508,7 @@ final class LaunchAnimationStore {
 
     // MARK: - Export & Starter Sample
 
-    func exportPackageFile(for item: LaunchAnimationItem) throws -> URL {
+    func exportPackageData(for item: LaunchAnimationItem) throws -> Data {
         let pkg: LaunchAnimationPackage
         switch item.kind {
         case .htmlBundle:
@@ -539,8 +539,11 @@ final class LaunchAnimationStore {
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let encoded = try encoder.encode(pkg)
+        return try encoder.encode(pkg)
+    }
 
+    func exportPackageFile(for item: LaunchAnimationItem) throws -> URL {
+        let encoded = try exportPackageData(for: item)
         let safeBase = item.name
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")

@@ -95,6 +95,99 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
     func anchor(withID id: String) -> CommentAnchor? {
         anchors.first { $0.id == id }
     }
+
+    /// Selects up to `limit` deduplicated top hot comments for the chapter-end glass bar:
+    /// prefers native chapter comments, then inline chapter god-comment highlights, then paragraph
+    /// native comments, and finally local chapter notes.
+    func hotCommentPreviews(limit: Int, localNotes: [String] = []) -> [ChapterHotCommentPreview] {
+        guard limit > 0 else { return [] }
+        var result: [ChapterHotCommentPreview] = []
+        var seen = Set<String>()
+
+        func appendIfUnique(_ item: ChapterHotCommentPreview) {
+            guard result.count < limit else { return }
+            let clean = item.content.replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return }
+            let key = String(clean.prefix(36)).lowercased()
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            result.append(ChapterHotCommentPreview(
+                id: item.id,
+                author: item.author.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: clean,
+                likes: max(0, item.likes),
+                isGodComment: item.isGodComment
+            ))
+        }
+
+        if let chapterNative = chapterAnchor?.nativeComments, !chapterNative.isEmpty {
+            let sorted = chapterNative.sorted { lhs, rhs in
+                if lhs.isGodComment != rhs.isGodComment { return lhs.isGodComment }
+                return lhs.likes > rhs.likes
+            }
+            for item in sorted {
+                appendIfUnique(ChapterHotCommentPreview(
+                    id: item.id,
+                    author: item.author,
+                    content: item.content,
+                    likes: item.likes,
+                    isGodComment: item.isGodComment
+                ))
+            }
+        }
+
+        let godAnchors = anchors
+            .filter { $0.kind == .godComment && !$0.previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.count > $1.count }
+        for god in godAnchors {
+            let tag = god.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            appendIfUnique(ChapterHotCommentPreview(
+                id: "god-\(god.id)",
+                author: tag.isEmpty ? "热评" : tag,
+                content: god.previewText,
+                likes: god.count,
+                isGodComment: true
+            ))
+        }
+
+        let paraNative = anchors
+            .filter { $0.kind == .paragraph && !$0.nativeComments.isEmpty }
+            .flatMap(\.nativeComments)
+            .sorted { lhs, rhs in
+                if lhs.isGodComment != rhs.isGodComment { return lhs.isGodComment }
+                return lhs.likes > rhs.likes
+            }
+        for item in paraNative {
+            appendIfUnique(ChapterHotCommentPreview(
+                id: "para-\(item.id)",
+                author: item.author,
+                content: item.content,
+                likes: item.likes,
+                isGodComment: item.isGodComment
+            ))
+        }
+
+        for (idx, note) in localNotes.enumerated() {
+            appendIfUnique(ChapterHotCommentPreview(
+                id: "note-\(idx)",
+                author: "我的批注",
+                content: note,
+                likes: 0,
+                isGodComment: false
+            ))
+        }
+
+        return result
+    }
+}
+
+struct ChapterHotCommentPreview: Identifiable, Hashable, Sendable {
+    let id: String
+    let author: String
+    let content: String
+    let likes: Int
+    let isGodComment: Bool
 }
 
 struct ParsedStructuredChapter: Sendable {

@@ -16,9 +16,13 @@
 				<string>org.idpf.epub-container</string>
 				<string>com.adobe.pdf</string>
 				<string>com.comicbook.cbz</string>
+				<string>public.zip-archive</string>
 				<string>public.audio</string>
 				<string>public.mp3</string>
 				<string>public.mpeg-4-audio</string>
+				<string>public.font</string>
+				<string>public.truetype-font</string>
+				<string>public.opentype-font</string>
 			</array>
 		</dict>
 		<dict>
@@ -30,6 +34,19 @@
 			<array>
 				<string>public.json</string>
 				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>观页主题、动效与手帐组件包</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.novelreader.qtheme</string>
+				<string>com.novelreader.splash</string>
+				<string>com.novelreader.loader</string>
+				<string>com.novelreader.widget</string>
 			</array>
 		</dict>
 	</array>
@@ -54,6 +71,78 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>application/vnd.comicbook+zip</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.qtheme</string>
+			<key>UTTypeDescription</key>
+			<string>观页主题包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qtheme</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.splash</string>
+			<key>UTTypeDescription</key>
+			<string>观页启动动画包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>guanyesplash</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.loader</string>
+			<key>UTTypeDescription</key>
+			<string>观页加载动画包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>guanyeloader</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.widget</string>
+			<key>UTTypeDescription</key>
+			<string>观页阅读手帐小组件</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>guanyewidget</string>
 				</array>
 			</dict>
 		</dict>
@@ -82,6 +171,8 @@
 	<string>用于解锁你的观页私人书房，保护书架与阅读记录隐私。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在局域网内启动 Wi-Fi 传书服务，方便电脑浏览器直接上传小说、字体与书源。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于保存漫画原图与金句书签卡片到系统相册。</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UIBackgroundModes</key>

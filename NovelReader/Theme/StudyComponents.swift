@@ -272,3 +272,26 @@ struct ThemedCardSVGOrnamentView: View {
         }
     }
 }
+
+// MARK: - Unified iOS 27 Fluid Motion Tokens & Tactile Press Style
+
+enum AppMotion {
+    /// Crisp, responsive spring for HUD islands, pills, tabs, and filter transitions.
+    static let snappy: Animation = .spring(response: 0.30, dampingFraction: 0.86)
+    /// Slightly softer spring for layout switches, cards, and modals.
+    static let fluid: Animation = .spring(response: 0.38, dampingFraction: 0.86)
+    /// Calm crossfade for theme palettes, loading-to-content reveals, and overlays.
+    static let gentle: Animation = .easeInOut(duration: 0.24)
+}
+
+/// Subtle tactile spring press feedback for cards and interactive rows without altering layout.
+struct StudyCardPressStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.975
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.82), value: configuration.isPressed)
+    }
+}

@@ -263,6 +263,30 @@ extension ThemeEditorView {
                             )
                         }
                         .buttonStyle(.plain)
+
+                        // Chapter-End 本章说 Glass Bar Hotspot (Direct-Tap to Customize)
+                        Button {
+                            jumpToModule(.chapterBar)
+                        } label: {
+                            ChapterEndCommentsGlassCard(
+                                config: session.draft.commentStyle.chapterBar,
+                                totalCount: 2403,
+                                previews: ChapterEndCommentsGlassCard.samplePreviews,
+                                palette: previewPalette,
+                                paperColor: paperBgColor,
+                                inkColor: paperTextColor,
+                                isDark: previewIsDark,
+                                compact: true
+                            )
+                            .padding(2)
+                            .hotspotHighlight(
+                                active: currentModule == .chapterBar,
+                                tag: "本章说栏",
+                                accent: defaultAccent,
+                                palette: previewPalette
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     // Footer Hotspot
@@ -442,7 +466,7 @@ extension ThemeEditorView {
                     jumpToModule(.icons)
                 } label: {
                     HStack(spacing: 0) {
-                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabSettings, .tabSearch], id: \.self) { slot in
+                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch], id: \.self) { slot in
                             VStack(spacing: 2) {
                                 ThemeSlotIconView(slot: slot, size: 13, weight: .semibold, explicitPack: session.draft)
                                     .foregroundStyle(slot == .tabBookshelf ? p.accent : p.inkMuted)

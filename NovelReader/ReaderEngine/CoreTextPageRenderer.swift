@@ -27,32 +27,6 @@ enum CoreTextPageRenderer {
         let css = config.resolvedCSS
         let ttsAccent = config.ttsHighlightHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent
 
-        func lineAttributeString(_ line: CTLine, key: NSAttributedString.Key) -> String? {
-            let runs = CTLineGetGlyphRuns(line) as NSArray
-            for r in 0..<runs.count {
-                let run = runs[r] as! CTRun
-                let attrs = CTRunGetAttributes(run) as NSDictionary
-                if let str = attrs[key] as? String { return str }
-            }
-            return nil
-        }
-
-        func lineHasAttribute(_ line: CTLine, key: NSAttributedString.Key, equals expected: String? = nil) -> Bool {
-            let runs = CTLineGetGlyphRuns(line) as NSArray
-            for r in 0..<runs.count {
-                let run = runs[r] as! CTRun
-                let attrs = CTRunGetAttributes(run) as NSDictionary
-                if let val = attrs[key] {
-                    if let expected {
-                        if let str = val as? String, str == expected { return true }
-                    } else {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
-
         // Pre-pass: draw unified multi-line CSS/SVG boxes for Chapter Title and God Comment blocks
         // so wrapped multi-line titles & god comments render as ONE cohesive card instead of split per-line strips.
         var idx = 0
@@ -114,6 +88,58 @@ enum CoreTextPageRenderer {
                     secondaryInk: secondaryInk,
                     paper: paperColor
                 )
+                idx = endIdx + 1
+                continue
+            }
+
+            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "chapter") && config.commentStyle.chapterBar.isEnabled {
+                let startIdx = idx
+                var endIdx = idx
+                var headerEndIdx: Int?
+                while endIdx + 1 < lineCount {
+                    let nextLine = lines[endIdx + 1] as! CTLine
+                    guard lineHasAttribute(nextLine, key: .novelCommentBubbleKind, equals: "chapter") else { break }
+                    endIdx += 1
+                }
+                for k in startIdx...endIdx {
+                    if lineHasAttribute(lines[k] as! CTLine, key: .novelChapterBarRole, equals: "header") {
+                        headerEndIdx = k
+                    }
+                }
+                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+
+                let bar = config.commentStyle.chapterBar
+                let padV: CGFloat = bar.style == .minimalBanner ? 9 : 13
+                let boxMinY = origins[endIdx].y - botDescent - padV
+                let boxMaxY = origins[startIdx].y + topAscent + padV
+                let chapterBox = CGRect(x: 0, y: boxMinY, width: drawWidth, height: max(44, boxMaxY - boxMinY))
+
+                let dividerY: CGFloat? = {
+                    guard let hIdx = headerEndIdx, hIdx < endIdx else { return nil }
+                    var hAscent: CGFloat = 0, hDescent: CGFloat = 0, hLeading: CGFloat = 0
+                    _ = CTLineGetTypographicBounds(lines[hIdx] as! CTLine, &hAscent, &hDescent, &hLeading)
+                    var nextAscent: CGFloat = 0, nextDescent: CGFloat = 0, nextLeading: CGFloat = 0
+                    _ = CTLineGetTypographicBounds(lines[hIdx + 1] as! CTLine, &nextAscent, &nextDescent, &nextLeading)
+                    let headerBottom = origins[hIdx].y - hDescent
+                    let nextTop = origins[hIdx + 1].y + nextAscent
+                    return (headerBottom + nextTop) * 0.5
+                }()
+
+                drawChapterCommentGlassBar(
+                    in: ctx,
+                    rect: chapterBox,
+                    dividerY: dividerY,
+                    bar: bar,
+                    isDark: config.resolvedIsDark,
+                    accent: bar.accentColorHex.flatMap { UIColor(hexString: $0) } ?? defaultAccent,
+                    ink: bar.textColorHex.flatMap { UIColor(hexString: $0) } ?? inkColor,
+                    secondaryInk: secondaryInk,
+                    paper: paperColor
+                )
+
                 idx = endIdx + 1
                 continue
             }
@@ -332,6 +358,32 @@ enum CoreTextPageRenderer {
         var origins = [CGPoint](repeating: .zero, count: lineCount)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
 
+        // Full-width hit zone for the chapter-end glass bar so tapping anywhere inside the card expands comments.
+        var chapterStart: Int?
+        var chapterEnd: Int?
+        var chapterAnchorID: String?
+        for i in 0..<lineCount {
+            let line = lines[i] as! CTLine
+            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "chapter") {
+                if chapterStart == nil {
+                    chapterStart = i
+                    chapterAnchorID = lineAttributeString(line, key: .novelCommentAnchorID)
+                }
+                chapterEnd = i
+            }
+        }
+        if let start = chapterStart, let end = chapterEnd, let chapterAnchorID {
+            var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(lines[start] as! CTLine, &topAscent, &topDescent, &topLeading)
+            var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(lines[end] as! CTLine, &botAscent, &botDescent, &botLeading)
+            let boxMinY = origins[end].y - botDescent - 16
+            let boxMaxY = origins[start].y + topAscent + 16
+            if localX >= -6 && localX <= drawRect.width + 6 && localY >= boxMinY && localY <= boxMaxY {
+                return chapterAnchorID
+            }
+        }
+
         for i in 0..<lineCount {
             let line = lines[i] as! CTLine
             let origin = origins[i]
@@ -451,5 +503,189 @@ enum CoreTextPageRenderer {
             }
         }
         return nil
+    }
+
+    private static func lineAttributeString(_ line: CTLine, key: NSAttributedString.Key) -> String? {
+        let runs = CTLineGetGlyphRuns(line) as NSArray
+        for r in 0..<runs.count {
+            let run = runs[r] as! CTRun
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let str = attrs[key] as? String { return str }
+        }
+        return nil
+    }
+
+    private static func lineHasAttribute(_ line: CTLine, key: NSAttributedString.Key, equals expected: String? = nil) -> Bool {
+        let runs = CTLineGetGlyphRuns(line) as NSArray
+        for r in 0..<runs.count {
+            let run = runs[r] as! CTRun
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let val = attrs[key] {
+                if let expected {
+                    if let str = val as? String, str == expected { return true }
+                } else {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func drawChapterCommentGlassBar(
+        in ctx: CGContext,
+        rect: CGRect,
+        dividerY: CGFloat?,
+        bar: ChapterCommentBarThemeConfig,
+        isDark: Bool,
+        accent: UIColor,
+        ink: UIColor,
+        secondaryInk: UIColor,
+        paper: UIColor
+    ) {
+        let radius = CGFloat(min(max(bar.cornerRadius, 6), 28))
+        let opacity = CGFloat(min(max(bar.fillOpacity, 0.08), 1.0))
+        let borderWidth = CGFloat(min(max(bar.borderWidth, 0.0), 2.5))
+        let rounded = UIBezierPath(roundedRect: rect, cornerRadius: radius)
+
+        ctx.saveGState()
+
+        // 1. Soft ambient glass shadow
+        if bar.style != .minimalBanner {
+            ctx.saveGState()
+            let shadowColor = UIColor.black.withAlphaComponent(isDark ? 0.28 : 0.08)
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 14, color: shadowColor.cgColor)
+            let shadowBase = (bar.fillColorHex.flatMap { UIColor(hexString: $0) }
+                ?? (isDark ? UIColor(white: 0.16, alpha: 1) : UIColor.white))
+                .withAlphaComponent(max(0.18, opacity * 0.65))
+            ctx.setFillColor(shadowBase.cgColor)
+            ctx.addPath(rounded.cgPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+
+        // 2. Layered glass / frosted / paper fill
+        let baseFill: UIColor = {
+            if let customHex = bar.fillColorHex, let custom = UIColor(hexString: customHex) {
+                return custom.withAlphaComponent(opacity)
+            }
+            switch bar.style {
+            case .liquidGlass:
+                return (isDark ? UIColor(white: 0.18, alpha: 1) : UIColor.white).withAlphaComponent(opacity * (isDark ? 0.68 : 0.72))
+            case .frostedCard:
+                return (isDark ? UIColor(white: 0.20, alpha: 1) : UIColor(white: 0.98, alpha: 1)).withAlphaComponent(opacity * 0.85)
+            case .paperCard:
+                return ink.withAlphaComponent(isDark ? 0.09 * opacity : 0.055 * opacity)
+            case .minimalBanner:
+                return accent.withAlphaComponent(isDark ? 0.10 * opacity : 0.065 * opacity)
+            }
+        }()
+
+        ctx.addPath(rounded.cgPath)
+        ctx.setFillColor(baseFill.cgColor)
+        ctx.fillPath()
+
+        // 3. Liquid Glass specular top-to-bottom sheen (in CoreText coords, maxY is visual top)
+        if bar.style == .liquidGlass || bar.style == .frostedCard {
+            ctx.saveGState()
+            ctx.addPath(rounded.cgPath)
+            ctx.clip()
+            let topSheen = (isDark ? UIColor.white.withAlphaComponent(0.14) : UIColor.white.withAlphaComponent(0.55)).cgColor
+            let midTint = accent.withAlphaComponent(isDark ? 0.06 : 0.035).cgColor
+            let botTint = UIColor.clear.cgColor
+            if let grad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [topSheen, midTint, botTint] as CFArray,
+                locations: [0.0, 0.42, 1.0]
+            ) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: rect.midX, y: rect.maxY),
+                    end: CGPoint(x: rect.midX, y: rect.minY),
+                    options: []
+                )
+            }
+            ctx.restoreGState()
+        }
+
+        // 4. Optional custom CSS box overrides
+        if let rawCSS = bar.customCSS?.trimmingCharacters(in: .whitespacesAndNewlines), !rawCSS.isEmpty {
+            let resolved = ReaderCSSStyleSheet.resolve(
+                titleCSS: nil,
+                bubbleCSS: nil,
+                godCSS: rawCSS,
+                legacyTitle: .default,
+                legacyComments: .default,
+                isDark: isDark
+            )
+            if resolved.godComment.hasBoxDecoration {
+                ReaderCSSBoxRenderer.drawInCoreTextContext(
+                    ctx,
+                    block: resolved.godComment,
+                    rect: rect,
+                    accent: accent,
+                    ink: ink,
+                    secondaryInk: secondaryInk,
+                    paper: paper
+                )
+            }
+        }
+
+        // 5. Optional SVG corner ornament (visual top-trailing)
+        if let rawSVG = bar.decorationSVG?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSVG.isEmpty,
+           let cleaned = ReaderSVGRenderer.extractSVGXML(from: rawSVG) {
+            let tokens = ReaderSVGRenderer.ColorTokens(
+                currentColorHex: accent.hexString,
+                accentHex: accent.hexString,
+                inkHex: ink.hexString,
+                secondaryInkHex: secondaryInk.hexString,
+                paperHex: paper.hexString
+            )
+            let svgRect = CGRect(x: rect.maxX - 42, y: rect.maxY - 34, width: 32, height: 24)
+            ReaderSVGRenderer.shared.drawInCoreTextContext(
+                ctx,
+                xml: cleaned,
+                boxRect: svgRect,
+                tokens: tokens,
+                sizeMode: .contain,
+                position: .center,
+                repeatMode: .noRepeat,
+                capInsets: nil
+            )
+        }
+
+        // 6. Luminous glass border
+        if borderWidth > 0.05 {
+            let borderColor: UIColor = {
+                if let customHex = bar.borderColorHex, let custom = UIColor(hexString: customHex) {
+                    return custom
+                }
+                switch bar.style {
+                case .liquidGlass:
+                    return isDark ? UIColor.white.withAlphaComponent(0.22) : UIColor.white.withAlphaComponent(0.85)
+                case .frostedCard:
+                    return ink.withAlphaComponent(isDark ? 0.18 : 0.12)
+                case .paperCard:
+                    return ink.withAlphaComponent(isDark ? 0.16 : 0.14)
+                case .minimalBanner:
+                    return accent.withAlphaComponent(isDark ? 0.28 : 0.22)
+                }
+            }()
+            ctx.setStrokeColor(borderColor.cgColor)
+            ctx.setLineWidth(borderWidth)
+            ctx.addPath(rounded.cgPath)
+            ctx.strokePath()
+        }
+
+        // 7. Subtle hairline divider separating header from hot comment rows
+        if let dividerY, bar.style != .minimalBanner {
+            let inset: CGFloat = 14
+            ctx.setStrokeColor(ink.withAlphaComponent(isDark ? 0.14 : 0.10).cgColor)
+            ctx.setLineWidth(0.5)
+            ctx.move(to: CGPoint(x: rect.minX + inset, y: dividerY))
+            ctx.addLine(to: CGPoint(x: rect.maxX - inset, y: dividerY))
+            ctx.strokePath()
+        }
+
+        ctx.restoreGState()
     }
 }

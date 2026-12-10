@@ -35,6 +35,57 @@ extension TTSPlayer {
         sleepTimerMode = .endOfChapter
     }
 
+    func setSleepAfterChapters(_ count: Int) {
+        cancelSleepTimer()
+        let clamped = max(1, count)
+        sleepTimerMode = clamped == 1 ? .endOfChapter : .chaptersRemaining(clamped)
+    }
+
+    /// Consumes a chapter-based sleep timer on chapter/episode end. Returns `true` if playback should stop.
+    func consumeChapterSleepTimerOnEnd() -> Bool {
+        switch sleepTimerMode {
+        case .endOfChapter:
+            sleepTimerMode = .off
+            return true
+        case .chaptersRemaining(let remaining):
+            if remaining <= 1 {
+                sleepTimerMode = .off
+                return true
+            }
+            sleepTimerMode = .chaptersRemaining(remaining - 1)
+            return false
+        case .off, .countdown:
+            return false
+        }
+    }
+
+    func applyPerBookRateIfAvailable(for bookID: UUID) {
+        guard perBookRateEnabled else { return }
+        let saved = defaults.double(forKey: Keys.bookRate(bookID))
+        if saved >= 0.5 && saved <= 2.0 && abs(saved - rateMultiplier) > 0.005 {
+            rateMultiplier = saved
+        }
+    }
+
+    func undoLastSeek() {
+        guard let anchor = lastSeekAnchor else { return }
+        lastSeekAnchor = nil
+        if anchor.isAudioStream {
+            if anchor.chapterIndex != currentChapterIndex {
+                loadAndPlayAudioChapter(at: anchor.chapterIndex, resumeSeconds: anchor.seconds)
+            } else {
+                seekAudio(to: anchor.seconds, recordUndo: false)
+            }
+        } else {
+            if anchor.chapterIndex != currentChapterIndex {
+                jumpToChapter(at: anchor.chapterIndex)
+            } else {
+                jumpToParagraph(anchor.paragraphIndex)
+            }
+        }
+        statusNotice = "已回到刚才位置"
+    }
+
     func cancelSleepTimer() {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil

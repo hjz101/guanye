@@ -144,24 +144,54 @@ final class AudioEpisodeCache: @unchecked Sendable {
     }
 }
 
+enum AudioTonePreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case standard
+    case voiceBoost
+    case bedtimeSoft
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .standard: return "原声标准"
+        case .voiceBoost: return "人声增强"
+        case .bedtimeSoft: return "睡前轻柔"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .standard: return "保留录音原始动态"
+        case .voiceBoost: return "滤除低频沉闷并柔限提升人声响度"
+        case .bedtimeSoft: return "柔和削弱高频刺耳声，更适合夜间入睡"
+        }
+    }
+}
+
 /// Real-time soft-limiting vocal boost (`+7 dB` gain with `tanhf` limiter + gentle 120Hz rumble cut)
-/// attached to `AVPlayerItem.audioMix` via `MTAudioProcessingTap`.
+/// and bedtime warm low-pass filter attached to `AVPlayerItem.audioMix` via `MTAudioProcessingTap`.
 enum AudioVoiceBoostProcessor {
     private final class TapState {
+        let preset: AudioTonePreset
         var sampleRate: Float = 44100
         var isFloat32: Bool = true
         var prevIn: [Float] = [0, 0]
         var prevOut: [Float] = [0, 0]
+
+        init(preset: AudioTonePreset) {
+            self.preset = preset
+        }
     }
 
     @MainActor
-    static func buildAudioMix(for asset: AVAsset) async -> AVAudioMix? {
+    static func buildAudioMix(for asset: AVAsset, preset: AudioTonePreset = .voiceBoost) async -> AVAudioMix? {
+        guard preset != .standard else { return nil }
         guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
               let audioTrack = tracks.first else {
             return nil
         }
 
-        let state = TapState()
+        let state = TapState(preset: preset)
         let unmanaged = Unmanaged.passRetained(state)
 
         var callbacks = MTAudioProcessingTapCallbacks(
@@ -201,9 +231,11 @@ enum AudioVoiceBoostProcessor {
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 let st = Unmanaged<TapState>.fromOpaque(storage).takeUnretainedValue()
                 guard st.isFloat32, !st.prevIn.isEmpty else { return }
-                let rc: Float = 1.0 / (2.0 * Float.pi * 120.0)
                 let dt: Float = 1.0 / max(8000.0, st.sampleRate)
-                let alpha: Float = rc / (rc + dt)
+                let hpRC: Float = 1.0 / (2.0 * Float.pi * 120.0)
+                let hpAlpha: Float = hpRC / (hpRC + dt)
+                let lpRC: Float = 1.0 / (2.0 * Float.pi * 3200.0)
+                let lpAlpha: Float = dt / (lpRC + dt)
                 let gain: Float = 2.25
 
                 let abl = UnsafeMutableAudioBufferListPointer(bufferListInOut)
@@ -215,14 +247,25 @@ enum AudioVoiceBoostProcessor {
                     var lastIn = st.prevIn[chIdx]
                     var lastOut = st.prevOut[chIdx]
 
-                    for i in 0..<sampleCount {
-                        let x = samples[i]
-                        // Subtle 120Hz high-pass removes low rumble on older recordings
-                        let hp = alpha * (lastOut + x - lastIn)
-                        lastIn = x
-                        lastOut = hp
-                        // Soft-limiting vocal gain (+7 dB without harsh digital clipping)
-                        samples[i] = tanhf(hp * gain) * 0.96
+                    switch st.preset {
+                    case .voiceBoost:
+                        for i in 0..<sampleCount {
+                            let x = samples[i]
+                            let hp = hpAlpha * (lastOut + x - lastIn)
+                            lastIn = x
+                            lastOut = hp
+                            samples[i] = tanhf(hp * gain) * 0.96
+                        }
+                    case .bedtimeSoft:
+                        for i in 0..<sampleCount {
+                            let x = samples[i]
+                            let lp = lastOut + lpAlpha * (x - lastOut)
+                            lastIn = x
+                            lastOut = lp
+                            samples[i] = tanhf(lp * 0.88) * 0.90
+                        }
+                    case .standard:
+                        break
                     }
                     st.prevIn[chIdx] = lastIn
                     st.prevOut[chIdx] = lastOut

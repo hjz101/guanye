@@ -49,7 +49,7 @@ struct WiFiTransferView: View {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入 TXT、EPUB、书源、字体与 .qtheme 主题包。")
+                        Text("请确保手机与电脑连接在同一个 Wi-Fi 下，在电脑浏览器打开下方地址即可拖拽导入电子书、有声书、书源、字体、主题包、动效包与手帐组件。")
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
                             .multilineTextAlignment(.center)
@@ -261,33 +261,66 @@ struct WiFiTransferView: View {
                 return .success(msg)
 
             case "qtheme":
-                let imported = try themeManager.importPackArchive(from: uploaded.tempFileURL)
-                settings.appSkin = imported.baseSkin
-                let msg = "已导入并启用主题包「\(imported.name)」"
+                let result = try themeManager.importPackArchiveBundle(from: uploaded.tempFileURL)
+                if !result.importedFontNames.isEmpty {
+                    settings.refreshImportedFonts()
+                }
+                settings.appSkin = result.pack.baseSkin
+                if let preset = result.pack.typographyPreset {
+                    settings.applyTypographyPreset(preset)
+                }
+                let msg = if let extras = result.extrasSummaryText {
+                    "已导入完整主题包「\(result.pack.name)」（含 \(extras)）"
+                } else {
+                    "已导入并启用主题包「\(result.pack.name)」"
+                }
                 transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                 return .success(msg)
 
+            case "guanyesplash":
+                let item = try LaunchAnimationStore.shared.importFile(from: uploaded.tempFileURL)
+                LaunchAnimationStore.shared.activeAnimationID = item.id
+                let msg = "已导入并启用启动动画「\(item.name)」"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
+            case "guanyeloader":
+                let item = try LoadingAnimationStore.shared.importFile(from: uploaded.tempFileURL)
+                LoadingAnimationStore.shared.activeAnimationID = item.id
+                let msg = "已导入并启用加载动画「\(item.name)」"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
+            case "guanyewidget":
+                let data = try Data(contentsOf: uploaded.tempFileURL)
+                let widget = try JournalWidgetStore.shared.importWidget(from: data, addToBoard: true)
+                let msg = "已导入手帐小组件「\(widget.name)」"
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
+
+            case "zip":
+                let prepared = try await AppFileImport.prepareExternal(uploaded.tempFileURL)
+                let outcome = try AppFileImport.commitPreparedExternal(
+                    prepared,
+                    originalURL: uploaded.tempFileURL,
+                    themeManager: themeManager,
+                    settings: settings,
+                    modelContext: modelContext
+                )
+                transferLogs.insert("✓ \(uploaded.fileName) → \(outcome.message)", at: 0)
+                return .success(outcome.message)
+
             case "json":
                 let data = try Data(contentsOf: uploaded.tempFileURL)
-                let isLegadoSources = !uploaded.fileName.lowercased().contains(".qtheme")
-                    && ((try? LegadoBookSource.decodeSources(from: data))?.isEmpty == false)
-                if !isLegadoSources && (uploaded.fileName.lowercased().contains(".qtheme") || (try? JSONDecoder().decode(ThemePack.self, from: data)) != nil) {
-                    let imported = try themeManager.importPackJSON(data)
-                    settings.appSkin = imported.baseSkin
-                    let msg = "已导入并启用主题「\(imported.name)」"
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
-                    return .success(msg)
-                }
-                if let sources = try? LegadoBookSource.decodeSources(from: data) {
-                    let msg = try Self.importBookSources(sources, into: modelContext)
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
-                    return .success(msg)
-                } else {
-                    let rules = try ReplaceRuleEngine.decodeLegadoRules(from: data)
-                    let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
-                    transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
-                    return .success(msg)
-                }
+                let msg = try AppFileImport.commitJSONData(
+                    data,
+                    fileName: uploaded.fileName,
+                    themeManager: themeManager,
+                    settings: settings,
+                    modelContext: modelContext
+                )
+                transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
+                return .success(msg)
 
             case "ttf", "otf", "ttc":
                 let imported = try CustomFontManager.importFont(from: uploaded.tempFileURL)
@@ -303,5 +336,51 @@ struct WiFiTransferView: View {
             transferLogs.insert("✕ \(uploaded.fileName) → \(error.localizedDescription)", at: 0)
             return .failure(error)
         }
+    }
+
+    /// Detects and imports `.guanyesplash`, `.guanyeloader`, or `.guanyewidget` JSON packages.
+    @MainActor
+    static func tryImportCustomPackageJSON(_ data: Data, fileName: String) -> String? {
+        let lowerName = fileName.lowercased()
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              obj["schemaVersion"] != nil else {
+            return nil
+        }
+        // Journal widget package (`.guanyewidget.json` or has `engine` + `blocks`/`htmlTemplate`)
+        if lowerName.contains("guanyewidget") || obj["engine"] != nil {
+            if let widget = try? JournalWidgetStore.shared.importWidget(from: data, addToBoard: true) {
+                return "已导入手帐小组件「\(widget.name)」"
+            }
+        }
+        if let kindRaw = obj["kind"] as? String {
+            let isLoader = lowerName.contains("guanyeloader")
+                || kindRaw == LoadingAnimationKind.customSticker.rawValue
+                || kindRaw == LoadingAnimationKind.systemSpinner.rawValue
+                || kindRaw == LoadingAnimationKind.builtInFlipBook.rawValue
+                || kindRaw == LoadingAnimationKind.builtInInkDots.rawValue
+                || kindRaw == LoadingAnimationKind.builtInOrbitRing.rawValue
+                || obj["stickerMotion"] != nil
+            let isLaunch = lowerName.contains("guanyesplash")
+                || kindRaw == LaunchAnimationKind.video.rawValue
+                || kindRaw == LaunchAnimationKind.builtInPageTurn.rawValue
+                || kindRaw == LaunchAnimationKind.builtInLiquidRipple.rawValue
+                || kindRaw == LaunchAnimationKind.builtInInkWash.rawValue
+                || obj["suggestedDuration"] != nil
+                || obj["tagline"] != nil
+                || (obj["htmlContent"] as? String)?.contains("{{appName}}") == true
+
+            if isLaunch && !isLoader {
+                if let item = try? LaunchAnimationStore.shared.importPackageData(data) {
+                    LaunchAnimationStore.shared.activeAnimationID = item.id
+                    return "已导入并启用启动动画「\(item.name)」"
+                }
+            } else if isLoader || LoadingAnimationKind(rawValue: kindRaw) != nil {
+                if let item = try? LoadingAnimationStore.shared.importPackageData(data) {
+                    LoadingAnimationStore.shared.activeAnimationID = item.id
+                    return "已导入并启用加载动画「\(item.name)」"
+                }
+            }
+        }
+        return nil
     }
 }

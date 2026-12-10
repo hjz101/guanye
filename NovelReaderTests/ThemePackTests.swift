@@ -652,8 +652,17 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 39 icon slots remain available (including every Level-1 Settings row)
-        #expect(ThemeIconSlot.allCases.count == 39)
+        // All 40 icon slots remain available (including 5 tab-bar slots with tabJournal + every Level-1 Settings row)
+        #expect(ThemeIconSlot.allCases.count == 40)
+
+        // Verify tabJournal falls back to legacy bookshelfStats and invalid AI-hallucinated SF Symbols never go blank
+        var legacyPack = ThemePack(name: "旧主题兜底")
+        legacyPack.iconOverrides[ThemeIconSlot.bookshelfStats.rawValue] = ThemeIconOverride(symbolName: "calendar")
+        #expect(ThemeIconSlot.tabJournal.resolvedSymbolName(in: legacyPack) == "calendar")
+
+        var invalidPack = ThemePack(name: "AI错名兜底")
+        invalidPack.iconOverrides[ThemeIconSlot.tabJournal.rawValue] = ThemeIconOverride(symbolName: "not.a.real.sf.symbol.xyz")
+        #expect(ThemeIconSlot.tabJournal.resolvedSymbolName(in: invalidPack) == ThemeIconSlot.tabJournal.defaultSymbol)
     }
 
     @Test @MainActor func globalCardInkBorderOverridesScaledCornerRadiusAndDisplayFontBridge() throws {
@@ -933,5 +942,320 @@ struct ThemePackTests {
         reloaded.deleteCustomItem(id: sticker.id)
         #expect(reloaded.boundAnimationID(forThemePackID: "theme.cinnamoroll") == nil)
         #expect(reloaded.resolvedAnimation(forThemePackID: "theme.cinnamoroll").id == LoadingAnimationItem.builtInOrbitRingID)
+    }
+
+    @Test @MainActor func markdownFencedAIThemePasteAndQThemeCardTextureRoundTrip() throws {
+        let suiteName = "test.theme.aiPaste.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeAIPaste-\(UUID().uuidString)", isDirectory: true)
+        let importDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeAIPasteIn-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+            try? FileManager.default.removeItem(at: importDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+        let aiReply = """
+        这是为你生成的「青瓷烟雨」主题，直接复制即可导入：
+        ```json
+        {
+          "version": 4,
+          "name": "青瓷烟雨",
+          "tagline": "AI 全量生成测试",
+          "isBuiltIn": false,
+          "baseSkin": "mistCeladon",
+          "chrome": {
+            "accentHex": "#0F766E",
+            "settingsCard": {
+              "backgroundImageFilename": "dangling_local.png",
+              "iconBadgeStyle": "glassCircle"
+            }
+          }
+        }
+        ```
+        希望你喜欢！
+        """
+        let pasted = try manager.importShareCode(aiReply)
+        #expect(pasted.name == "青瓷烟雨")
+        #expect(pasted.chrome.accentHex == "#0F766E")
+        #expect(pasted.chrome.settingsCard.iconBadgeStyle == .glassCircle)
+        #expect(pasted.chrome.settingsCard.backgroundImageFilename == nil)
+
+        // `.qtheme` archive round-trips `settingsCard.backgroundImageFilename` cleanly
+        let pngData = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }
+        let texFile = try manager.assetStore.saveImage(from: pngData)
+        var withTex = pasted
+        withTex.chrome.settingsCard.backgroundImageFilename = texFile
+        let archiveURL = try ThemeArchiveService.exportArchive(pack: withTex, assetStore: manager.assetStore)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let targetAssets = ThemeAssetStore(directoryURL: importDir)
+        let restored = try ThemeArchiveService.importArchive(from: archiveURL, assetStore: targetAssets)
+        let restoredFile = try #require(restored.chrome.settingsCard.backgroundImageFilename)
+        #expect(targetAssets.fileURL(for: restoredFile) != nil)
+    }
+
+    @Test @MainActor func unifiedQThemeBundleRoundTripsSplashLoaderAndWidgets() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("qtheme-unified-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let srcSuite = "qtheme.unified.src.\(UUID().uuidString)"
+        let dstSuite = "qtheme.unified.dst.\(UUID().uuidString)"
+        let srcDefaults = UserDefaults(suiteName: srcSuite)!
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+
+        let srcAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("srcAssets", isDirectory: true))
+        let dstAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("dstAssets", isDirectory: true))
+        let srcLaunch = LaunchAnimationStore(defaults: srcDefaults, directoryURL: root.appendingPathComponent("srcLaunch", isDirectory: true))
+        let dstLaunch = LaunchAnimationStore(defaults: dstDefaults, directoryURL: root.appendingPathComponent("dstLaunch", isDirectory: true))
+        let srcLoader = LoadingAnimationStore(defaults: srcDefaults, directoryURL: root.appendingPathComponent("srcLoader", isDirectory: true))
+        let dstLoader = LoadingAnimationStore(defaults: dstDefaults, directoryURL: root.appendingPathComponent("dstLoader", isDirectory: true))
+        let srcWidgets = JournalWidgetStore(defaults: srcDefaults, storageDirectory: root.appendingPathComponent("srcWidgets", isDirectory: true))
+        let dstWidgets = JournalWidgetStore(defaults: dstDefaults, storageDirectory: root.appendingPathComponent("dstWidgets", isDirectory: true))
+
+        let srcManager = ThemeManager(defaults: srcDefaults, assetStore: srcAssets)
+        let dstManager = ThemeManager(defaults: dstDefaults, assetStore: dstAssets)
+
+        // 1. Create theme + custom splash + custom loader + custom journal widget
+        let pack = try srcManager.duplicatePack(ThemePack.builtInPacks[0], name: "一体测试主题", activateGlobal: false)
+        let splash = try srcLaunch.importHTMLAnimation(
+            name: "测试启动页",
+            author: "Tester",
+            tagline: "Unit test splash",
+            htmlContent: "<div>Hello {{appName}}</div>",
+            suggestedDuration: 2.0
+        )
+        srcLaunch.bindAnimation(splash.id, forThemePackID: pack.id)
+
+        let loader = try srcLoader.importHTMLAnimation(
+            name: "测试加载器",
+            author: "Tester",
+            htmlContent: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='8'/></svg>"
+        )
+        srcLoader.bindAnimation(loader.id, forThemePackID: pack.id)
+
+        let customWidget = JournalWidgetDefinition(
+            id: "widget.test.unified.\(UUID().uuidString.lowercased())",
+            name: "测试手帐卡",
+            author: "Tester",
+            summary: "一体包测试",
+            engine: .html,
+            supportedSizes: [.medium],
+            defaultSize: .medium,
+            htmlTemplate: "<div>今日阅读 {{todayMinutes}} 分钟</div>",
+            isBuiltInTemplate: false
+        )
+        try srcWidgets.saveCustomWidget(customWidget)
+
+        // 2. Build unified bundle and export single .qtheme
+        let exportBundle = srcManager.buildExportBundle(
+            for: pack,
+            widgets: [customWidget],
+            launchStore: srcLaunch,
+            loadingStore: srcLoader,
+            widgetStore: srcWidgets
+        )
+        let archiveURL = try srcManager.exportPackArchive(pack, bundle: exportBundle, assetStore: srcAssets)
+        defer { ThemeArchiveService.cleanupExportedArchive(at: archiveURL) }
+
+        // 3. Import into clean destination stores
+        let result = try dstManager.importPackArchiveBundle(
+            from: archiveURL,
+            assetStore: dstAssets,
+            activateGlobal: true,
+            launchStore: dstLaunch,
+            loadingStore: dstLoader,
+            widgetStore: dstWidgets
+        )
+
+        #expect(result.pack.name == "一体测试主题")
+        #expect(result.importedSplashName == "测试启动页")
+        #expect(result.importedLoaderName == "测试加载器")
+        #expect(result.importedWidgetNames == ["测试手帐卡"])
+        #expect(result.extrasSummaryText?.contains("测试启动页") == true)
+        #expect(result.extrasSummaryText?.contains("测试加载器") == true)
+        #expect(result.extrasSummaryText?.contains("1 个手帐小组件") == true)
+
+        // Verify splash & loader are automatically bound to the newly imported pack ID
+        let boundSplashID = try #require(dstLaunch.boundAnimationID(forThemePackID: result.pack.id))
+        #expect(dstLaunch.item(forID: boundSplashID)?.name == "测试启动页")
+        let boundLoaderID = try #require(dstLoader.boundAnimationID(forThemePackID: result.pack.id))
+        #expect(dstLoader.item(forID: boundLoaderID)?.name == "测试加载器")
+
+        // Verify widget was imported and placed on the journal board
+        #expect(dstWidgets.customWidgets.contains(where: { $0.name == "测试手帐卡" }))
+        #expect(dstWidgets.boardEntries.contains(where: { entry in
+            entry.customWidgetID.flatMap { dstWidgets.widget(for: $0)?.name } == "测试手帐卡"
+        }))
+    }
+
+    @Test @MainActor func unifiedQThemePreservesBuiltInAnimationBindings() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("qtheme-builtin-bind-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let srcSuite = "qtheme.builtin.src.\(UUID().uuidString)"
+        let dstSuite = "qtheme.builtin.dst.\(UUID().uuidString)"
+        let srcDefaults = UserDefaults(suiteName: srcSuite)!
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+
+        let srcLaunch = LaunchAnimationStore(defaults: srcDefaults, directoryURL: root.appendingPathComponent("srcL", isDirectory: true))
+        let dstLaunch = LaunchAnimationStore(defaults: dstDefaults, directoryURL: root.appendingPathComponent("dstL", isDirectory: true))
+        let srcLoader = LoadingAnimationStore(defaults: srcDefaults, directoryURL: root.appendingPathComponent("srcD", isDirectory: true))
+        let dstLoader = LoadingAnimationStore(defaults: dstDefaults, directoryURL: root.appendingPathComponent("dstD", isDirectory: true))
+        let srcAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("srcA", isDirectory: true))
+        let dstAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("dstA", isDirectory: true))
+        let srcManager = ThemeManager(defaults: srcDefaults, assetStore: srcAssets)
+
+        let builtInSplash = try #require(LaunchAnimationItem.builtInItems.last)
+        let builtInLoader = try #require(LoadingAnimationItem.builtInItems.last)
+        let pack = ThemePack(name: "内置绑定主题")
+        srcLaunch.bindAnimation(builtInSplash.id, forThemePackID: pack.id)
+        srcLoader.bindAnimation(builtInLoader.id, forThemePackID: pack.id)
+
+        let bundle = srcManager.buildExportBundle(
+            for: pack,
+            launchStore: srcLaunch,
+            loadingStore: srcLoader
+        )
+        let archiveURL = try ThemeArchiveService.exportArchive(pack: pack, assetStore: srcAssets, bundle: bundle)
+        defer { ThemeArchiveService.cleanupExportedArchive(at: archiveURL) }
+
+        let result = try ThemeArchiveService.importArchiveBundle(
+            from: archiveURL,
+            assetStore: dstAssets,
+            launchStore: dstLaunch,
+            loadingStore: dstLoader
+        )
+
+        #expect(dstLaunch.boundAnimationID(forThemePackID: result.pack.id) == builtInSplash.id)
+        #expect(dstLoader.boundAnimationID(forThemePackID: result.pack.id) == builtInLoader.id)
+    }
+
+    @Test @MainActor func chapterCommentGlassBarConfigPreviewsPaginationAndFullBoxHitTesting() throws {
+        // 1. Config round-trip & clamping
+        let customBar = ChapterCommentBarThemeConfig(
+            isEnabled: true,
+            style: .liquidGlass,
+            previewCount: 3,
+            cornerRadius: 20,
+            fillOpacity: 0.7,
+            fillColorHex: "#FFF8F0",
+            borderColorHex: "#B83D2B",
+            borderWidth: 1.2,
+            accentColorHex: "#B83D2B",
+            textColorHex: "#2C2621",
+            showAuthorAndLikes: true,
+            headerTitle: "书友热议",
+            decorationSVG: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='6' stroke='var(--accent)'/></svg>"
+        )
+        var pack = ThemePack(name: "章末玻璃测试")
+        pack.commentStyle.chapterBar = customBar
+        let encoded = try JSONEncoder().encode(pack)
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: encoded)
+        #expect(decoded.commentStyle.chapterBar == customBar)
+
+        // 2. Hot comment previews prioritize native chapter comments + inline god comments + deduplicate
+        let bundle = ChapterCommentsBundle(anchors: [
+            CommentAnchor(
+                id: "god-1",
+                paragraphIndex: 0,
+                kind: .godComment,
+                count: 520,
+                previewText: "马蹄南去人北望，气势磅礴。",
+                title: "悬赏神评"
+            ),
+            CommentAnchor(
+                id: "chapter-main",
+                paragraphIndex: -1,
+                kind: .chapter,
+                count: 2403,
+                previewText: "查看本章说",
+                title: "本章说",
+                nativeComments: [
+                    ChapterCommentItem(author: "书友甲", content: "这一章写得太好了", likes: 88, isGodComment: false),
+                    ChapterCommentItem(author: "书友乙", content: "伏笔回收神来之笔", likes: 310, isGodComment: true)
+                ]
+            )
+        ])
+        let previews = bundle.hotCommentPreviews(limit: 3)
+        #expect(previews.count == 3)
+        #expect(previews[0].content == "伏笔回收神来之笔")
+        #expect(previews[1].content == "这一章写得太好了")
+        #expect(previews[2].content == "马蹄南去人北望，气势磅礴。")
+
+        // 3. TextPaginator embeds hot previews inside the customizable chapter glass bar & CoreText renders + hit-tests full box
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 8,
+            paragraphSpacing: 12,
+            horizontalMargin: 20,
+            verticalInsetTop: 40,
+            verticalInsetBottom: 40,
+            theme: .paper,
+            commentStyle: pack.commentStyle
+        )
+        let attributed = TextPaginator.buildAttributedChapter(
+            title: "第33章 星汉",
+            content: "张宪重重颔首不及。",
+            config: config,
+            comments: bundle,
+            showComments: true
+        )
+        let fullText = attributed.string
+        #expect(fullText.contains("书友热议"))
+        #expect(fullText.contains("2403 条热评"))
+        #expect(fullText.contains("伏笔回收神来之笔"))
+        #expect(fullText.contains("马蹄南去人北望"))
+
+        let pageSize = CGSize(width: 390, height: 760)
+        let slices = TextPaginator.paginate(attributedText: attributed, pageSize: pageSize, config: config)
+        let lastSlice = try #require(slices.last)
+        let pageText = TextPaginator.pageAttributedSubstring(from: attributed, range: lastSlice.range)
+        let entry = ReaderPageRenderCache.shared.renderSynchronously(
+            cacheKey: "chapter-bar-test-\(UUID().uuidString)",
+            attributedText: pageText,
+            config: config,
+            size: pageSize,
+            scale: 2,
+            safeTop: 48,
+            safeBottom: 34,
+            highlightedParagraphIndex: nil,
+            paragraphHighlights: [:],
+            ttsSpokenParagraphIndex: nil
+        )
+        #expect(entry.image.cgImage != nil)
+
+        // Tap on the far right side of the glass bar (empty trailing area inside full card width) still hits chapter-main
+        let lines = CTFrameGetLines(entry.ctFrame) as NSArray
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(entry.ctFrame, CFRange(location: 0, length: 0), &origins)
+        let lastOrigin = origins[lines.count - 1]
+        let tapY = (entry.safeTop + entry.drawRect.minY + entry.drawRect.height) - lastOrigin.y
+        let farRightPoint = CGPoint(x: entry.drawRect.maxX - 8, y: tapY)
+        let hitID = CoreTextPageRenderer.commentAnchorID(
+            at: farRightPoint,
+            frame: entry.ctFrame,
+            attributedText: pageText,
+            drawRect: entry.drawRect,
+            safeTop: entry.safeTop
+        )
+        #expect(hitID == "chapter-main")
     }
 }

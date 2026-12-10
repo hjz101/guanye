@@ -122,7 +122,9 @@ struct ThemeAssetLibraryView: View {
                             .foregroundStyle(palette.inkPrimary)
                         Spacer()
                         Button {
-                            self.statusMessage = nil
+                            withAnimation(AppMotion.snappy) {
+                                self.statusMessage = nil
+                            }
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.caption2)
@@ -132,6 +134,7 @@ struct ThemeAssetLibraryView: View {
                     }
                     .padding(12)
                     .studyCard(palette, cornerRadius: 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 // Segmented Filter Capsule (horizontally scrollable for compact screens)
@@ -140,7 +143,7 @@ struct ThemeAssetLibraryView: View {
                         ForEach(FilterTab.allCases) { tab in
                             let selected = (selectedFilter == tab)
                             Button {
-                                withAnimation(.easeInOut(duration: 0.16)) {
+                                withAnimation(AppMotion.snappy) {
                                     selectedFilter = tab
                                 }
                             } label: {
@@ -161,27 +164,35 @@ struct ThemeAssetLibraryView: View {
 
                 if selectedFilter == .all || selectedFilter == .wallpaper {
                     wallpaperSection
+                        .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .texture {
                     textureSection
+                        .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .icon {
                     iconSection
+                        .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .svg {
                     svgSection
+                        .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .launchAnimation {
                     launchAnimationSection
+                        .transition(.opacity)
                     loadingAnimationSection
+                        .transition(.opacity)
                 }
 
                 storageSummaryBar
             }
+            .animation(AppMotion.snappy, value: selectedFilter)
+            .animation(AppMotion.gentle, value: statusMessage)
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 32)

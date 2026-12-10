@@ -25,6 +25,7 @@ struct ThemeStudioView: View {
     @State var previewingPack: ThemePack?
     @State var statusBanner: String?
     @State var exportItem: ShareableURL?
+    @State var packPendingExport: ThemePack?
     @State var packPendingDelete: ThemePack?
     @State var storageBytes: Int64 = 0
 
@@ -142,6 +143,7 @@ struct ThemeStudioView: View {
             if let statusBanner {
                 statusNoticeBanner(statusBanner)
                     .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if let warning = themeManager.storageError ?? themeManager.storageWarning {
@@ -231,10 +233,12 @@ struct ThemeStudioView: View {
                 .frame(minHeight: 44)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle())
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
         }
+        .animation(AppMotion.snappy, value: statusBanner)
+        .animation(AppMotion.snappy, value: selectedScope)
         .groupedStudyCanvas(palette)
         .navigationTitle("外观与自定义主题")
         .navigationBarTitleDisplayMode(.inline)
@@ -301,6 +305,19 @@ struct ThemeStudioView: View {
                 pack: pack,
                 initialIsDark: colorScheme == .dark
             )
+        }
+        .sheet(item: $packPendingExport) { pack in
+            ThemeBundleExportSheet(pack: pack) { bundle in
+                packPendingExport = nil
+                do {
+                    exportItem = ShareableURL(url: try themeManager.exportPackArchive(pack, bundle: bundle))
+                } catch {
+                    statusBanner = "导出失败：\(error.localizedDescription)"
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
         }
         .sheet(item: $exportItem) { item in
             ShareActivitySheet(activityItems: [item.url]) {

@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var aiCompanion = AIReadingCompanionStore.shared
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
+    @State private var cacheSizeRefreshToken = 0
     @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
     @State private var cachedJournalStrip: JournalStripSummary?
 
@@ -95,10 +96,11 @@ struct SettingsView: View {
                             Image(systemName: colorScheme == .dark ? "moon.stars.fill" : "sun.max.fill")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(palette.inkPrimary)
+                                .contentTransition(.symbolEffect(.replace))
                                 .frame(width: 40, height: 40)
                                 .liquidGlassSurface(palette, in: Circle(), interactive: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Circle())
                         .contextMenu {
@@ -149,7 +151,7 @@ struct SettingsView: View {
                         .frame(minHeight: 52)
                         .groupedStudyCard(palette)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.98))
 
                     // 3. Bento 2-Column Visual Tiles: Appearance Theme + Asset Library
                     HStack(spacing: 12) {
@@ -158,14 +160,14 @@ struct SettingsView: View {
                         } label: {
                             themeBentoTile
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
                         NavigationLink {
                             ThemeAssetLibraryView()
                         } label: {
                             assetLibraryBentoTile
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
 
                     // 4. Group 1: Book Sources & Interfaces
@@ -181,7 +183,7 @@ struct SettingsView: View {
                                 accentBadge: enabledSourcesCount > 0
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -196,7 +198,7 @@ struct SettingsView: View {
                                 accentBadge: !apiConfig.baseURL.isEmpty
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -210,7 +212,7 @@ struct SettingsView: View {
                                 badge: "HTTPS"
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
                     }
 
                     // 5. Group 2: Reading, TTS, AI & Notes
@@ -226,7 +228,7 @@ struct SettingsView: View {
                                 accentBadge: true
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -241,7 +243,7 @@ struct SettingsView: View {
                                 accentBadge: eyeCare.isEnabled
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -256,7 +258,7 @@ struct SettingsView: View {
                                 accentBadge: launchAnimationStore.isEnabled
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -271,7 +273,7 @@ struct SettingsView: View {
                                 accentBadge: ttsPlayer.engineConfig.activeEngine != .system
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -287,7 +289,7 @@ struct SettingsView: View {
                                 accentBadge: aiCompanion.isConfigured
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -300,7 +302,7 @@ struct SettingsView: View {
                                 title: "书房摘录与划线本"
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
                     }
 
                     // 6. Group 3: Text Rules
@@ -316,7 +318,7 @@ struct SettingsView: View {
                                 accentBadge: enabledReplaceCount > 0
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -331,7 +333,7 @@ struct SettingsView: View {
                                 accentBadge: highlightRuleStore.enabledCount > 0
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
                     }
 
                     // 7. Group 4: Sync, Transfer & Storage
@@ -346,7 +348,7 @@ struct SettingsView: View {
                                 badge: "配置"
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -361,7 +363,7 @@ struct SettingsView: View {
                                 accentBadge: true
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -375,7 +377,7 @@ struct SettingsView: View {
                                 badge: "队列"
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -401,7 +403,7 @@ struct SettingsView: View {
                                 trailingIcon: "chevron.up.chevron.down"
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
                         Divider().opacity(0.28).padding(.leading, 44)
 
@@ -415,7 +417,7 @@ struct SettingsView: View {
                                 badge: ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
                     }
 
                     // 8. Group 5: Privacy & Diagnostics
@@ -452,7 +454,7 @@ struct SettingsView: View {
                                 accentBadge: detailedLoggingEnabled
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
                     }
 
                     // 9. Minimal Colophon
@@ -467,6 +469,8 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2)
                 }
+                .animation(AppMotion.snappy, value: settings.chapterPreloadCount)
+                .animation(AppMotion.snappy, value: eyeCare.isEnabled)
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
                 .padding(.bottom, 96)
@@ -485,11 +489,17 @@ struct SettingsView: View {
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
-            .task {
+            .task(id: cacheSizeRefreshToken) {
                 let bytes = await Task.detached(priority: .utility) {
                     CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
                 }.value
                 coverCacheBytes = bytes
+            }
+            .onReceive(NotificationCenter.default.publisher(for: CoverImageCache.didChange)) { _ in
+                cacheSizeRefreshToken += 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AudioEpisodeCache.didChange)) { _ in
+                cacheSizeRefreshToken += 1
             }
             .onAppear {
                 detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled

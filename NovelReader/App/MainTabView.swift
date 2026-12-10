@@ -138,7 +138,7 @@ struct MainTabView: View {
             switch self {
             case .bookshelf: return .tabBookshelf
             case .discover: return .tabDiscover
-            case .journal: return .bookshelfStats
+            case .journal: return .tabJournal
             case .settings: return .tabSettings
             case .search: return .tabSearch
             }
@@ -153,6 +153,7 @@ struct MainTabView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
@@ -165,7 +166,7 @@ struct MainTabView: View {
     @State private var didPlayColdLaunch = false
     @State private var lastBackgroundDate: Date?
     @State private var lockManager = AppLockManager()
-    @State private var ingress = AppIngressCoordinator<ImportedLocalBook?>()
+    @State private var ingress = AppIngressCoordinator<PreparedExternalImport>()
     @State private var pendingAudioReaderBook: Book?
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
@@ -241,36 +242,45 @@ struct MainTabView: View {
                                 player: ttsPlayer,
                                 onExpand: { showAudioPlayer = true },
                                 onClose: {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                    withAnimation(AppMotion.gentle) {
                                         ttsPlayer.stop()
                                     }
                                 }
                             )
                             .padding(.horizontal, 16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         Color.clear
                             .frame(height: 68)
                             .allowsHitTesting(false)
                     }
+                    .animation(AppMotion.snappy, value: ttsPlayer.isActive)
+                    .animation(AppMotion.snappy, value: selectedTab)
                 }
             }
             .overlay(alignment: .bottom) {
-                if !dockVisibility.isHidden(for: selectedTab) {
-                    FloatingMorphTabDock(
-                        dockVisibility: dockVisibility,
-                        primaryTabs: primaryTabs,
-                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
-                        selectedTab: $selectedTab,
-                        palette: palette,
-                        onSelectSearch: {
-                            selectedTab = .search
-                            searchFocusToken = UUID()
-                        }
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                let dockHidden = dockVisibility.isHidden(for: selectedTab)
+                Group {
+                    if !dockHidden {
+                        FloatingMorphTabDock(
+                            dockVisibility: dockVisibility,
+                            primaryTabs: primaryTabs,
+                            activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
+                            selectedTab: $selectedTab,
+                            palette: palette,
+                            onSelectSearch: {
+                                withAnimation(AppMotion.snappy) {
+                                    selectedTab = .search
+                                }
+                                searchFocusToken = UUID()
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .animation(AppMotion.snappy, value: dockHidden)
             }
             .tint(palette.accent)
             .environment(dockVisibility)
@@ -311,6 +321,9 @@ struct MainTabView: View {
                     .zIndex(100)
             }
         }
+        .animation(AppMotion.gentle, value: activeLaunchAnimation?.id)
+        .animation(AppMotion.gentle, value: privacyLocked)
+        .animation(AppMotion.gentle, value: themeManager.activePackID)
         .onAppear {
             themeManager.refreshScheduleTick()
             configurePrivacy(authenticate: true)
@@ -359,7 +372,7 @@ struct MainTabView: View {
                 if isMultiline {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("书源提示")
+                            Text("提示")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.inkSecondary)
                             Spacer()
@@ -407,6 +420,7 @@ struct MainTabView: View {
                 }
             }
         }
+        .zIndex(200)
         .animation(.easeInOut(duration: 0.2), value: uiBridge.toastMessage)
         .sheet(item: $uiBridge.activeBrowserRequest) { req in
             LegadoWebViewSheet(request: req) { result in
@@ -444,6 +458,11 @@ struct MainTabView: View {
                 .environment(\.appPrivacyLocked, privacyLocked)
         }
         .onOpenURL { url in
+            if url.isFileURL {
+                activeLaunchAnimation = nil
+                didPlayColdLaunch = true
+                AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
+            }
             ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
             configurePrivacy(authenticate: true)
         }
@@ -486,10 +505,13 @@ struct MainTabView: View {
                 localSearchTarget = pending
             }
             ingress.resume(
-                prepare: { try await AppFileImport.prepare($0) },
-                commit: { try commitIncomingFile($0, imported: $1) },
+                prepare: { try await AppFileImport.prepareExternal($0) },
+                commit: { try commitIncomingFile($0, prepared: $1) },
                 navigate: handleDeepLinkURL,
-                reportFailure: { uiBridge.showToast($0) }
+                reportFailure: { message in
+                    AppDiagnosticLog.shared.error(.app, message)
+                    uiBridge.showToast(message, long: true)
+                }
             )
         } else if authenticate, lockManager.isLocked, scenePhase == .active {
             Task { await lockManager.authenticate() }
@@ -549,45 +571,19 @@ struct MainTabView: View {
     }
 
     /// Called only by AppIngressCoordinator after its post-await unlock check.
-    private func commitIncomingFile(_ url: URL, imported: ImportedLocalBook?) throws {
-        if let imported {
-            try AppFileImport.commitBook(imported, originalURL: url, modelContext: modelContext)
+    private func commitIncomingFile(_ url: URL, prepared: PreparedExternalImport) throws {
+        let outcome = try AppFileImport.commitPreparedExternal(
+            prepared,
+            originalURL: url,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: modelContext
+        )
+        if outcome.importedBooksCount > 0 {
             selectedTab = .bookshelf
-            uiBridge.showToast("已导入《\(imported.title)》至书架")
-            return
         }
-        let ext = url.pathExtension.lowercased()
-        switch ext {
-        case "json":
-            let data = try SystemFilePicker.readFileData(from: url)
-            if let decodedSources = try? LegadoBookSource.decodeSources(from: data), !decodedSources.isEmpty {
-                // External book sources always import disabled so untrusted JS cannot auto-run.
-                let msg = try WiFiTransferView.importBookSources(decodedSources, into: modelContext)
-                uiBridge.showToast(msg)
-            } else if let pack = try? themeManager.importPackArchive(from: url) {
-                settings.appSkin = pack.baseSkin
-                uiBridge.showToast("已导入并启用主题「\(pack.name)」")
-            } else if let rules = try? ReplaceRuleEngine.decodeLegadoRules(from: data), !rules.isEmpty {
-                let msg = try ReplaceRuleImporter.importRules(rules, into: modelContext).message
-                uiBridge.showToast(msg)
-            } else {
-                uiBridge.showToast("无法识别 JSON 文件格式")
-            }
-
-        case "qtheme":
-            let pack = try themeManager.importPackArchive(from: url)
-            settings.appSkin = pack.baseSkin
-            uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
-
-        case "ttf", "otf", "ttc":
-            let font = try CustomFontManager.importFont(from: url)
-            settings.refreshImportedFonts()
-            settings.customFontPostScriptName = font.postScriptName
-            uiBridge.showToast("已导入并启用字体「\(font.displayName)」")
-
-        default:
-            uiBridge.showToast("暂不支持导入 .\(ext.isEmpty ? "未知" : ext) 文件")
-        }
+        AppDiagnosticLog.shared.info(.app, "外部文件导入完成：\(outcome.message)")
+        uiBridge.showToast(outcome.message, long: true)
     }
 
     private func submitSearch() {
@@ -605,9 +601,11 @@ struct MainTabView: View {
                 .environment(\.dockOwnerTab, tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(active ? 1 : 0)
+                .scaleEffect(active || reduceMotion ? 1.0 : 0.988)
                 .allowsHitTesting(active)
                 .accessibilityHidden(!active)
                 .zIndex(active ? 1 : 0)
+                .animation(reduceMotion ? .easeInOut(duration: 0.14) : AppMotion.snappy, value: active)
         }
     }
 
@@ -633,9 +631,9 @@ private struct FloatingMorphTabDock: View {
         let displayedTabs = collapsed ? [activeDockTab] : primaryTabs
         let isFourPlusOne = primaryTabs.count >= 4
 
-        GlassEffectContainer(spacing: 12) {
+        GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                HStack(spacing: isFourPlusOne ? 2 : 4) {
+                HStack(spacing: 0) {
                     ForEach(displayedTabs) { tab in
                         let isSelected = (selectedTab == tab)
                         Button {
@@ -647,7 +645,12 @@ private struct FloatingMorphTabDock: View {
                             Group {
                                 if collapsed {
                                     HStack(spacing: 7) {
-                                        ThemeSlotIconView(slot: tab.iconSlot, size: 17, weight: .semibold)
+                                        ThemeSlotIconView(
+                                            slot: tab.iconSlot,
+                                            size: 20,
+                                            weight: .semibold,
+                                            customImageSize: 26
+                                        )
                                         Text(tab.title)
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
@@ -655,15 +658,19 @@ private struct FloatingMorphTabDock: View {
                                     .padding(.horizontal, 16)
                                     .frame(height: 50)
                                 } else {
-                                    VStack(spacing: 3) {
-                                        ThemeSlotIconView(slot: tab.iconSlot, size: isFourPlusOne ? 16 : 17, weight: isSelected ? .semibold : .medium)
+                                    VStack(spacing: 2) {
+                                        ThemeSlotIconView(
+                                            slot: tab.iconSlot,
+                                            size: isFourPlusOne ? 20 : 21,
+                                            weight: isSelected ? .semibold : .medium,
+                                            customImageSize: isFourPlusOne ? 27 : 28
+                                        )
+                                        .frame(height: 26)
                                         Text(tab.title)
                                             .font(.system(size: isFourPlusOne ? 10 : 10.5, weight: isSelected ? .semibold : .medium))
                                             .lineLimit(1)
                                     }
-                                    .frame(minWidth: isFourPlusOne ? 52 : 66)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 50)
+                                    .frame(width: isFourPlusOne ? 60 : 70, height: 50)
                                     .background {
                                         if isSelected {
                                             Capsule()
@@ -680,7 +687,7 @@ private struct FloatingMorphTabDock: View {
                         .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
                     }
                 }
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 4)
                 .padding(.vertical, 4)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
@@ -694,9 +701,14 @@ private struct FloatingMorphTabDock: View {
                     }
                     onSelectSearch()
                 } label: {
-                    ThemeSlotIconView(slot: .tabSearch, size: 20, weight: .semibold)
+                    ThemeSlotIconView(
+                        slot: .tabSearch,
+                        size: 22,
+                        weight: .semibold,
+                        customImageSize: 30
+                    )
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: 56, height: 56)
                         .background {
                             if selectedTab == .search {
                                 Circle()

@@ -1,13 +1,67 @@
 import Foundation
 import ZIPFoundation
 
-/// Exports and imports self-contained `.qtheme` ZIP theme packages (`theme.json` + `assets/*`)
+/// Optional metadata persisted at `bundle.json` inside unified `.qtheme` archives
+/// to preserve built-in splash/loader bindings alongside custom companion files.
+struct ThemeArchiveBundleMetadata: Codable, Hashable, Sendable {
+    var formatVersion: Int = 2
+    var builtInSplashID: String?
+    var builtInLoaderID: String?
+}
+
+/// Companion assets bundled together with `theme.json` and `assets/*` inside a single `.qtheme` archive.
+struct ThemeArchiveExportBundle: Sendable {
+    var splashPackageData: Data?
+    var builtInSplashID: String?
+    var loaderPackageData: Data?
+    var builtInLoaderID: String?
+    var widgetPackages: [(filename: String, data: Data)] = []
+    var fontFileURLs: [URL] = []
+
+    var isEmpty: Bool {
+        splashPackageData == nil
+            && builtInSplashID == nil
+            && loaderPackageData == nil
+            && builtInLoaderID == nil
+            && widgetPackages.isEmpty
+            && fontFileURLs.isEmpty
+    }
+}
+
+/// Outcome of importing a unified `.qtheme` archive, including any bundled animations, widgets, and fonts.
+struct ThemeArchiveImportResult: Sendable {
+    let pack: ThemePack
+    var importedSplashName: String?
+    var importedLoaderName: String?
+    var importedWidgetNames: [String] = []
+    var importedFontNames: [String] = []
+
+    var extrasSummaryText: String? {
+        var parts: [String] = []
+        if let splash = importedSplashName { parts.append("启动动画「\(splash)」") }
+        if let loader = importedLoaderName { parts.append("加载动画「\(loader)」") }
+        if !importedWidgetNames.isEmpty { parts.append("\(importedWidgetNames.count) 个手帐小组件") }
+        if !importedFontNames.isEmpty { parts.append("\(importedFontNames.count) 款字体") }
+        return parts.isEmpty ? nil : parts.joined(separator: "、")
+    }
+}
+
+/// Exports and imports self-contained `.qtheme` ZIP theme packages
+/// (`theme.json` + `assets/*` + optional `splash/`, `loader/`, `widgets/`, `fonts/`, `bundle.json`)
 /// as well as standalone `.json` theme manifests.
 enum ThemeArchiveService {
-    /// Exports a `ThemePack` along with all referenced wallpaper & custom icon assets into a `.qtheme` ZIP archive.
+    private static let maxArchiveEntries = 128
+    private static let maxUncompressedBytes: UInt64 = 80 * 1024 * 1024 // 80 MB (supports video splash + fonts)
+    private static let maxBundledWidgets = 24
+    private static let maxBundledFonts = 8
+    private static let maxSingleFontBytes = 25 * 1024 * 1024
+
+    /// Exports a `ThemePack` along with referenced wallpapers/icons and optional companion
+    /// splash/loading animations, journal widgets, and custom fonts into one `.qtheme` ZIP archive.
     static func exportArchive(
         pack: ThemePack,
         assetStore: ThemeAssetStore = .shared,
+        bundle: ThemeArchiveExportBundle = .init(),
         outputDirectory: URL? = nil
     ) throws -> URL {
         let fm = FileManager.default
@@ -34,6 +88,7 @@ enum ThemeArchiveService {
 
         exportPack.chrome.backgroundImageFilename = copyAssetIfPresent(pack.chrome.backgroundImageFilename)
         exportPack.chrome.darkBackgroundImageFilename = copyAssetIfPresent(pack.chrome.darkBackgroundImageFilename)
+        exportPack.chrome.settingsCard.backgroundImageFilename = copyAssetIfPresent(pack.chrome.settingsCard.backgroundImageFilename)
         exportPack.readerPaper.backgroundImageFilename = copyAssetIfPresent(pack.readerPaper.backgroundImageFilename)
         exportPack.readerPaper.darkBackgroundImageFilename = copyAssetIfPresent(pack.readerPaper.darkBackgroundImageFilename)
 
@@ -49,6 +104,61 @@ enum ThemeArchiveService {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let manifestData = try encoder.encode(exportPack)
         try manifestData.write(to: stagingDir.appendingPathComponent("theme.json"), options: .atomic)
+
+        if let splashData = bundle.splashPackageData, !splashData.isEmpty {
+            let splashDir = stagingDir.appendingPathComponent("splash", isDirectory: true)
+            try fm.createDirectory(at: splashDir, withIntermediateDirectories: true)
+            try splashData.write(to: splashDir.appendingPathComponent("splash.guanyesplash"), options: .atomic)
+        }
+
+        if let loaderData = bundle.loaderPackageData, !loaderData.isEmpty {
+            let loaderDir = stagingDir.appendingPathComponent("loader", isDirectory: true)
+            try fm.createDirectory(at: loaderDir, withIntermediateDirectories: true)
+            try loaderData.write(to: loaderDir.appendingPathComponent("loader.guanyeloader"), options: .atomic)
+        }
+
+        if !bundle.widgetPackages.isEmpty {
+            let widgetsDir = stagingDir.appendingPathComponent("widgets", isDirectory: true)
+            try fm.createDirectory(at: widgetsDir, withIntermediateDirectories: true)
+            var usedNames = Set<String>()
+            for (index, item) in bundle.widgetPackages.prefix(maxBundledWidgets).enumerated() {
+                let rawBase = sanitizeArchiveFilename(item.filename, fallback: "widget-\(index + 1)")
+                let hasExt = rawBase.lowercased().hasSuffix(".json") || rawBase.lowercased().hasSuffix(".guanyewidget")
+                var candidate = hasExt ? rawBase : "\(rawBase).guanyewidget.json"
+                if usedNames.contains(candidate.lowercased()) {
+                    candidate = "\(index + 1)_\(candidate)"
+                }
+                usedNames.insert(candidate.lowercased())
+                try item.data.write(to: widgetsDir.appendingPathComponent(candidate), options: .atomic)
+            }
+        }
+
+        if !bundle.fontFileURLs.isEmpty {
+            let fontsDir = stagingDir.appendingPathComponent("fonts", isDirectory: true)
+            try fm.createDirectory(at: fontsDir, withIntermediateDirectories: true)
+            var usedNames = Set<String>()
+            for (index, fontURL) in bundle.fontFileURLs.prefix(maxBundledFonts).enumerated() {
+                let ext = fontURL.pathExtension.lowercased()
+                guard (ext == "ttf" || ext == "otf" || ext == "ttc"),
+                      fm.fileExists(atPath: fontURL.path) else { continue }
+                var candidate = sanitizeArchiveFilename(fontURL.lastPathComponent, fallback: "font-\(index + 1).\(ext)")
+                if usedNames.contains(candidate.lowercased()) {
+                    candidate = "\(index + 1)_\(candidate)"
+                }
+                usedNames.insert(candidate.lowercased())
+                try? fm.copyItem(at: fontURL, to: fontsDir.appendingPathComponent(candidate))
+            }
+        }
+
+        if !bundle.isEmpty {
+            let meta = ThemeArchiveBundleMetadata(
+                formatVersion: 2,
+                builtInSplashID: bundle.splashPackageData == nil ? bundle.builtInSplashID : nil,
+                builtInLoaderID: bundle.loaderPackageData == nil ? bundle.builtInLoaderID : nil
+            )
+            let metaData = try encoder.encode(meta)
+            try metaData.write(to: stagingDir.appendingPathComponent("bundle.json"), options: .atomic)
+        }
 
         let safeTitle = pack.name
             .replacingOccurrences(of: "/", with: "_")
@@ -72,11 +182,174 @@ enum ThemeArchiveService {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Imports either a `.qtheme` ZIP archive (with bundled `theme.json` + `assets/*`) or a standalone `.json` manifest.
+    /// Imports either a `.qtheme` ZIP archive (`theme.json` + `assets/*`) or a standalone `.json` manifest
+    /// without touching global companion stores.
     static func importArchive(
         from fileURL: URL,
         assetStore: ThemeAssetStore = .shared
     ) throws -> ThemePack {
+        let extracted = try extractThemePack(from: fileURL, assetStore: assetStore, keepExtractedDirectory: false)
+        return extracted.pack
+    }
+
+    /// Imports a unified `.qtheme` archive including optional bundled splash/loading animations,
+    /// journal widgets, and custom fonts. Fully backward compatible with legacy `.qtheme` and plain `.json`.
+    @MainActor
+    static func importArchiveBundle(
+        from fileURL: URL,
+        assetStore: ThemeAssetStore = .shared,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        widgetStore: JournalWidgetStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
+    ) throws -> ThemeArchiveImportResult {
+        let extracted = try extractThemePack(from: fileURL, assetStore: assetStore, keepExtractedDirectory: true)
+        defer {
+            if let tempDir = extracted.extractDir {
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+        }
+
+        var pack = extracted.pack
+        var importedSplashName: String?
+        var importedLoaderName: String?
+        var importedWidgetNames: [String] = []
+        var importedFontNames: [String] = []
+
+        guard let bundleRoot = extracted.bundleRoot, let extractDir = extracted.extractDir else {
+            return ThemeArchiveImportResult(pack: pack)
+        }
+
+        let metaURL = bundleRoot.appendingPathComponent("bundle.json")
+        let bundleMeta: ThemeArchiveBundleMetadata? = {
+            guard isSafeRegularFile(metaURL, inside: extractDir),
+                  let data = try? Data(contentsOf: metaURL) else { return nil }
+            return try? JSONDecoder().decode(ThemeArchiveBundleMetadata.self, from: data)
+        }()
+
+        // 1. Optional bundled custom fonts (`fonts/*.ttf|otf|ttc`)
+        let fontURLs = safeFiles(
+            in: bundleRoot.appendingPathComponent("fonts", isDirectory: true),
+            inside: extractDir,
+            allowedExtensions: ["ttf", "otf", "ttc"],
+            limit: maxBundledFonts
+        )
+        var firstImportedFontPSName: String?
+        for fontURL in fontURLs {
+            if let fileSize = (try? fontURL.resourceValues(forKeys: [.fileSizeKey]).fileSize),
+               fileSize > maxSingleFontBytes {
+                continue
+            }
+            if let imported = try? CustomFontManager.importFont(from: fontURL, directory: fontDirectory, defaults: fontDefaults) {
+                importedFontNames.append(imported.displayName)
+                if firstImportedFontPSName == nil {
+                    firstImportedFontPSName = imported.postScriptName
+                }
+            }
+        }
+        if let firstPS = firstImportedFontPSName,
+           var preset = pack.typographyPreset,
+           (preset.customFontPostScriptName ?? "").isEmpty {
+            preset.customFontPostScriptName = firstPS
+            pack.typographyPreset = preset
+        }
+
+        // 2. Optional bundled launch animation (`splash/*` or built-in binding in `bundle.json`)
+        if let launchStore {
+            let splashFiles = safeFiles(
+                in: bundleRoot.appendingPathComponent("splash", isDirectory: true),
+                inside: extractDir,
+                allowedExtensions: ["guanyesplash", "json", "mp4", "mov", "m4v", "gif", "webp", "apng", "png", "html", "htm", "svg"],
+                limit: 1
+            )
+            if let splashFile = splashFiles.first {
+                let ext = splashFile.pathExtension.lowercased()
+                let item: LaunchAnimationItem?
+                if ext == "guanyesplash" || ext == "json" {
+                    let data = try? Data(contentsOf: splashFile)
+                    item = data.flatMap { try? launchStore.importPackageData($0, fallbackName: pack.name) }
+                } else {
+                    item = try? launchStore.importFile(from: splashFile)
+                }
+                if let item {
+                    launchStore.bindAnimation(item.id, forThemePackID: pack.id)
+                    launchStore.isEnabled = true
+                    importedSplashName = item.name
+                }
+            } else if let builtInSplashID = bundleMeta?.builtInSplashID,
+                      let builtIn = launchStore.item(forID: builtInSplashID) {
+                launchStore.bindAnimation(builtIn.id, forThemePackID: pack.id)
+                importedSplashName = builtIn.name
+            }
+        }
+
+        // 3. Optional bundled loading animation (`loader/*` or built-in binding in `bundle.json`)
+        if let loadingStore {
+            let loaderFiles = safeFiles(
+                in: bundleRoot.appendingPathComponent("loader", isDirectory: true),
+                inside: extractDir,
+                allowedExtensions: ["guanyeloader", "json", "gif", "webp", "apng", "png", "jpg", "jpeg", "html", "htm", "svg"],
+                limit: 1
+            )
+            if let loaderFile = loaderFiles.first {
+                let ext = loaderFile.pathExtension.lowercased()
+                let item: LoadingAnimationItem?
+                if ext == "guanyeloader" || ext == "json" {
+                    let data = try? Data(contentsOf: loaderFile)
+                    item = data.flatMap { try? loadingStore.importPackageData($0, fallbackName: pack.name) }
+                } else {
+                    item = try? loadingStore.importFile(from: loaderFile)
+                }
+                if let item {
+                    loadingStore.bindAnimation(item.id, forThemePackID: pack.id)
+                    importedLoaderName = item.name
+                }
+            } else if let builtInLoaderID = bundleMeta?.builtInLoaderID,
+                      let builtIn = loadingStore.item(forID: builtInLoaderID) {
+                loadingStore.bindAnimation(builtIn.id, forThemePackID: pack.id)
+                importedLoaderName = builtIn.name
+            }
+        }
+
+        // 4. Optional bundled journal widgets (`widgets/*.json|guanyewidget`)
+        if let widgetStore {
+            let widgetFiles = safeFiles(
+                in: bundleRoot.appendingPathComponent("widgets", isDirectory: true),
+                inside: extractDir,
+                allowedExtensions: ["json", "guanyewidget"],
+                limit: maxBundledWidgets
+            )
+            for widgetFile in widgetFiles {
+                if let data = try? Data(contentsOf: widgetFile),
+                   let widget = try? widgetStore.importWidget(from: data, addToBoard: true) {
+                    importedWidgetNames.append(widget.name)
+                }
+            }
+        }
+
+        return ThemeArchiveImportResult(
+            pack: pack,
+            importedSplashName: importedSplashName,
+            importedLoaderName: importedLoaderName,
+            importedWidgetNames: importedWidgetNames,
+            importedFontNames: importedFontNames
+        )
+    }
+
+    // MARK: - Internal Extraction & Security Helpers
+
+    private struct ExtractedThemeArchive {
+        let pack: ThemePack
+        let extractDir: URL?
+        let bundleRoot: URL?
+    }
+
+    private static func extractThemePack(
+        from fileURL: URL,
+        assetStore: ThemeAssetStore,
+        keepExtractedDirectory: Bool
+    ) throws -> ExtractedThemeArchive {
         let didAccess = fileURL.startAccessingSecurityScopedResource()
         defer {
             if didAccess { fileURL.stopAccessingSecurityScopedResource() }
@@ -89,12 +362,18 @@ enum ThemeArchiveService {
         let isZIP = rawData.count >= 4 && rawData[0] == 0x50 && rawData[1] == 0x4B
         if !isZIP {
             let decoded = try JSONDecoder().decode(ThemePack.self, from: rawData)
-            return sanitizeImportedPack(decoded, remapAsset: { _, _ in nil })
+            let sanitized = sanitizeImportedPack(decoded, remapAsset: { _, _ in nil })
+            return ExtractedThemeArchive(pack: sanitized, extractDir: nil, bundleRoot: nil)
         }
 
         let extractDir = fm.temporaryDirectory.appendingPathComponent("qtheme_import_\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: extractDir) }
+        var shouldCleanupExtractDir = true
+        defer {
+            if shouldCleanupExtractDir {
+                try? fm.removeItem(at: extractDir)
+            }
+        }
 
         // Guard against ZIP bombs & path traversal before extracting untrusted `.qtheme` archives
         try validateArchiveLimits(at: fileURL)
@@ -102,18 +381,19 @@ enum ThemeArchiveService {
 
         // Prefer a root `theme.json`; if absent, recursively locate a nested manifest.
         let manifestURL: URL
-        let assetsBaseDir: URL
+        let bundleRoot: URL
         let directManifest = extractDir.appendingPathComponent("theme.json")
         if fm.fileExists(atPath: directManifest.path) {
             manifestURL = directManifest
-            assetsBaseDir = extractDir.appendingPathComponent("assets", isDirectory: true)
+            bundleRoot = extractDir
         } else if let nested = findThemeManifest(in: extractDir) {
             manifestURL = nested
-            assetsBaseDir = nested.deletingLastPathComponent().appendingPathComponent("assets", isDirectory: true)
+            bundleRoot = nested.deletingLastPathComponent()
         } else {
             throw NSError(domain: "ThemeArchiveService", code: 1, userInfo: [NSLocalizedDescriptionKey: "主题包缺少 theme.json 清单文件"])
         }
 
+        let assetsBaseDir = bundleRoot.appendingPathComponent("assets", isDirectory: true)
         let manifestData = try Data(contentsOf: manifestURL)
         let decoded = try JSONDecoder().decode(ThemePack.self, from: manifestData)
 
@@ -125,11 +405,7 @@ enum ThemeArchiveService {
             if let already = importedFilenameMap[cacheKey] { return already }
 
             let candidate = assetsBaseDir.appendingPathComponent(cleanName)
-            let rootPath = extractDir.resolvingSymlinksInPath().path
-            let resolved = candidate.resolvingSymlinksInPath().path
-            guard resolved.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/"),
-                  let rv = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  rv.isRegularFile == true, rv.isSymbolicLink != true,
+            guard isSafeRegularFile(candidate, inside: extractDir),
                   let bytes = try? Data(contentsOf: candidate) else {
                 return nil
             }
@@ -138,13 +414,62 @@ enum ThemeArchiveService {
             return saved
         }
 
-        return sanitizeImportedPack(decoded, remapAsset: importAsset)
+        let pack = sanitizeImportedPack(decoded, remapAsset: importAsset)
+        if keepExtractedDirectory {
+            shouldCleanupExtractDir = false
+            return ExtractedThemeArchive(pack: pack, extractDir: extractDir, bundleRoot: bundleRoot)
+        }
+        return ExtractedThemeArchive(pack: pack, extractDir: nil, bundleRoot: nil)
+    }
+
+    private static func isSafeRegularFile(_ candidate: URL, inside extractDir: URL) -> Bool {
+        let rootPath = extractDir.resolvingSymlinksInPath().path
+        let resolved = candidate.resolvingSymlinksInPath().path
+        let normalizedRoot = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard resolved.hasPrefix(normalizedRoot),
+              let rv = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              rv.isRegularFile == true,
+              rv.isSymbolicLink != true else {
+            return false
+        }
+        return true
+    }
+
+    private static func safeFiles(
+        in directory: URL,
+        inside extractDir: URL,
+        allowedExtensions: Set<String>,
+        limit: Int
+    ) -> [URL] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        let filtered = entries
+            .filter { url in
+                guard allowedExtensions.contains(url.pathExtension.lowercased()) else { return false }
+                return isSafeRegularFile(url, inside: extractDir)
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        return Array(filtered.prefix(limit))
+    }
+
+    private static func sanitizeArchiveFilename(_ raw: String, fallback: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty || base == "." || base == ".." ? fallback : base
     }
 
     private static func sanitizeImportedPack(_ decoded: ThemePack, remapAsset: (String?, Bool) -> String?) -> ThemePack {
         var chrome = decoded.chrome
         chrome.backgroundImageFilename = remapAsset(chrome.backgroundImageFilename, false)
         chrome.darkBackgroundImageFilename = remapAsset(chrome.darkBackgroundImageFilename, false)
+        chrome.settingsCard.backgroundImageFilename = remapAsset(chrome.settingsCard.backgroundImageFilename, false)
 
         var paper = decoded.readerPaper
         paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename, false)
@@ -182,14 +507,12 @@ enum ThemeArchiveService {
 
     private static func validateArchiveLimits(at fileURL: URL) throws {
         let archive = try Archive(url: fileURL, accessMode: .read)
-        let maxEntries = 64
-        let maxTotalUncompressedBytes: UInt64 = 30 * 1024 * 1024 // 30 MB
         var count = 0
         var totalBytes: UInt64 = 0
 
         for entry in archive {
             count += 1
-            if count > maxEntries {
+            if count > maxArchiveEntries {
                 throw NSError(domain: "ThemeArchiveService", code: 2, userInfo: [NSLocalizedDescriptionKey: "主题包内文件数量超出安全上限"])
             }
             if entry.path.hasPrefix("/") || entry.path.contains("..") {
@@ -200,8 +523,8 @@ enum ThemeArchiveService {
             }
             let (nextTotal, overflow) = totalBytes.addingReportingOverflow(entry.uncompressedSize)
             totalBytes = nextTotal
-            if overflow || totalBytes > maxTotalUncompressedBytes {
-                throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 30 MB 限制"])
+            if overflow || totalBytes > maxUncompressedBytes {
+                throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 80 MB 限制"])
             }
         }
     }

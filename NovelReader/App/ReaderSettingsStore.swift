@@ -115,6 +115,7 @@ final class ReaderSettingsStore {
 
     static let defaultChapterPreloadCount = 2
     static let maxChapterPreloadCount = 10
+    static let didRestoreExternalPreferences = Notification.Name("NovelReader.ReaderSettingsStore.didRestoreExternalPreferences")
 
     static func clampedChapterPreloadCount(_ value: Int) -> Int {
         min(max(0, value), maxChapterPreloadCount)
@@ -124,6 +125,7 @@ final class ReaderSettingsStore {
     private let themeManager: ThemeManager
     private let highlightRuleStore: HighlightRuleStore
     private let eyeCare: EyeCareSettingsStore
+    @ObservationIgnored private nonisolated(unsafe) var externalSyncObserver: NSObjectProtocol?
 
     var appSkin: AppSkinKind {
         didSet { defaults.set(appSkin.rawValue, forKey: Keys.appSkin) }
@@ -367,6 +369,33 @@ final class ReaderSettingsStore {
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
+        externalSyncObserver = NotificationCenter.default.addObserver(
+            forName: Self.didRestoreExternalPreferences,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reloadSyncedPreferencesFromDefaults()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = externalSyncObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func reloadSyncedPreferencesFromDefaults() {
+        let storedPreload = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
+        let nextPreload = Self.clampedChapterPreloadCount(storedPreload ?? Self.defaultChapterPreloadCount)
+        if chapterPreloadCount != nextPreload {
+            chapterPreloadCount = nextPreload
+        }
+        let nextTab = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
+        if tabBarFourPlusOneEnabled != nextTab {
+            tabBarFourPlusOneEnabled = nextTab
+        }
     }
 
     func applyTapZonePreset(_ preset: TapZonePreset) {
@@ -534,6 +563,7 @@ final class ReaderSettingsStore {
     func currentTypographyPreset() -> ThemeTypographyPreset {
         ThemeTypographyPreset(
             fontFamily: fontFamily,
+            customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
             paragraphSpacing: paragraphSpacing,
@@ -550,7 +580,13 @@ final class ReaderSettingsStore {
 
     func applyTypographyPreset(_ preset: ThemeTypographyPreset) {
         fontFamily = preset.fontFamily
-        customFontPostScriptName = ""
+        if let psName = preset.customFontPostScriptName,
+           !psName.isEmpty,
+           importedFonts.contains(where: { $0.postScriptName == psName }) {
+            customFontPostScriptName = psName
+        } else {
+            customFontPostScriptName = ""
+        }
         fontSize = min(max(preset.fontSize, 13), 32)
         lineSpacing = min(max(preset.lineSpacing, 4), 24)
         paragraphSpacing = min(max(preset.paragraphSpacing, 4), 32)

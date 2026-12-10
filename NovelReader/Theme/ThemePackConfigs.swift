@@ -353,6 +353,7 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
 /// can also replicate font, size, spacing, margins, and indentation in one tap.
 struct ThemeTypographyPreset: Codable, Hashable, Sendable {
     var fontFamily: ReaderFontFamily
+    var customFontPostScriptName: String?
     var fontSize: Double
     var lineSpacing: Double
     var paragraphSpacing: Double
@@ -370,6 +371,7 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
 
     init(
         fontFamily: ReaderFontFamily = .songti,
+        customFontPostScriptName: String? = nil,
         fontSize: Double = 19,
         lineSpacing: Double = 10,
         paragraphSpacing: Double = 14,
@@ -383,6 +385,7 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         textAlignment: ReaderTextAlignmentMode = .justified
     ) {
         self.fontFamily = fontFamily
+        self.customFontPostScriptName = customFontPostScriptName
         self.fontSize = fontSize
         self.lineSpacing = lineSpacing
         self.paragraphSpacing = paragraphSpacing
@@ -399,6 +402,12 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         fontFamily = decodeLenientEnum(ReaderFontFamily.self, c, key: .fontFamily, fallback: .songti)
+        if let rawPS = try? c.decodeIfPresent(String.self, forKey: .customFontPostScriptName) {
+            let trimmed = rawPS.trimmingCharacters(in: .whitespacesAndNewlines)
+            customFontPostScriptName = trimmed.isEmpty ? nil : trimmed
+        } else {
+            customFontPostScriptName = nil
+        }
         fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 19, min: 12, max: 40)
         lineSpacing = clampedThemeDouble(c, key: .lineSpacing, fallback: 10, max: 40)
         paragraphSpacing = clampedThemeDouble(c, key: .paragraphSpacing, fallback: 14, max: 60)
@@ -453,6 +462,105 @@ enum GodCommentCardStyle: String, CaseIterable, Identifiable, Codable, Sendable 
         case .classicBox: return "古籍批注框"
         }
     }
+}
+
+enum ChapterCommentBarStyle: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    case liquidGlass
+    case frostedCard
+    case paperCard
+    case minimalBanner
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .liquidGlass: return "液态玻璃"
+        case .frostedCard: return "磨砂卡片"
+        case .paperCard: return "纸面卡片"
+        case .minimalBanner: return "极简横条"
+        }
+    }
+}
+
+/// Customizable chapter-end "本章说" glass bar that previews top hot comments inline and expands on tap.
+struct ChapterCommentBarThemeConfig: Codable, Hashable, Sendable {
+    var isEnabled: Bool
+    var style: ChapterCommentBarStyle
+    var previewCount: Int
+    var cornerRadius: Double
+    var fillOpacity: Double
+    var fillColorHex: String?
+    var borderColorHex: String?
+    var borderWidth: Double
+    var accentColorHex: String?
+    var textColorHex: String?
+    var showAuthorAndLikes: Bool
+    var headerTitle: String?
+    var decorationSVG: String?
+    var customCSS: String?
+
+    init(
+        isEnabled: Bool = true,
+        style: ChapterCommentBarStyle = .liquidGlass,
+        previewCount: Int = 3,
+        cornerRadius: Double = 18,
+        fillOpacity: Double = 0.62,
+        fillColorHex: String? = nil,
+        borderColorHex: String? = nil,
+        borderWidth: Double = 0.8,
+        accentColorHex: String? = nil,
+        textColorHex: String? = nil,
+        showAuthorAndLikes: Bool = true,
+        headerTitle: String? = nil,
+        decorationSVG: String? = nil,
+        customCSS: String? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.style = style
+        self.previewCount = min(max(previewCount, 0), 5)
+        self.cornerRadius = min(max(cornerRadius, 6), 28)
+        self.fillOpacity = min(max(fillOpacity, 0.08), 1.0)
+        self.fillColorHex = fillColorHex
+        self.borderColorHex = borderColorHex
+        self.borderWidth = min(max(borderWidth, 0.0), 2.5)
+        self.accentColorHex = accentColorHex
+        self.textColorHex = textColorHex
+        self.showAuthorAndLikes = showAuthorAndLikes
+        self.headerTitle = headerTitle
+        self.decorationSVG = decorationSVG
+        self.customCSS = customCSS
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        style = decodeLenientEnum(ChapterCommentBarStyle.self, c, key: .style, fallback: .liquidGlass)
+        let rawCount = try c.decodeIfPresent(Int.self, forKey: .previewCount) ?? 3
+        previewCount = min(max(rawCount, 0), 5)
+        cornerRadius = clampedThemeDouble(c, key: .cornerRadius, fallback: 18, min: 6, max: 28)
+        fillOpacity = clampedThemeDouble(c, key: .fillOpacity, fallback: 0.62, min: 0.08, max: 1.0)
+        fillColorHex = try c.decodeIfPresent(String.self, forKey: .fillColorHex)
+        borderColorHex = try c.decodeIfPresent(String.self, forKey: .borderColorHex)
+        borderWidth = clampedThemeDouble(c, key: .borderWidth, fallback: 0.8, min: 0.0, max: 2.5)
+        accentColorHex = try c.decodeIfPresent(String.self, forKey: .accentColorHex)
+        textColorHex = try c.decodeIfPresent(String.self, forKey: .textColorHex)
+        showAuthorAndLikes = try c.decodeIfPresent(Bool.self, forKey: .showAuthorAndLikes) ?? true
+        if let rawTitle = try c.decodeIfPresent(String.self, forKey: .headerTitle) {
+            let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            headerTitle = trimmed.isEmpty ? nil : String(trimmed.prefix(16))
+        } else {
+            headerTitle = nil
+        }
+        decorationSVG = try c.decodeIfPresent(String.self, forKey: .decorationSVG)
+        customCSS = try c.decodeIfPresent(String.self, forKey: .customCSS)
+    }
+
+    var resolvedHeaderTitle: String {
+        let trimmed = headerTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "本章说" : trimmed
+    }
+
+    static let `default` = ChapterCommentBarThemeConfig()
 }
 
 enum SettingsIconBadgeStyle: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
@@ -871,6 +979,7 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
     var bubbleShowIcon: Bool
     var minHotCommentCount: Int
     var godCommentStyle: GodCommentCardStyle
+    var chapterBar: ChapterCommentBarThemeConfig
 
     init(
         bubbleStyle: CommentBubbleStyle = .brackets,
@@ -882,7 +991,8 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         bubbleOpacity: Double = 1.0,
         bubbleShowIcon: Bool = false,
         minHotCommentCount: Int = 1,
-        godCommentStyle: GodCommentCardStyle = .accentBar
+        godCommentStyle: GodCommentCardStyle = .accentBar,
+        chapterBar: ChapterCommentBarThemeConfig = .default
     ) {
         self.bubbleStyle = bubbleStyle
         self.bubbleFillHex = bubbleFillHex
@@ -894,6 +1004,7 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         self.bubbleShowIcon = bubbleShowIcon
         self.minHotCommentCount = minHotCommentCount
         self.godCommentStyle = godCommentStyle
+        self.chapterBar = chapterBar
     }
 
     init(from decoder: Decoder) throws {
@@ -908,6 +1019,7 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         bubbleShowIcon = try c.decodeIfPresent(Bool.self, forKey: .bubbleShowIcon) ?? false
         minHotCommentCount = try c.decodeIfPresent(Int.self, forKey: .minHotCommentCount) ?? 1
         godCommentStyle = decodeLenientEnum(GodCommentCardStyle.self, c, key: .godCommentStyle, fallback: .accentBar)
+        chapterBar = (try? c.decodeIfPresent(ChapterCommentBarThemeConfig.self, forKey: .chapterBar)) ?? .default
     }
 
     static let `default` = CommentStyleThemeConfig()

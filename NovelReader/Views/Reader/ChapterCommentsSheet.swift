@@ -80,10 +80,13 @@ struct ChapterCommentsSheet: View {
                 if hasRemoteURL && selectedTab == .remote, let urlString = anchor?.remoteURL {
                     RemoteCommentWebView(urlString: urlString, reloadToken: webReloadToken)
                         .ignoresSafeArea(edges: .bottom)
+                        .transition(.opacity)
                 } else {
                     nativeContentView
+                        .transition(.opacity)
                 }
             }
+            .animation(AppMotion.snappy, value: selectedTab)
             .studyCanvas(palette)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -159,12 +162,15 @@ struct ChapterCommentsSheet: View {
 
                     if localNotes.isEmpty {
                         emptyNotesCard
+                            .transition(.opacity)
                     } else {
                         ForEach(localNotes) { note in
                             localNoteCard(note)
+                                .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         }
                     }
                 }
+                .animation(AppMotion.snappy, value: localNotes.count)
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 20)

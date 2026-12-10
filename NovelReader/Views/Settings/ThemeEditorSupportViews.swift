@@ -452,6 +452,16 @@ struct ThemeFullscreenReaderPreview: View {
                             secondaryInk: UIColor(paperTextColor).withAlphaComponent(0.62),
                             paper: UIColor(paperBgColor)
                         )
+                        ChapterEndCommentsGlassCard(
+                            config: cStyle.chapterBar,
+                            totalCount: 2403,
+                            previews: ChapterEndCommentsGlassCard.samplePreviews,
+                            palette: previewPalette,
+                            paperColor: paperBgColor,
+                            inkColor: paperTextColor,
+                            isDark: isDark
+                        )
+                        .padding(.top, 10)
                     }
                     .padding(.horizontal, CGFloat(settings.horizontalMargin))
                     .padding(.bottom, 80)

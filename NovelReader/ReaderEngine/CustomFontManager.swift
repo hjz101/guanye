@@ -22,12 +22,27 @@ enum CustomFontManager {
         return dir
     }
 
-    static func listImportedFonts(defaults: UserDefaults = .standard) -> [ImportedFont] {
+    static func listImportedFonts(defaults: UserDefaults = .standard, directory: URL? = nil) -> [ImportedFont] {
+        let dir = directory ?? fontsDirectory
         guard let data = defaults.data(forKey: manifestKey),
               let list = try? JSONDecoder().decode([ImportedFont].self, from: data) else {
             return []
         }
-        return list.filter { FileManager.default.fileExists(atPath: fontsDirectory.appendingPathComponent($0.fileName).path) }
+        return list.filter { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0.fileName).path) }
+    }
+
+    static func fontFileURL(
+        forPostScriptName postScriptName: String,
+        directory: URL? = nil,
+        defaults: UserDefaults = .standard
+    ) -> URL? {
+        let dir = directory ?? fontsDirectory
+        guard let match = listImportedFonts(defaults: defaults, directory: dir)
+            .first(where: { $0.postScriptName == postScriptName }) else {
+            return nil
+        }
+        let url = dir.appendingPathComponent(match.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// Registers all persisted custom fonts at app launch so saved typography renders immediately.
@@ -64,7 +79,7 @@ enum CustomFontManager {
 
         // Replace any existing registration/file for the same PostScript name before copying,
         // so repeated imports leave exactly one registered file and one manifest entry.
-        for existing in listImportedFonts(defaults: defaults).filter({ $0.postScriptName == psName }) {
+        for existing in listImportedFonts(defaults: defaults, directory: targetDir).filter({ $0.postScriptName == psName }) {
             deleteFont(existing, directory: targetDir, defaults: defaults)
         }
 
@@ -90,7 +105,7 @@ enum CustomFontManager {
         }
 
         let imported = ImportedFont(displayName: displayName, postScriptName: psName, fileName: safeFileName)
-        var current = listImportedFonts(defaults: defaults).filter { $0.postScriptName != psName }
+        var current = listImportedFonts(defaults: defaults, directory: targetDir).filter { $0.postScriptName != psName }
         current.append(imported)
         if let encoded = try? JSONEncoder().encode(current) {
             defaults.set(encoded, forKey: manifestKey)

@@ -193,6 +193,9 @@ struct DiscoverView: View {
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 34)
+                    .animation(AppMotion.gentle, value: selection)
+                    .animation(AppMotion.gentle, value: isApplyingFilter)
+                    .animation(AppMotion.gentle, value: exploreCache.revision)
                 }
                 .trackDockScrollCollapse()
                 .refreshable {

@@ -48,9 +48,20 @@ struct MangaReaderView: View {
     @State private var showHUD = true
     @State private var showTOC = false
     @State private var showOfflineCache = false
+    @State private var showSourceSwitch = false
     @State private var mangaReadRecorder = ReadingIntervalRecorder()
     @State private var previewAutoAdd = PreviewAutoAddTimer()
     @State private var showPreviewShelfPrompt = false
+    @State private var isAutoScrolling = false
+    @State private var autoScrollIntervalSeconds: Double = 4.0
+    @State private var autoScrollTask: Task<Void, Never>?
+    @State private var volumeMonitor = VolumeKeyMonitor()
+    @State private var dragStartBrightness: CGFloat? = nil
+    @State private var brightnessHUDValue: CGFloat? = nil
+    @State private var brightnessHideTask: Task<Void, Never>?
+    @State private var toastMessage: String? = nil
+    @State private var toastTask: Task<Void, Never>?
+    @State private var cachedTOCIndices: Set<Int> = []
     struct PageTarget: Hashable {
         let sectionID: UUID
         let pageIndex: Int
@@ -139,7 +150,7 @@ struct MangaReaderView: View {
                                 }
 
                                 ForEach(Array(section.images.enumerated()), id: \.offset) { pageIndex, item in
-                                    MangaPageTileView(item: item, palette: palette)
+                                    MangaPageTileView(item: item, palette: palette, onToast: showMangaToast)
                                         .id(PageTarget(sectionID: section.id, pageIndex: pageIndex))
                                         .onAppear {
                                             handleTileAppear(section: section, pageIndex: pageIndex)
@@ -187,28 +198,154 @@ struct MangaReaderView: View {
                 .ignoresSafeArea()
             }
 
+            // Left-edge vertical brightness gesture strip
+            if settings.brightnessGestureEnabled && !showHUD {
+                HStack {
+                    Color.clear
+                        .frame(width: 26)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                                    adjustMangaBrightness(verticalTranslation: value.translation.height)
+                                }
+                                .onEnded { _ in
+                                    dragStartBrightness = nil
+                                    brightnessHideTask?.cancel()
+                                    brightnessHideTask = Task {
+                                        try? await Task.sleep(for: .milliseconds(900))
+                                        if !Task.isCancelled { brightnessHUDValue = nil }
+                                    }
+                                }
+                        )
+                    Spacer()
+                }
+                .ignoresSafeArea()
+            }
+
+            if let bVal = brightnessHUDValue {
+                VStack {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sun.max.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                        Text("亮度 \(Int((bVal * 100).rounded()))%")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlassSurface(palette, in: Capsule())
+                    .padding(.top, 56)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let toastMessage {
+                VStack {
+                    Text(toastMessage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlassSurface(palette, in: Capsule())
+                        .padding(.top, 56)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // Floating auto-scroll control pill (vertical webtoon hands-free reading)
+            if isAutoScrolling && !showHUD {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Button {
+                            autoScrollIntervalSeconds = max(1.5, autoScrollIntervalSeconds - 0.5)
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Text(String(format: "自动滚 · %.1fs/页", autoScrollIntervalSeconds))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+
+                        Button {
+                            autoScrollIntervalSeconds = min(12.0, autoScrollIntervalSeconds + 0.5)
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            stopAutoScroll()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 6)
+                    .liquidGlassSurface(palette, in: Capsule())
+                    .padding(.bottom, 22)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             // Floating Frosted Capsule HUD
             if showHUD {
                 VStack {
                     topHUD
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
                     bottomHUD
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .transition(.opacity)
             }
         }
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: isAutoScrolling)
+        .animation(AppMotion.snappy, value: toastMessage)
+        .animation(AppMotion.snappy, value: brightnessHUDValue != nil)
         .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(!showHUD)
-        .onChange(of: settings.mangaReadingMode) { _, _ in resetZoom() }
+        .onChange(of: settings.mangaReadingMode) { _, mode in
+            resetZoom()
+            if mode.isPaged { stopAutoScroll() }
+        }
         .onChange(of: settings.mangaDoublePageEnabled) { _, _ in resetZoom() }
+        .onChange(of: settings.keepScreenAwake) { _, _ in syncMangaIdleTimer() }
+        .onChange(of: isAutoScrolling) { _, _ in syncMangaIdleTimer() }
+        .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in syncMangaVolumeMonitor() }
         .sheet(isPresented: $showTOC) {
             ReaderTOCView(
                 chapters: chapters,
                 currentChapterIndex: currentChapterIndex,
+                cachedIndicesOverride: cachedTOCIndices,
                 isAudioBook: false
             ) { idx in
                 showTOC = false
                 Task { await jumpToChapter(idx) }
+            }
+            .onAppear { refreshCachedTOCIndices() }
+        }
+        .sheet(isPresented: $showSourceSwitch) {
+            SourceSwitchSheet(book: book, currentChapterTitle: currentChapterTitle) {
+                Task { await reloadAfterSourceSwitch() }
             }
         }
         .sheet(isPresented: $showOfflineCache) {
@@ -220,13 +357,18 @@ struct MangaReaderView: View {
         .task {
             guard !Task.isCancelled else { return }
             isVisible = true
+            syncMangaIdleTimer()
+            syncMangaVolumeMonitor()
             guard !isPrivacyLocked else { privacyRequiresReload = true; return }
             mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
             syncMangaPreviewAutoAdd()
             await bootstrap()
         }
         .onChange(of: isPrivacyLocked, initial: true) { _, locked in
+            syncMangaIdleTimer()
+            syncMangaVolumeMonitor()
             if locked {
+                stopAutoScroll()
                 mangaReadRecorder.suspend(at: .now)
                 previewAutoAdd.pause()
                 pauseForPrivacyLock()
@@ -235,15 +377,27 @@ struct MangaReaderView: View {
                 syncMangaPreviewAutoAdd()
             }
         }
-        .onChange(of: scenePhase) { _, _ in
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                stopAutoScroll()
+                volumeMonitor.stop()
+            } else {
+                syncMangaVolumeMonitor()
+            }
             syncMangaPreviewAutoAdd()
         }
         .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+            stopAutoScroll()
             previewAutoAdd.pause()
             pauseForPrivacyLock()
         }
         .onDisappear {
             isVisible = false
+            stopAutoScroll()
+            volumeMonitor.stop()
+            brightnessHideTask?.cancel()
+            toastTask?.cancel()
+            UIApplication.shared.isIdleTimerDisabled = false
             previewAutoAdd.pause()
             for interval in mangaReadRecorder.finish(at: .now, minimumSeconds: 5) {
                 modelContext.insert(ReadingSession(
@@ -338,7 +492,7 @@ struct MangaReaderView: View {
         GeometryReader { geometry in
             HStack(spacing: 0) {
                 ForEach(row.pages, id: \.self) { pageIndex in
-                    MangaPageTileView(item: row.section.images[pageIndex], palette: palette)
+                    MangaPageTileView(item: row.section.images[pageIndex], palette: palette, onToast: showMangaToast)
                         .frame(width: geometry.size.width / CGFloat(max(1, row.pages.count)))
                 }
             }
@@ -479,7 +633,8 @@ struct MangaReaderView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -495,6 +650,21 @@ struct MangaReaderView: View {
             }
 
             Spacer()
+
+            if book.sourceType == .legadoManga {
+                Button {
+                    showSourceSwitch = true
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isPrivacyLocked)
+                .accessibilityLabel("切换漫画书源")
+            }
 
             Button {
                 showOfflineCache = true
@@ -600,8 +770,9 @@ struct MangaReaderView: View {
                 Image(systemName: settings.mangaReadingMode.systemImage)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.accent)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .background(palette.accent.opacity(0.12), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("阅读方向（\(settings.mangaReadingMode.label)）")
@@ -613,11 +784,30 @@ struct MangaReaderView: View {
                     Image(systemName: settings.mangaDoublePageEnabled ? "rectangle.split.2x1" : "rectangle")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: 44)
                         .background(palette.cardElevated.opacity(0.82), in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(settings.mangaDoublePageEnabled ? "关闭双页跨页" : "开启双页跨页")
+            } else {
+                Button {
+                    if isAutoScrolling {
+                        stopAutoScroll()
+                    } else {
+                        startAutoScroll()
+                        withAnimation(.easeInOut(duration: 0.18)) { showHUD = false }
+                    }
+                } label: {
+                    Image(systemName: isAutoScrolling ? "pause.circle.fill" : "play.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isAutoScrolling ? palette.accent : palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .background(isAutoScrolling ? palette.accent.opacity(0.14) : palette.cardElevated.opacity(0.82), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isAutoScrolling ? "停止自动滚动" : "开启条漫自动滚动")
             }
 
             Text("第 \(currentChapterIndex + 1)/\(max(1, chapters.count)) 话")
@@ -634,10 +824,96 @@ struct MangaReaderView: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(currentChapterIndex + 1 < chapters.count ? palette.inkPrimary : palette.inkMuted)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .disabled(currentChapterIndex + 1 >= chapters.count)
             .buttonStyle(.plain)
         }
+    }
+
+    private func syncMangaIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = isVisible && (settings.keepScreenAwake || isAutoScrolling) && !isPrivacyLocked
+    }
+
+    private func syncMangaVolumeMonitor() {
+        if isVisible && !isPrivacyLocked && settings.volumeKeyPagingEnabled && !ttsPlayer.isActive {
+            volumeMonitor.onVolumeUp = { stepMangaPage(by: -1) }
+            volumeMonitor.onVolumeDown = { stepMangaPage(by: 1) }
+            volumeMonitor.start()
+        } else {
+            volumeMonitor.stop()
+        }
+    }
+
+    private func stepMangaPage(by delta: Int) {
+        guard visibleChapterTotalPages > 0 else { return }
+        let target = visiblePageIndex + delta
+        if target >= 0 && target < visibleChapterTotalPages {
+            jumpToPage(Double(target))
+        } else if delta > 0 && currentChapterIndex + 1 < chapters.count {
+            Task { await jumpToChapter(currentChapterIndex + 1) }
+        } else if delta < 0 && currentChapterIndex > 0 {
+            Task { await jumpToChapter(currentChapterIndex - 1) }
+        }
+    }
+
+    private func startAutoScroll() {
+        stopAutoScroll()
+        guard !isPrivacyLocked else { return }
+        isAutoScrolling = true
+        autoScrollTask = Task {
+            while !Task.isCancelled && isAutoScrolling {
+                try? await Task.sleep(for: .seconds(max(1.5, autoScrollIntervalSeconds)))
+                if Task.isCancelled || !isAutoScrolling || isPrivacyLocked { break }
+                if visiblePageIndex + 1 < visibleChapterTotalPages {
+                    jumpToPage(Double(visiblePageIndex + 1))
+                } else if currentChapterIndex + 1 < chapters.count {
+                    await jumpToChapter(currentChapterIndex + 1)
+                } else {
+                    stopAutoScroll()
+                    showMangaToast("已自动滚动至最后一页")
+                    break
+                }
+            }
+        }
+    }
+
+    private func stopAutoScroll() {
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
+        isAutoScrolling = false
+    }
+
+    private func adjustMangaBrightness(verticalTranslation: CGFloat) {
+        guard let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen else { return }
+        if dragStartBrightness == nil { dragStartBrightness = screen.brightness }
+        let base = dragStartBrightness ?? screen.brightness
+        let next = min(max(0.02, base - verticalTranslation / 280.0), 1.0)
+        screen.brightness = next
+        brightnessHUDValue = next
+    }
+
+    private func showMangaToast(_ message: String) {
+        toastTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.18)) { toastMessage = message }
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled {
+                withAnimation(.easeInOut(duration: 0.2)) { toastMessage = nil }
+            }
+        }
+    }
+
+    private func refreshCachedTOCIndices() {
+        let descriptor = BookDescriptor(book: book)
+        var cached: Set<Int> = []
+        for (pos, ch) in chapters.enumerated() {
+            if book.sourceType == .localCBZ
+                || MangaImageCache.shared.cachedChapterImages(for: descriptor, chapter: ch.meta) != nil {
+                cached.insert(pos)
+            }
+        }
+        cachedTOCIndices = cached
     }
 }

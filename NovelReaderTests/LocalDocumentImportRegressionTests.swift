@@ -149,4 +149,166 @@ final class LocalDocumentImportRegressionTests: XCTestCase {
         cache.clearCache()
         XCTAssertNil(cache.memoryImage(for: item))
     }
+
+    func testInfoPlistRegistersZIPFontAndThemeDocumentTypes() throws {
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        let types = info["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
+        let declared = Set(types.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] })
+        XCTAssertTrue(declared.contains("public.zip-archive"))
+        XCTAssertTrue(declared.contains("public.font"))
+        XCTAssertTrue(declared.contains("com.novelreader.qtheme"))
+        XCTAssertTrue(declared.contains("com.novelreader.splash"))
+        XCTAssertTrue(declared.contains("com.novelreader.loader"))
+        XCTAssertTrue(declared.contains("com.novelreader.widget"))
+    }
+
+    @MainActor
+    func testPrepareExternalHandlesBOMBookSourceAndThemeJSON() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "ext-json.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let container = try ModelContainer(
+            for: Book.self, Chapter.self, BookSourceRecord.self, ReplaceRule.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let themeManager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("themes"))
+        let settings = ReaderSettingsStore(defaults: defaults)
+
+        // 1. UTF-8 BOM book source JSON
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let sourceJSON = """
+        [{"bookSourceName":"测试BOM书源","bookSourceUrl":"https://bom.example.com","bookSourceType":0,"enabled":true}]
+        """
+        let sourceURL = root.appendingPathComponent("bom_source.json")
+        try (bom + Data(sourceJSON.utf8)).write(to: sourceURL)
+
+        let preparedSource = try await AppFileImport.prepareExternal(sourceURL)
+        let sourceOutcome = try AppFileImport.commitPreparedExternal(
+            preparedSource,
+            originalURL: sourceURL,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertTrue(sourceOutcome.message.contains("1 条书源"))
+        let savedSources = try context.fetch(FetchDescriptor<BookSourceRecord>())
+        XCTAssertEqual(savedSources.count, 1)
+        XCTAssertEqual(savedSources.first?.name, "测试BOM书源")
+        XCTAssertEqual(savedSources.first?.enabled, false)
+
+        // 2. Plain JSON theme file
+        let themePack = ThemePack(name: "外部JSON主题")
+        let themeURL = root.appendingPathComponent("external_theme.json")
+        try JSONEncoder().encode(themePack).write(to: themeURL)
+
+        let preparedTheme = try await AppFileImport.prepareExternal(themeURL)
+        let themeOutcome = try AppFileImport.commitPreparedExternal(
+            preparedTheme,
+            originalURL: themeURL,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertTrue(themeOutcome.message.contains("外部JSON主题"))
+        XCTAssertTrue(themeManager.customPacks.contains(where: { $0.name == "外部JSON主题" }))
+    }
+
+    @MainActor
+    func testPrepareExternalImportsZIPThemeMixedBooksAndComic() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "ext-zip.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let container = try ModelContainer(
+            for: Book.self, Chapter.self, BookSourceRecord.self, ReplaceRule.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let themeManager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("themes"))
+        let settings = ReaderSettingsStore(defaults: defaults)
+
+        // 1. `.zip` containing a theme.json (e.g. .qtheme renamed to .zip)
+        let themeZIP = root.appendingPathComponent("renamed_theme.zip")
+        do {
+            let archive = try Archive(url: themeZIP, accessMode: .create)
+            let manifest = try JSONEncoder().encode(ThemePack(name: "ZIP主题包"))
+            try archive.addEntry(with: "theme.json", type: .file, uncompressedSize: Int64(manifest.count), compressionMethod: .deflate) { pos, size in
+                manifest.subdata(in: Int(pos)..<min(manifest.count, Int(pos) + size))
+            }
+        }
+        let preparedThemeZIP = try await AppFileImport.prepareExternal(themeZIP)
+        XCTAssertTrue(preparedThemeZIP.zipIsThemeBundle)
+        let themeZIPOutcome = try AppFileImport.commitPreparedExternal(
+            preparedThemeZIP,
+            originalURL: themeZIP,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertTrue(themeZIPOutcome.message.contains("ZIP主题包"))
+
+        // 2. `.zip` containing a TXT novel + JSON book source
+        let mixedZIP = root.appendingPathComponent("mixed_bundle.zip")
+        do {
+            let archive = try Archive(url: mixedZIP, accessMode: .create)
+            let txt = Data("第一章 启程\n春风十里，书页翻飞。".utf8)
+            try archive.addEntry(with: "江湖夜雨.txt", type: .file, uncompressedSize: Int64(txt.count), compressionMethod: .deflate) { pos, size in
+                txt.subdata(in: Int(pos)..<min(txt.count, Int(pos) + size))
+            }
+            let src = Data("[{\"bookSourceName\":\"ZIP书源\",\"bookSourceUrl\":\"https://zip.example.com\",\"bookSourceType\":0}]".utf8)
+            try archive.addEntry(with: "sources.json", type: .file, uncompressedSize: Int64(src.count), compressionMethod: .deflate) { pos, size in
+                src.subdata(in: Int(pos)..<min(src.count, Int(pos) + size))
+            }
+        }
+        let preparedMixed = try await AppFileImport.prepareExternal(mixedZIP)
+        let mixedOutcome = try AppFileImport.commitPreparedExternal(
+            preparedMixed,
+            originalURL: mixedZIP,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertEqual(mixedOutcome.importedBooksCount, 1)
+        let booksAfterMixed = try context.fetch(FetchDescriptor<Book>())
+        let importedTXT = try XCTUnwrap(booksAfterMixed.first(where: { $0.title == "江湖夜雨" }))
+        defer { LocalFileStorage.deleteBookFiles(for: importedTXT.id) }
+        let sourcesAfterMixed = try context.fetch(FetchDescriptor<BookSourceRecord>())
+        XCTAssertTrue(sourcesAfterMixed.contains(where: { $0.name == "ZIP书源" }))
+
+        // 3. `.zip` containing only comic PNG images -> localCBZ manga book
+        let comicZIP = root.appendingPathComponent("短篇漫画.zip")
+        do {
+            let archive = try Archive(url: comicZIP, accessMode: .create)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4), format: format).image { ctx in
+                UIColor.systemBlue.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+            }.pngData())
+            try archive.addEntry(with: "01.png", type: .file, uncompressedSize: Int64(png.count), compressionMethod: .deflate) { pos, size in
+                png.subdata(in: Int(pos)..<min(png.count, Int(pos) + size))
+            }
+        }
+        let preparedComic = try await AppFileImport.prepareExternal(comicZIP)
+        let comicOutcome = try AppFileImport.commitPreparedExternal(
+            preparedComic,
+            originalURL: comicZIP,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertEqual(comicOutcome.importedBooksCount, 1)
+        let allBooks = try context.fetch(FetchDescriptor<Book>())
+        let importedComic = try XCTUnwrap(allBooks.first(where: { $0.sourceType == .localCBZ }))
+        defer { LocalFileStorage.deleteBookFiles(for: importedComic.id) }
+        XCTAssertTrue(importedComic.isMangaBook)
+    }
 }

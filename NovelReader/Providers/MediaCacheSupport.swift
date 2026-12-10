@@ -184,9 +184,10 @@ final class MediaDiskStore: @unchecked Sendable {
 
     func find(in folder: URL, prefix: String, minimumSize: Int = 0, pin: Bool = false) -> URL? {
         queue.sync {
-            let match = files(in: folder).filter {
-                $0.lastPathComponent.hasPrefix(prefix) && size($0) > Int64(minimumSize)
-            }.max { accessed($0) < accessed($1) }
+            let minBytes = Int64(minimumSize)
+            let match = fileEntries(in: folder)
+                .filter { $0.url.lastPathComponent.hasPrefix(prefix) && $0.size > minBytes }
+                .max { $0.date < $1.date }?.url
             if let match {
                 touch(match)
                 if pin { pins[match, default: 0] += 1 }
@@ -196,9 +197,10 @@ final class MediaDiskStore: @unchecked Sendable {
     }
 
     func allFiles(in folder: URL? = nil, minimumSize: Int = -1) -> [URL] {
-        queue.sync { files(in: folder ?? directory).filter { size($0) > Int64(minimumSize) } }
+        let minBytes = Int64(minimumSize)
+        return queue.sync { fileEntries(in: folder ?? directory).compactMap { $0.size > minBytes ? $0.url : nil } }
     }
-    func sizeBytes() -> Int64 { queue.sync { files(in: directory).reduce(0) { $0 + size($1) } } }
+    func sizeBytes() -> Int64 { queue.sync { fileEntries(in: directory).reduce(0) { $0 + $1.size } } }
     func remove(_ url: URL) { queue.sync { _ = try? FileManager.default.removeItem(at: url) } }
 
     func write(_ data: Data, to destination: URL, revision: Revision? = nil) throws -> URL? {
@@ -251,10 +253,17 @@ final class MediaDiskStore: @unchecked Sendable {
         }
     }
 
+    private struct DiskFileEntry {
+        let url: URL
+        let size: Int64
+        let date: Date
+    }
+
     private func prune(protecting protected: URL? = nil) {
-        let entries = files(in: directory).map { (url: $0, size: size($0), date: accessed($0)) }
+        let entries = fileEntries(in: directory)
         var bytes = entries.reduce(Int64(0)) { $0 + $1.size }
         var count = entries.count
+        guard bytes > byteLimit || count > fileLimit else { return }
         for entry in entries.sorted(by: { $0.date < $1.date }) {
             guard bytes > byteLimit || count > fileLimit else { break }
             guard entry.url != protected, pins[entry.url] == nil else { continue }
@@ -270,17 +279,33 @@ final class MediaDiskStore: @unchecked Sendable {
         if let revision, revisions[revision.target]?.id != revision.id { throw CancellationError() }
     }
 
-    private func files(in root: URL) -> [URL] {
-        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return [] }
-        return enumerator.compactMap { element in
-            guard let url = element as? URL, accepts(url),
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-            return url
+    private static let resourceKeys: Set<URLResourceKey> = [
+        .isRegularFileKey,
+        .fileSizeKey,
+        .contentModificationDateKey
+    ]
+
+    private func fileEntries(in root: URL) -> [DiskFileEntry] {
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: Array(Self.resourceKeys),
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var results: [DiskFileEntry] = []
+        for case let url as URL in enumerator {
+            guard accepts(url),
+                  let values = try? url.resourceValues(forKeys: Self.resourceKeys),
+                  values.isRegularFile == true else { continue }
+            results.append(DiskFileEntry(
+                url: url,
+                size: Int64(values.fileSize ?? 0),
+                date: values.contentModificationDate ?? .distantPast
+            ))
         }
+        return results
     }
 
     private func size(_ url: URL) -> Int64 { Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-    private func accessed(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
     private func touch(_ url: URL) { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path) }
 }
 

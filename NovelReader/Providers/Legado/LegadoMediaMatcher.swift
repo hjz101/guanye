@@ -4,11 +4,15 @@ import Foundation
 enum LegadoMediaMatcher {
     static let extensions = Set(["mp3", "m4a", "m4b", "aac", "m3u8", "mp4", "flv", "webm", "wav", "flac", "ogg", "opus"])
 
+    private static let defaultMediaURLRegex = try? NSRegularExpression(
+        pattern: #"(?i)((?:https?:)?//[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|mp4|flv|webm|wav|flac|ogg|opus)(?:[?#][^\s"'<>\\]*)?|/[^\s"'<>\\]*\.(?:mp3|m4a|m4b|aac|m3u8|mp4|flv|webm)(?:[?#][^\s"'<>\\]*)?)"#
+    )
+
     static func extract(from raw: String, baseURL: String, sourceRegex: String? = nil,
                         isJavaScriptResult: Bool = false) -> URL? {
         let text = raw.replacingOccurrences(of: "\\/", with: "/").replacingOccurrences(of: "&amp;", with: "&")
         if let pattern = sourceRegex, !pattern.isEmpty,
-           let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) {
+           let regex = CompiledRegexCache.regex(pattern: pattern, options: .caseInsensitive) {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 // Legado regexes may match the entire URL or put it in a capture group.
                 for index in Array(1..<match.numberOfRanges) + [0] {
@@ -21,8 +25,7 @@ enum LegadoMediaMatcher {
         if let url = httpURL(trimmed, baseURL: baseURL, allowRelative: true), extensions.contains(url.pathExtension.lowercased()) {
             return url
         }
-        let pattern = #"(?i)((?:https?:)?//[^\s"'<>\\]+\.(?:mp3|m4a|m4b|aac|m3u8|mp4|flv|webm|wav|flac|ogg|opus)(?:[?#][^\s"'<>\\]*)?|/[^\s"'<>\\]*\.(?:mp3|m4a|m4b|aac|m3u8|mp4|flv|webm)(?:[?#][^\s"'<>\\]*)?)"#
-        if let regex = try? NSRegularExpression(pattern: pattern) {
+        if let regex = Self.defaultMediaURLRegex {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 if let range = Range(match.range(at: 1), in: text),
                    let url = httpURL(String(text[range]), baseURL: baseURL, allowRelative: true) { return url }

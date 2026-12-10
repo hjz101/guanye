@@ -485,8 +485,13 @@ struct SettingsView: View {
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(28)
             }
+            .task {
+                let bytes = await Task.detached(priority: .utility) {
+                    CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
+                }.value
+                coverCacheBytes = bytes
+            }
             .onAppear {
-                coverCacheBytes = CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
                 detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
             }
         }

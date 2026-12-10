@@ -110,7 +110,7 @@ extension LegadoRuleEngine {
     }
 
     func applyRegex(pattern: String, replacement: String, to input: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+        guard let regex = CompiledRegexCache.regex(pattern: pattern, options: []) else {
             return input
         }
         let source = input as NSString
@@ -185,10 +185,12 @@ extension LegadoRuleEngine {
 
     private enum InterpolationMode { case code, quoted(Character), lineComment, blockComment, regex }
 
+    private static let jsonPathPlaceholderRegex = try? NSRegularExpression(pattern: #"\{\{(\$\.[^}]+|@json:[^}]+)\}\}"#)
+
     func expandJSONPathPlaceholdersInScript(_ script: String, content: String) throws -> String {
         guard script.contains("{{"), let data = content.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data),
-              let regex = try? NSRegularExpression(pattern: #"\{\{(\$\.[^}]+|@json:[^}]+)\}\}"#) else { return script }
+              let regex = Self.jsonPathPlaceholderRegex else { return script }
         let matches = regex.matches(in: script, range: NSRange(script.startIndex..., in: script))
         guard !matches.isEmpty else { return script }
         let table = "__legadoData_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")

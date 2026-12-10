@@ -174,14 +174,10 @@ struct VideoPlayerView: View {
                 horizontalScrubPill(target: scrubTarget)
                     .allowsHitTesting(false)
             } else if isBufferingOverlayVisible {
-                VStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.regular)
-                        .tint(AppSkinPalette.media.ink)
-                    Text(engine.activeStream == nil ? "正在解析视频流…" : "正在缓冲…")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.92))
-                }
+                AppLoadingIndicator(
+                    text: engine.activeStream == nil ? "正在解析视频流…" : "正在缓冲…",
+                    tint: AppSkinPalette.media.ink
+                )
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
                 .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

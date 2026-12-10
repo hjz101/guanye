@@ -326,9 +326,8 @@ struct BookDetailView: View {
                         }
 
                         if isLoadingChapters {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                    .tint(palette.accent)
+                            HStack(spacing: 12) {
+                                AppLoadingIndicator(compact: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("正在后台解析目录...")
                                         .font(.subheadline)

@@ -5,24 +5,38 @@ import UniformTypeIdentifiers
 /// Dedicated Settings page to manage built-in & third-party launch animations,
 /// full-screen preview, playback options, `.guanyesplash` import/export, and per-theme bindings.
 struct LaunchAnimationSettingsView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ThemeManager.self) private var themeManager
-    @State private var store = LaunchAnimationStore.shared
+    enum TabMode: String, CaseIterable, Identifiable {
+        case launch = "启动动画"
+        case loading = "加载动画"
+        var id: String { rawValue }
+    }
 
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(ThemeManager.self) var themeManager
+    @State var store = LaunchAnimationStore.shared
+    @State var loaderStore = LoadingAnimationStore.shared
+
+    @State private var selectedTab: TabMode = .launch
     @State private var previewItem: LaunchAnimationItem?
     @State private var showFileImporter = false
     @State private var showHTMLImportSheet = false
     @State private var pickedPhotoItem: PhotosPickerItem?
-    @State private var exportURL: URL?
+    @State var showLoaderFileImporter = false
+    @State var showLoaderHTMLImportSheet = false
+    @State var showLoaderIconLibraryPicker = false
+    @State var pickedLoaderPhotoItem: PhotosPickerItem?
+    @State var exportURL: URL?
     @State private var renamingItem: LaunchAnimationItem?
     @State private var renameDraft = ""
-    @State private var statusMessage: String?
+    @State var renamingLoaderItem: LoadingAnimationItem?
+    @State var renameLoaderDraft = ""
+    @State var statusMessage: String?
 
-    private var palette: AppSkinPalette {
+    var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private var activeThemePack: ThemePack {
+    var activeThemePack: ThemePack {
         themeManager.effectivePack(for: colorScheme)
     }
 
@@ -43,31 +57,57 @@ struct LaunchAnimationSettingsView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // Top Segmented Switcher: 启动动画 | 加载动画
+                HStack(spacing: 4) {
+                    ForEach(TabMode.allCases) { tab in
+                        let selected = (selectedTab == tab)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .contentShape(Capsule())
+                                .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(4)
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+
                 if let statusMessage {
                     statusBanner(statusMessage)
                 }
 
-                // 1. Active Launch Animation Hero + Fullscreen Preview
-                activeHeroCard
+                if selectedTab == .launch {
+                    // 1. Active Launch Animation Hero + Fullscreen Preview
+                    activeHeroCard
 
-                // 2. Playback & Behavior Controls
-                playbackControlsCard
+                    // 2. Playback & Behavior Controls
+                    playbackControlsCard
 
-                // 3. Official Built-in 3 Animations
-                builtInSection
+                    // 3. Official Built-in 3 Animations
+                    builtInSection
 
-                // 4. Third-Party Imported Animations + Import/Export Bar
-                customSection
+                    // 4. Third-Party Imported Animations + Import/Export Bar
+                    customSection
 
-                // 5. Per-Theme Binding Section
-                themeBindingsSection
+                    // 5. Per-Theme Binding Section
+                    themeBindingsSection
+                } else {
+                    loadingAnimationTabBody
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 32)
         }
         .groupedStudyCanvas(palette)
-        .navigationTitle("启动动画")
+        .navigationTitle("启动与加载动画")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .fullScreenCover(item: $previewItem) { item in
@@ -89,9 +129,39 @@ struct LaunchAnimationSettingsView: View {
         ) { result in
             handleFileImport(result)
         }
+        .fileImporter(
+            isPresented: $showLoaderFileImporter,
+            allowedContentTypes: Self.supportedLoaderImportTypes,
+            allowsMultipleSelection: false,
+            onCompletion: handleLoaderFileImport
+        )
         .onChange(of: pickedPhotoItem) { _, item in
             guard let item else { return }
             Task { await importFromPhotos(item) }
+        }
+        .onChange(of: pickedLoaderPhotoItem) { _, item in
+            guard let item else { return }
+            Task { await importLoaderFromPhotos(item) }
+        }
+        .sheet(isPresented: $showLoaderIconLibraryPicker) {
+            ThemeAssetLibraryPickerSheet(
+                kind: .icon,
+                palette: palette,
+                title: "从素材库选图标做加载动效",
+                onSelect: importLoaderFromIconAsset
+            )
+        }
+        .sheet(isPresented: $showLoaderHTMLImportSheet) {
+            LoadingAnimationHTMLImportSheet(palette: palette) { name, author, html in
+                do {
+                    let created = try loaderStore.importHTMLAnimation(name: name, author: author, htmlContent: html)
+                    loaderStore.activeAnimationID = created.id
+                    statusMessage = "已导入并启用加载动画「\(created.name)」"
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }
         }
         .sheet(isPresented: $showHTMLImportSheet) {
             LaunchAnimationHTMLImportSheet(palette: palette) { name, author, html in
@@ -127,6 +197,19 @@ struct LaunchAnimationSettingsView: View {
                     store.renameCustomItem(id: target.id, newName: renameDraft)
                 }
                 renamingItem = nil
+            }
+        }
+        .alert("重命名加载动画", isPresented: Binding(
+            get: { renamingLoaderItem != nil },
+            set: { if !$0 { renamingLoaderItem = nil } }
+        )) {
+            TextField("名称", text: $renameLoaderDraft)
+            Button("取消", role: .cancel) { renamingLoaderItem = nil }
+            Button("保存") {
+                if let target = renamingLoaderItem {
+                    loaderStore.renameCustomItem(id: target.id, newName: renameLoaderDraft)
+                }
+                renamingLoaderItem = nil
             }
         }
     }

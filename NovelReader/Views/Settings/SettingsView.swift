@@ -251,7 +251,7 @@ struct SettingsView: View {
                             SettingsCompactRow(
                                 palette: palette,
                                 slot: .settingsLaunchAnimation,
-                                title: "启动动画",
+                                title: "启动与加载动画",
                                 badge: launchAnimationStore.statusBadgeText(forThemePackID: activePack.id),
                                 accentBadge: launchAnimationStore.isEnabled
                             )

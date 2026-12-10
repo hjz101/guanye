@@ -193,9 +193,10 @@ struct ReaderView: View {
         }
         .overlay {
             if vm.isLoading {
-                ProgressView()
-                    .padding(18)
-                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                AppLoadingIndicator(text: "正在载入章节…")
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 18)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
         .overlay {

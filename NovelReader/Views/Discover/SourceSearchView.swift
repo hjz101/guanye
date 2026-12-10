@@ -142,8 +142,7 @@ struct SourceSearchView: View {
 
                         if isSearching {
                             HStack(spacing: 10) {
-                                ProgressView()
-                                    .tint(palette.accent)
+                                AppLoadingIndicator(compact: true)
                                 Text(
                                     totalSourceCount > 1
                                         ? "正在检索\(currentScopeLabel)（\(completedSourceCount)/\(totalSourceCount) 源已完成）..."

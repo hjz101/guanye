@@ -344,9 +344,10 @@ struct BookshelfView: View {
             }
             .overlay {
                 if isProcessingImport {
-                    ProgressView("正在装帧入架...")
-                        .padding(22)
-                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    AppLoadingIndicator(text: "正在装帧入架…")
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 20)
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
             }
             .alert("导入失败", isPresented: Binding(

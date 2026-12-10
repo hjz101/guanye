@@ -351,7 +351,7 @@ enum CoreTextPageRenderer {
             return nil
         }
 
-        let lines = CTFrameGetLines(frame) as NSArray
+        let lines = CTFrameGetLines(frame) as? [CTLine] ?? []
         let lineCount = lines.count
         guard lineCount > 0 else { return nil }
 
@@ -363,7 +363,7 @@ enum CoreTextPageRenderer {
         var chapterEnd: Int?
         var chapterAnchorID: String?
         for i in 0..<lineCount {
-            let line = lines[i] as! CTLine
+            let line = lines[i]
             if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "chapter") {
                 if chapterStart == nil {
                     chapterStart = i
@@ -372,11 +372,12 @@ enum CoreTextPageRenderer {
                 chapterEnd = i
             }
         }
-        if let start = chapterStart, let end = chapterEnd, let chapterAnchorID {
+        if let start = chapterStart, let end = chapterEnd, let chapterAnchorID,
+           start < lineCount, end < lineCount {
             var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
-            _ = CTLineGetTypographicBounds(lines[start] as! CTLine, &topAscent, &topDescent, &topLeading)
+            _ = CTLineGetTypographicBounds(lines[start], &topAscent, &topDescent, &topLeading)
             var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
-            _ = CTLineGetTypographicBounds(lines[end] as! CTLine, &botAscent, &botDescent, &botLeading)
+            _ = CTLineGetTypographicBounds(lines[end], &botAscent, &botDescent, &botLeading)
             let boxMinY = origins[end].y - botDescent - 16
             let boxMaxY = origins[start].y + topAscent + 16
             if localX >= -6 && localX <= drawRect.width + 6 && localY >= boxMinY && localY <= boxMaxY {
@@ -385,7 +386,7 @@ enum CoreTextPageRenderer {
         }
 
         for i in 0..<lineCount {
-            let line = lines[i] as! CTLine
+            let line = lines[i]
             let origin = origins[i]
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
@@ -506,9 +507,8 @@ enum CoreTextPageRenderer {
     }
 
     private static func lineAttributeString(_ line: CTLine, key: NSAttributedString.Key) -> String? {
-        let runs = CTLineGetGlyphRuns(line) as NSArray
-        for r in 0..<runs.count {
-            let run = runs[r] as! CTRun
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        for run in runs {
             let attrs = CTRunGetAttributes(run) as NSDictionary
             if let str = attrs[key] as? String { return str }
         }
@@ -516,9 +516,8 @@ enum CoreTextPageRenderer {
     }
 
     private static func lineHasAttribute(_ line: CTLine, key: NSAttributedString.Key, equals expected: String? = nil) -> Bool {
-        let runs = CTLineGetGlyphRuns(line) as NSArray
-        for r in 0..<runs.count {
-            let run = runs[r] as! CTRun
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        for run in runs {
             let attrs = CTRunGetAttributes(run) as NSDictionary
             if let val = attrs[key] {
                 if let expected {

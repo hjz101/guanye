@@ -31,6 +31,7 @@ struct LaunchAnimationOverlayView: View {
             .ignoresSafeArea()
 
             contentView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
 
             if allowSkip {
@@ -561,7 +562,7 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
 
 // MARK: - Strictly Offline Sandboxed HTML / CSS / SVG Splash Renderer
 
-private struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
+struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
     let rawHTML: String
     let palette: AppSkinPalette
     let isDark: Bool
@@ -579,8 +580,11 @@ private struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
+        webView.underPageBackgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         webView.isUserInteractionEnabled = false
         let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
         webView.loadHTMLString(wrapped, baseURL: nil)
@@ -603,12 +607,9 @@ private struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
             .replacingOccurrences(of: "{{inkSecondary}}", with: secHex)
             .replacingOccurrences(of: "{{appName}}", with: "观页")
 
-        return """
-        <!doctype html>
-        <html lang="zh-CN">
-        <head>
+        let injectedHeadTags = """
           <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+          <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
           <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'unsafe-inline';">
           <style>
             :root {
@@ -619,9 +620,53 @@ private struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
             }
             html, body {
               margin: 0; padding: 0; width: 100%; height: 100%;
+              min-height: 100vh; min-height: 100dvh;
               overflow: hidden; background: transparent;
             }
           </style>
+        """
+
+        // Full HTML documents from third-party/AI splash bundles often include their own
+        // `<meta name="viewport">` without `viewport-fit=cover`. Inject into `<head>` cleanly
+        // instead of nesting `<html>` inside `<body>`, so the animation fills under status bar & home indicator.
+        let lower = resolvedBody.lowercased()
+        if lower.contains("<html") || lower.contains("<!doctype") {
+            var doc = resolvedBody
+            if let viewportRegex = try? NSRegularExpression(
+                pattern: #"<meta\b[^>]*name\s*=\s*["']?viewport["']?[^>]*>"#,
+                options: [.caseInsensitive]
+            ) {
+                doc = viewportRegex.stringByReplacingMatches(
+                    in: doc,
+                    range: NSRange(doc.startIndex..<doc.endIndex, in: doc),
+                    withTemplate: ""
+                )
+            }
+            if let cspRegex = try? NSRegularExpression(
+                pattern: #"<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>"#,
+                options: [.caseInsensitive]
+            ) {
+                doc = cspRegex.stringByReplacingMatches(
+                    in: doc,
+                    range: NSRange(doc.startIndex..<doc.endIndex, in: doc),
+                    withTemplate: ""
+                )
+            }
+            if let headOpen = doc.range(of: #"<head\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+                doc.insert(contentsOf: "\n" + injectedHeadTags + "\n", at: headOpen.upperBound)
+                return doc
+            }
+            if let htmlOpen = doc.range(of: #"<html\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+                doc.insert(contentsOf: "\n<head>\n" + injectedHeadTags + "\n</head>\n", at: htmlOpen.upperBound)
+                return doc
+            }
+        }
+
+        return """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+        \(injectedHeadTags)
         </head>
         <body>
         \(resolvedBody)

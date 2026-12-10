@@ -3,7 +3,7 @@ import SwiftUI
 extension ReaderView {
     @ViewBuilder
     func readerOverlayStack(vm: ReaderViewModel) -> some View {
-        Group {
+        ZStack {
 
                 if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil {
                     Color.clear
@@ -22,7 +22,7 @@ extension ReaderView {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if showHUD {
                     hudOverlay(vm: vm)
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                        .transition(.opacity)
                 } else if ttsPlayer.isActive {
                     VStack {
                         Spacer()
@@ -176,14 +176,8 @@ extension ReaderView {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
         }
-        .animation(AppMotion.snappy, value: showHUD)
-        .animation(AppMotion.snappy, value: isAutoPaging)
-        .animation(AppMotion.snappy, value: isAutoPagePaused)
-        .animation(AppMotion.snappy, value: quickToast)
-        .animation(AppMotion.snappy, value: brightnessHUDValue != nil)
-        .animation(AppMotion.snappy, value: selectedText != nil)
-        .animation(AppMotion.snappy, value: selectedParagraph != nil)
-        .animation(AppMotion.snappy, value: ttsPlayer.isActive)
+        .animation(.easeInOut(duration: 0.2), value: isAutoPaging)
+        .animation(.easeInOut(duration: 0.2), value: ttsPlayer.isActive)
     }
 
     var readerRootStage: some View {

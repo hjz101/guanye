@@ -507,7 +507,7 @@ struct SettingsView: View {
 
     private var assetLibraryBentoTile: some View {
         let assets = libraryAssets
-        let wallpapers = assets.filter { $0.kind == .wallpaper }
+        let wallpapers = assets.filter { $0.kind == .wallpaper || $0.kind == .texture }
         let icons = assets.filter { $0.kind == .icon }
         let firstSVG = assets.first(where: { $0.kind == .svg })?.svgContent
 

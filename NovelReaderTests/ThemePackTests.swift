@@ -751,6 +751,7 @@ struct ThemePackTests {
         let addedFirst = store.collectAssets(from: collectPack)
         #expect(addedFirst == 2)
         #expect(store.protectedLibraryFilenames().contains(savedBg))
+        #expect(store.libraryAssets(kind: .texture, includeBuiltInSVG: false).count == 1)
         #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).count == 1)
         #expect(store.libraryAssets(kind: .svg, includeBuiltInSVG: false).first?.svgContent?.contains("var(--accent)") == true)
         #expect(store.collectAssets(from: collectPack) == 0)

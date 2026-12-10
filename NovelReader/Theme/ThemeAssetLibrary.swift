@@ -5,6 +5,7 @@ import UIKit
 
 enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case wallpaper
+    case texture
     case icon
     case svg
 
@@ -13,6 +14,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .wallpaper: return "壁纸"
+        case .texture: return "底纹"
         case .icon: return "图标"
         case .svg: return "SVG 装饰"
         }
@@ -20,7 +22,8 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var sectionTitle: String {
         switch self {
-        case .wallpaper: return "壁纸与底纹"
+        case .wallpaper: return "壁纸"
+        case .texture: return "卡片与纸张底纹"
         case .icon: return "自定义图标"
         case .svg: return "SVG 装饰与角花"
         }
@@ -29,6 +32,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var systemImage: String {
         switch self {
         case .wallpaper: return "photo.on.rectangle.angled"
+        case .texture: return "square.grid.3x3.fill"
         case .icon: return "app.grid"
         case .svg: return "scribble.variable"
         }
@@ -244,6 +248,12 @@ extension ThemeAssetStore {
     }
 
     @discardableResult
+    func importLibraryTexture(from rawData: Data, name: String? = nil) throws -> ThemeLibraryAsset {
+        let filename = try saveImage(from: rawData, maxDimension: 1200)
+        return try registerExistingFile(filename: filename, kind: .texture, name: name ?? defaultAssetName(for: .texture))
+    }
+
+    @discardableResult
     func importLibraryIcon(from rawData: Data, name: String? = nil) throws -> ThemeLibraryAsset {
         let filename = try saveIconImage(from: rawData)
         return try registerExistingFile(filename: filename, kind: .icon, name: name ?? defaultAssetName(for: .icon))
@@ -331,7 +341,7 @@ extension ThemeAssetStore {
         let pairs: [(String?, ThemeAssetKind, String)] = [
             (pack.chrome.backgroundImageFilename, .wallpaper, "\(pack.name) · 全局浅色壁纸"),
             (pack.chrome.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 全局深色壁纸"),
-            (pack.chrome.settingsCard.backgroundImageFilename, .wallpaper, "\(pack.name) · 栏目卡片底纹"),
+            (pack.chrome.settingsCard.backgroundImageFilename, .texture, "\(pack.name) · 栏目卡片底纹"),
             (pack.readerPaper.backgroundImageFilename, .wallpaper, "\(pack.name) · 阅读日间壁纸"),
             (pack.readerPaper.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 阅读夜间壁纸")
         ]
@@ -369,6 +379,7 @@ extension ThemeAssetStore {
         let stamp = formatter.string(from: Date())
         switch kind {
         case .wallpaper: return "壁纸 \(stamp)"
+        case .texture: return "底纹 \(stamp)"
         case .icon: return "图标 \(stamp)"
         case .svg: return "SVG 装饰 \(stamp)"
         }

@@ -773,7 +773,7 @@ extension ThemeEditorView {
                 HStack(spacing: 8) {
                     Button {
                         assetPickerRequest = AssetPickerRequest(
-                            kind: .wallpaper,
+                            kind: .texture,
                             title: "选择栏目卡片底纹",
                             selectedFilename: cardCfg.backgroundImageFilename
                         ) { asset in
@@ -803,7 +803,7 @@ extension ThemeEditorView {
                         let themeTitle = session.draft.name.isEmpty ? "主题" : session.draft.name
                         _ = try? themeManager.assetStore.registerExistingFile(
                             filename: bgFilename,
-                            kind: .wallpaper,
+                            kind: .texture,
                             name: "\(themeTitle) · 栏目底纹"
                         )
                         themeManager.bumpAssetLibraryRevision()

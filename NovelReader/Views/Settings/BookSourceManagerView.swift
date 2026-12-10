@@ -134,7 +134,9 @@ struct BookSourceManagerView: View {
                             .foregroundStyle(palette.inkSecondary)
                         Spacer()
                         Button {
-                            self.statusBanner = nil
+                            withAnimation(AppMotion.snappy) {
+                                self.statusBanner = nil
+                            }
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.caption2)
@@ -199,7 +201,9 @@ struct BookSourceManagerView: View {
                             HStack(spacing: 8) {
                                 ForEach(HealthFilter.allCases, id: \.self) { mode in
                                     Button {
-                                        healthFilter = mode
+                                        withAnimation(AppMotion.snappy) {
+                                            healthFilter = mode
+                                        }
                                     } label: {
                                         Text(mode.rawValue)
                                             .font(.caption2.weight(healthFilter == mode ? .semibold : .medium))
@@ -217,7 +221,9 @@ struct BookSourceManagerView: View {
                                 Spacer()
 
                                 Button {
-                                    sortByLatency.toggle()
+                                    withAnimation(AppMotion.snappy) {
+                                        sortByLatency.toggle()
+                                    }
                                 } label: {
                                     Label("按耗时", systemImage: "arrow.up.arrow.down")
                                         .font(.caption2.weight(sortByLatency ? .semibold : .medium))
@@ -254,7 +260,9 @@ struct BookSourceManagerView: View {
                             HStack(spacing: 6) {
                                 let allActive = selectedMediaCategory == nil
                                 Button {
-                                    selectedMediaCategory = nil
+                                    withAnimation(AppMotion.snappy) {
+                                        selectedMediaCategory = nil
+                                    }
                                 } label: {
                                     Text("全部类型")
                                         .font(.caption2.weight(allActive ? .semibold : .medium))
@@ -271,7 +279,9 @@ struct BookSourceManagerView: View {
                                 ForEach(SourceSearchMediaFilter.orderedCategories) { category in
                                     let active = selectedMediaCategory == category
                                     Button {
-                                        selectedMediaCategory = active ? nil : category
+                                        withAnimation(AppMotion.snappy) {
+                                            selectedMediaCategory = active ? nil : category
+                                        }
                                     } label: {
                                         Label(category.label, systemImage: category.systemImage)
                                             .font(.caption2.weight(active ? .semibold : .medium))
@@ -294,7 +304,9 @@ struct BookSourceManagerView: View {
                                     ForEach(availableGroups, id: \.self) { group in
                                         let active = selectedGroup == group
                                         Button {
-                                            selectedGroup = group
+                                            withAnimation(AppMotion.snappy) {
+                                                selectedGroup = group
+                                            }
                                         } label: {
                                             Text(group)
                                                 .font(.caption2.weight(active ? .semibold : .medium))
@@ -489,6 +501,8 @@ struct BookSourceManagerView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .animation(AppMotion.snappy, value: isHealthChecking)
+        .animation(AppMotion.gentle, value: statusBanner)
         .studyCanvas(palette)
         .navigationTitle("书源 3.0 管理")
         .hidesMainDock()

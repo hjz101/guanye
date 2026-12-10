@@ -146,6 +146,7 @@ struct ReaderSettingsSheet: View {
         VStack(spacing: 0) {
             if subpage != .main {
                 subpageHeader
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if showHeaderPreview {
@@ -171,9 +172,11 @@ struct ReaderSettingsSheet: View {
                     ergonomicsSubpage
                 }
             }
-            .transition(.opacity)
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
         }
-        .animation(.easeInOut(duration: 0.18), value: subpage)
+        .animation(AppMotion.snappy, value: subpage)
+        .animation(AppMotion.snappy, value: eyeCare.isEnabled)
+        .animation(AppMotion.snappy, value: eyeCare.eInkEnabled)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .studyCanvas(palette)
         .onAppear {

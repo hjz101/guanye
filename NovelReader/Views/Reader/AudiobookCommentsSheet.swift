@@ -98,6 +98,7 @@ struct AudiobookCommentsSheet: View {
                             title: "当前有声书暂不支持评论",
                             subtitle: "未在书籍或单集链接中识别到喜马拉雅 ID 或书源评论接口。"
                         )
+                        .transition(.opacity)
                     } else if isLoading && items.isEmpty {
                         VStack(spacing: 12) {
                             Spacer()
@@ -107,6 +108,7 @@ struct AudiobookCommentsSheet: View {
                                 .foregroundStyle(palette.inkSecondary)
                             Spacer()
                         }
+                        .transition(.opacity)
                     } else if let errorMessage, items.isEmpty {
                         VStack(spacing: 14) {
                             Spacer()
@@ -126,13 +128,16 @@ struct AudiobookCommentsSheet: View {
 
                                 if scope == .episode && identifiers.albumID != nil {
                                     Button("看专辑书评") {
-                                        scope = .album
+                                        withAnimation(AppMotion.snappy) {
+                                            scope = .album
+                                        }
                                     }
                                     .buttonStyle(LiquidGlassCapsuleButtonStyle(palette: palette))
                                 }
                             }
                             Spacer()
                         }
+                        .transition(.opacity)
                     } else if items.isEmpty {
                         VStack(spacing: 14) {
                             Spacer()
@@ -144,16 +149,24 @@ struct AudiobookCommentsSheet: View {
                                 .foregroundStyle(palette.inkSecondary)
                             if scope == .episode && identifiers.albumID != nil {
                                 Button("切到专辑书评") {
-                                    scope = .album
+                                    withAnimation(AppMotion.snappy) {
+                                        scope = .album
+                                    }
                                 }
                                 .buttonStyle(LiquidGlassProminentButtonStyle(palette: palette))
                             }
                             Spacer()
                         }
+                        .transition(.opacity)
                     } else {
                         commentsScrollList
+                            .transition(.opacity)
                     }
                 }
+                .animation(AppMotion.gentle, value: isLoading)
+                .animation(AppMotion.snappy, value: scope)
+                .animation(AppMotion.gentle, value: items.count)
+                .animation(AppMotion.gentle, value: errorMessage)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -191,7 +204,7 @@ struct AudiobookCommentsSheet: View {
                 ForEach(AudioCommentScope.allCases) { item in
                     let selected = (scope == item)
                     Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        withAnimation(AppMotion.snappy) {
                             scope = item
                         }
                     } label: {

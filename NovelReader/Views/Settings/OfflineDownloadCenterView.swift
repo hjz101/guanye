@@ -32,16 +32,25 @@ struct OfflineDownloadCenterView: View {
 
                         controlCard
                         if let statusMessage {
-                            Text(statusMessage).font(.footnote).foregroundStyle(palette.accent)
+                            Text(statusMessage)
+                                .font(.footnote)
+                                .foregroundStyle(palette.accent)
+                                .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
                         if manager.tasks.isEmpty {
                             emptyCard
+                                .transition(.opacity)
                         } else {
                             queueSection
+                                .transition(.opacity)
                             spaceSection
+                                .transition(.opacity)
                         }
                     }
+                    .animation(AppMotion.snappy, value: manager.tasks.count)
+                    .animation(AppMotion.snappy, value: manager.isPaused)
+                    .animation(AppMotion.snappy, value: statusMessage)
                     .padding(16)
                 }
             }
@@ -56,6 +65,7 @@ struct OfflineDownloadCenterView: View {
                 Image(systemName: manager.isOnWiFi ? "wifi" : "antenna.radiowaves.left.and.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(manager.isOnWiFi ? palette.accent : palette.inkMuted)
+                    .contentTransition(.symbolEffect(.replace))
                 Text(manager.networkDescription)
                     .font(.caption)
                     .foregroundStyle(palette.inkSecondary)

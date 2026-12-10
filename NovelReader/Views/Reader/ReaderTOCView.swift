@@ -142,6 +142,7 @@ struct ReaderTOCView: View {
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
                             .background(palette.cardSurface.opacity(0.75))
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
                         if let msg = refreshMessage, !msg.isEmpty {
@@ -158,7 +159,7 @@ struct ReaderTOCView: View {
                             .padding(.horizontal, 18)
                             .padding(.vertical, 7)
                             .background(palette.cardElevated.opacity(0.6))
-                            .transition(.opacity)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
                         ScrollViewReader { proxy in
@@ -197,13 +198,19 @@ struct ReaderTOCView: View {
                                 proxy.scrollTo(currentChapterIndex, anchor: .center)
                             }
                         }
+                        .transition(.opacity)
                     } else if section == .bookmarks {
                         bookmarkList
+                            .transition(.opacity)
                     } else {
                         noteList
+                            .transition(.opacity)
                     }
                 }
             }
+            .animation(AppMotion.snappy, value: section)
+            .animation(AppMotion.snappy, value: isReversed)
+            .animation(AppMotion.gentle, value: refreshMessage)
             .studyCanvas(palette)
             .navigationTitle(isAudioBook ? "剧集" : "目录")
             .navigationBarTitleDisplayMode(.inline)
@@ -225,13 +232,14 @@ struct ReaderTOCView: View {
                 if section == .chapters {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(AppMotion.snappy) {
                                 isReversed.toggle()
                             }
                         } label: {
                             Image(systemName: "arrow.up.arrow.down")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
+                                .rotationEffect(.degrees(isReversed ? 180 : 0))
                         }
                         .accessibilityLabel(isReversed ? "切换正序" : "切换倒序")
                     }

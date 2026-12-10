@@ -172,12 +172,16 @@ extension ReaderView {
                         .disabled(vm.currentChapterIndex == 0)
                         .accessibilityLabel("上一章")
 
+                        let maxChapterIndex = Double(max(1, vm.chapters.count - 1))
                         Slider(
                             value: Binding(
-                                get: { draggingChapterIndex ?? Double(vm.currentChapterIndex) },
-                                set: { draggingChapterIndex = $0 }
+                                get: {
+                                    let raw = draggingChapterIndex ?? Double(vm.currentChapterIndex)
+                                    return min(max(0, raw), maxChapterIndex)
+                                },
+                                set: { draggingChapterIndex = min(max(0, $0), maxChapterIndex) }
                             ),
-                            in: 0...Double(max(1, vm.chapters.count - 1)),
+                            in: 0...maxChapterIndex,
                             step: 1,
                             onEditingChanged: { editing in
                                 guard !editing, let pending = draggingChapterIndex else { return }

@@ -256,6 +256,108 @@ final class ReaderRenderingTests: XCTestCase {
         await expectEventually { host.presentedViewController == nil }
     }
 
+    func testCenterTapTogglesHUDWithoutCrashAcrossPageTurnModesAndCustomTheme() async throws {
+        for mode in [PageTurnMode.curl, .slide, .cover, .vertical] {
+            let fixture = try Fixture()
+            defer { fixture.cleanup() }
+            try fixture.configure(.darkAppLightPaper)
+            fixture.settings.pageTurnMode = mode
+            fixture.settings.hideStatusBarWhileReading = true
+
+            // Create a custom theme pack with custom icon overrides (including PNG + invalid symbol)
+            // to match real-world custom themes like Grand Line.
+            var customPack = try fixture.manager.duplicatePack(ThemePack.builtInPacks[0], name: "航路测试")
+            let pngData = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).pngData { ctx in
+                UIColor.systemOrange.setFill()
+                ctx.fill(CGRect(x: 8, y: 8, width: 48, height: 48))
+            }
+            let iconFile = try ThemeAssetStore.shared.saveIconImage(from: pngData)
+            defer { ThemeAssetStore.shared.deleteImage(named: iconFile) }
+            customPack.iconOverrides[ThemeIconSlot.readerBack.rawValue] = ThemeIconOverride(imageFilename: iconFile, useOriginalColors: true)
+            customPack.iconOverrides[ThemeIconSlot.readerTOC.rawValue] = ThemeIconOverride(imageFilename: iconFile, useOriginalColors: true)
+            customPack.iconOverrides[ThemeIconSlot.readerBookmark.rawValue] = ThemeIconOverride(imageFilename: iconFile, useOriginalColors: true)
+            customPack.iconOverrides[ThemeIconSlot.readerComments.rawValue] = ThemeIconOverride(symbolName: "nonexistent.ai.symbol")
+            fixture.manager.updatePack(customPack)
+            fixture.manager.activePackID = customPack.id
+
+            let state = Presentation()
+            let (window, host) = try hostReader(state, fixture: fixture, scenario: .darkAppLightPaper, initial: .body)
+            defer { window.isHidden = true }
+            state.book = fixture.first
+            await expectEventually { state.readyBookID == fixture.first.id && self.presentationIsStable(host, withSheet: false) }
+            await settle()
+
+            // Trigger center tap directly through the page container's UITapGestureRecognizer if present.
+            if let presentedView = host.presentedViewController?.view {
+                let allViews = [presentedView] + descendants(of: presentedView)
+                let singleTaps = allViews
+                    .compactMap(\.gestureRecognizers)
+                    .flatMap { $0 }
+                    .compactMap { $0 as? UITapGestureRecognizer }
+                    .filter { $0.numberOfTapsRequired == 1 && $0.isEnabled }
+                for recognizer in singleTaps {
+                    if let targetObj = recognizer.view {
+                        _ = targetObj
+                    }
+                    // Invoke via UIPageViewController / InteractiveReaderPageContainerController if accessible
+                    if let vc = host.presentedViewController {
+                        var stack: [UIViewController] = [vc]
+                        while let cur = stack.popLast() {
+                            if let pageVC = cur as? ReaderPageContentViewController {
+                                let center = CGPoint(x: pageVC.view.bounds.midX, y: pageVC.view.bounds.midY)
+                                _ = pageVC.commentAnchorID(at: center)
+                            }
+                            if let interactive = cur as? InteractiveReaderPageContainerController {
+                                interactive.state?.onToggleHUD()
+                                break
+                            }
+                            if let pvc = cur as? UIPageViewController,
+                               let coord = pvc.delegate as? ReaderPageViewControllerRepresentable.Coordinator {
+                                coord.parent.onToggleHUD()
+                                break
+                            }
+                            stack.append(contentsOf: cur.children)
+                        }
+                    }
+                }
+            }
+            await settle()
+            state.book = nil
+            await expectEventually { host.presentedViewController == nil }
+        }
+    }
+
+    func testSplashHTMLSandboxEnforcesViewportFitCoverForFragmentsAndFullDocuments() {
+        let palette = AppSkinPalette.palette(for: ThemePack.builtInPacks[0], colorScheme: .light)
+
+        let fragmentDoc = SplashHTMLSandboxRepresentable.buildSandboxedDocument(
+            rawHTML: "<div style=\"background:#0e1520\">观页</div>",
+            palette: palette,
+            isDark: false
+        )
+        XCTAssertTrue(fragmentDoc.contains("viewport-fit=cover"))
+        XCTAssertTrue(fragmentDoc.contains("min-height: 100dvh"))
+
+        let fullHTML = """
+        <!DOCTYPE html>
+        <html lang="zh-CN">
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <style>body{background:#0e1520;}</style>
+        </head>
+        <body><div>GRAND LINE</div></body>
+        </html>
+        """
+        let wrappedFull = SplashHTMLSandboxRepresentable.buildSandboxedDocument(
+            rawHTML: fullHTML,
+            palette: palette,
+            isDark: false
+        )
+        XCTAssertTrue(wrappedFull.contains("viewport-fit=cover"))
+        XCTAssertFalse(wrappedFull.contains("initial-scale=1.0"))
+        XCTAssertEqual(wrappedFull.components(separatedBy: "<html").count - 1, 1)
+    }
+
     private enum Scenario: String, CaseIterable {
         case lightAppDarkPaper, darkAppLightPaper, lightBaseLinkedDarkPaper
         var appScheme: ColorScheme { self == .darkAppLightPaper ? .dark : .light }

@@ -261,9 +261,19 @@ struct WiFiTransferView: View {
                 return .success(msg)
 
             case "qtheme":
-                let imported = try themeManager.importPackArchive(from: uploaded.tempFileURL)
-                settings.appSkin = imported.baseSkin
-                let msg = "已导入并启用主题包「\(imported.name)」"
+                let result = try themeManager.importPackArchiveBundle(from: uploaded.tempFileURL)
+                if !result.importedFontNames.isEmpty {
+                    settings.refreshImportedFonts()
+                }
+                settings.appSkin = result.pack.baseSkin
+                if let preset = result.pack.typographyPreset {
+                    settings.applyTypographyPreset(preset)
+                }
+                let msg = if let extras = result.extrasSummaryText {
+                    "已导入完整主题包「\(result.pack.name)」（含 \(extras)）"
+                } else {
+                    "已导入并启用主题包「\(result.pack.name)」"
+                }
                 transferLogs.insert("✓ \(uploaded.fileName) → \(msg)", at: 0)
                 return .success(msg)
 

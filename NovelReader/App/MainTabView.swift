@@ -590,9 +590,19 @@ struct MainTabView: View {
             }
 
         case "qtheme":
-            let pack = try themeManager.importPackArchive(from: url)
-            settings.appSkin = pack.baseSkin
-            uiBridge.showToast("已导入并启用主题包「\(pack.name)」")
+            let result = try themeManager.importPackArchiveBundle(from: url)
+            if !result.importedFontNames.isEmpty {
+                settings.refreshImportedFonts()
+            }
+            settings.appSkin = result.pack.baseSkin
+            if let preset = result.pack.typographyPreset {
+                settings.applyTypographyPreset(preset)
+            }
+            if let extras = result.extrasSummaryText {
+                uiBridge.showToast("已导入完整主题包「\(result.pack.name)」（含 \(extras)）")
+            } else {
+                uiBridge.showToast("已导入并启用主题包「\(result.pack.name)」")
+            }
 
         case "guanyesplash":
             let item = try LaunchAnimationStore.shared.importFile(from: url)

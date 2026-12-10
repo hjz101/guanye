@@ -25,6 +25,7 @@ struct ThemeStudioView: View {
     @State var previewingPack: ThemePack?
     @State var statusBanner: String?
     @State var exportItem: ShareableURL?
+    @State var packPendingExport: ThemePack?
     @State var packPendingDelete: ThemePack?
     @State var storageBytes: Int64 = 0
 
@@ -304,6 +305,19 @@ struct ThemeStudioView: View {
                 pack: pack,
                 initialIsDark: colorScheme == .dark
             )
+        }
+        .sheet(item: $packPendingExport) { pack in
+            ThemeBundleExportSheet(pack: pack) { bundle in
+                packPendingExport = nil
+                do {
+                    exportItem = ShareableURL(url: try themeManager.exportPackArchive(pack, bundle: bundle))
+                } catch {
+                    statusBanner = "导出失败：\(error.localizedDescription)"
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
         }
         .sheet(item: $exportItem) { item in
             ShareActivitySheet(activityItems: [item.url]) {

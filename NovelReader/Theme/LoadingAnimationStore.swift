@@ -554,7 +554,7 @@ final class LoadingAnimationStore {
 
     // MARK: - Export & Starter Template
 
-    func exportPackageFile(for rawItem: LoadingAnimationItem) throws -> URL {
+    func exportPackageData(for rawItem: LoadingAnimationItem) throws -> Data {
         let item = self.item(forID: rawItem.id) ?? rawItem
         let pkg: LoadingAnimationPackage
         switch item.kind {
@@ -582,7 +582,12 @@ final class LoadingAnimationStore {
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let encoded = try encoder.encode(pkg)
+        return try encoder.encode(pkg)
+    }
+
+    func exportPackageFile(for rawItem: LoadingAnimationItem) throws -> URL {
+        let item = self.item(forID: rawItem.id) ?? rawItem
+        let encoded = try exportPackageData(for: item)
         let safeBase = item.name.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
         let outURL = fileManager.temporaryDirectory.appendingPathComponent("\(safeBase.isEmpty ? "guanye-loader" : safeBase).guanyeloader")
         try encoded.write(to: outURL, options: .atomic)

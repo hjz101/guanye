@@ -563,6 +563,7 @@ final class ReaderSettingsStore {
     func currentTypographyPreset() -> ThemeTypographyPreset {
         ThemeTypographyPreset(
             fontFamily: fontFamily,
+            customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
             paragraphSpacing: paragraphSpacing,
@@ -579,7 +580,13 @@ final class ReaderSettingsStore {
 
     func applyTypographyPreset(_ preset: ThemeTypographyPreset) {
         fontFamily = preset.fontFamily
-        customFontPostScriptName = ""
+        if let psName = preset.customFontPostScriptName,
+           !psName.isEmpty,
+           importedFonts.contains(where: { $0.postScriptName == psName }) {
+            customFontPostScriptName = psName
+        } else {
+            customFontPostScriptName = ""
+        }
         fontSize = min(max(preset.fontSize, 13), 32)
         lineSpacing = min(max(preset.lineSpacing, 4), 24)
         paragraphSpacing = min(max(preset.paragraphSpacing, 4), 32)

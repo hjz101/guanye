@@ -653,20 +653,116 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil, activateGlobal: Bool = true) throws -> ThemePack {
+    func importPackArchiveBundle(
+        from fileURL: URL,
+        assetStore: ThemeAssetStore? = nil,
+        activateGlobal: Bool = true,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        widgetStore: JournalWidgetStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
+    ) throws -> ThemeArchiveImportResult {
         let store = assetStore ?? self.assetStore
-        let imported = try ThemeArchiveService.importArchive(from: fileURL, assetStore: store)
+        let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
+        let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedWidgets = widgetStore ?? JournalWidgetStore.shared
+        let result = try ThemeArchiveService.importArchiveBundle(
+            from: fileURL,
+            assetStore: store,
+            launchStore: resolvedLaunch,
+            loadingStore: resolvedLoading,
+            widgetStore: resolvedWidgets,
+            fontDirectory: fontDirectory,
+            fontDefaults: fontDefaults
+        )
+        let imported = result.pack
         guard persistCustomPacks([imported] + customPacks) else {
             for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
+            resolvedLaunch.bindAnimation(nil, forThemePackID: imported.id)
+            resolvedLoading.bindAnimation(nil, forThemePackID: imported.id)
             throw persistenceFailure
         }
         if activateGlobal { activePackID = imported.id }
-        return imported
+        return result
     }
 
-    func exportPackArchive(_ pack: ThemePack, assetStore: ThemeAssetStore? = nil) throws -> URL {
+    @discardableResult
+    func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil, activateGlobal: Bool = true) throws -> ThemePack {
+        try importPackArchiveBundle(from: fileURL, assetStore: assetStore, activateGlobal: activateGlobal).pack
+    }
+
+    func buildExportBundle(
+        for pack: ThemePack,
+        includeBoundSplash: Bool = true,
+        overrideSplashItem: LaunchAnimationItem? = nil,
+        includeBoundLoader: Bool = true,
+        overrideLoaderItem: LoadingAnimationItem? = nil,
+        widgets: [JournalWidgetDefinition] = [],
+        fontURLs: [URL]? = nil,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        widgetStore: JournalWidgetStore? = nil
+    ) -> ThemeArchiveExportBundle {
+        let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
+        let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedWidgets = widgetStore ?? JournalWidgetStore.shared
+
+        var bundle = ThemeArchiveExportBundle()
+
+        let splashCandidate: LaunchAnimationItem? = {
+            if let overrideSplashItem { return overrideSplashItem }
+            guard includeBoundSplash,
+                  let boundID = resolvedLaunch.boundAnimationID(forThemePackID: pack.id) else { return nil }
+            return resolvedLaunch.item(forID: boundID)
+        }()
+        if let splash = splashCandidate {
+            if splash.isBuiltIn {
+                bundle.builtInSplashID = splash.id
+            } else if let data = try? resolvedLaunch.exportPackageData(for: splash) {
+                bundle.splashPackageData = data
+            }
+        }
+
+        let loaderCandidate: LoadingAnimationItem? = {
+            if let overrideLoaderItem { return overrideLoaderItem }
+            guard includeBoundLoader,
+                  let boundID = resolvedLoading.boundAnimationID(forThemePackID: pack.id) else { return nil }
+            return resolvedLoading.item(forID: boundID)
+        }()
+        if let loader = loaderCandidate {
+            if loader.isBuiltIn {
+                bundle.builtInLoaderID = loader.id
+            } else if let data = try? resolvedLoading.exportPackageData(for: loader) {
+                bundle.loaderPackageData = data
+            }
+        }
+
+        for widget in widgets {
+            if let data = try? resolvedWidgets.exportWidgetData(widget) {
+                bundle.widgetPackages.append((filename: widget.name, data: data))
+            }
+        }
+
+        if let fontURLs {
+            bundle.fontFileURLs = fontURLs
+        } else if let psName = pack.typographyPreset?.customFontPostScriptName,
+                  !psName.isEmpty,
+                  let url = CustomFontManager.fontFileURL(forPostScriptName: psName) {
+            bundle.fontFileURLs = [url]
+        }
+
+        return bundle
+    }
+
+    func exportPackArchive(
+        _ pack: ThemePack,
+        bundle: ThemeArchiveExportBundle? = nil,
+        assetStore: ThemeAssetStore? = nil
+    ) throws -> URL {
         let store = assetStore ?? self.assetStore
-        return try ThemeArchiveService.exportArchive(pack: pack, assetStore: store)
+        let resolvedBundle = bundle ?? buildExportBundle(for: pack)
+        return try ThemeArchiveService.exportArchive(pack: pack, assetStore: store, bundle: resolvedBundle)
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {

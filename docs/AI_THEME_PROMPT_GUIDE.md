@@ -541,8 +541,27 @@
 
 ---
 
-## 八、导入观页的 3 种方式
+## 八、统一 `.qtheme` 一体包与导入方式
 
-1. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→ 打开观页「设置 → 外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样会自动识别并导入动效库。
-2. **文件导入 `.json` / `.qtheme`**：保存为 `主题名.json`（或带壁纸/图标打包成 `主题名.qtheme`）→「外观与主题 → 导入主题文件」。
-3. **导入配套动效**：把 AI 输出的 `launch.guanyesplash` 与 `loader.guanyeloader` 保存后，在「设置 → 启动与加载动画」分别导入，并在对应主题下设为绑定动效。
+### 8.1 `.qtheme` 一体包目录结构（ZIP 格式，≤ 80 MB / ≤ 128 文件）
+
+可将主题、壁纸图标、启动动画、加载动画、手帐小组件与自定义字体打包进**同一个 `.qtheme` 文件**，一键分享和导入：
+
+```text
+我的主题.qtheme (标准 ZIP 压缩包)
+├── theme.json                 # 必填：主题完整配置（Schema v4）
+├── assets/                    # 可选：双模壁纸、卡片底纹、自定义图标 PNG/JPG
+├── splash/                    # 可选：配套启动动画（.guanyesplash / .mp4 / .gif / .html / .svg）
+├── loader/                    # 可选：配套加载动画（.guanyeloader / .gif / .png / .html / .svg）
+├── widgets/                   # 可选：配套手帐小组件（*.guanyewidget.json，最多 24 个）
+├── fonts/                     # 可选：配套自定义字体（.ttf / .otf / .ttc，最多 8 个）
+└── bundle.json                # 可选：内置动效绑定元数据（由观页导出自动生成）
+```
+
+> 只需把上述文件按目录放好、压缩成 ZIP 后改后缀为 `.qtheme` 即可；`bundle.json` 可省略，导入时会自动扫描 `splash/`、`loader/`、`widgets/`、`fonts/` 目录并自动完成动效绑定与字体注册。
+
+### 8.2 导入观页的 3 种方式
+
+1. **导入一体包 `.qtheme`（推荐）**：通过系统「用观页打开」、Wi-Fi 传书或「外观与主题 → 导入主题文件」导入同一个 `.qtheme`，自动还原主题 + 绑定启动/加载动画 + 导入手帐小组件 + 注册字体。
+2. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→「外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样自动识别。
+3. **单文件兼容**：仍支持单独导入 `.json`、`.guanyesplash`、`.guanyeloader`、`.guanyewidget`、`.ttf/.otf` 文件。

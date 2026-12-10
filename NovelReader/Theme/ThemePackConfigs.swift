@@ -353,6 +353,7 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
 /// can also replicate font, size, spacing, margins, and indentation in one tap.
 struct ThemeTypographyPreset: Codable, Hashable, Sendable {
     var fontFamily: ReaderFontFamily
+    var customFontPostScriptName: String?
     var fontSize: Double
     var lineSpacing: Double
     var paragraphSpacing: Double
@@ -370,6 +371,7 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
 
     init(
         fontFamily: ReaderFontFamily = .songti,
+        customFontPostScriptName: String? = nil,
         fontSize: Double = 19,
         lineSpacing: Double = 10,
         paragraphSpacing: Double = 14,
@@ -383,6 +385,7 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
         textAlignment: ReaderTextAlignmentMode = .justified
     ) {
         self.fontFamily = fontFamily
+        self.customFontPostScriptName = customFontPostScriptName
         self.fontSize = fontSize
         self.lineSpacing = lineSpacing
         self.paragraphSpacing = paragraphSpacing
@@ -399,6 +402,12 @@ struct ThemeTypographyPreset: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         fontFamily = decodeLenientEnum(ReaderFontFamily.self, c, key: .fontFamily, fallback: .songti)
+        if let rawPS = try? c.decodeIfPresent(String.self, forKey: .customFontPostScriptName) {
+            let trimmed = rawPS.trimmingCharacters(in: .whitespacesAndNewlines)
+            customFontPostScriptName = trimmed.isEmpty ? nil : trimmed
+        } else {
+            customFontPostScriptName = nil
+        }
         fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 19, min: 12, max: 40)
         lineSpacing = clampedThemeDouble(c, key: .lineSpacing, fallback: 10, max: 40)
         paragraphSpacing = clampedThemeDouble(c, key: .paragraphSpacing, fallback: 14, max: 60)

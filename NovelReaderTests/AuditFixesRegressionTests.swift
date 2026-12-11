@@ -1131,4 +1131,66 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertEqual(store.customWidgets.count, initialCount + 1)
         XCTAssertEqual(store.boardEntries.first(where: { $0.id == entryID })?.customWidgetID, draftCopy.id)
     }
+
+    func testThemeAssetLibraryGroupingLegacyPrefixInferenceAndBatchCleanup() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AssetGrouping-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ThemeAssetStore(directoryURL: dir)
+
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        })
+
+        // 1. Standalone manual import
+        let standaloneIcon = try store.importLibraryIcon(from: png, name: "相册图标 #1")
+
+        // 2. Legacy theme-collected items (no explicit `groupName`, only `"<主题名> · <槽位>"` prefix)
+        let f1 = try store.saveIconImage(from: png)
+        let f2 = try store.saveIconImage(from: png)
+        let legacyGrass = try store.registerExistingFile(filename: f1, kind: .icon, name: "青青草原 · 书架")
+        let legacyGrandLine = try store.registerExistingFile(filename: f2, kind: .icon, name: "伟大航路 · 发现")
+
+        // 3. Explicit `collectAssets(from:)` stamps `sourcePackID` & `groupName`, and backfills legacy items without duplicating
+        let f3 = try store.saveIconImage(from: png)
+        var grassPack = ThemePack.builtInPacks[0]
+        grassPack.name = "青青草原"
+        grassPack.isBuiltIn = false
+        grassPack.iconOverrides = [
+            ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: nil, imageFilename: f1, useOriginalColors: true),
+            ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: nil, imageFilename: f3, useOriginalColors: true)
+        ]
+        let added = store.collectAssets(from: grassPack)
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(store.collectAssets(from: grassPack), 0)
+
+        let allIcons = store.libraryAssets(kind: .icon, includeBuiltInSVG: false)
+        let buckets = ThemeLibraryAsset.grouped(allIcons, customPacks: [grassPack], activePackName: "伟大航路")
+
+        // Order: 单独导入 -> 当前主题 (伟大航路) -> 其他主题 (青青草原)
+        XCTAssertEqual(buckets.map(\.group.title), ["单独导入", "伟大航路", "青青草原"])
+        XCTAssertEqual(buckets[0].items.map { $0.displayLabel(in: buckets[0].group) }, ["相册图标 #1"])
+        XCTAssertEqual(buckets[1].items.map { $0.displayLabel(in: buckets[1].group) }, ["发现"])
+        XCTAssertEqual(Set(buckets[2].items.map { $0.displayLabel(in: buckets[2].group) }), ["书架", "设置"])
+
+        // Built-in SVGs sort last after standalone/theme SVGs
+        _ = try store.saveLibrarySVG(name: "青青草原 · 栏目角花", rawSVG: "<svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6\" fill=\"var(--accent)\"/></svg>")
+        let svgBuckets = ThemeLibraryAsset.grouped(store.libraryAssets(kind: .svg, includeBuiltInSVG: true), customPacks: [grassPack], activePackName: nil)
+        XCTAssertEqual(svgBuckets.map(\.group.title), ["青青草原", "内置素材"])
+
+        // 4. Detach a legacy prefixed asset explicitly to `单独导入`
+        try store.setLibraryAssetGroup(id: legacyGrandLine.id, groupName: ThemeLibraryAsset.standaloneExplicitMarker)
+        let regrouped = ThemeLibraryAsset.grouped(store.libraryAssets(kind: .icon, includeBuiltInSVG: false), customPacks: [grassPack], activePackName: nil)
+        XCTAssertEqual(regrouped.map(\.group.title), ["单独导入", "青青草原"])
+        XCTAssertEqual(regrouped[0].items.count, 2)
+        XCTAssertTrue(regrouped[0].items.map(\.id).contains(standaloneIcon.id))
+
+        // 5. Batch removing a theme group preserves disk files still referenced by `grassPack`
+        let grassIDs = Set(regrouped[1].items.map(\.id))
+        XCTAssertTrue(grassIDs.contains(legacyGrass.id))
+        let removedCount = try store.deleteLibraryAssets(ids: grassIDs, referencedByPacks: grassPack.referencedAssetFilenames)
+        XCTAssertEqual(removedCount, 2)
+        XCTAssertNotNil(store.fileURL(for: f1))
+        XCTAssertNotNil(store.fileURL(for: f3))
+    }
 }

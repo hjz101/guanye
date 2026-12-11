@@ -49,7 +49,7 @@ struct DiscoverView: View {
 
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.appPrivacyLocked) private var appPrivacyLocked
-    @Environment(ReaderSettingsStore.self) private var settings
+    @Environment(ReaderSettingsStore.self) var settings
     @Environment(CustomAPIConfigStore.self) var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
@@ -75,6 +75,7 @@ struct DiscoverView: View {
 
     @State var spotlightIndex = 0
     @State var showCategorySheet = false
+    @State var showSourceOrderSheet = false
     @State var isApplyingFilter = false
     @State var filterStatusNotice: String?
     @State var loadGeneration = UUID()
@@ -90,9 +91,11 @@ struct DiscoverView: View {
     }
 
     var exploreSources: [LegadoBookSource] {
-        enabledBookSources
-            .compactMap(\.parsedSource)
-            .filter(\.hasExploreRules)
+        settings.sortSourcesForDiscover(
+            enabledBookSources
+                .compactMap(\.parsedSource)
+                .filter(\.hasExploreRules)
+        )
     }
 
     private var searchOnlySourcesCount: Int {
@@ -155,56 +158,26 @@ struct DiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        headerSection
-
-                        if totalActiveDiscoverSources == 0 {
-                            emptySourcesCard
-                                .padding(.horizontal, 18)
-                        } else {
-                            if !palette.usesLiquidGlassChrome {
-                                sourceSelectorStrip
-                            }
-
-                            if let ctx = activeFilterContext {
-                                quickExploreFilterPanel(
-                                    source: ctx.source,
-                                    filters: ctx.filters,
-                                    modeButtons: ctx.modeButtons
-                                )
-                                .padding(.horizontal, 18)
-                            }
-
-                            switch selection {
-                            case .allAggregated:
-                                aggregatedStorefrontBody
-                            case .singleSource:
-                                if let source = activeSingleSource {
-                                    singleSourceStorefrontBody(for: source)
-                                } else {
-                                    aggregatedStorefrontBody
-                                }
-                            case .customAPI:
-                                customAPIStorefrontBody
-                            }
-                        }
+            AnyView(discoverMainStage)
+                .sheet(isPresented: $showCategorySheet) {
+                    if let source = activeSingleSource {
+                        categoryPickerSheet(for: source)
+                            .presentationDetents([.medium, .large])
+                            .presentationDragIndicator(.visible)
+                            .presentationCornerRadius(28)
                     }
-                    .padding(.top, 8)
-                    .padding(.bottom, 34)
-                    .animation(AppMotion.gentle, value: selection)
-                    .animation(AppMotion.gentle, value: isApplyingFilter)
-                    .animation(AppMotion.gentle, value: exploreCache.revision)
                 }
-                .trackDockScrollCollapse()
-                .refreshable {
-                    guard !appPrivacyLocked else { return }
-                    await runManagedReload(forceRefresh: true)
+                .sheet(isPresented: $showSourceOrderSheet) {
+                    discoverSourceOrderSheet
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                        .presentationCornerRadius(28)
                 }
-            }
+        }
+    }
+
+    private var discoverMainStage: some View {
+        AnyView(discoverScrollCanvas)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
                 activeFilterTask?.cancel()
@@ -213,6 +186,9 @@ struct DiscoverView: View {
                 activeReloadTask = nil
                 isApplyingFilter = false
             }
+            .onChange(of: settings.discoverSourceOrder) { _, _ in
+                applyDiscoverSourceOrderingToLoadedShelves()
+            }
             .task(id: loadTaskSignature) {
                 guard !appPrivacyLocked else { return }
                 let changedSources = exploreCache.synchronizeSources(loadTaskSignature.sources)
@@ -220,8 +196,6 @@ struct DiscoverView: View {
                     focusedKind = nil
                     singleSourceKinds = []
                 }
-                // If only 1 source exists and user hasn't picked anything else, All Aggregated still works gracefully;
-                // if a previously selected single source was disabled/deleted, fall back cleanly to `.allAggregated`.
                 if case .singleSource(let url) = selection,
                    !exploreSources.contains(where: { $0.bookSourceUrl == url }) {
                     selection = .allAggregated
@@ -233,13 +207,57 @@ struct DiscoverView: View {
                 }
                 await runManagedReload(forceRefresh: false)
             }
-            .sheet(isPresented: $showCategorySheet) {
-                if let source = activeSingleSource {
-                    categoryPickerSheet(for: source)
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
-                        .presentationCornerRadius(28)
+    }
+
+    private var discoverScrollCanvas: some View {
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerSection
+
+                    if totalActiveDiscoverSources == 0 {
+                        emptySourcesCard
+                            .padding(.horizontal, 18)
+                    } else {
+                        if !palette.usesLiquidGlassChrome {
+                            sourceSelectorStrip
+                        }
+
+                        if let ctx = activeFilterContext {
+                            quickExploreFilterPanel(
+                                source: ctx.source,
+                                filters: ctx.filters,
+                                modeButtons: ctx.modeButtons
+                            )
+                            .padding(.horizontal, 18)
+                        }
+
+                        switch selection {
+                        case .allAggregated:
+                            aggregatedStorefrontBody
+                        case .singleSource:
+                            if let source = activeSingleSource {
+                                singleSourceStorefrontBody(for: source)
+                            } else {
+                                aggregatedStorefrontBody
+                            }
+                        case .customAPI:
+                            customAPIStorefrontBody
+                        }
+                    }
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 34)
+                .animation(AppMotion.gentle, value: selection)
+                .animation(AppMotion.gentle, value: isApplyingFilter)
+                .animation(AppMotion.gentle, value: exploreCache.revision)
+            }
+            .trackDockScrollCollapse()
+            .refreshable {
+                guard !appPrivacyLocked else { return }
+                await runManagedReload(forceRefresh: true)
             }
         }
     }
@@ -279,6 +297,14 @@ struct DiscoverView: View {
                                 Label("全部聚合", systemImage: "checkmark")
                             } else {
                                 Text("全部聚合")
+                            }
+                        }
+
+                        if exploreSources.count > 1 {
+                            Button {
+                                showSourceOrderSheet = true
+                            } label: {
+                                Label("聚合书源排序…", systemImage: "arrow.up.arrow.down")
                             }
                         }
 
@@ -337,6 +363,25 @@ struct DiscoverView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 4) {
+                if selection == .allAggregated && exploreSources.count > 1 {
+                    Button {
+                        showSourceOrderSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text("排序")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(!settings.discoverSourceOrder.isEmpty ? palette.accent : palette.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 44, minHeight: 38)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("聚合书源排序")
+                }
+
                 if activeSingleSource != nil && !singleSourceKinds.isEmpty {
                     Button {
                         showCategorySheet = true

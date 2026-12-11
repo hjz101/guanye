@@ -8,6 +8,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     var bookSourceGroup: String?
     var bookSourceComment: String?
     var bookSourceType: Int
+    var customOrder: Int?
     var enabled: Bool
     var enabledCookieJar: Bool
     var header: String?
@@ -47,6 +48,15 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         }
     }
 
+    var mediaCategoryLabel: String {
+        switch bookSourceType {
+        case 1: return "听书"
+        case 2: return "漫画"
+        case 3: return "短剧"
+        default: return "小说"
+        }
+    }
+
     /// True when the source defines non-empty Discover/Explore rules.
     var hasExploreRules: Bool {
         !(exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -59,7 +69,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType
+        case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType, customOrder
         case enabled, enabledCookieJar, header, jsLib, loginUrl, loginUi
         case searchUrl, exploreUrl, bookUrlPattern
         case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent
@@ -71,6 +81,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         bookSourceGroup: String? = nil,
         bookSourceComment: String? = nil,
         bookSourceType: Int = 0,
+        customOrder: Int? = nil,
         enabled: Bool = true,
         enabledCookieJar: Bool = false,
         header: String? = nil,
@@ -91,6 +102,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.bookSourceGroup = bookSourceGroup
         self.bookSourceComment = bookSourceComment
         self.bookSourceType = bookSourceType
+        self.customOrder = customOrder
         self.enabled = enabled
         self.enabledCookieJar = enabledCookieJar
         self.header = header
@@ -114,6 +126,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.bookSourceGroup = try? c.decodeIfPresent(String.self, forKey: .bookSourceGroup)
         self.bookSourceComment = try? c.decodeIfPresent(String.self, forKey: .bookSourceComment)
         self.bookSourceType = Self.decodeLenientInt(c, forKey: .bookSourceType) ?? 0
+        self.customOrder = Self.decodeLenientInt(c, forKey: .customOrder)
         self.enabled = Self.decodeLenientBool(c, forKey: .enabled) ?? true
         self.enabledCookieJar = Self.decodeLenientBool(c, forKey: .enabledCookieJar) ?? false
         self.header = try? c.decodeIfPresent(String.self, forKey: .header)

@@ -722,7 +722,14 @@ extension LegadoJSSandbox {
         }
 
         private func runScriptBody(_ script: String) throws -> String {
-            let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
+            var trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("#!") {
+                if let newline = trimmed.firstIndex(where: { $0 == "\n" || $0 == "\r" }) {
+                    trimmed = String(trimmed[newline...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    return ""
+                }
+            }
             guard !trimmed.isEmpty else { return "" }
 
             jsExceptionMessage = nil

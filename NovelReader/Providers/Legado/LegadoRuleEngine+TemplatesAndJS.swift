@@ -21,7 +21,7 @@ extension LegadoRuleEngine {
             return parts.joined(separator: "\n")
         }
 
-        let (baseRule, regexPattern, regexReplacement) = splitRegexSuffix(rule)
+        let (baseRule, regexPattern, regexReplacement, regexOnlyOne) = splitRegexSuffix(rule)
         var extracted: String
 
         let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -29,6 +29,10 @@ extension LegadoRuleEngine {
 
         if baseRule.isEmpty {
             extracted = content
+        } else if baseRule.lowercased().hasPrefix("http://")
+                    || baseRule.lowercased().hasPrefix("https://")
+                    || baseRule.lowercased().hasPrefix("data:") {
+            extracted = baseRule
         } else if isJSONRule(baseRule) {
             let path = stripPrefix(baseRule, prefixes: ["@json:", "json:"])
             extracted = evaluateJSONPathString(rule: path, in: content)
@@ -39,20 +43,20 @@ extension LegadoRuleEngine {
             let translated = translateXPath(xpath)
             extracted = try extractHTMLString(selectorChain: translated.selector, attribute: translated.attribute, in: content)
         } else {
-            let cssRule = stripPrefix(baseRule, prefixes: ["@css:", "css:"])
+            let cssRule = stripPrefix(baseRule, prefixes: ["@@", "@css:", "css:"])
             extracted = try extractHTMLString(selectorChain: cssRule, attribute: nil, in: content)
         }
 
         if let pattern = regexPattern, !pattern.isEmpty {
-            extracted = applyRegex(pattern: pattern, replacement: regexReplacement ?? "", to: extracted)
+            extracted = applyRegex(pattern: pattern, replacement: regexReplacement ?? "", to: extracted, onlyOne: regexOnlyOne)
         }
 
         return extracted
     }
 
-    private func splitRegexSuffix(_ rule: String) -> (base: String, pattern: String?, replacement: String?) {
+    private func splitRegexSuffix(_ rule: String) -> (base: String, pattern: String?, replacement: String?, onlyOne: Bool) {
         let parts = splitTopLevel(rule, token: "##", maximumSplits: 1)
-        guard parts.count > 1 else { return (rule, nil, nil) }
+        guard parts.count > 1 else { return (rule, nil, nil, false) }
         let base = parts[0].trimmingCharacters(in: .whitespaces)
         let suffix = parts[1]
         var cursor = suffix.startIndex
@@ -71,11 +75,15 @@ extension LegadoRuleEngine {
             else if ch == ")" { groupDepth = max(0, groupDepth - 1) }
             else if groupDepth == 0 && suffix[cursor...].hasPrefix("##") {
                 let replacementStart = suffix.index(cursor, offsetBy: 2)
-                return (base, String(suffix[..<cursor]), String(suffix[replacementStart...]))
+                let rawReplacement = String(suffix[replacementStart...])
+                if rawReplacement.hasSuffix("###") {
+                    return (base, String(suffix[..<cursor]), String(rawReplacement.dropLast(3)), true)
+                }
+                return (base, String(suffix[..<cursor]), rawReplacement, false)
             }
             cursor = suffix.index(after: cursor)
         }
-        return (base, suffix, "")
+        return (base, suffix, "", false)
     }
 
     /// Rule combinators have meaning only outside quoted selectors/predicates and balanced
@@ -109,28 +117,27 @@ extension LegadoRuleEngine {
         return parts
     }
 
-    func applyRegex(pattern: String, replacement: String, to input: String) -> String {
+    func applyRegex(pattern: String, replacement: String, to input: String, onlyOne: Bool = false) -> String {
         guard let regex = CompiledRegexCache.regex(pattern: pattern, options: []) else {
-            return input
+            return onlyOne ? "" : input
         }
         let source = input as NSString
         let matches = regex.matches(in: input, range: NSRange(location: 0, length: source.length))
-        var output = ""
-        var end = 0
-        for match in matches {
-            output += source.substring(with: NSRange(location: end, length: match.range.location - end))
+
+        func expandReplacement(for match: NSTextCheckingResult) -> String {
+            var expanded = ""
             var index = replacement.startIndex
             while index < replacement.endIndex {
                 let ch = replacement[index]
                 let next = replacement.index(after: index)
                 if ch == "\\", next < replacement.endIndex {
-                    output.append(replacement[next])
+                    expanded.append(replacement[next])
                     index = replacement.index(after: next)
                     continue
                 }
                 if ch == "$", next < replacement.endIndex {
                     if replacement[next] == "$" {
-                        output.append("$")
+                        expanded.append("$")
                         index = replacement.index(after: next)
                         continue
                     }
@@ -146,14 +153,27 @@ extension LegadoRuleEngine {
                     }
                     if let (group, cursor) = valid {
                         let range = match.range(at: group)
-                        if range.location != NSNotFound { output += source.substring(with: range) }
+                        if range.location != NSNotFound { expanded += source.substring(with: range) }
                         index = cursor
                         continue
                     }
                 }
-                output.append(ch)
+                expanded.append(ch)
                 index = next
             }
+            return expanded
+        }
+
+        if onlyOne {
+            guard let firstMatch = matches.first else { return "" }
+            return expandReplacement(for: firstMatch)
+        }
+
+        var output = ""
+        var end = 0
+        for match in matches {
+            output += source.substring(with: NSRange(location: end, length: match.range.location - end))
+            output += expandReplacement(for: match)
             end = NSMaxRange(match.range)
         }
         return output + source.substring(from: end)
@@ -167,32 +187,297 @@ extension LegadoRuleEngine {
         let suffix: String
     }
 
+    /// Splits any trailing Legado `##pattern##replacement[###]` operator off a JS snippet or
+    /// template expression without touching `##` inside JS strings, template literals, comments, or `/regex/`.
+    func splitTopLevelJSRegexSuffix(_ script: String) -> (script: String, regexSuffix: String) {
+        guard script.contains("##") else { return (script, "") }
+        var mode = InterpolationMode.code
+        var escaped = false
+        var regexClass = false
+        var canEndExpression = false
+        var templateDepths: [Int] = []
+        var index = script.startIndex
+
+        while index < script.endIndex {
+            let ch = script[index]
+            let next = script.index(after: index)
+            switch mode {
+            case .lineComment:
+                if ch == "\n" || ch == "\r" { mode = .code }
+            case .blockComment:
+                if ch == "*", next < script.endIndex, script[next] == "/" {
+                    mode = .code
+                    index = script.index(after: next)
+                    continue
+                }
+            case .quoted(let quote):
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == quote { mode = .code; canEndExpression = true }
+                else if quote == "`", ch == "$", next < script.endIndex, script[next] == "{" {
+                    templateDepths.append(0)
+                    mode = .code
+                    canEndExpression = false
+                    index = script.index(after: next)
+                    continue
+                }
+            case .regex:
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "[" { regexClass = true }
+                else if ch == "]" { regexClass = false }
+                else if ch == "/" && !regexClass { mode = .code; canEndExpression = true }
+            case .code:
+                if templateDepths.isEmpty, ch == "#", next < script.endIndex, script[next] == "#" {
+                    let cleanScript = String(script[..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let regexSuffix = String(script[index...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (cleanScript, regexSuffix)
+                }
+                if ch == "/", next < script.endIndex, script[next] == "/" {
+                    mode = .lineComment
+                    index = script.index(after: next)
+                    continue
+                }
+                if ch == "/", next < script.endIndex, script[next] == "*" {
+                    mode = .blockComment
+                    index = script.index(after: next)
+                    continue
+                }
+                if ch == "'" || ch == "\"" || ch == "`" {
+                    mode = .quoted(ch)
+                    escaped = false
+                } else if ch == "/" {
+                    if !canEndExpression { mode = .regex; regexClass = false; escaped = false }
+                    else { canEndExpression = false }
+                } else if ch == "{" {
+                    if !templateDepths.isEmpty { templateDepths[templateDepths.count - 1] += 1 }
+                    canEndExpression = false
+                } else if ch == "}", let depth = templateDepths.last {
+                    if depth == 0 { templateDepths.removeLast(); mode = .quoted("`") }
+                    else { templateDepths[templateDepths.count - 1] -= 1 }
+                    canEndExpression = true
+                } else if ch.isLetter || ch == "_" || ch == "$" || ch.isNumber {
+                    var end = next
+                    while end < script.endIndex,
+                          script[end].isLetter || script[end].isNumber || script[end] == "_" || script[end] == "$" {
+                        end = script.index(after: end)
+                    }
+                    let word = String(script[index..<end])
+                    canEndExpression = !["return", "throw", "case", "typeof", "void", "delete", "new", "in", "instanceof", "yield", "await"].contains(word)
+                    index = end
+                    continue
+                } else if !ch.isWhitespace {
+                    canEndExpression = ch == ")" || ch == "]" || ch == "}"
+                }
+            }
+            index = next
+        }
+        return (script, "")
+    }
+
+    private func firstTopLevelRegexStart(in text: String) -> String.Index? {
+        guard text.contains("##") else { return nil }
+        var cursor = text.startIndex
+        var stack: [Character] = []
+        var quote: Character?
+        var escaped = false
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            if escaped { escaped = false }
+            else if ch == "\\" { escaped = true }
+            else if let activeQuote = quote { if ch == activeQuote { quote = nil } }
+            else if ch == "'" || ch == "\"" { quote = ch }
+            else if stack.isEmpty && text[cursor...].hasPrefix("##") { return cursor }
+            else if ch == "[" || ch == "(" || ch == "{" { stack.append(ch) }
+            else if ch == "]" || ch == ")" || ch == "}" { if !stack.isEmpty { stack.removeLast() } }
+            cursor = text.index(after: cursor)
+        }
+        return nil
+    }
+
     func extractJSSection(from rule: String) -> JSSectionSplit? {
-        if let start = rule.range(of: "<js>"),
-           let end = rule.range(of: "</js>", range: start.upperBound..<rule.endIndex) {
-            let prefix = String(rule[..<start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let script = String(rule[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let suffix = String(rule[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let regexCutoff = firstTopLevelRegexStart(in: rule)
+        let tagMatch: (start: Range<String.Index>, end: Range<String.Index>)? = {
+            guard let start = rule.range(of: "<js>", options: [.caseInsensitive]),
+                  regexCutoff == nil || start.lowerBound < regexCutoff!,
+                  let end = rule.range(of: "</js>", options: [.caseInsensitive], range: start.upperBound..<rule.endIndex) else {
+                return nil
+            }
+            return (start, end)
+        }()
+        let atJSRange: Range<String.Index>? = {
+            guard let r = rule.range(of: "@js:", options: [.caseInsensitive]),
+                  regexCutoff == nil || r.lowerBound < regexCutoff! else {
+                return nil
+            }
+            return r
+        }()
+
+        if let tag = tagMatch, atJSRange == nil || tag.start.lowerBound <= atJSRange!.lowerBound {
+            let prefix = String(rule[..<tag.start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let script = String(rule[tag.start.upperBound..<tag.end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = String(rule[tag.end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             return JSSectionSplit(prefix: prefix, script: script, suffix: suffix)
         }
-        if let range = rule.range(of: "@js:") {
+        if let range = atJSRange {
             let prefix = String(rule[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let script = String(rule[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return JSSectionSplit(prefix: prefix, script: script, suffix: "")
+            let rawScript = String(rule[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let (cleanScript, regexSuffix) = splitTopLevelJSRegexSuffix(rawScript)
+            return JSSectionSplit(prefix: prefix, script: cleanScript, suffix: regexSuffix)
         }
         return nil
     }
 
     private enum InterpolationMode { case code, quoted(Character), lineComment, blockComment, regex }
 
-    private static let jsonPathPlaceholderRegex = try? NSRegularExpression(pattern: #"\{\{(\$\.[^}]+|@json:[^}]+)\}\}"#)
+    private static let scriptPlaceholderRegex = try? NSRegularExpression(
+        pattern: #"\{\{([^{}\r\n]+)\}\}|@get:\{([^{}\r\n]+)\}"#,
+        options: [.caseInsensitive]
+    )
+    private static let getDirectiveRegex = try? NSRegularExpression(
+        pattern: #"@get:\{([^{}\r\n]+)\}"#,
+        options: [.caseInsensitive]
+    )
+    private static let putDirectiveRegex = try? NSRegularExpression(
+        pattern: #"@put:(\{[^{}]+\})"#,
+        options: [.caseInsensitive]
+    )
+
+    func getRuntimeVariable(_ key: String) -> String {
+        let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+        guard !cleanKey.isEmpty else { return "" }
+        let local = config.varBag.get(cleanKey)
+        if !local.isEmpty { return local }
+        let sourceKey = config.source?.bookSourceUrl ?? config.baseUrl
+        return config.store.getSourceRuntimeVar(sourceKey: sourceKey, key: cleanKey)
+    }
+
+    func putRuntimeVariable(_ key: String, _ value: String) {
+        let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+        guard !cleanKey.isEmpty else { return }
+        config.varBag.put(cleanKey, value)
+        let sourceKey = config.source?.bookSourceUrl ?? config.baseUrl
+        config.store.putSourceRuntimeVar(sourceKey: sourceKey, key: cleanKey, value: value)
+    }
+
+    func expandGetDirectives(in text: String) -> String {
+        guard text.range(of: "@get:{", options: [.caseInsensitive]) != nil,
+              let regex = Self.getDirectiveRegex else { return text }
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard !matches.isEmpty else { return text }
+        var output = ""
+        var cursor = text.startIndex
+        for match in matches {
+            guard let full = Range(match.range, in: text),
+                  let keyRange = Range(match.range(at: 1), in: text) else { continue }
+            output += text[cursor..<full.lowerBound]
+            output += getRuntimeVariable(String(text[keyRange]))
+            cursor = full.upperBound
+        }
+        output += text[cursor...]
+        return output
+    }
+
+    func processPutDirectives(in rule: String, content: String) -> String {
+        guard rule.range(of: "@put:{", options: [.caseInsensitive]) != nil,
+              let regex = Self.putDirectiveRegex else { return rule }
+        let matches = regex.matches(in: rule, range: NSRange(rule.startIndex..., in: rule))
+        guard !matches.isEmpty else { return rule }
+        var remaining = ""
+        var cursor = rule.startIndex
+        for match in matches {
+            guard let full = Range(match.range, in: rule),
+                  let jsonRange = Range(match.range(at: 1), in: rule) else { continue }
+            remaining += rule[cursor..<full.lowerBound]
+            let rawObj = String(rule[jsonRange])
+            if let data = rawObj.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for (k, v) in dict {
+                    let subRule = stringifyJSONValue(v)
+                    let val = (try? evaluateString(rule: subRule, in: content)) ?? ""
+                    putRuntimeVariable(k, val)
+                }
+            } else {
+                let inner = rawObj.dropFirst().dropLast()
+                for pair in splitTopLevel(String(inner), token: ",") {
+                    let kv = splitTopLevel(pair, token: ":", maximumSplits: 1)
+                    guard kv.count == 2 else { continue }
+                    let k = kv[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+                    let subRule = kv[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+                    let val = (try? evaluateString(rule: subRule, in: content)) ?? ""
+                    putRuntimeVariable(k, val)
+                }
+            }
+            cursor = full.upperBound
+        }
+        remaining += rule[cursor...]
+        return remaining.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func splitRegexSuffixOutsideTemplates(_ text: String) -> (base: String, regexSuffix: String) {
+        guard text.contains("##") else { return (text, "") }
+        let chars = Array(text)
+        let count = chars.count
+        var i = 0
+        var templateDepth = 0
+        var quote: Character?
+        while i < count {
+            let ch = chars[i]
+            if let q = quote {
+                if ch == "\\" && i + 1 < count { i += 2; continue }
+                if ch == q { quote = nil }
+            } else if ch == "'" || ch == "\"" {
+                quote = ch
+            } else if i + 1 < count && ch == "{" && chars[i + 1] == "{" {
+                templateDepth += 1
+                i += 2
+                continue
+            } else if templateDepth > 0 && i + 1 < count && ch == "}" && chars[i + 1] == "}" {
+                templateDepth -= 1
+                i += 2
+                continue
+            } else if templateDepth == 0 && i + 1 < count && ch == "#" && chars[i + 1] == "#" {
+                let base = String(chars[..<i]).trimmingCharacters(in: .whitespaces)
+                let suffix = String(chars[i...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return (base, suffix)
+            }
+            i += 1
+        }
+        return (text, "")
+    }
+
+    private func shouldExpandPlaceholderInJSScript(_ rawExpr: String) -> Bool {
+        let expr = rawExpr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expr.isEmpty else { return false }
+        if expr == "key" || expr == "page" { return false }
+        if isJSONRule(expr) || isXPathRule(expr) || hasExplicitRuleSelectorPrefix(expr) {
+            return true
+        }
+        let (baseExpr, regexSuffix) = splitTopLevelJSRegexSuffix(expr)
+        if !regexSuffix.isEmpty && baseExpr != "key" && baseExpr != "page" {
+            return true
+        }
+        return false
+    }
 
     func expandJSONPathPlaceholdersInScript(_ script: String, content: String) throws -> String {
-        guard script.contains("{{"), let data = content.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data),
-              let regex = Self.jsonPathPlaceholderRegex else { return script }
+        let hasBraces = script.contains("{{")
+        let hasGet = script.range(of: "@get:{", options: [.caseInsensitive]) != nil
+        guard (hasBraces || hasGet), let regex = Self.scriptPlaceholderRegex else { return script }
         let matches = regex.matches(in: script, range: NSRange(script.startIndex..., in: script))
         guard !matches.isEmpty else { return script }
+
+        let parsedRoot: Any? = {
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),
+                  let data = content.data(using: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data)
+        }()
+
         let table = "__legadoData_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         var values: [Any] = []
         var replacements: [String.Index: (String.Index, String)] = [:]
@@ -204,6 +489,7 @@ extension LegadoRuleEngine {
         var regexClass = false
         var canEndExpression = false
         var templateDepths: [Int] = []
+        var sharedSession: LegadoJSSandbox.LegadoJSSession?
 
         // This lexer selects context; JSC remains the parser. Remote text is NEVER emitted
         // here: even an unsupported/ambiguous rule can only reference a fixed data slot.
@@ -271,14 +557,42 @@ extension LegadoRuleEngine {
 
         var cursor = script.startIndex
         for match in matches {
-            guard let full = Range(match.range, in: script), let expr = Range(match.range(at: 1), in: script) else { continue }
-            scan(script[cursor..<full.lowerBound])
-            let path = stripPrefix(String(script[expr]), prefixes: ["@json:", "json:"])
-            let resolved = resolveJSONPath(path, in: root)
+            guard let full = Range(match.range, in: script) else { continue }
+            let getKeyRange = match.range(at: 2).location != NSNotFound ? Range(match.range(at: 2), in: script) : nil
+            let braceExprRange = match.range(at: 1).location != NSNotFound ? Range(match.range(at: 1), in: script) : nil
+
             let value: Any
-            if resolved.count == 1 { value = resolved[0] }
-            else if resolved.isEmpty { value = "" }
-            else { value = resolved }
+            if let getKeyRange {
+                scan(script[cursor..<full.lowerBound])
+                value = getRuntimeVariable(String(script[getKeyRange]))
+            } else if let braceExprRange {
+                let rawExpr = String(script[braceExprRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard shouldExpandPlaceholderInJSScript(rawExpr) else { continue }
+                scan(script[cursor..<full.lowerBound])
+
+                if let root = parsedRoot,
+                   isJSONRule(rawExpr),
+                   !rawExpr.contains("##"),
+                   !rawExpr.contains("||"),
+                   !rawExpr.contains("&&") {
+                    let path = stripPrefix(rawExpr, prefixes: ["@json:", "json:"])
+                    let resolved = resolveJSONPath(path, in: root)
+                    if resolved.count == 1 { value = resolved[0] }
+                    else if resolved.isEmpty { value = "" }
+                    else { value = resolved }
+                } else {
+                    value = (try? evaluateTemplateExpression(
+                        rawExpr,
+                        in: content,
+                        isJSONContent: parsedRoot != nil,
+                        preserveNetworkPlaceholders: false,
+                        sharedSession: &sharedSession
+                    )) ?? ""
+                }
+            } else {
+                continue
+            }
+
             let reference = "\(table)[\(values.count)]"
             switch mode {
             case .code:
@@ -298,6 +612,7 @@ extension LegadoRuleEngine {
             }
             cursor = full.upperBound
         }
+        guard !values.isEmpty else { return script }
         scan(script[cursor...])
         var output = ""
         cursor = script.startIndex
@@ -307,7 +622,6 @@ extension LegadoRuleEngine {
             else { output.append(script[cursor]); cursor = script.index(after: cursor) }
         }
         output += insertions[script.endIndex] ?? ""
-        guard !values.isEmpty else { return output }
         // JSON.parse consumes a JSON STRING literal in a known context. Its result is
         // bound once; no remote quote, control, template expansion or identifier is source.
         return "const \(table) = JSON.parse(\(jsonScriptLiteral(jsonScriptLiteral(values))));\n" + output
@@ -427,62 +741,112 @@ extension LegadoRuleEngine {
     }
 
     private func evaluateTemplateExpression(
-        _ expr: String,
+        _ rawExpr: String,
         in content: String,
         isJSONContent: Bool,
         preserveNetworkPlaceholders: Bool,
         sharedSession: inout LegadoJSSandbox.LegadoJSSession?
     ) throws -> String {
-        if preserveNetworkPlaceholders && (expr == "key" || expr == "page") {
-            return "{{\(expr)}}"
-        }
-        if expr == "key" { return config.keyword }
-        if expr == "page" { return "\(config.page)" }
-        if expr == "baseUrl" { return config.baseUrl }
+        let expr = expandGetDirectives(in: rawExpr.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !expr.isEmpty else { return "" }
 
-        if isJSONRule(expr) {
-            return evaluateJSONPathString(rule: stripPrefix(expr, prefixes: ["@json:", "json:"]), in: content)
-        }
-        if isXPathRule(expr) || expr.hasPrefix("@css:") || expr.hasPrefix("css:") {
-            return try evaluateRuleChainString(expr, in: content)
-        }
-        if looksLikeJSExpression(expr) {
-            let session: LegadoJSSandbox.LegadoJSSession
-            if let existing = sharedSession {
-                session = existing
-            } else {
-                let created = try LegadoJSSandbox.LegadoJSSession(config: config)
-                sharedSession = created
-                session = created
-            }
-            return try session.evaluate(
-                script: expr,
-                result: content,
-                parseResultAsJSON: isJSONContent
-            )
-        }
-        let chainVal = (try? evaluateRuleChainString(expr, in: content)) ?? ""
-        if !chainVal.isEmpty {
-            return chainVal
-        }
-        let session: LegadoJSSandbox.LegadoJSSession
-        if let existing = sharedSession {
-            session = existing
-        } else if let created = try? LegadoJSSandbox.LegadoJSSession(config: config) {
+        func getOrCreateSession() throws -> LegadoJSSandbox.LegadoJSSession {
+            if let existing = sharedSession { return existing }
+            let created = try LegadoJSSandbox.LegadoJSSession(config: config)
             sharedSession = created
-            session = created
-        } else {
-            return ""
+            return created
         }
-        return (try? session.evaluate(
-            script: expr,
+
+        if let split = extractJSSection(from: expr) {
+            var intermediate = content
+            if !split.prefix.isEmpty {
+                intermediate = try evaluatePrefixRule(split.prefix, in: content, sharedSession: &sharedSession)
+            }
+            let session = try getOrCreateSession()
+            let jsOut = try session.evaluate(
+                script: try expandJSONPathPlaceholdersInScript(split.script, content: content),
+                result: intermediate,
+                parseResultAsJSON: isJSONContent && split.prefix.isEmpty
+            )
+            if split.suffix.isEmpty {
+                return jsOut.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return try evaluateString(rule: split.suffix, in: jsOut, isURL: false)
+        }
+
+        let (baseExpr, regexSuffix) = splitTopLevelJSRegexSuffix(expr)
+        func applyRegexTail(_ value: String) throws -> String {
+            guard !regexSuffix.isEmpty else { return value }
+            return try evaluateRuleChainString(regexSuffix, in: value)
+        }
+
+        if baseExpr.isEmpty {
+            return regexSuffix.isEmpty ? "" : try evaluateRuleChainString(regexSuffix, in: content)
+        }
+
+        if preserveNetworkPlaceholders && regexSuffix.isEmpty && (baseExpr == "key" || baseExpr == "page") {
+            return "{{\(baseExpr)}}"
+        }
+        if baseExpr == "key" { return try applyRegexTail(config.keyword) }
+        if baseExpr == "page" { return try applyRegexTail("\(config.page)") }
+        if baseExpr == "baseUrl" { return try applyRegexTail(config.baseUrl) }
+
+        if isJSONRule(baseExpr) || isXPathRule(baseExpr) || hasExplicitRuleSelectorPrefix(baseExpr) || looksLikeSelectorExtractor(baseExpr) {
+            return try applyRegexTail(evaluateRuleChainString(baseExpr, in: content))
+        }
+
+        if looksLikeJSExpression(baseExpr) {
+            let session = try getOrCreateSession()
+            do {
+                let jsVal = try session.evaluate(
+                    script: baseExpr,
+                    result: content,
+                    parseResultAsJSON: isJSONContent
+                )
+                return try applyRegexTail(jsVal)
+            } catch {
+                if !hasUnambiguousJSToken(baseExpr),
+                   let fallback = try? evaluateRuleChainString(baseExpr, in: content),
+                   !fallback.isEmpty {
+                    return try applyRegexTail(fallback)
+                }
+                throw error
+            }
+        }
+
+        let chainVal = (try? evaluateRuleChainString(baseExpr, in: content)) ?? ""
+        if !chainVal.isEmpty {
+            return try applyRegexTail(chainVal)
+        }
+        guard let session = try? getOrCreateSession() else { return "" }
+        let jsFallback = (try? session.evaluate(
+            script: baseExpr,
             result: content,
             parseResultAsJSON: isJSONContent
         )) ?? ""
+        return (try? applyRegexTail(jsFallback)) ?? jsFallback
+    }
+
+    private func hasExplicitRuleSelectorPrefix(_ expr: String) -> Bool {
+        let prefixes = ["@@", "@css:", "css:", "##", "#", "class.", "id.", "tag.", "text."]
+        return prefixes.contains { expr.hasPrefix($0) }
+    }
+
+    private func looksLikeSelectorExtractor(_ expr: String) -> Bool {
+        let extractors = ["@text", "@ownText", "@html", "@href", "@src", "@tag.", "@class.", "@id."]
+        return extractors.contains { expr.contains($0) }
+    }
+
+    private func hasUnambiguousJSToken(_ expr: String) -> Bool {
+        let tokens = ["source.", "java.", "cookie.", "cache.", "book.", "chapter.", "baseUrl", "result", "function", "=>", "JSON.", "String(", "Number(", "Math."]
+        return tokens.contains { expr.contains($0) }
     }
 
     private func looksLikeJSExpression(_ expr: String) -> Bool {
-        let jsMarkers = ["source.", "java.", "cookie.", "cache.", "book.", "chapter.", "baseUrl", "function", "=>", "??", "(", "?", "+"]
+        if hasExplicitRuleSelectorPrefix(expr) || looksLikeSelectorExtractor(expr) {
+            return false
+        }
+        let jsMarkers = ["source.", "java.", "cookie.", "cache.", "book.", "chapter.", "baseUrl", "result", "function", "=>", "??", "(", "?", "+"]
         return jsMarkers.contains { expr.contains($0) }
     }
 }

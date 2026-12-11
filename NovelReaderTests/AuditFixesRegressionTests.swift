@@ -870,4 +870,130 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertFalse(vm.isChapterLoadInFlight)
         XCTAssertNil(vm.errorMessage)
     }
+
+    func testLegadoJSAndTemplateHashRulesNeverTriggerJSSyntaxError() async throws {
+        let varBag = LegadoVarBag()
+        let bookSnap = LegadoJSBookSnapshot(
+            id: "1",
+            name: "神通者",
+            bookUrl: "https://fanqienovel.com/page/739912345?book_id=739912345",
+            tocUrl: ""
+        )
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            baseUrl: "https://fanqienovel.com/page/739912345",
+            book: bookSnap,
+            varBag: varBag
+        ))
+
+        // 1. `@js:...##pattern##replacement[###]` (inline & multiline, preserving `##` inside JS literals/regexes)
+        let jsWithTrailingRegex = """
+        @js:
+        let raw = "keep##literal|" + baseUrl;
+        let hasDoubleHash = /##/.test(raw);
+        hasDoubleHash ? baseUrl : ""
+        ##/page/(\\d+)##$1###
+        """
+        let extractedId = try await engine.evaluateStringAsync(rule: jsWithTrailingRegex, in: "{}")
+        XCTAssertEqual(extractedId, "739912345")
+
+        // 2. `@js:` containing `"<js>...</js>"` literal must not be hijacked by `<js>` tag matcher
+        let atJSWithInnerTagLiteral = #"@js:var t = "<js>ignore</js>" + "7399"; t##<js>ignore</js>##id="#
+        let tagSafeVal = try await engine.evaluateStringAsync(rule: atJSWithInnerTagLiteral, in: "")
+        XCTAssertEqual(tagSafeVal, "id=7399")
+
+        // 3. `{{...##...}}`, `{{##...###}}`, `{{#css:nth-child(1)}}`, `{{@@...}}`, and outer `##` after `{{...}}`
+        let html = #"<div id="bookId">ID:739912345</div><div id="toc"><a href="/dir/739912345">目录</a></div>"#
+        let tocURL1 = try await engine.evaluateStringAsync(
+            rule: "https://api.fanqie.test/dir?bookId={{baseUrl##(\\d+)##$1###}}&b2={{book.bookUrl##.*book_id=(\\d+).*##$1}}",
+            in: html,
+            isURL: true
+        )
+        XCTAssertEqual(tocURL1, "https://api.fanqie.test/dir?bookId=739912345&b2=739912345")
+
+        let tocURL2 = try await engine.evaluateStringAsync(
+            rule: "https://api.fanqie.test{{##ID:(\\d+)##/toc/$1###}}",
+            in: html,
+            isURL: true
+        )
+        XCTAssertEqual(tocURL2, "https://api.fanqie.test/toc/739912345")
+
+        let cssInTemplate = try await engine.evaluateStringAsync(
+            rule: "{{#toc a:nth-child(1)@href}}",
+            in: html,
+            isURL: true
+        )
+        XCTAssertEqual(cssInTemplate, "https://fanqienovel.com/dir/739912345")
+
+        let outerRegexOnTemplate = try await engine.evaluateStringAsync(
+            rule: "{{baseUrl}}##/page/(\\d+)##https://api.fanqie.test/catalog/$1###",
+            in: html,
+            isURL: true
+        )
+        XCTAssertEqual(outerRegexOnTemplate, "https://api.fanqie.test/catalog/739912345")
+
+        // 4. `{{...}}` placeholders inside `@js:` on HTML & JSON without breaking `{{page}}` in explore generators
+        let htmlJSRule = #"@js:let bid = "{{#bookId@text##\D+##}}"; "book_" + bid"#
+        let htmlJSOut = try await engine.evaluateStringAsync(rule: htmlJSRule, in: html)
+        XCTAssertEqual(htmlJSOut, "book_739912345")
+
+        let jsonJSRule = #"@js:let bid = "{{$.rawId##\D+##}}"; "json_" + bid"#
+        let jsonJSOut = try await engine.evaluateStringAsync(rule: jsonJSRule, in: #"{"rawId":"id_8899"}"#)
+        XCTAssertEqual(jsonJSOut, "json_8899")
+
+        let exploreGeneratorJS = #"@js:JSON.stringify([{title:"推荐",url:"https://api.fanqie.test/list?page={{page}}"}])"#
+        let exploreOut = try await engine.evaluateStringAsync(rule: exploreGeneratorJS, in: "")
+        XCTAssertTrue(exploreOut.contains("{{page}}"))
+
+        // 5. `@put:{...}` + `@get:{...}` + `#!` shebang + chapter list `@js:...##...`
+        _ = try await engine.evaluateStringAsync(rule: ####"@put:{savedBid: "##ID:(\d+)##$1###"}@@#toc a@text"####, in: html)
+        let fromGet = try await engine.evaluateStringAsync(rule: "https://api.fanqie.test/ch/@get:{savedBid}", in: html)
+        XCTAssertEqual(fromGet, "https://api.fanqie.test/ch/739912345")
+
+        let shebangChapters = try await engine.extractChapterMetasAsync(
+            listRule: "@js:\n#!js\nJSON.stringify([{n:'第一章_广告',u:'/c/1'},{n:'第二章_广告',u:'/c/2'}])\n##_广告##",
+            nameRule: "$.n",
+            urlRule: "$.u",
+            in: "{}",
+            fallbackURL: "https://fanqienovel.com"
+        )
+        XCTAssertEqual(shebangChapters.map(\.title), ["第一章", "第二章"])
+        XCTAssertEqual(shebangChapters.map(\.url), ["https://fanqienovel.com/c/1", "https://fanqienovel.com/c/2"])
+    }
+
+    @MainActor
+    func testDiscoverSourceOrderingPersistsPinsMovesAndFallsBackDeterministically() {
+        let suite = "discover-order-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = ReaderSettingsStore(defaults: defaults)
+        let xmly = LegadoBookSource(bookSourceUrl: "https://xmly.test", bookSourceName: "喜马拉雅有声书", bookSourceType: 1, customOrder: 20, exploreUrl: "推荐::/1")
+        let shushan = LegadoBookSource(bookSourceUrl: "https://shushan.test", bookSourceName: "📚书山聚合", bookSourceType: 0, customOrder: 10, exploreUrl: "推荐::/1")
+        let fanqie = LegadoBookSource(bookSourceUrl: "https://fanqie.test", bookSourceName: "番茄小说", bookSourceType: 0, customOrder: 5, exploreUrl: "推荐::/1")
+
+        // Default order respects `customOrder` deterministically before manual sorting.
+        let initial = settings.sortSourcesForDiscover([xmly, shushan, fanqie])
+        XCTAssertEqual(initial.map(\.bookSourceUrl), ["https://fanqie.test", "https://shushan.test", "https://xmly.test"])
+
+        // Pin `📚书山聚合` to top.
+        settings.pinDiscoverSourceToTop("https://shushan.test", current: initial)
+        let afterPin = settings.sortSourcesForDiscover([xmly, shushan, fanqie])
+        XCTAssertEqual(afterPin.map(\.bookSourceUrl), ["https://shushan.test", "https://fanqie.test", "https://xmly.test"])
+
+        // Drag row 2 (`xmly`) to index 1.
+        settings.moveDiscoverSources(current: afterPin, fromOffsets: IndexSet(integer: 2), toOffset: 1)
+        let reloadedSettings = ReaderSettingsStore(defaults: defaults)
+        let persisted = reloadedSettings.sortSourcesForDiscover([xmly, shushan, fanqie])
+        XCTAssertEqual(persisted.map(\.bookSourceUrl), ["https://shushan.test", "https://xmly.test", "https://fanqie.test"])
+
+        // Newly imported source appends cleanly after custom-ordered sources.
+        let qidian = LegadoBookSource(bookSourceUrl: "https://qidian.test", bookSourceName: "起点小说", bookSourceType: 0, customOrder: 1, exploreUrl: "推荐::/1")
+        let withNew = reloadedSettings.sortSourcesForDiscover([qidian, xmly, shushan, fanqie])
+        XCTAssertEqual(withNew.map(\.bookSourceUrl), ["https://shushan.test", "https://xmly.test", "https://fanqie.test", "https://qidian.test"])
+
+        // Reset restores deterministic default order.
+        reloadedSettings.resetDiscoverSourceOrder()
+        let afterReset = reloadedSettings.sortSourcesForDiscover([xmly, shushan, fanqie, qidian])
+        XCTAssertEqual(afterReset.map(\.bookSourceUrl), ["https://qidian.test", "https://fanqie.test", "https://shushan.test", "https://xmly.test"])
+    }
 }

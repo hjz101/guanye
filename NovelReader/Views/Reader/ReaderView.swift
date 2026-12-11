@@ -203,10 +203,22 @@ struct ReaderView: View {
         }
         .overlay {
             if vm.isLoading {
-                AppLoadingIndicator(text: "正在载入章节…")
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 18)
-                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                VStack(spacing: 12) {
+                    AppLoadingIndicator(text: "正在载入章节…")
+                    Button("取消加载") {
+                        vm.cancelChapterLoading()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: 44, minHeight: 32)
+                    .background(palette.cardElevated.opacity(0.85), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("reader.loading.cancel")
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
         .overlay {
@@ -214,16 +226,32 @@ struct ReaderView: View {
                 VStack(spacing: 12) {
                     Text(error)
                         .font(.subheadline)
-                        .foregroundStyle(settings.effectiveTextColor)
+                        .foregroundStyle(palette.inkPrimary)
                         .multilineTextAlignment(.center)
-                    Button("重试") {
-                        Task {
-                            await vm.refreshCurrentChapter()
+                    HStack(spacing: 10) {
+                        if !vm.currentChapterText.isEmpty {
+                            Button("关闭") {
+                                vm.errorMessage = nil
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 38)
+                            .background(palette.cardElevated, in: Capsule())
+                            .buttonStyle(.plain)
                         }
+                        Button("重试") {
+                            Task {
+                                await vm.refreshCurrentChapter()
+                            }
+                        }
+                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     }
-                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
-                .padding(24)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 24)
             }
         }
     }

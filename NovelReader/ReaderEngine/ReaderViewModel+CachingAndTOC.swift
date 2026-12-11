@@ -318,7 +318,10 @@ extension ReaderViewModel {
     func invalidateDirectoryWork() {
         directoryGeneration &+= 1
         chapterLoadGeneration &+= 1
+        activeChapterLoadCancel?()
+        activeChapterLoadCancel = nil
         preloadTask?.cancel()
+        preloadTask = nil
         typographyTask?.cancel()
         cancelBatchCache()
         isChapterLoadInFlight = false

@@ -1,6 +1,6 @@
 # 观页（NovelReader）全量自定义主题 AI 生成提示词指南
 
-> 本文档严格对照 `ThemePack` (Schema v4)、`ReaderCSSStyleSheet`、`ReaderSVGRenderer`、`ThemeIconSlot` (40 槽位)、`ThemeArchiveService` (`.qtheme`)、`.guanyesplash`、`.guanyeloader` 源码编写。
+> 本文档严格对照 **观页 v0.2.0** 的 `ThemePack` (Schema v4)、`ReaderCSSStyleSheet`、`ReaderSVGRenderer`、`ThemeIconSlot` (40 槽位)、`AmbientSoundStore`、`ThemeArchiveService` (`.qtheme`)、`.guanyesplash`、`.guanyeloader` 源码编写。
 > 你可以直接**复制「一、开箱即用 AI 提示词」**发给任意大模型（ChatGPT / Claude / Gemini），也可以把**整份文档作为附件/上下文**丢给 AI，让它一次性输出可直接导入观页的全量自定义主题。
 
 ---
@@ -23,20 +23,22 @@
    - `chrome.settingsCard`：设置页与二级卡片主题化（`iconBadgeStyle`、`titleColorHex`、`subtitleColorHex`、`cardTintHex`、`cardOpacity`、`borderColorHex`、`borderWidth`、`decorationSVG`、`decorationPosition`、`customCSS`）
    - `readerPaper`：正文浅/深双模纸色与字色（`linkPaperColors: true`）、内置纸纹（`texture`/`textureIntensity`）、对话专属色（`dialogueColorHex`）、听书朗读高亮（`ttsHighlightStyle`/`ttsHighlightHex`）
    - `chapterTitle` + `chapterTitleCSS`：章节标题兜底配置（含 `splitChapterNumber`、`dropCapEnabled`）+ 完整 CSS/SVG 样式（含 `.chapter-kicker`、`.chapter-title`、浅/深双模 `@media (prefers-color-scheme: dark)`）
-   - `commentStyle` + `commentBubbleCSS` + `godCommentCSS`：段评气泡、神评卡片兜底配置、**章末「本章说」液态玻璃热评栏 `commentStyle.chapterBar`**（`isEnabled`/`style`/`previewCount`/`cornerRadius`/`fillOpacity`/`fillColorHex`/`borderColorHex`/`borderWidth`/`accentColorHex`/`textColorHex`/`showAuthorAndLikes`/`headerTitle`/`decorationSVG`/`customCSS`）+ 完整 CSS/SVG 样式（含 `.comment-bubble`、`.god-comment`、`.god-comment-tag`、`.god-comment-text` 与深色适配）
+   - `commentStyle` + `commentBubbleCSS` + `godCommentCSS`：段评气泡（含自由尺寸与文字偏移：`bubbleScale`/`bubbleWidth`/`bubbleHeight`/`bubbleTextSize`/`bubbleTextOffsetX`/`bubbleTextOffsetY`/`bubbleBaselineOffset`）、神评卡片兜底配置、**章末「本章说」液态玻璃热评栏 `commentStyle.chapterBar`**（`isEnabled`/`style`/`previewCount`/`cornerRadius`/`fillOpacity`/`fillColorHex`/`borderColorHex`/`borderWidth`/`accentColorHex`/`textColorHex`/`showAuthorAndLikes`/`headerTitle`/`decorationSVG`/`customCSS`）+ 完整 CSS/SVG 样式（含 `.comment-bubble`、`.god-comment`、`.god-comment-tag`、`.god-comment-text` 与深色适配，支持 `width`/`height`/`text-offset-x`/`text-offset-y`/`transform`）
    - `headerFooter`：页眉左中右 + 页脚左中右 6 个槽位、`fontSize`、`opacity`、`showHeaderDivider`、`chromeStyle`、`progressBarStyle`
-   - `typographyPreset`：正文字体（含可选 `customFontPostScriptName`）、字号、行距、段距、字距、上下左右独立边距、首行缩进、对齐方式
+   - `typographyPreset`：正文字体（含可选 `customFontPostScriptName`）、字号、行距、段距、字距、上下左右独立边距、首行缩进、对齐方式（兼顾竖屏单栏与横屏双栏摊开排版）
    - `iconOverrides`：覆盖全部 **40 个图标槽位**（含底部导航栏「手账」`tabJournal`；仅使用 iOS 官方真实存在的 SF Symbols 名称，严禁编造不存在的符号名）
-2. （可选加分）再输出配套动效与手帐小组件（均可直接打包进同一个 `.qtheme` / `.zip`）：
+2. （可选加分）再输出配套动效、白噪音绑定与手帐小组件（均可直接打包进同一个 `.qtheme` / `.zip`）：
    - 配套启动动画 `launch.guanyesplash`（`kind: "htmlBundle"`，纯内联 HTML+CSS+SVG，严禁任何外链）
    - 配套加载动画 `loader.guanyeloader`（`kind: "htmlBundle"`，纯内联 HTML+CSS+SVG，严禁任何外链）
-   - 配套阅读手帐小组件 `widget.guanyewidget.json`（`engine: "html"` 或 `"declarative"`，严禁 `<script>` 与外链）
+   - 配套手帐小组件 `widget.guanyewidget.json`（`engine: "html"` 或 `"declarative"`，严禁 `<script>` 与外链）
+   - 配套伴读白噪音 `bundle.json`（指定内置 `builtInAmbientID`：`builtin.ambient.nightRain` / `builtin.ambient.fireplace` / `builtin.ambient.oceanWave` / `builtin.ambient.breezeLeaves`，或在 `ambient/` 目录放入自定义循环音频）
 3. 所有字段名、枚举值、数值区间、CSS 属性与 SVG 规范必须 100% 严格遵守我提供的「观页全量 Schema 规范」；不得杜撰不存在的枚举或 CSS 属性。
-4. 对比度红线：
+4. 对比度与排版红线：
    - 浅色正文背景与文字对比度 ≥ 7:1，深色正文背景与文字对比度 ≥ 6:1；
    - 浅色卡片与主文字、深色卡片与主文字清晰可读，绝不出现白底浅字或黑底深字；
+   - 兼顾横屏双栏摊开排版：章节标题、神评卡片与章末玻璃栏的左右 `padding` 建议控制在 `10px–16px`，避免在窄栏内文字过度挤压；
    - 所有内联 SVG 必须 ≤ 32 KB，禁用 `<script>`、`<foreignObject>`、`javascript:` 与任何 `http(s)://` 外部链接（仅允许 `xmlns="http://www.w3.org/2000/svg"`），优先使用 `var(--accent)` / `var(--ink)` / `var(--ink-secondary)` / `var(--paper)` 实现浅深双模自动换色。
-5. 输出格式：先给出 50 字以内的设计理念与配色卡，然后分别用带文件名的独立 `json` 代码块输出 `theme.json`、`launch.guanyesplash`、`loader.guanyeloader`，确保可以直接保存文件导入，JSON 内无注释、无尾逗号。
+5. 输出格式：先给出 50 字以内的设计理念与配色卡，然后分别用带文件名的独立 `json` 代码块输出 `theme.json`、`bundle.json`、`launch.guanyesplash`、`loader.guanyeloader`，确保可以直接保存文件导入，JSON 内无注释、无尾逗号。
 ````
 
 > **建议用法**：把上面的提示词 + 下方 **第二章到第七章** 一起发给 AI，效果最稳、零字段错误。
@@ -170,6 +172,13 @@
 | `bubbleFontScale` | `Double` | `0.2` – `3.0` | 气泡相对正文字号比例（推荐 `0.68`–`0.78`） |
 | `bubbleOpacity` | `Double` | `0.0` – `1.0` | 气泡不透明度 |
 | `bubbleShowIcon` | `Bool` | `true` / `false` | 是否显示段评图标 |
+| `bubbleScale` | `Double` | `0.5` – `2.5` | 段评气泡整体缩放倍率（默认 `1.0`，自定义 SVG 异形贴纸气泡调大小必备） |
+| `bubbleWidth` | `Double` | `0` 或 `12` – `120` | 气泡显式固定宽度 pt（`0` = 按字宽+内边距自适应） |
+| `bubbleHeight` | `Double` | `0` 或 `12` – `96` | 气泡显式固定高度 pt（`0` = 按字高+内边距自适应） |
+| `bubbleTextSize` | `Double` | `0` 或 `6` – `36` | 气泡内数字显式字号 pt（`0` = 自动遵循 CSS 或 `bubbleFontScale`） |
+| `bubbleTextOffsetX` | `Double` | `-36` – `36` | 气泡内文字水平微调偏移 pt（正值向右，负值向左；配合异形 SVG 贴纸对齐数字中心） |
+| `bubbleTextOffsetY` | `Double` | `-36` – `36` | 气泡内文字垂直微调偏移 pt（正值向下，负值向上） |
+| `bubbleBaselineOffset` | `Double` | `-16` – `16` | 整个气泡相对正文行基线的垂直偏移 pt（正值上移，负值下移） |
 | `minHotCommentCount` | `Int` | `≥ 1` | 热门段评显示阈值（默认 `1`） |
 | `godCommentStyle` | `Enum` | `"accentBar"` \| `"tintedCard"` \| `"classicBox"` | 兜底神评样式（竖线引用 / 淡底卡片 / 古籍批注框） |
 | `chapterBar` | `Object` | 可选，见下表 | 章末「本章说」液态玻璃热评预览栏（默认开启，直接展示前 N 条热评，点击展开） |
@@ -306,7 +315,7 @@
 
 ### 4.2 全部支持的 CSS 属性（严格白名单）
 
-- **文字排版**：`color`、`font-size`（支持 `px`/`pt`/`em`/`%`）、`font-weight`（`100`–`900` / `normal` / `medium` / `semibold` / `bold`）、`font-style`（`italic` / `normal`）、`font-family`（`serif`/`songti`/`宋体`、`kaiti`/`楷体`、`fangsong`/`仿宋`、`sans-serif`/`heiti`/`pingfang`/`黑体`、`monospace`）、`letter-spacing`、`line-height`、`text-align`（`left`/`center`/`right`）、`opacity`、`vertical-align`（`super`/`sub`/`baseline`）
+- **文字排版**：`color`、`font-size`（支持 `px`/`pt`/`em`/`%`，允许范围 `6`–`54pt`）、`font-weight`（`100`–`900` / `normal` / `medium` / `semibold` / `bold`）、`font-style`（`italic` / `normal`）、`font-family`（`serif`/`songti`/`宋体`、`kaiti`/`楷体`、`fangsong`/`仿宋`、`sans-serif`/`heiti`/`pingfang`/`黑体`、`monospace`）、`letter-spacing`、`line-height`、`text-align`（`left`/`center`/`right`）、`opacity`、`vertical-align`（`super`/`sub`/`baseline`）
 - **背景与渐变**：`background`、`background-color`、`linear-gradient(角度deg, 色1, 色2)`
 - **矢量底图与九宫格**：
   - `background-image: url("data:image/svg+xml,<svg ...>...</svg>");`（也支持 `;utf8,` 或 `;base64,`）
@@ -314,8 +323,10 @@
   - `background-position`: `left`/`center`/`right` + `top`/`center`/`bottom`
   - `background-repeat`: `no-repeat` / `repeat` / `repeat-x` / `repeat-y`
   - `svg-cap-insets`（或 `border-image-slice`）：`上 右 下 左`（如 `5px 7px 6px 7px`，让段评气泡 SVG 自动九宫格拉伸不变形）
-- **盒模型与阴影**：`border`、`border-top`/`right`/`bottom`/`left`（支持 `solid`/`dashed`/`dotted`/`double`/`none`）、`border-width`、`border-color`、`border-style`、`border-radius`（`999px` 自动胶囊）、`padding`（支持四方向）、`margin`（支持四方向）、`box-shadow`
+- **盒模型、尺寸、偏移与阴影**：`border`、`border-top`/`right`/`bottom`/`left`（支持 `solid`/`dashed`/`dotted`/`double`/`none`）、`border-width`、`border-color`、`border-style`、`border-radius`（`999px` 自动胶囊）、`padding`（支持四方向）、`margin`（支持四方向）、`width`（`10`–`160pt`）、`min-width`（`10`–`160pt`）、`height`（`10`–`120pt`）、`min-height`（`10`–`120pt`）、`text-offset-x`（`-36`–`36pt`）、`text-offset-y`（`-36`–`36pt`）、`transform`（支持 `scale(0.5~2.5)`、`translate(x, y)`、`translateX(x)`、`translateY(y)`）、`box-shadow`
 - **伪元素**：`::before` / `::after` 仅支持 `content: "文本";` 和 `color: ...;`
+
+> **几何优先级说明**：对于段评气泡，若用户在 `commentStyle` 中设置了非默认的 `bubbleScale` / `bubbleWidth` / `bubbleHeight` / `bubbleTextSize` / `bubbleTextOffsetX` / `bubbleTextOffsetY`，会覆盖 `commentBubbleCSS` 中的对应尺寸与位移；`bubbleBaselineOffset` 则会在 CSS `vertical-align` 基础上叠加基线偏移，确保在主题编辑器里拖动滑块始终实时生效。
 
 ### 4.3 内置动态颜色变量（CSS 与 SVG 均支持）
 
@@ -374,14 +385,38 @@
 - `htmlContent` 注入的 CSS 变量：`--accent`、`--bg`、`--ink`；占位符：`{{accent}}`、`{{bg}}`、`{{ink}}`
 - 同等离线 CSP 沙箱，严禁任何外链；画布为正方形（`30pt` / `44pt` / `60pt`），背景保持透明。
 
+### 5.3 配套阅读白噪音环境音（`ambient/` 与 `bundle.json`）
+
+观页 v0.2.0 支持随主题自动绑定伴读环境白噪音（切主题自动切换绑定音源，且**不会**违背用户意愿强行打开已关闭的白噪音总开关）：
+
+1. **绑定内置零体积环境音（推荐 AI 输出 `bundle.json`）**：
+   ```json
+   {
+     "formatVersion": 2,
+     "builtInSplashID": null,
+     "builtInLoaderID": null,
+     "builtInAmbientID": "builtin.ambient.nightRain"
+   }
+   ```
+   可用的 4 个精确 `builtInAmbientID`：
+   - `"builtin.ambient.nightRain"`：听雨书斋（绵密夜雨 · 静心伴读）
+   - `"builtin.ambient.fireplace"`：松木炉火（暖炉微燃 · 深夜围炉）
+   - `"builtin.ambient.oceanWave"`：远洋海浪（潮汐呼吸 · 舒缓节律）
+   - `"builtin.ambient.breezeLeaves"`：竹林清风（林间轻风 · 古卷雅室）
+2. **附带自定义循环音频（放入 `.qtheme` 的 `ambient/` 目录）**：
+   - 支持格式：`mp3`、`m4a`、`wav`、`aac`、`caf`、`aiff`
+   - 单文件限制：`≤ 20 MB`，每个主题包最多附带 `1` 条自定义环境音（若同时存在 `ambient/*` 与 `builtInAmbientID`，优先导入并绑定 `ambient/*`）。
+
 ---
 
-## 六、打包统一 `.qtheme` 一体包（壁纸 + 图标 + 动效 + 小组件 + 字体）
+## 六、统一 `.qtheme` 一体包、素材库归类与导入方式
 
-所有主题资源均支持打包进**同一个 `.qtheme`（标准 ZIP，即使改名成 `.zip` 也可直接识别导入）**：
+### 6.1 `.qtheme` 一体包目录结构（ZIP 格式，即使改名成 `.zip` 也可直接识别导入）
+
+所有主题资源（配色、壁纸、图标、启动/加载动效、伴读白噪音、手帐小组件与自定义字体）均支持打包进**同一个 `.qtheme` 文件**：
 
 ```text
-我的主题.qtheme（标准 ZIP）
+我的主题.qtheme（标准 ZIP 压缩包）
 ├── theme.json                 # 必填：主题完整配置（Schema v4）
 ├── assets/                    # 可选：双模壁纸、底纹与自定义 PNG 图标
 │   ├── bg_light.jpg           # 对应 chrome.backgroundImageFilename
@@ -395,16 +430,25 @@
 │   └── splash.guanyesplash
 ├── loader/                    # 可选：加载动画（.guanyeloader / .gif / .png / .html / .svg）
 │   └── loader.guanyeloader
+├── ambient/                   # 可选：伴读白噪音（.mp3 / .m4a / .wav / .aac / .caf / .aiff，≤ 20 MB）
+│   └── night_rain.m4a
 ├── widgets/                   # 可选：手帐小组件（*.guanyewidget.json，最多 24 个）
 │   └── daily_card.guanyewidget.json
 ├── fonts/                     # 可选：自定义阅读字体（.ttf / .otf / .ttc，最多 8 个，单文件 ≤ 25 MB）
 │   └── MyFont.ttf
-└── bundle.json                # 可选：内置动效绑定元数据（手打 ZIP 可省略）
+└── bundle.json                # 可选：内置动效 / 内置白噪音绑定元数据（手打 ZIP 若无内置绑定可省略）
 ```
 
-**安全限制**：
-- 包内总文件数 ≤ `128` 个，解压后总体积 ≤ `80 MB`
-- 禁止符号链接与 `../` 路径穿越
+**安全校验与素材库归类规则**：
+- 包内总文件数 `≤ 128` 个，解压后总体积 `≤ 80 MB`，且具备压缩炸弹防护（压缩率异常会被拦截）。
+- 严禁符号链接、绝对路径或 `../` 路径穿越。
+- **素材库自动按主题归类**：通过 `.qtheme` 导入或「从现有主题一键收录」的壁纸、底纹、图标、SVG 与动效，在「设置 → 主题素材库」中会自动按 `theme.json` 的 `name` 归入可折叠的**专属主题分组卡片**，与「单独导入」和「内置素材」清晰隔离，不再杂乱堆叠。
+
+### 6.2 导入观页的 3 种方式
+
+1. **导入一体包 `.qtheme` / `.zip`（推荐）**：通过系统「文件」App 分享到观页、Wi-Fi 传书、书架「+ → 从文件导入」或「外观与主题 → 导入主题文件」均可直接导入 `.qtheme` 或 `.zip`（自动还原主题 + 绑定启动/加载动画 + 绑定伴读白噪音 + 导入手帐小组件 + 注册字体）。
+2. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→「外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样自动识别。
+3. **单文件兼容**：仍支持单独导入 `.json`、`.guanyesplash`、`.guanyeloader`、`.guanyewidget`、`.ttf/.otf` 与自定义白噪音音频文件。
 
 ---
 
@@ -496,6 +540,13 @@
     "bubbleFontScale": 0.72,
     "bubbleOpacity": 0.95,
     "bubbleShowIcon": false,
+    "bubbleScale": 1.0,
+    "bubbleWidth": 0,
+    "bubbleHeight": 0,
+    "bubbleTextSize": 0,
+    "bubbleTextOffsetX": 0,
+    "bubbleTextOffsetY": 0,
+    "bubbleBaselineOffset": 0,
     "minHotCommentCount": 1,
     "godCommentStyle": "tintedCard",
     "chapterBar": {
@@ -590,30 +641,3 @@
   }
 }
 ```
-
----
-
-## 八、统一 `.qtheme` 一体包与导入方式
-
-### 8.1 `.qtheme` 一体包目录结构（ZIP 格式，≤ 80 MB / ≤ 128 文件）
-
-可将主题、壁纸图标、启动动画、加载动画、手帐小组件与自定义字体打包进**同一个 `.qtheme` 文件**，一键分享和导入：
-
-```text
-我的主题.qtheme (标准 ZIP 压缩包)
-├── theme.json                 # 必填：主题完整配置（Schema v4）
-├── assets/                    # 可选：双模壁纸、卡片底纹、自定义图标 PNG/JPG
-├── splash/                    # 可选：配套启动动画（.guanyesplash / .mp4 / .gif / .html / .svg）
-├── loader/                    # 可选：配套加载动画（.guanyeloader / .gif / .png / .html / .svg）
-├── widgets/                   # 可选：配套手帐小组件（*.guanyewidget.json，最多 24 个）
-├── fonts/                     # 可选：配套自定义字体（.ttf / .otf / .ttc，最多 8 个）
-└── bundle.json                # 可选：内置动效绑定元数据（由观页导出自动生成）
-```
-
-> 只需把上述文件按目录放好、压缩成 ZIP 后改后缀为 `.qtheme` 即可；`bundle.json` 可省略，导入时会自动扫描 `splash/`、`loader/`、`widgets/`、`fonts/` 目录并自动完成动效绑定与字体注册。
-
-### 8.2 导入观页的 3 种方式
-
-1. **导入一体包 `.qtheme` / `.zip`（推荐）**：通过系统「文件」App 分享到观页、Wi-Fi 传书、书架「+」或「外观与主题 → 导入主题文件」均可直接导入 `.qtheme` 或 `.zip`（自动还原主题 + 绑定启动/加载动画 + 导入手帐小组件 + 注册字体）。
-2. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→「外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样自动识别。
-3. **单文件兼容**：仍支持单独导入 `.json`、`.guanyesplash`、`.guanyeloader`、`.guanyewidget`、`.ttf/.otf` 文件。

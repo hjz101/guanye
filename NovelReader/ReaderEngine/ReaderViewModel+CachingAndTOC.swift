@@ -88,7 +88,7 @@ extension ReaderViewModel {
         let rules = activeReplaceRules()
         let rulesSig = Self.replaceRulesSignature(rules)
         let bookTitle = book.title
-        let scriptMode = settings.chineseScriptMode
+        let scriptMode = settings.chineseScriptMode(for: book.id)
         let config = activeTypographyConfig
         let showComments = settings.showInlineComments
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)

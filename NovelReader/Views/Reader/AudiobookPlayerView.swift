@@ -36,6 +36,7 @@ struct AudiobookPlayerView: View {
     @State var showTOCSheet = false
     @State var showAudioEnhancementsSheet = false
     @State var showAudioNotesSheet = false
+    @State var showAmbientSheet = false
     @State var draftNoteText = ""
     @State var showSourceSwitch = false
     @State var showParsingLogs = false
@@ -106,6 +107,15 @@ struct AudiobookPlayerView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
+        }
+        .sheet(isPresented: $showAmbientSheet) {
+            let activePackID = themeManager.effectiveReaderPack(for: colorScheme).id
+            AmbientSoundSubpageView(
+                palette: palette,
+                activeThemePackID: activePackID,
+                showNavigationChrome: true,
+                onDismiss: { showAmbientSheet = false }
+            )
         }
         .sheet(isPresented: $showAudioNotesSheet) {
             audioNotesSheet

@@ -7,6 +7,7 @@ struct ThemeArchiveBundleMetadata: Codable, Hashable, Sendable {
     var formatVersion: Int = 2
     var builtInSplashID: String?
     var builtInLoaderID: String?
+    var builtInAmbientID: String? = nil
 }
 
 /// Companion assets bundled together with `theme.json` and `assets/*` inside a single `.qtheme` archive.
@@ -15,6 +16,9 @@ struct ThemeArchiveExportBundle: Sendable {
     var builtInSplashID: String?
     var loaderPackageData: Data?
     var builtInLoaderID: String?
+    var ambientAudioURL: URL? = nil
+    var ambientAudioName: String? = nil
+    var builtInAmbientID: String? = nil
     var widgetPackages: [(filename: String, data: Data)] = []
     var fontFileURLs: [URL] = []
 
@@ -23,16 +27,19 @@ struct ThemeArchiveExportBundle: Sendable {
             && builtInSplashID == nil
             && loaderPackageData == nil
             && builtInLoaderID == nil
+            && ambientAudioURL == nil
+            && builtInAmbientID == nil
             && widgetPackages.isEmpty
             && fontFileURLs.isEmpty
     }
 }
 
-/// Outcome of importing a unified `.qtheme` archive, including any bundled animations, widgets, and fonts.
+/// Outcome of importing a unified `.qtheme` archive, including any bundled animations, ambient sound, widgets, and fonts.
 struct ThemeArchiveImportResult: Sendable {
     let pack: ThemePack
     var importedSplashName: String?
     var importedLoaderName: String?
+    var importedAmbientName: String? = nil
     var importedWidgetNames: [String] = []
     var importedFontNames: [String] = []
 
@@ -40,6 +47,7 @@ struct ThemeArchiveImportResult: Sendable {
         var parts: [String] = []
         if let splash = importedSplashName { parts.append("启动动画「\(splash)」") }
         if let loader = importedLoaderName { parts.append("加载动画「\(loader)」") }
+        if let ambient = importedAmbientName { parts.append("环境音「\(ambient)」") }
         if !importedWidgetNames.isEmpty { parts.append("\(importedWidgetNames.count) 个手帐小组件") }
         if !importedFontNames.isEmpty { parts.append("\(importedFontNames.count) 款字体") }
         return parts.isEmpty ? nil : parts.joined(separator: "、")
@@ -150,11 +158,27 @@ enum ThemeArchiveService {
             }
         }
 
+        if let ambientURL = bundle.ambientAudioURL {
+            let ext = ambientURL.pathExtension.lowercased()
+            if AmbientSoundStore.allowedAudioExtensions.contains(ext),
+               fm.fileExists(atPath: ambientURL.path) {
+                let ambientDir = stagingDir.appendingPathComponent("ambient", isDirectory: true)
+                try fm.createDirectory(at: ambientDir, withIntermediateDirectories: true)
+                let baseName = sanitizeArchiveFilename(
+                    (bundle.ambientAudioName ?? ambientURL.deletingPathExtension().lastPathComponent),
+                    fallback: "ambient"
+                )
+                let fileName = baseName.lowercased().hasSuffix(".\(ext)") ? baseName : "\(baseName).\(ext)"
+                try? fm.copyItem(at: ambientURL, to: ambientDir.appendingPathComponent(fileName))
+            }
+        }
+
         if !bundle.isEmpty {
             let meta = ThemeArchiveBundleMetadata(
                 formatVersion: 2,
                 builtInSplashID: bundle.splashPackageData == nil ? bundle.builtInSplashID : nil,
-                builtInLoaderID: bundle.loaderPackageData == nil ? bundle.builtInLoaderID : nil
+                builtInLoaderID: bundle.loaderPackageData == nil ? bundle.builtInLoaderID : nil,
+                builtInAmbientID: bundle.ambientAudioURL == nil ? bundle.builtInAmbientID : nil
             )
             let metaData = try encoder.encode(meta)
             try metaData.write(to: stagingDir.appendingPathComponent("bundle.json"), options: .atomic)
@@ -200,6 +224,7 @@ enum ThemeArchiveService {
         assetStore: ThemeAssetStore = .shared,
         launchStore: LaunchAnimationStore? = nil,
         loadingStore: LoadingAnimationStore? = nil,
+        ambientStore: AmbientSoundStore? = nil,
         widgetStore: JournalWidgetStore? = nil,
         fontDirectory: URL? = nil,
         fontDefaults: UserDefaults = .standard
@@ -214,6 +239,7 @@ enum ThemeArchiveService {
         var pack = extracted.pack
         var importedSplashName: String?
         var importedLoaderName: String?
+        var importedAmbientName: String?
         var importedWidgetNames: [String] = []
         var importedFontNames: [String] = []
 
@@ -312,7 +338,26 @@ enum ThemeArchiveService {
             }
         }
 
-        // 4. Optional bundled journal widgets (`widgets/*.json|guanyewidget`)
+        // 4. Optional bundled ambient soundscape (`ambient/*` or built-in binding in `bundle.json`)
+        if let ambientStore {
+            let ambientFiles = safeFiles(
+                in: bundleRoot.appendingPathComponent("ambient", isDirectory: true),
+                inside: extractDir,
+                allowedExtensions: AmbientSoundStore.allowedAudioExtensions,
+                limit: 1
+            )
+            if let ambientFile = ambientFiles.first,
+               let imported = try? ambientStore.importAudio(from: ambientFile) {
+                ambientStore.bindSound(imported.id, forThemePackID: pack.id)
+                importedAmbientName = imported.name
+            } else if let builtInAmbientID = bundleMeta?.builtInAmbientID,
+                      let builtIn = ambientStore.item(forID: builtInAmbientID) {
+                ambientStore.bindSound(builtIn.id, forThemePackID: pack.id)
+                importedAmbientName = builtIn.name
+            }
+        }
+
+        // 5. Optional bundled journal widgets (`widgets/*.json|guanyewidget`)
         if let widgetStore {
             let widgetFiles = safeFiles(
                 in: bundleRoot.appendingPathComponent("widgets", isDirectory: true),
@@ -332,6 +377,7 @@ enum ThemeArchiveService {
             pack: pack,
             importedSplashName: importedSplashName,
             importedLoaderName: importedLoaderName,
+            importedAmbientName: importedAmbientName,
             importedWidgetNames: importedWidgetNames,
             importedFontNames: importedFontNames
         )

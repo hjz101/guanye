@@ -104,6 +104,16 @@ final class ReaderViewModel {
 
     var hasPreviousChapter: Bool { currentChapterIndex > 0 }
     var hasNextChapter: Bool { currentChapterIndex + 1 < chapters.count }
+    var reachedBookEndSignal: UUID? = nil
+    @ObservationIgnored private var lastNotifiedBookEndChapterIndex: Int? = nil
+
+    func notifyReachedBookEnd() {
+        guard !chapters.isEmpty, !hasNextChapter else { return }
+        guard lastNotifiedBookEndChapterIndex != currentChapterIndex else { return }
+        lastNotifiedBookEndChapterIndex = currentChapterIndex
+        saveProgress(updateLastReadAt: true, finishedChapter: true)
+        reachedBookEndSignal = UUID()
+    }
 
     var isLoading: Bool = false
     var errorMessage: String?
@@ -255,7 +265,7 @@ final class ReaderViewModel {
         self.chapterListResolver = chapterListResolver
         self.privacyStateProvider = privacyStateProvider
         self.observedLivePrivacyGeneration = privacyStateProvider?().generation
-        self.activeTypographyConfig = settings.typographyConfig(forBookTitle: book.title)
+        self.activeTypographyConfig = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         self.chapters = book.sortedChapters
         self.now = now
         self.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
@@ -581,8 +591,8 @@ final class ReaderViewModel {
             let rawComments = structured.comments
             let rules = activeReplaceRules()
             let bookTitle = book.title
-            let scriptMode = settings.chineseScriptMode
-            let config = settings.typographyConfig(forBookTitle: book.title)
+            let scriptMode = settings.chineseScriptMode(for: book.id)
+            let config = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
             let strippedForLocal = TextPaginator.stripDuplicateLeadingTitle(
                 chapterTitle: rawTitle, content: rawContent, comments: rawComments
             )
@@ -794,7 +804,7 @@ final class ReaderViewModel {
     private func commitMediaHandoff(chapter: Chapter, index: Int, sourceType: BookSourceType) {
         currentChapterIndex = index
         rawChapterTitle = chapter.title
-        currentChapterTitle = settings.chineseScriptMode.convert(chapter.title)
+        currentChapterTitle = settings.chineseScriptMode(for: book.id).convert(chapter.title)
         chapter.cachedContent = nil
         book.sourceType = sourceType
         book.currentChapterIndex = index

@@ -22,11 +22,12 @@ extension ReaderViewModel {
     func applyTypographyChange() {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
         // Debounce continuous slider changes and offload heavy CoreText pagination off MainActor.
+        let scriptMode = settings.chineseScriptMode(for: book.id)
         if !rawChapterTitle.isEmpty {
-            currentChapterTitle = settings.chineseScriptMode.convert(rawChapterTitle)
+            currentChapterTitle = scriptMode.convert(rawChapterTitle)
         }
         if !rawChapterText.isEmpty {
-            currentChapterText = settings.chineseScriptMode.convert(rawChapterText)
+            currentChapterText = scriptMode.convert(rawChapterText)
         }
         prepaginatedNeighbors.removeAll()
         typographyTask?.cancel()
@@ -42,7 +43,7 @@ extension ReaderViewModel {
 
             let title = self.currentChapterTitle
             let content = self.currentChapterText
-            let config = self.settings.typographyConfig(forBookTitle: self.book.title)
+            let config = self.settings.typographyConfig(forBookID: self.book.id, bookTitle: self.book.title)
             let comments = self.chapterComments
             let showComments = self.settings.showInlineComments
             let effectiveSize = self.viewportSize.width > 40 ? self.viewportSize : CGSize(width: 390, height: 740)
@@ -79,7 +80,7 @@ extension ReaderViewModel {
         // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
         prepaginatedNeighbors.removeAll()
-        let config = settings.typographyConfig(forBookTitle: book.title)
+        let config = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
             content: currentChapterText,
@@ -113,7 +114,7 @@ extension ReaderViewModel {
         }
         activeTypographyConfig = config
         fullAttributedText = attr
-        if settings.effectivePageTurnMode == .vertical {
+        if settings.effectivePageTurnMode(for: book.id) == .vertical {
             verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
         }
         pageSlices = slices
@@ -202,7 +203,7 @@ extension ReaderViewModel {
         let chapter = chapters[currentChapterIndex]
         pendingProgressSnapshot = ProgressSnapshot(chapterID: chapter.id, meta: chapter.meta,
             charOffset: currentCharOffset,
-            finishedChapter: settings.effectivePageTurnMode != .vertical && currentPageIndex == pageSlices.count - 1)
+            finishedChapter: settings.effectivePageTurnMode(for: book.id) != .vertical && currentPageIndex == pageSlices.count - 1)
         hasPendingProgressSave = true
         progressSaveTask?.cancel()
         let generation = currentPrivacyGeneration()
@@ -225,7 +226,7 @@ extension ReaderViewModel {
 
     var aiReadContextText: String {
         guard renderedChapterIndex == currentChapterIndex, !isLoading else { return "" }
-        if settings.effectivePageTurnMode == .vertical {
+        if settings.effectivePageTurnMode(for: book.id) == .vertical {
             let paragraphs = cleanedParagraphs
             return visibleAIParagraphs.keys.sorted().compactMap { index in
                 guard paragraphs.indices.contains(index),
@@ -238,10 +239,13 @@ extension ReaderViewModel {
     }
 
     func markVerticalChapterEndVisible(renderToken: UUID) {
-        guard settings.effectivePageTurnMode == .vertical, self.renderToken == renderToken,
+        guard settings.effectivePageTurnMode(for: book.id) == .vertical, self.renderToken == renderToken,
               renderedChapterIndex == currentChapterIndex else { return }
         let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
         saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: true)
+        if !hasNextChapter {
+            notifyReachedBookEnd()
+        }
     }
 
     func markAIParagraphVisible(_ index: Int, text: String) {
@@ -254,18 +258,20 @@ extension ReaderViewModel {
     func turnPageForward() async {
         if currentPageIndex + 1 < pageSlices.count {
             handlePageChanged(to: currentPageIndex + 1)
-            if settings.effectivePageTurnMode == .vertical {
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
                 publishScrollAnchor()
             }
-        } else {
+        } else if hasNextChapter {
             await goToNextChapter()
+        } else {
+            notifyReachedBookEnd()
         }
     }
 
     func turnPageBackward() async {
         if currentPageIndex > 0 {
             handlePageChanged(to: currentPageIndex - 1)
-            if settings.effectivePageTurnMode == .vertical {
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
                 publishScrollAnchor()
             }
         } else {
@@ -336,7 +342,7 @@ extension ReaderViewModel {
         progressSaveTask?.cancel()
         progressSaveTask = nil
         persistLocalProgress(position: currentChapterIndex, charOffset: currentCharOffset,
-            finishedChapter: finishedChapter ?? (settings.effectivePageTurnMode != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1),
+            finishedChapter: finishedChapter ?? (settings.effectivePageTurnMode(for: book.id) != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1),
             updateLastReadAt: updateLastReadAt)
     }
 

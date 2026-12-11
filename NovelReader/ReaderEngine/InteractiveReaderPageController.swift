@@ -28,6 +28,7 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     let onPageChanged: (Int) -> Void
     let onRequestNextChapter: () -> Void
     let onRequestPreviousChapter: () -> Void
+    var onReachBookEnd: (() -> Void)? = nil
     let onToggleHUD: () -> Void
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil

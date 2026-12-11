@@ -28,6 +28,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     let onPageChanged: (Int) -> Void
     let onRequestNextChapter: () -> Void
     let onRequestPreviousChapter: () -> Void
+    var onReachBookEnd: (() -> Void)? = nil
     let onToggleHUD: () -> Void
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
@@ -808,7 +809,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 }
                 return
             }
-            guard parent.hasNextChapter else { return }
+            guard parent.hasNextChapter else {
+                parent.onReachBookEnd?()
+                return
+            }
             // Last page of the chapter: curl into the next chapter's first page (the real preview
             // when it is cached, a loading page otherwise) before asking for the chapter.
             if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,

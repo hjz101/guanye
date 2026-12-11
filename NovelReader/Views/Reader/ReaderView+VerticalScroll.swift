@@ -5,7 +5,7 @@ extension ReaderView {
     // MARK: - Vertical Continuous Scroll Mode
 
     func verticalScrollReader(vm: ReaderViewModel) -> some View {
-        let cfg = settings.typographyConfig(forBookTitle: book.title)
+        let cfg = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         let titleStyle = cfg.chapterTitleStyle
         let cStyle = cfg.commentStyle
         let css = cfg.resolvedCSS
@@ -106,20 +106,23 @@ extension ReaderView {
                 .disabled(vm.currentChapterIndex == 0)
 
                 Button {
-                    Task { await vm.goToNextChapter() }
+                    if vm.hasNextChapter {
+                        Task { await vm.goToNextChapter() }
+                    } else {
+                        showCompletionCard = true
+                    }
                 } label: {
-                    Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至最新章")
+                    Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至末章 · 阅读纪念卡 ›")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.inkMuted)
+                        .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background(
-                            vm.hasNextChapter ? palette.accent : palette.cardElevated,
+                            vm.hasNextChapter ? palette.accent : palette.accent.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(!vm.hasNextChapter)
             }
             .padding(.vertical, 20)
         }
@@ -172,7 +175,7 @@ extension ReaderView {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            guard isReaderVisible, settings.effectivePageTurnMode == .vertical, !vm.isPrivacyLocked,
+            guard isReaderVisible, settings.effectivePageTurnMode(for: book.id) == .vertical, !vm.isPrivacyLocked,
                   vm.scrollAnchor == anchor, vm.renderToken == anchor.renderToken,
                   vm.currentChapterIndex == anchor.chapterIndex,
                   vm.beginApplyingVerticalScrollAnchor(anchor) else { return }

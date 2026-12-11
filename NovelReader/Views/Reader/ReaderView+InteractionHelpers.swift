@@ -240,4 +240,25 @@ extension ReaderView {
         }
         try? modelContext.save()
     }
+
+    func handleBookEndReached() {
+        stopAutoPaging()
+        if BookCompletionSummary.isLikelyCompletedBook(book) {
+            showHUD = false
+            showSettings = false
+            showCompletionCard = true
+        } else {
+            serialEndBannerTask?.cancel()
+            withAnimation(AppMotion.snappy) {
+                showSerialEndBanner = true
+            }
+            serialEndBannerTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                withAnimation(AppMotion.snappy) {
+                    showSerialEndBanner = false
+                }
+            }
+        }
+    }
 }

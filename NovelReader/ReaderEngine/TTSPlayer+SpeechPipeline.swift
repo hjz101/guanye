@@ -129,7 +129,7 @@ extension TTSPlayer {
             clip.rate = Float(relative)
             prefetchTask?.cancel()
             prefetchTask = nil
-            scheduleNextParagraphPrefetch(after: currentSegmentIndex, snapshot: engineConfig.snapshot)
+            scheduleNextParagraphPrefetch(after: currentSegmentIndex, snapshot: effectiveEngineSnapshotForActiveBook())
             updateNowPlayingInfo()
             return
         }
@@ -161,13 +161,34 @@ extension TTSPlayer {
         isSynthesizingAudio = false
     }
 
+    /// Resolves `engineConfig.snapshot` with any per-book narration voice override applied for `activeBook`.
+    func effectiveEngineSnapshotForActiveBook() -> TTSEngineConfigSnapshot {
+        var snap = engineConfig.snapshot
+        if let profile = boundSettings?.bookProfile(for: activeBook?.id) {
+            if let edge = profile.ttsEdgeVoiceID, !edge.isEmpty {
+                snap.edgeVoiceID = edge
+            }
+            if let openAI = profile.ttsOpenAIVoice, !openAI.isEmpty {
+                snap.openAIVoice = openAI
+            }
+        }
+        return snap
+    }
+
+    var effectiveSystemNarrationVoiceIdentifier: String {
+        if let sys = boundSettings?.bookProfile(for: activeBook?.id)?.ttsSystemVoiceID, !sys.isEmpty {
+            return sys
+        }
+        return selectedVoiceIdentifier
+    }
+
     func speakParagraph(at index: Int) {
         guard paragraphs.indices.contains(index) else { return }
         currentParagraphIndex = index
         let text = paragraphs[index]
         currentExcerpt = text
         // Re-splitting on every paragraph is what keeps a voice change mid-chapter consistent.
-        let snapshot = engineConfig.snapshot
+        let snapshot = effectiveEngineSnapshotForActiveBook()
         if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) {
             currentSegments = segments
         } else {
@@ -189,7 +210,7 @@ extension TTSPlayer {
         isPaused = !wantsPlayback || previewToken != nil
         guard wantsPlayback, previewToken == nil else { updateNowPlayingInfo(); return }
 
-        let base = engineConfig.snapshot
+        let base = effectiveEngineSnapshotForActiveBook()
         let snapshot = base.voice(for: segment.role)
         let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
         let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
@@ -237,7 +258,7 @@ extension TTSPlayer {
         utterance.rate = Float(Self.utteranceRate(forMultiplier: rate ?? rateMultiplier))
         utterance.pitchMultiplier = 1
         utterance.postUtteranceDelay = 0.12
-        let identifier = role == .dialogue ? systemDialogueVoiceIdentifier : selectedVoiceIdentifier
+        let identifier = role == .dialogue ? systemDialogueVoiceIdentifier : effectiveSystemNarrationVoiceIdentifier
         utterance.voice = identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier)
         if utterance.voice == nil { utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN") }
         return utterance
@@ -245,9 +266,10 @@ extension TTSPlayer {
 
     /// The system voice a dialogue segment speaks with; empty falls back to the narration voice.
     private var systemDialogueVoiceIdentifier: String {
-        let snapshot = engineConfig.snapshot
-        guard snapshot.canSplitVoices else { return selectedVoiceIdentifier }
-        return snapshot.systemDialogueVoiceID.isEmpty ? selectedVoiceIdentifier : snapshot.systemDialogueVoiceID
+        let snapshot = effectiveEngineSnapshotForActiveBook()
+        let narration = effectiveSystemNarrationVoiceIdentifier
+        guard snapshot.canSplitVoices else { return narration }
+        return snapshot.systemDialogueVoiceID.isEmpty ? narration : snapshot.systemDialogueVoiceID
     }
 
     private func speakWithSystemVoice(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) {
@@ -325,7 +347,7 @@ extension TTSPlayer {
     /// Prefetches the next segment of this paragraph, or the first one of the next paragraph, so the
     /// voice switch never waits on a round trip it could have avoided.
     private func scheduleNextParagraphPrefetch(after segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
-        let base = engineConfig.snapshot
+        let base = effectiveEngineSnapshotForActiveBook()
         let next: (text: String, role: TTSDialogueRole, rate: Double, config: TTSEngineConfigSnapshot)?
         let nextSegment = segmentIndex + 1
         if currentSegments.indices.contains(nextSegment) {

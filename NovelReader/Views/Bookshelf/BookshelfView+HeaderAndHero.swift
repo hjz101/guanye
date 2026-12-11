@@ -477,6 +477,12 @@ extension BookshelfView {
         }
 
         if !book.isAudioBook && !book.isMangaBook && !book.isVideoBook {
+            Button {
+                completionCardBook = book
+            } label: {
+                Label("阅读纪念卡", systemImage: "bookmark.circle")
+            }
+
             Menu {
                 Button {
                     Task { await exportBook(book, asEPUB: false) }

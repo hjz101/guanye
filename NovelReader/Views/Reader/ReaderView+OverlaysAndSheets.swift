@@ -50,6 +50,31 @@ extension ReaderView {
                         onStop: { stopAutoPaging() }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if showSerialEndBanner {
+                    VStack {
+                        Spacer()
+                        Button {
+                            serialEndBannerTask?.cancel()
+                            withAnimation(AppMotion.snappy) { showSerialEndBanner = false }
+                            showCompletionCard = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "bookmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.accent)
+                                Text("已读至最新章 · 查看阅读纪念卡 ›")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                            .shadow(color: palette.shelfShadow, radius: 10, y: 4)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 18)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 // Left-edge vertical brightness gesture strip
@@ -223,12 +248,19 @@ extension ReaderView {
                     showSettings = false
                     showQuickToast(vm.tocRefreshMessage ?? "已加入下载中心")
                 },
-                onCancelBatchCache: { viewModel?.cancelBatchCache() }
+                onCancelBatchCache: { viewModel?.cancelBatchCache() },
+                onPurificationRulesChanged: {
+                    if let vm = viewModel {
+                        Task {
+                            _ = await vm.loadChapter(at: vm.currentChapterIndex, targetCharOffset: vm.currentCharOffset, ignoreCache: true)
+                        }
+                    }
+                }
             ) {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.height(422), .large])
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(422)))
+            .presentationDetents([.height(472), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(472)))
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
@@ -298,6 +330,11 @@ extension ReaderView {
         }) {
             HighlightRulesView(currentBookTitle: book.title, isSheet: true)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCompletionCard) {
+            BookCompletionCardSheet(book: book)
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {

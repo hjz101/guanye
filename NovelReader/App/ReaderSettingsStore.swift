@@ -112,6 +112,7 @@ final class ReaderSettingsStore {
         static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
         static let chapterPreloadCount = "reader.chapterPreloadCount"
         static let discoverSourceOrder = "discover.sourceOrder.v1"
+        static let bookProfiles = "reader.bookProfiles.v1"
     }
 
     static let defaultChapterPreloadCount = 2
@@ -140,62 +141,145 @@ final class ReaderSettingsStore {
     var customTextHex: String {
         didSet { defaults.set(customTextHex, forKey: Keys.customTextHex) }
     }
+
+    private(set) var activeScopedBookID: UUID? = nil
+    private(set) var bookProfiles: [String: BookReadingProfile] = [:]
+
+    private var globalPageTurnMode: PageTurnMode {
+        didSet { defaults.set(globalPageTurnMode.rawValue, forKey: Keys.pageTurnMode) }
+    }
+    private var globalFontFamily: ReaderFontFamily {
+        didSet { defaults.set(globalFontFamily.rawValue, forKey: Keys.fontFamily) }
+    }
+    private var globalCustomFontPostScriptName: String {
+        didSet { defaults.set(globalCustomFontPostScriptName, forKey: Keys.customFontPSName) }
+    }
+    private var globalFontSize: Double {
+        didSet { defaults.set(globalFontSize, forKey: Keys.fontSize) }
+    }
+    private var globalLineSpacing: Double {
+        didSet { defaults.set(globalLineSpacing, forKey: Keys.lineSpacing) }
+    }
+    private var globalParagraphSpacing: Double {
+        didSet { defaults.set(globalParagraphSpacing, forKey: Keys.paragraphSpacing) }
+    }
+    private var globalTopMargin: Double {
+        didSet { defaults.set(globalTopMargin, forKey: Keys.topMargin) }
+    }
+    private var globalBottomMargin: Double {
+        didSet { defaults.set(globalBottomMargin, forKey: Keys.bottomMargin) }
+    }
+    private var globalLeftMargin: Double {
+        didSet {
+            defaults.set(globalLeftMargin, forKey: Keys.leftMargin)
+            defaults.set((globalLeftMargin + globalRightMargin) * 0.5, forKey: Keys.horizontalMargin)
+        }
+    }
+    private var globalRightMargin: Double {
+        didSet {
+            defaults.set(globalRightMargin, forKey: Keys.rightMargin)
+            defaults.set((globalLeftMargin + globalRightMargin) * 0.5, forKey: Keys.horizontalMargin)
+        }
+    }
+    private var globalLetterSpacing: Double {
+        didSet { defaults.set(globalLetterSpacing, forKey: Keys.letterSpacing) }
+    }
+    private var globalFirstLineIndentEnabled: Bool {
+        didSet { defaults.set(globalFirstLineIndentEnabled, forKey: Keys.firstLineIndent) }
+    }
+    private var globalTextAlignment: ReaderTextAlignment {
+        didSet { defaults.set(globalTextAlignment.rawValue, forKey: Keys.textAlignment) }
+    }
+    private var globalChineseScriptMode: ChineseScriptMode {
+        didSet { defaults.set(globalChineseScriptMode.rawValue, forKey: Keys.chineseScriptMode) }
+    }
+
+    private var activeScopedProfile: BookReadingProfile? {
+        guard let id = activeScopedBookID else { return nil }
+        return bookProfiles[id.uuidString]
+    }
+
+    private func mutateActiveOrGlobal(_ mutateProfile: (inout BookReadingProfile) -> Void, globalFallback: () -> Void) {
+        if let id = activeScopedBookID, var profile = bookProfiles[id.uuidString] {
+            mutateProfile(&profile)
+            bookProfiles[id.uuidString] = profile
+            persistBookProfiles()
+        } else {
+            globalFallback()
+        }
+    }
+
     var pageTurnMode: PageTurnMode {
-        didSet { defaults.set(pageTurnMode.rawValue, forKey: Keys.pageTurnMode) }
+        get { activeScopedProfile?.pageTurnMode ?? globalPageTurnMode }
+        set { mutateActiveOrGlobal({ $0.pageTurnMode = newValue }, globalFallback: { globalPageTurnMode = newValue }) }
     }
     var fontFamily: ReaderFontFamily {
-        didSet { defaults.set(fontFamily.rawValue, forKey: Keys.fontFamily) }
+        get { activeScopedProfile?.fontFamily ?? globalFontFamily }
+        set { mutateActiveOrGlobal({ $0.fontFamily = newValue }, globalFallback: { globalFontFamily = newValue }) }
     }
     /// Non-empty when user selected an imported `.ttf`/`.otf` font.
     var customFontPostScriptName: String {
-        didSet { defaults.set(customFontPostScriptName, forKey: Keys.customFontPSName) }
+        get { activeScopedProfile?.customFontPostScriptName ?? globalCustomFontPostScriptName }
+        set { mutateActiveOrGlobal({ $0.customFontPostScriptName = newValue }, globalFallback: { globalCustomFontPostScriptName = newValue }) }
     }
     var fontSize: Double {
-        didSet { defaults.set(fontSize, forKey: Keys.fontSize) }
+        get { activeScopedProfile?.fontSize ?? globalFontSize }
+        set { mutateActiveOrGlobal({ $0.fontSize = newValue }, globalFallback: { globalFontSize = newValue }) }
     }
     var lineSpacing: Double {
-        didSet { defaults.set(lineSpacing, forKey: Keys.lineSpacing) }
+        get { activeScopedProfile?.lineSpacing ?? globalLineSpacing }
+        set { mutateActiveOrGlobal({ $0.lineSpacing = newValue }, globalFallback: { globalLineSpacing = newValue }) }
     }
     var paragraphSpacing: Double {
-        didSet { defaults.set(paragraphSpacing, forKey: Keys.paragraphSpacing) }
+        get { activeScopedProfile?.paragraphSpacing ?? globalParagraphSpacing }
+        set { mutateActiveOrGlobal({ $0.paragraphSpacing = newValue }, globalFallback: { globalParagraphSpacing = newValue }) }
     }
     var topMargin: Double {
-        didSet { defaults.set(topMargin, forKey: Keys.topMargin) }
+        get { activeScopedProfile?.topMargin ?? globalTopMargin }
+        set { mutateActiveOrGlobal({ $0.topMargin = newValue }, globalFallback: { globalTopMargin = newValue }) }
     }
     var bottomMargin: Double {
-        didSet { defaults.set(bottomMargin, forKey: Keys.bottomMargin) }
+        get { activeScopedProfile?.bottomMargin ?? globalBottomMargin }
+        set { mutateActiveOrGlobal({ $0.bottomMargin = newValue }, globalFallback: { globalBottomMargin = newValue }) }
     }
     var leftMargin: Double {
-        didSet {
-            defaults.set(leftMargin, forKey: Keys.leftMargin)
-            defaults.set((leftMargin + rightMargin) * 0.5, forKey: Keys.horizontalMargin)
-        }
+        get { activeScopedProfile?.leftMargin ?? globalLeftMargin }
+        set { mutateActiveOrGlobal({ $0.leftMargin = newValue }, globalFallback: { globalLeftMargin = newValue }) }
     }
     var rightMargin: Double {
-        didSet {
-            defaults.set(rightMargin, forKey: Keys.rightMargin)
-            defaults.set((leftMargin + rightMargin) * 0.5, forKey: Keys.horizontalMargin)
-        }
+        get { activeScopedProfile?.rightMargin ?? globalRightMargin }
+        set { mutateActiveOrGlobal({ $0.rightMargin = newValue }, globalFallback: { globalRightMargin = newValue }) }
     }
     var horizontalMargin: Double {
         get { (leftMargin + rightMargin) * 0.5 }
         set {
-            leftMargin = newValue
-            rightMargin = newValue
-            defaults.set(newValue, forKey: Keys.horizontalMargin)
+            if let id = activeScopedBookID, var profile = bookProfiles[id.uuidString] {
+                profile.leftMargin = newValue
+                profile.rightMargin = newValue
+                bookProfiles[id.uuidString] = profile
+                persistBookProfiles()
+            } else {
+                globalLeftMargin = newValue
+                globalRightMargin = newValue
+                defaults.set(newValue, forKey: Keys.horizontalMargin)
+            }
         }
     }
     var letterSpacing: Double {
-        didSet { defaults.set(letterSpacing, forKey: Keys.letterSpacing) }
+        get { activeScopedProfile?.letterSpacing ?? globalLetterSpacing }
+        set { mutateActiveOrGlobal({ $0.letterSpacing = newValue }, globalFallback: { globalLetterSpacing = newValue }) }
     }
     var firstLineIndentEnabled: Bool {
-        didSet { defaults.set(firstLineIndentEnabled, forKey: Keys.firstLineIndent) }
+        get { activeScopedProfile?.firstLineIndentEnabled ?? globalFirstLineIndentEnabled }
+        set { mutateActiveOrGlobal({ $0.firstLineIndentEnabled = newValue }, globalFallback: { globalFirstLineIndentEnabled = newValue }) }
     }
     var textAlignment: ReaderTextAlignment {
-        didSet { defaults.set(textAlignment.rawValue, forKey: Keys.textAlignment) }
+        get { activeScopedProfile?.textAlignment ?? globalTextAlignment }
+        set { mutateActiveOrGlobal({ $0.textAlignment = newValue }, globalFallback: { globalTextAlignment = newValue }) }
     }
     var chineseScriptMode: ChineseScriptMode {
-        didSet { defaults.set(chineseScriptMode.rawValue, forKey: Keys.chineseScriptMode) }
+        get { activeScopedProfile?.chineseScriptMode ?? globalChineseScriptMode }
+        set { mutateActiveOrGlobal({ $0.chineseScriptMode = newValue }, globalFallback: { globalChineseScriptMode = newValue }) }
     }
     var shelfLayoutMode: BookshelfLayoutMode {
         didSet {
@@ -308,29 +392,33 @@ final class ReaderSettingsStore {
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
         self.customBackgroundHex = defaults.string(forKey: Keys.customBgHex) ?? "#F3ECE0"
         self.customTextHex = defaults.string(forKey: Keys.customTextHex) ?? "#2C241B"
-        self.pageTurnMode = PageTurnMode(rawValue: defaults.string(forKey: Keys.pageTurnMode) ?? "") ?? .curl
-        self.fontFamily = ReaderFontFamily(rawValue: defaults.string(forKey: Keys.fontFamily) ?? "") ?? .songti
-        self.customFontPostScriptName = defaults.string(forKey: Keys.customFontPSName) ?? ""
+        self.globalPageTurnMode = PageTurnMode(rawValue: defaults.string(forKey: Keys.pageTurnMode) ?? "") ?? .curl
+        self.globalFontFamily = ReaderFontFamily(rawValue: defaults.string(forKey: Keys.fontFamily) ?? "") ?? .songti
+        self.globalCustomFontPostScriptName = defaults.string(forKey: Keys.customFontPSName) ?? ""
         let storedFontSize = defaults.double(forKey: Keys.fontSize)
-        self.fontSize = storedFontSize > 0 ? storedFontSize : 19
+        self.globalFontSize = storedFontSize > 0 ? storedFontSize : 19
         let storedLine = defaults.object(forKey: Keys.lineSpacing) as? Double
-        self.lineSpacing = storedLine ?? 10
+        self.globalLineSpacing = storedLine ?? 10
         let storedPara = defaults.object(forKey: Keys.paragraphSpacing) as? Double
-        self.paragraphSpacing = storedPara ?? 14
+        self.globalParagraphSpacing = storedPara ?? 14
         let storedMargin = defaults.object(forKey: Keys.horizontalMargin) as? Double ?? 22
         let storedLeft = defaults.object(forKey: Keys.leftMargin) as? Double
         let storedRight = defaults.object(forKey: Keys.rightMargin) as? Double
-        self.leftMargin = storedLeft ?? storedMargin
-        self.rightMargin = storedRight ?? storedMargin
+        self.globalLeftMargin = storedLeft ?? storedMargin
+        self.globalRightMargin = storedRight ?? storedMargin
         let storedTop = defaults.object(forKey: Keys.topMargin) as? Double
         let storedBottom = defaults.object(forKey: Keys.bottomMargin) as? Double
-        self.topMargin = storedTop ?? 14
-        self.bottomMargin = storedBottom ?? 14
+        self.globalTopMargin = storedTop ?? 14
+        self.globalBottomMargin = storedBottom ?? 14
         let storedLetter = defaults.object(forKey: Keys.letterSpacing) as? Double
-        self.letterSpacing = storedLetter ?? 0.3
-        self.firstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
-        self.textAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
-        self.chineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
+        self.globalLetterSpacing = storedLetter ?? 0.3
+        self.globalFirstLineIndentEnabled = defaults.object(forKey: Keys.firstLineIndent) as? Bool ?? true
+        self.globalTextAlignment = ReaderTextAlignment(rawValue: defaults.string(forKey: Keys.textAlignment) ?? "") ?? .justified
+        self.globalChineseScriptMode = ChineseScriptMode(rawValue: defaults.string(forKey: Keys.chineseScriptMode) ?? "") ?? .original
+        if let profileData = defaults.data(forKey: Keys.bookProfiles),
+           let decodedProfiles = try? JSONDecoder().decode([String: BookReadingProfile].self, from: profileData) {
+            self.bookProfiles = decodedProfiles
+        }
         if let storedLayout = defaults.string(forKey: Keys.shelfLayoutMode),
            let parsedLayout = BookshelfLayoutMode(rawValue: storedLayout) {
             self.shelfLayoutMode = parsedLayout
@@ -414,6 +502,97 @@ final class ReaderSettingsStore {
         if discoverSourceOrder != nextDiscoverOrder {
             discoverSourceOrder = nextDiscoverOrder
         }
+        if let profileData = defaults.data(forKey: Keys.bookProfiles),
+           let decodedProfiles = try? JSONDecoder().decode([String: BookReadingProfile].self, from: profileData),
+           bookProfiles != decodedProfiles {
+            bookProfiles = decodedProfiles
+        }
+    }
+
+    // MARK: - Per-Book Reading Profile Management
+
+    private func persistBookProfiles() {
+        if bookProfiles.isEmpty {
+            defaults.removeObject(forKey: Keys.bookProfiles)
+        } else if let data = try? JSONEncoder().encode(bookProfiles) {
+            defaults.set(data, forKey: Keys.bookProfiles)
+        }
+    }
+
+    func activateBookScope(_ bookID: UUID?) {
+        activeScopedBookID = bookID
+    }
+
+    func deactivateBookScope(_ bookID: UUID) {
+        if activeScopedBookID == bookID {
+            activeScopedBookID = nil
+        }
+    }
+
+    func hasBookProfile(for bookID: UUID?) -> Bool {
+        guard let bookID else { return false }
+        return bookProfiles[bookID.uuidString] != nil
+    }
+
+    func bookProfile(for bookID: UUID?) -> BookReadingProfile? {
+        guard let bookID else { return nil }
+        return bookProfiles[bookID.uuidString]
+    }
+
+    /// Snapshots current global defaults into a dedicated per-book profile when enabled,
+    /// or removes the override when disabled so the book falls back to global settings.
+    func setBookProfileEnabled(_ enabled: Bool, for bookID: UUID) {
+        let key = bookID.uuidString
+        if enabled {
+            guard bookProfiles[key] == nil else { return }
+            bookProfiles[key] = BookReadingProfile(
+                fontFamily: globalFontFamily,
+                customFontPostScriptName: globalCustomFontPostScriptName,
+                fontSize: globalFontSize,
+                lineSpacing: globalLineSpacing,
+                paragraphSpacing: globalParagraphSpacing,
+                leftMargin: globalLeftMargin,
+                rightMargin: globalRightMargin,
+                topMargin: globalTopMargin,
+                bottomMargin: globalBottomMargin,
+                letterSpacing: globalLetterSpacing,
+                firstLineIndentEnabled: globalFirstLineIndentEnabled,
+                textAlignment: globalTextAlignment,
+                pageTurnMode: globalPageTurnMode,
+                chineseScriptMode: globalChineseScriptMode,
+                replaceRulesEnabled: true
+            )
+            persistBookProfiles()
+        } else {
+            guard bookProfiles.removeValue(forKey: key) != nil else { return }
+            persistBookProfiles()
+        }
+    }
+
+    func updateBookProfile(for bookID: UUID, _ mutate: (inout BookReadingProfile) -> Void) {
+        let key = bookID.uuidString
+        guard var profile = bookProfiles[key] else { return }
+        mutate(&profile)
+        bookProfiles[key] = profile
+        persistBookProfiles()
+    }
+
+    func effectivePageTurnMode(for bookID: UUID?) -> PageTurnMode {
+        if eyeCare.isEnabled && eyeCare.eInkEnabled && eyeCare.eInkAutoFlashTransition {
+            return .eInkFlash
+        }
+        if let profile = bookProfile(for: bookID) {
+            return profile.pageTurnMode
+        }
+        return globalPageTurnMode
+    }
+
+    func chineseScriptMode(for bookID: UUID?) -> ChineseScriptMode {
+        bookProfile(for: bookID)?.chineseScriptMode ?? globalChineseScriptMode
+    }
+
+    func replaceRulesEnabled(for bookID: UUID?) -> Bool {
+        bookProfile(for: bookID)?.replaceRulesEnabled ?? true
     }
 
     private static func deduplicatedSourceURLs(_ urls: [String]) -> [String] {
@@ -483,8 +662,18 @@ final class ReaderSettingsStore {
 
     func refreshImportedFonts() {
         importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
-        if !customFontPostScriptName.isEmpty && !importedFonts.contains(where: { $0.postScriptName == customFontPostScriptName }) {
-            customFontPostScriptName = ""
+        let validNames = Set(importedFonts.map(\.postScriptName))
+        if !globalCustomFontPostScriptName.isEmpty && !validNames.contains(globalCustomFontPostScriptName) {
+            globalCustomFontPostScriptName = ""
+        }
+        var changedProfiles = false
+        for (key, var profile) in bookProfiles where !profile.customFontPostScriptName.isEmpty && !validNames.contains(profile.customFontPostScriptName) {
+            profile.customFontPostScriptName = ""
+            bookProfiles[key] = profile
+            changedProfiles = true
+        }
+        if changedProfiles {
+            persistBookProfiles()
         }
     }
 
@@ -578,12 +767,30 @@ final class ReaderSettingsStore {
     }
 
     func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
+        typographyConfig(forBookID: activeScopedBookID, bookTitle: bookTitle)
+    }
+
+    func typographyConfig(forBookID bookID: UUID?, bookTitle: String) -> ReaderTypographyConfig {
+        let profile = bookProfile(for: bookID)
+        let resolvedFontFamily = profile?.fontFamily ?? globalFontFamily
+        let resolvedCustomFontPS = profile?.customFontPostScriptName ?? globalCustomFontPostScriptName
+        let resolvedFontSize = profile?.fontSize ?? globalFontSize
+        let resolvedLineSpacing = profile?.lineSpacing ?? globalLineSpacing
+        let resolvedParagraphSpacing = profile?.paragraphSpacing ?? globalParagraphSpacing
+        let resolvedLeftMargin = profile?.leftMargin ?? globalLeftMargin
+        let resolvedRightMargin = profile?.rightMargin ?? globalRightMargin
+        let resolvedTopMargin = profile?.topMargin ?? globalTopMargin
+        let resolvedBottomMargin = profile?.bottomMargin ?? globalBottomMargin
+        let resolvedLetterSpacingVal = profile?.letterSpacing ?? globalLetterSpacing
+        let resolvedIndent = profile?.firstLineIndentEnabled ?? globalFirstLineIndentEnabled
+        let resolvedAlignment = profile?.textAlignment ?? globalTextAlignment
+
         let pack = readerActivePack
         let isPaperDark = effectiveIsDark
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
-        let topInset = CGFloat(min(max(36 + topMargin, 36), 110))
-        let bottomInset = CGFloat(min(max(28 + bottomMargin, 28), 104))
-        let resolvedLetterSpacing = CGFloat(letterSpacing)
+        let topInset = CGFloat(min(max(36 + resolvedTopMargin, 36), 110))
+        let bottomInset = CGFloat(min(max(28 + resolvedBottomMargin, 28), 104))
+        let resolvedLetterSpacing = CGFloat(resolvedLetterSpacingVal)
         let eInkPaper = isEInkHighContrastPaperActive
         let resolvedLinkedBg: String? = eInkPaper
             ? (baseIsDark ? EyeCareSettingsStore.eInkDarkPaperHex : EyeCareSettingsStore.eInkLightPaperHex)
@@ -592,19 +799,19 @@ final class ReaderSettingsStore {
             ? (baseIsDark ? EyeCareSettingsStore.eInkDarkInkHex : EyeCareSettingsStore.eInkLightInkHex)
             : linked?.textHex
         return ReaderTypographyConfig(
-            fontFamily: fontFamily,
-            customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
-            fontSize: CGFloat(fontSize),
-            lineSpacing: CGFloat(lineSpacing),
-            paragraphSpacing: CGFloat(paragraphSpacing),
-            horizontalMargin: CGFloat((leftMargin + rightMargin) * 0.5),
-            leftMargin: CGFloat(leftMargin),
-            rightMargin: CGFloat(rightMargin),
+            fontFamily: resolvedFontFamily,
+            customFontPostScriptName: resolvedCustomFontPS.isEmpty ? nil : resolvedCustomFontPS,
+            fontSize: CGFloat(resolvedFontSize),
+            lineSpacing: CGFloat(resolvedLineSpacing),
+            paragraphSpacing: CGFloat(resolvedParagraphSpacing),
+            horizontalMargin: CGFloat((resolvedLeftMargin + resolvedRightMargin) * 0.5),
+            leftMargin: CGFloat(resolvedLeftMargin),
+            rightMargin: CGFloat(resolvedRightMargin),
             verticalInsetTop: topInset,
             verticalInsetBottom: bottomInset,
             letterSpacing: resolvedLetterSpacing,
-            firstLineIndentEnabled: firstLineIndentEnabled,
-            textAlignment: textAlignment,
+            firstLineIndentEnabled: resolvedIndent,
+            textAlignment: resolvedAlignment,
             theme: theme,
             customBackgroundHex: theme == .custom ? customBackgroundHex : nil,
             customTextHex: theme == .custom ? customTextHex : nil,

@@ -245,6 +245,15 @@ extension AudiobookPlayerView {
                     }
                 }
 
+                utilityCardButton(
+                    topText: nil,
+                    icon: AmbientSoundStore.shared.isEnabled ? "waveform.circle.fill" : "waveform",
+                    label: "白噪音",
+                    isHighlighted: AmbientSoundStore.shared.isEnabled
+                ) {
+                    showAmbientSheet = true
+                }
+
                 Menu {
                     Button {
                         player.cancelSleepTimer()

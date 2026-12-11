@@ -244,21 +244,22 @@ extension ReaderViewModel {
 
         let cleaned = applyActiveReplaceRules(to: rawChapterText)
         rawChapterText = cleaned
-        currentChapterText = settings.chineseScriptMode.convert(cleaned)
+        currentChapterText = settings.chineseScriptMode(for: book.id).convert(cleaned)
         repaginate(preservingOffset: true)
     }
 
     /// Maps displayed Traditional/converted text back to its pre-conversion substring in `rawChapterText`
     /// because `ReplaceRule` runs before `chineseScriptMode.convert`.
     private func resolvedRawPurifyPattern(for displayedText: String) -> String {
-        guard settings.chineseScriptMode != .original, !rawChapterText.contains(displayedText) else {
+        let scriptMode = settings.chineseScriptMode(for: book.id)
+        guard scriptMode != .original, !rawChapterText.contains(displayedText) else {
             return displayedText
         }
         let rawLines = rawChapterText.components(separatedBy: .newlines)
         for rawLine in rawLines {
             let trimmedRaw = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedRaw.isEmpty else { continue }
-            let converted = settings.chineseScriptMode.convert(trimmedRaw)
+            let converted = scriptMode.convert(trimmedRaw)
             if converted == displayedText {
                 return trimmedRaw
             }
@@ -364,6 +365,7 @@ extension ReaderViewModel {
     }
 
     func activeReplaceRules() -> [ReplaceRuleSnapshot] {
+        guard settings.replaceRulesEnabled(for: book.id) else { return [] }
         let descriptor = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
         return ((try? modelContext.fetch(descriptor)) ?? []).map(\.snapshot)
     }

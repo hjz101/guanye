@@ -15,6 +15,8 @@ struct ReadingNotesLibraryView: View {
     @State private var selectedColorFilter: HighlightInkColor? = nil
     @State private var selectedBookID: UUID? = nil
     @State private var quoteNote: LocalReaderNote?
+    @State private var showLongImageSheet = false
+    @State private var exportedFileURL: URL? = nil
     @State private var exportBanner: String? = nil
 
     private struct BookFilterItem: Identifiable {
@@ -148,18 +150,26 @@ struct ReadingNotesLibraryView: View {
             if !filteredNotes.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        ShareLink(
-                            item: Self.renderMarkdown(notes: filteredNotes, bookTitles: bookLookup.mapValues(\.title)),
-                            subject: Text("观页读书笔记")
-                        ) {
-                            Label("分享 Markdown 笔记", systemImage: "square.and.arrow.up")
+                        Button {
+                            exportNotesFile(format: .markdown)
+                        } label: {
+                            Label("导出 Markdown 文件（.md）", systemImage: "doc.text")
                         }
                         Button {
-                            UIPasteboard.general.string = Self.renderMarkdown(
-                                notes: filteredNotes,
-                                bookTitles: bookLookup.mapValues(\.title)
-                            )
-                            exportBanner = "已复制 \(filteredNotes.count) 条摘录为 Markdown 格式"
+                            exportNotesFile(format: .html)
+                        } label: {
+                            Label("导出离线网页归档（.html）", systemImage: "safari")
+                        }
+                        Button {
+                            showLongImageSheet = true
+                        } label: {
+                            Label("生成长图书摘（PNG）", systemImage: "photo.on.rectangle.angled")
+                        }
+                        Divider()
+                        Button {
+                            let entries = NotesExportService.makeEntries(from: filteredNotes, booksByID: bookLookup)
+                            UIPasteboard.general.string = NotesExportService.renderObsidianMarkdown(entries: entries)
+                            exportBanner = "已复制 \(filteredNotes.count) 条摘录为 Obsidian / Notion Markdown"
                         } label: {
                             Label("复制 Markdown 到剪贴板", systemImage: "doc.on.clipboard")
                         }
@@ -169,6 +179,24 @@ struct ReadingNotesLibraryView: View {
                     }
                     .accessibilityLabel("导出读书笔记")
                 }
+            }
+        }
+        .sheet(isPresented: $showLongImageSheet) {
+            let entries = NotesExportService.makeEntries(from: filteredNotes, booksByID: bookLookup)
+            let sheetTitle: String = {
+                if let selectedBookID, let b = bookLookup[selectedBookID] {
+                    return "《\(b.title)》"
+                }
+                return "观页书房摘录"
+            }()
+            NotesLongImageSheet(entries: entries, title: sheetTitle)
+        }
+        .sheet(isPresented: Binding(
+            get: { exportedFileURL != nil },
+            set: { if !$0 { exportedFileURL = nil } }
+        )) {
+            if let fileURL = exportedFileURL {
+                NotesActivityShareSheet(items: [fileURL])
             }
         }
         .sheet(item: $quoteNote) { note in
@@ -271,6 +299,36 @@ struct ReadingNotesLibraryView: View {
         }
         .padding(14)
         .studyCard(palette)
+    }
+
+    private enum NotesExportFormat {
+        case markdown
+        case html
+    }
+
+    private func exportNotesFile(format: NotesExportFormat) {
+        let entries = NotesExportService.makeEntries(from: filteredNotes, booksByID: bookLookup)
+        guard !entries.isEmpty else { return }
+        let baseName: String = {
+            if let selectedBookID, let b = bookLookup[selectedBookID] {
+                return "\(b.title)-读书笔记"
+            }
+            return "观页书房读书笔记"
+        }()
+        do {
+            switch format {
+            case .markdown:
+                let md = NotesExportService.renderObsidianMarkdown(entries: entries)
+                exportedFileURL = try NotesExportService.writeExportFile(content: md, filenameBase: baseName, fileExtension: "md")
+                exportBanner = "已生成 \(entries.count) 条 Markdown 笔记文件"
+            case .html:
+                let html = NotesExportService.renderStandaloneHTML(entries: entries)
+                exportedFileURL = try NotesExportService.writeExportFile(content: html, filenameBase: baseName, fileExtension: "html")
+                exportBanner = "已生成 \(entries.count) 条离线 HTML 归档"
+            }
+        } catch {
+            exportBanner = "导出失败：\(error.localizedDescription)"
+        }
     }
 
     static func renderMarkdown(notes: [LocalReaderNote], bookTitles: [UUID: String]) -> String {

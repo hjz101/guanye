@@ -456,6 +456,7 @@ final class ThemeManager {
         }
         LaunchAnimationStore.shared.bindAnimation(nil, forThemePackID: id)
         LoadingAnimationStore.shared.bindAnimation(nil, forThemePackID: id)
+        AmbientSoundStore.shared.bindSound(nil, forThemePackID: id)
         pruneUnreferencedAssets()
         return true
     }
@@ -674,12 +675,14 @@ final class ThemeManager {
         let store = assetStore ?? self.assetStore
         let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
         let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedAmbient = AmbientSoundStore.shared
         let resolvedWidgets = widgetStore ?? JournalWidgetStore.shared
         let result = try ThemeArchiveService.importArchiveBundle(
             from: fileURL,
             assetStore: store,
             launchStore: resolvedLaunch,
             loadingStore: resolvedLoading,
+            ambientStore: resolvedAmbient,
             widgetStore: resolvedWidgets,
             fontDirectory: fontDirectory,
             fontDefaults: fontDefaults
@@ -689,6 +692,7 @@ final class ThemeManager {
             for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
             resolvedLaunch.bindAnimation(nil, forThemePackID: imported.id)
             resolvedLoading.bindAnimation(nil, forThemePackID: imported.id)
+            resolvedAmbient.bindSound(nil, forThemePackID: imported.id)
             throw persistenceFailure
         }
         if activateGlobal { activePackID = imported.id }
@@ -706,14 +710,17 @@ final class ThemeManager {
         overrideSplashItem: LaunchAnimationItem? = nil,
         includeBoundLoader: Bool = true,
         overrideLoaderItem: LoadingAnimationItem? = nil,
+        includeBoundAmbient: Bool = true,
         widgets: [JournalWidgetDefinition] = [],
         fontURLs: [URL]? = nil,
         launchStore: LaunchAnimationStore? = nil,
         loadingStore: LoadingAnimationStore? = nil,
+        ambientStore: AmbientSoundStore? = nil,
         widgetStore: JournalWidgetStore? = nil
     ) -> ThemeArchiveExportBundle {
         let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
         let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedAmbient = ambientStore ?? AmbientSoundStore.shared
         let resolvedWidgets = widgetStore ?? JournalWidgetStore.shared
 
         var bundle = ThemeArchiveExportBundle()
@@ -743,6 +750,17 @@ final class ThemeManager {
                 bundle.builtInLoaderID = loader.id
             } else if let data = try? resolvedLoading.exportPackageData(for: loader) {
                 bundle.loaderPackageData = data
+            }
+        }
+
+        if includeBoundAmbient,
+           let boundAmbientID = resolvedAmbient.boundSoundID(forThemePackID: pack.id),
+           let ambientItem = resolvedAmbient.item(forID: boundAmbientID) {
+            if ambientItem.isBuiltIn {
+                bundle.builtInAmbientID = ambientItem.id
+            } else if let audioURL = resolvedAmbient.audioFileURL(for: ambientItem) {
+                bundle.ambientAudioURL = audioURL
+                bundle.ambientAudioName = ambientItem.name
             }
         }
 

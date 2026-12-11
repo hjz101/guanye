@@ -373,6 +373,9 @@ extension ThemeEditorView {
             }
             .padding(12)
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // 5. Optional Theme-Bound Ambient Soundscape (bundled in `.qtheme`)
+            ThemeAmbientBindingCard(packID: session.draft.id, palette: editorChromePalette)
         }
     }
 

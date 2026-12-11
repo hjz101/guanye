@@ -38,6 +38,7 @@ struct BookshelfView: View {
     @State var isMediaFilterExpanded = false
     @State var groupingBook: Book?
     @State var repairingBook: Book?
+    @State var completionCardBook: Book?
     @State var groupInputText = ""
     @State var updateBanner: String?
     @State var showRadarPanel = false
@@ -261,6 +262,9 @@ struct BookshelfView: View {
             }
             .sheet(item: $repairingBook) { book in
                 TXTTOCRepairView(book: book)
+            }
+            .sheet(item: $completionCardBook) { book in
+                BookCompletionCardSheet(book: book)
             }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {

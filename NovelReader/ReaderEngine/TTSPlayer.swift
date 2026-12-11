@@ -87,11 +87,25 @@ final class TTSPlayer: NSObject {
 
     // MARK: - Playback State
 
-    var isActive: Bool = false
-    var isPlaying: Bool = false
-    var isPaused: Bool = false
+    var isActive: Bool = false {
+        didSet { syncAmbientPlaybackState() }
+    }
+    var isPlaying: Bool = false {
+        didSet { syncAmbientPlaybackState() }
+    }
+    var isPaused: Bool = false {
+        didSet { syncAmbientPlaybackState() }
+    }
     /// User intent survives loading, synthesis, seek and temporary preview suspension.
-    var wantsPlayback: Bool = false
+    var wantsPlayback: Bool = false {
+        didSet { syncAmbientPlaybackState() }
+    }
+
+    private func syncAmbientPlaybackState() {
+        let ambient = AmbientSoundPlayer.shared
+        guard ambient.store.isEnabled || ambient.isAudiblyPlaying else { return }
+        ambient.setTTSPlaybackActive(isActive && wantsPlayback && !isPaused)
+    }
     private(set) var isPrivacyLocked = false
     private(set) var privacyGeneration: UInt64 = 0
     var isLoadingChapter: Bool = false
@@ -776,7 +790,8 @@ final class TTSPlayer: NSObject {
         // 章节身份与本段正文必须始终同一章：先清空旧正文再提交新身份，
         // 加载成功后才写入新正文；失败时身份对应空正文，播放重试的是目标章而不是续读旧章。
         currentChapterIndex = targetIndex
-        let displayTitle = boundSettings?.chineseScriptMode.convert(targetChapter.title) ?? targetChapter.title
+        let scriptMode = boundSettings?.chineseScriptMode(for: book.id) ?? .original
+        let displayTitle = scriptMode.convert(targetChapter.title)
         currentChapterTitle = displayTitle
         paragraphs = []
         currentParagraphIndex = 0
@@ -800,8 +815,12 @@ final class TTSPlayer: NSObject {
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
 
                 let strippedText = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: targetChapter.title, content: rawText)
-                let replaced = self.applyReplaceRules(to: strippedText, bookTitle: book.title, modelContext: modelContext)
-                let finalText = settings?.chineseScriptMode.convert(replaced) ?? replaced
+                let shouldReplace = settings?.replaceRulesEnabled(for: book.id) ?? true
+                let replaced = shouldReplace
+                    ? self.applyReplaceRules(to: strippedText, bookTitle: book.title, modelContext: modelContext)
+                    : strippedText
+                let activeScriptMode = settings?.chineseScriptMode(for: book.id) ?? .original
+                let finalText = activeScriptMode.convert(replaced)
 
                 book.currentChapterIndex = targetIndex
                 book.currentCharOffset = 0

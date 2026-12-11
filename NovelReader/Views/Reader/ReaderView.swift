@@ -56,6 +56,9 @@ struct ReaderView: View {
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
     @State var showHighlightRules = false
+    @State var showCompletionCard = false
+    @State var showSerialEndBanner = false
+    @State var serialEndBannerTask: Task<Void, Never>? = nil
     @State var aiCompanionInitialQuery: String = ""
     @State var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State var selectedParagraph: SelectedParagraph? = nil
@@ -115,18 +118,25 @@ struct ReaderView: View {
                     .eyeCareDisplay(eyeCare, surface: .reader)
                     .onAppear {
                         isReaderVisible = true
+                        settings.activateBookScope(book.id)
+                        let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
+                        AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
                         if book.isInBookshelf {
                             RecentBookBridge.remember(book.id)
                         }
                         updateReadingSession()
                         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
-                        AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.pageTurnMode.rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
+                        AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.effectivePageTurnMode(for: book.id).rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
                     }
                     .onDisappear {
                         isReaderVisible = false
+                        serialEndBannerTask?.cancel()
+                        serialEndBannerTask = nil
+                        settings.deactivateBookScope(book.id)
+                        AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
                         recordReadingSession()
                         UIApplication.shared.isIdleTimerDisabled = false
-                        AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.pageTurnMode.rawValue)")
+                        AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.effectivePageTurnMode(for: book.id).rawValue)")
                     }
                     .onChange(of: shouldTrackReading) { _, _ in
                         updateReadingSession()
@@ -140,11 +150,15 @@ struct ReaderView: View {
                         if locked {
                             volumeMonitor.stop()
                             stopAutoPaging()
+                            AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
                         } else if deferredInitialBootstrap,
                                   let vm = viewModel,
                                   vm.renderedChapterIndex == nil,
                                   !vm.isChapterLoadInFlight {
                             Task { await bootstrapReaderIfNeeded(vm: vm) }
+                        } else if isReaderVisible {
+                            let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
+                            AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
                         }
                     }
                     .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
@@ -161,11 +175,18 @@ struct ReaderView: View {
                     .onChange(of: ttsPlayer.isActive) { _, _ in
                         if let vm = viewModel { syncVolumeMonitor(vm: vm) }
                     }
-                    .onChange(of: settings.typographyConfig(forBookTitle: book.title)) { _, _ in
+                    .onChange(of: settings.typographyConfig(forBookID: book.id, bookTitle: book.title)) { _, _ in
                         viewModel?.applyTypographyChange()
                     }
                     .onChange(of: settings.readerPalette.accent) { _, _ in
                         viewModel?.applyTypographyChange()
+                    }
+                    .onChange(of: themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id) { _, newPackID in
+                        AmbientSoundPlayer.shared.setActiveThemePackID(newPackID)
+                    }
+                    .onChange(of: viewModel?.reachedBookEndSignal) { _, signal in
+                        guard signal != nil, !appPrivacyLocked else { return }
+                        handleBookEndReached()
                     }
             }
         }
@@ -362,7 +383,7 @@ struct ReaderView: View {
                       ttsPlayer.activeBook?.id == book.id,
                       ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
                 let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                if settings.effectivePageTurnMode != .vertical,
+                if settings.effectivePageTurnMode(for: book.id) != .vertical,
                    let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
                    targetPage != vm.currentPageIndex {
                     vm.jumpToPage(targetPage)
@@ -407,7 +428,7 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func readerContent(vm: ReaderViewModel) -> some View {
-        let activeTurnMode = settings.effectivePageTurnMode
+        let activeTurnMode = settings.effectivePageTurnMode(for: book.id)
         if activeTurnMode == .vertical {
             verticalScrollReader(vm: vm)
         } else {
@@ -461,6 +482,10 @@ struct ReaderView: View {
                                 onRequestPreviousChapter: {
                                     selectedParagraph = nil
                                     Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                                },
+                                onReachBookEnd: {
+                                    selectedParagraph = nil
+                                    vm.notifyReachedBookEnd()
                                 },
                                 onToggleHUD: {
                                     toggleOrDismissHUD()
@@ -537,6 +562,10 @@ struct ReaderView: View {
                                 onRequestPreviousChapter: {
                                     selectedParagraph = nil
                                     Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                                },
+                                onReachBookEnd: {
+                                    selectedParagraph = nil
+                                    vm.notifyReachedBookEnd()
                                 },
                                 onToggleHUD: {
                                     toggleOrDismissHUD()

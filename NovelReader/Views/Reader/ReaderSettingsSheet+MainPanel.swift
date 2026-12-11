@@ -10,6 +10,14 @@ extension ReaderSettingsSheet {
         ]
 
         return VStack(spacing: 10) {
+            if let bookID {
+                ReaderBookProfileScopeStrip(
+                    bookID: bookID,
+                    palette: palette,
+                    onProfileChanged: onTypographyChanged
+                )
+            }
+
             if !showHeaderPreview {
                 brightnessStrip
             }

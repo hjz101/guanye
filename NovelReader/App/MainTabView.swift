@@ -228,107 +228,58 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        let primaryTabs = RootTab.primaryTabs(fourPlusOne: settings.tabBarFourPlusOneEnabled)
-        let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
+        AnyView(mainLayeredStage)
+            .sheet(item: $uiBridge.activeBrowserRequest) { req in
+                LegadoWebViewSheet(request: req) { result in
+                    uiBridge.finishBrowser(requestID: req.id, result: result)
+                }
+            }
+            .fullScreenCover(isPresented: $showAudioPlayer) {
+                AudiobookPlayerView {
+                    let targetBook = ttsPlayer.activeBook
+                    showAudioPlayer = false
+                    if let targetBook {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            if ingress.isLocked { pendingAudioReaderBook = targetBook }
+                            else { audioReaderBook = targetBook }
+                        }
+                    }
+                }
+            }
+            .fullScreenCover(item: $audioReaderBook) { book in
+                ReaderView(book: book)
+                    .id(book.id)
+                    .environment(\.appPrivacyLocked, privacyLocked)
+            }
+            .fullScreenCover(item: $deepLinkMangaBook) { book in
+                MangaReaderView(book: book)
+                    .environment(\.appPrivacyLocked, privacyLocked)
+            }
+            .fullScreenCover(item: $deepLinkVideoBook) { book in
+                VideoPlayerView(book: book)
+                    .environment(\.appPrivacyLocked, privacyLocked)
+            }
+            .fullScreenCover(item: $localSearchTarget) { target in
+                ReaderView(book: target.book, localSearchTarget: target.readingTarget)
+                    .id(target.id)
+                    .environment(\.appPrivacyLocked, privacyLocked)
+            }
+            .onOpenURL { url in
+                if url.isFileURL {
+                    isMainContentMounted = true
+                    activeLaunchAnimation = nil
+                    didPlayColdLaunch = true
+                    AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
+                }
+                ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
+                configurePrivacy(authenticate: true)
+            }
+    }
 
+    private var mainLayeredStage: some View {
         ZStack {
             if isMainContentMounted {
-                ZStack {
-                    tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
-                        BookshelfView()
-                    }
-                    tabRootPage(for: .discover, active: selectedTab == .discover) {
-                        DiscoverView()
-                    }
-                    if settings.tabBarFourPlusOneEnabled {
-                        tabRootPage(for: .journal, active: selectedTab == .journal) {
-                            NavigationStack {
-                                ReadingStatsView(isRootTab: true)
-                            }
-                        }
-                    }
-                    tabRootPage(for: .settings, active: selectedTab == .settings) {
-                        SettingsView()
-                    }
-                    tabRootPage(for: .search, active: selectedTab == .search) {
-                        SourceSearchView(
-                            searchText: $searchQuery,
-                            submitToken: searchSubmitToken,
-                            focusToken: searchFocusToken,
-                            onSubmitSearch: submitSearch,
-                            onOpenLocalBook: { book, readingTarget in
-                                selectedTab = .bookshelf
-                                if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                                else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                            }
-                        )
-                    }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !dockVisibility.isHidden(for: selectedTab) {
-                        VStack(spacing: 8) {
-                            if ttsPlayer.isActive && selectedTab != .search {
-                                TTSMiniPlayerBar(
-                                    player: ttsPlayer,
-                                    onExpand: { showAudioPlayer = true },
-                                    onClose: {
-                                        withAnimation(AppMotion.gentle) {
-                                            ttsPlayer.stop()
-                                        }
-                                    }
-                                )
-                                .padding(.horizontal, 16)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                            Color.clear
-                                .frame(height: 68)
-                                .allowsHitTesting(false)
-                        }
-                        .animation(AppMotion.snappy, value: ttsPlayer.isActive)
-                        .animation(AppMotion.snappy, value: selectedTab)
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    let dockHidden = dockVisibility.isHidden(for: selectedTab)
-                    Group {
-                        if !dockHidden {
-                            FloatingMorphTabDock(
-                                dockVisibility: dockVisibility,
-                                primaryTabs: primaryTabs,
-                                activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
-                                selectedTab: $selectedTab,
-                                palette: palette,
-                                onSelectSearch: {
-                                    withAnimation(AppMotion.snappy) {
-                                        selectedTab = .search
-                                    }
-                                    searchFocusToken = UUID()
-                                }
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                    }
-                    .animation(AppMotion.snappy, value: dockHidden)
-                }
-                .tint(palette.accent)
-                .environment(dockVisibility)
-                .onChange(of: selectedTab) { _, newValue in
-                    if newValue != .search {
-                        lastPrimaryTab = newValue
-                    }
-                    visitedTabs.insert(newValue)
-                    dockVisibility.resetScroll()
-                }
-                .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
-                    if !enabled && selectedTab == .journal {
-                        selectedTab = .bookshelf
-                    }
-                    if !enabled && lastPrimaryTab == .journal {
-                        lastPrimaryTab = .bookshelf
-                    }
-                }
+                AnyView(mountedTabsStage)
             } else {
                 Color.clear.ignoresSafeArea()
             }
@@ -475,50 +426,107 @@ struct MainTabView: View {
         }
         .zIndex(200)
         .animation(.easeInOut(duration: 0.2), value: uiBridge.toastMessage)
-        .sheet(item: $uiBridge.activeBrowserRequest) { req in
-            LegadoWebViewSheet(request: req) { result in
-                uiBridge.finishBrowser(requestID: req.id, result: result)
+    }
+
+    private var mountedTabsStage: some View {
+        let primaryTabs = RootTab.primaryTabs(fourPlusOne: settings.tabBarFourPlusOneEnabled)
+        let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
+
+        return ZStack {
+            tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
+                BookshelfView()
             }
-        }
-        .fullScreenCover(isPresented: $showAudioPlayer) {
-            AudiobookPlayerView {
-                let targetBook = ttsPlayer.activeBook
-                showAudioPlayer = false
-                if let targetBook {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        if ingress.isLocked { pendingAudioReaderBook = targetBook }
-                        else { audioReaderBook = targetBook }
+            tabRootPage(for: .discover, active: selectedTab == .discover) {
+                DiscoverView()
+            }
+            if settings.tabBarFourPlusOneEnabled {
+                tabRootPage(for: .journal, active: selectedTab == .journal) {
+                    NavigationStack {
+                        ReadingStatsView(isRootTab: true)
                     }
                 }
             }
-        }
-        .fullScreenCover(item: $audioReaderBook) { book in
-            ReaderView(book: book)
-                .id(book.id)
-                .environment(\.appPrivacyLocked, privacyLocked)
-        }
-        .fullScreenCover(item: $deepLinkMangaBook) { book in
-            MangaReaderView(book: book)
-                .environment(\.appPrivacyLocked, privacyLocked)
-        }
-        .fullScreenCover(item: $deepLinkVideoBook) { book in
-            VideoPlayerView(book: book)
-                .environment(\.appPrivacyLocked, privacyLocked)
-        }
-        .fullScreenCover(item: $localSearchTarget) { target in
-            ReaderView(book: target.book, localSearchTarget: target.readingTarget)
-                .id(target.id)
-                .environment(\.appPrivacyLocked, privacyLocked)
-        }
-        .onOpenURL { url in
-            if url.isFileURL {
-                isMainContentMounted = true
-                activeLaunchAnimation = nil
-                didPlayColdLaunch = true
-                AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
+            tabRootPage(for: .settings, active: selectedTab == .settings) {
+                SettingsView()
             }
-            ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
-            configurePrivacy(authenticate: true)
+            tabRootPage(for: .search, active: selectedTab == .search) {
+                SourceSearchView(
+                    searchText: $searchQuery,
+                    submitToken: searchSubmitToken,
+                    focusToken: searchFocusToken,
+                    onSubmitSearch: submitSearch,
+                    onOpenLocalBook: { book, readingTarget in
+                        selectedTab = .bookshelf
+                        if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                        else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                    }
+                )
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !dockVisibility.isHidden(for: selectedTab) {
+                VStack(spacing: 8) {
+                    if ttsPlayer.isActive && selectedTab != .search {
+                        TTSMiniPlayerBar(
+                            player: ttsPlayer,
+                            onExpand: { showAudioPlayer = true },
+                            onClose: {
+                                withAnimation(AppMotion.gentle) {
+                                    ttsPlayer.stop()
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    Color.clear
+                        .frame(height: 68)
+                        .allowsHitTesting(false)
+                }
+                .animation(AppMotion.snappy, value: ttsPlayer.isActive)
+                .animation(AppMotion.snappy, value: selectedTab)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            let dockHidden = dockVisibility.isHidden(for: selectedTab)
+            Group {
+                if !dockHidden {
+                    FloatingMorphTabDock(
+                        dockVisibility: dockVisibility,
+                        primaryTabs: primaryTabs,
+                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
+                        selectedTab: $selectedTab,
+                        palette: palette,
+                        onSelectSearch: {
+                            withAnimation(AppMotion.snappy) {
+                                selectedTab = .search
+                            }
+                            searchFocusToken = UUID()
+                        }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(AppMotion.snappy, value: dockHidden)
+        }
+        .tint(palette.accent)
+        .environment(dockVisibility)
+        .onChange(of: selectedTab) { _, newValue in
+            if newValue != .search {
+                lastPrimaryTab = newValue
+            }
+            visitedTabs.insert(newValue)
+            dockVisibility.resetScroll()
+        }
+        .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
+            if !enabled && selectedTab == .journal {
+                selectedTab = .bookshelf
+            }
+            if !enabled && lastPrimaryTab == .journal {
+                lastPrimaryTab = .bookshelf
+            }
         }
     }
 

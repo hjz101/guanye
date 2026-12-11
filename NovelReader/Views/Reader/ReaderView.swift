@@ -109,7 +109,7 @@ struct ReaderView: View {
                         RecentBookBridge.remember(book.id)
                     }
             } else {
-                readerRootStage
+                AnyView(readerRootStage)
                     .eyeCareDisplay(eyeCare, surface: .reader)
                     .onAppear {
                         isReaderVisible = true
@@ -167,8 +167,8 @@ struct ReaderView: View {
         ZStack {
             ReaderPaperBackdropLayer().ignoresSafeArea()
             if let vm = viewModel {
-                readerMainContent(vm: vm)
-                readerOverlayStack(vm: vm)
+                AnyView(readerMainContent(vm: vm))
+                AnyView(readerOverlayStack(vm: vm))
             }
         }
     }
@@ -257,7 +257,7 @@ struct ReaderView: View {
     }
 
     var readerLifecycleStage: some View {
-        readerCoreCanvas
+        AnyView(readerCoreCanvas)
         .onAppear {
             themeManager.activeBookOverrideID = book.id
             if let boundID = themeManager.boundThemePackID(for: book.id),

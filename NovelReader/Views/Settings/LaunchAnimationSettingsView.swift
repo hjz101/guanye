@@ -51,8 +51,99 @@ struct LaunchAnimationSettingsView: View {
     }
 
     var body: some View {
-        @Bindable var store = store
+        AnyView(launchSettingsScrollStage)
+            .fullScreenCover(item: $previewItem) { item in
+                LaunchAnimationOverlayView(
+                    item: item,
+                    store: store,
+                    palette: palette,
+                    duration: store.durationSeconds,
+                    allowSkip: true,
+                    muteVideo: store.muteVideoAudio
+                ) {
+                    previewItem = nil
+                }
+            }
+            .onChange(of: pickedPhotoItem) { _, item in
+                guard let item else { return }
+                Task { await importFromPhotos(item) }
+            }
+            .onChange(of: pickedLoaderPhotoItem) { _, item in
+                guard let item else { return }
+                Task { await importLoaderFromPhotos(item) }
+            }
+            .sheet(isPresented: $showLoaderIconLibraryPicker) {
+                ThemeAssetLibraryPickerSheet(
+                    kind: .icon,
+                    palette: palette,
+                    title: "从素材库选图标做加载动效",
+                    onSelect: importLoaderFromIconAsset
+                )
+            }
+            .sheet(isPresented: $showLoaderHTMLImportSheet) {
+                LoadingAnimationHTMLImportSheet(palette: palette) { name, author, html in
+                    do {
+                        let created = try loaderStore.importHTMLAnimation(name: name, author: author, htmlContent: html)
+                        loaderStore.activeAnimationID = created.id
+                        statusMessage = "已导入并启用加载动画「\(created.name)」"
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }
+            }
+            .sheet(isPresented: $showHTMLImportSheet) {
+                LaunchAnimationHTMLImportSheet(palette: palette) { name, author, html in
+                    do {
+                        let created = try store.importHTMLAnimation(name: name, author: author, htmlContent: html)
+                        store.activeAnimationID = created.id
+                        store.isEnabled = true
+                        statusMessage = "已导入并启用第三方 HTML/SVG 启动动画「\(created.name)」"
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { exportURL != nil },
+                set: { if !$0 { exportURL = nil } }
+            )) {
+                if let exportURL {
+                    ShareActivitySheet(activityItems: [exportURL]) {
+                        self.exportURL = nil
+                    }
+                }
+            }
+            .alert("重命名启动动画", isPresented: Binding(
+                get: { renamingItem != nil },
+                set: { if !$0 { renamingItem = nil } }
+            )) {
+                TextField("名称", text: $renameDraft)
+                Button("取消", role: .cancel) { renamingItem = nil }
+                Button("保存") {
+                    if let target = renamingItem {
+                        store.renameCustomItem(id: target.id, newName: renameDraft)
+                    }
+                    renamingItem = nil
+                }
+            }
+            .alert("重命名加载动画", isPresented: Binding(
+                get: { renamingLoaderItem != nil },
+                set: { if !$0 { renamingLoaderItem = nil } }
+            )) {
+                TextField("名称", text: $renameLoaderDraft)
+                Button("取消", role: .cancel) { renamingLoaderItem = nil }
+                Button("保存") {
+                    if let target = renamingLoaderItem {
+                        loaderStore.renameCustomItem(id: target.id, newName: renameLoaderDraft)
+                    }
+                    renamingLoaderItem = nil
+                }
+            }
+    }
 
+    private var launchSettingsScrollStage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // Top Segmented Switcher: 启动动画 | 加载动画
@@ -82,22 +173,13 @@ struct LaunchAnimationSettingsView: View {
                 }
 
                 if selectedTab == .launch {
-                    // 1. Active Launch Animation Hero + Fullscreen Preview
-                    activeHeroCard
-
-                    // 2. Playback & Behavior Controls
-                    playbackControlsCard
-
-                    // 3. Official Built-in 3 Animations
-                    builtInSection
-
-                    // 4. Third-Party Imported Animations + Import/Export Bar
-                    customSection
-
-                    // 5. Per-Theme Binding Section
-                    themeBindingsSection
+                    AnyView(activeHeroCard)
+                    AnyView(playbackControlsCard)
+                    AnyView(builtInSection)
+                    AnyView(customSection)
+                    AnyView(themeBindingsSection)
                 } else {
-                    loadingAnimationTabBody
+                    AnyView(loadingAnimationTabBody)
                 }
             }
             .padding(.horizontal, 16)
@@ -108,95 +190,6 @@ struct LaunchAnimationSettingsView: View {
         .navigationTitle("启动与加载动画")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
-        .fullScreenCover(item: $previewItem) { item in
-            LaunchAnimationOverlayView(
-                item: item,
-                store: store,
-                palette: palette,
-                duration: store.durationSeconds,
-                allowSkip: true,
-                muteVideo: store.muteVideoAudio
-            ) {
-                previewItem = nil
-            }
-        }
-        .onChange(of: pickedPhotoItem) { _, item in
-            guard let item else { return }
-            Task { await importFromPhotos(item) }
-        }
-        .onChange(of: pickedLoaderPhotoItem) { _, item in
-            guard let item else { return }
-            Task { await importLoaderFromPhotos(item) }
-        }
-        .sheet(isPresented: $showLoaderIconLibraryPicker) {
-            ThemeAssetLibraryPickerSheet(
-                kind: .icon,
-                palette: palette,
-                title: "从素材库选图标做加载动效",
-                onSelect: importLoaderFromIconAsset
-            )
-        }
-        .sheet(isPresented: $showLoaderHTMLImportSheet) {
-            LoadingAnimationHTMLImportSheet(palette: palette) { name, author, html in
-                do {
-                    let created = try loaderStore.importHTMLAnimation(name: name, author: author, htmlContent: html)
-                    loaderStore.activeAnimationID = created.id
-                    statusMessage = "已导入并启用加载动画「\(created.name)」"
-                    return nil
-                } catch {
-                    return error.localizedDescription
-                }
-            }
-        }
-        .sheet(isPresented: $showHTMLImportSheet) {
-            LaunchAnimationHTMLImportSheet(palette: palette) { name, author, html in
-                do {
-                    let created = try store.importHTMLAnimation(name: name, author: author, htmlContent: html)
-                    store.activeAnimationID = created.id
-                    store.isEnabled = true
-                    statusMessage = "已导入并启用第三方 HTML/SVG 启动动画「\(created.name)」"
-                    return nil
-                } catch {
-                    return error.localizedDescription
-                }
-            }
-        }
-        .sheet(isPresented: Binding(
-            get: { exportURL != nil },
-            set: { if !$0 { exportURL = nil } }
-        )) {
-            if let exportURL {
-                ShareActivitySheet(activityItems: [exportURL]) {
-                    self.exportURL = nil
-                }
-            }
-        }
-        .alert("重命名启动动画", isPresented: Binding(
-            get: { renamingItem != nil },
-            set: { if !$0 { renamingItem = nil } }
-        )) {
-            TextField("名称", text: $renameDraft)
-            Button("取消", role: .cancel) { renamingItem = nil }
-            Button("保存") {
-                if let target = renamingItem {
-                    store.renameCustomItem(id: target.id, newName: renameDraft)
-                }
-                renamingItem = nil
-            }
-        }
-        .alert("重命名加载动画", isPresented: Binding(
-            get: { renamingLoaderItem != nil },
-            set: { if !$0 { renamingLoaderItem = nil } }
-        )) {
-            TextField("名称", text: $renameLoaderDraft)
-            Button("取消", role: .cancel) { renamingLoaderItem = nil }
-            Button("保存") {
-                if let target = renamingLoaderItem {
-                    loaderStore.renameCustomItem(id: target.id, newName: renameLoaderDraft)
-                }
-                renamingLoaderItem = nil
-            }
-        }
     }
 
     // MARK: - Sections

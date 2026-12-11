@@ -150,152 +150,63 @@ struct BookshelfView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
-
-                if books.isEmpty {
-                    emptyStudyView
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            studyHeader
-
-                            if isRadarVisible {
-                                updateRadarCard
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-
-                            if let updateBanner {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "sparkles")
-                                        .font(.caption)
-                                        .foregroundStyle(palette.accent)
-                                    Text(updateBanner)
-                                        .font(.caption)
-                                        .foregroundStyle(palette.inkSecondary)
-                                    Spacer()
-                                    Button {
-                                        self.updateBanner = nil
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.caption2)
-                                            .foregroundStyle(palette.inkMuted)
-                                    }
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .groupedStudyCard(palette, cornerRadius: 14)
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-
-                            if showSearchBar {
-                                searchField
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-
-                            let displayedBooks = filteredBooks
-
-                            if isBatchEditing {
-                                batchEditToolbar(books: displayedBooks)
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-
-                            if settings.shelfLayoutMode == .spine3D && !isBatchEditing {
-                                Group {
-                                    if displayedBooks.isEmpty {
-                                        emptyFilteredShelfView
-                                    } else {
-                                        Bookshelf3DSpineCarouselView(
-                                            books: displayedBooks,
-                                            palette: palette,
-                                            shelfNamespace: shelfNamespace,
-                                            openingBookID: openingBookRequest?.book.id,
-                                            onOpenBook: { book in
-                                                openBook(book, zoomSourceID: "spine-\(book.id)")
-                                            },
-                                            contextMenuBuilder: { book in
-                                                bookContextMenu(for: book)
-                                            }
-                                        )
-
-                                        VStack(alignment: .leading, spacing: 10) {
-                                            HStack(spacing: 8) {
-                                                Text("02 / ARCHIVE INDEX")
-                                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                                    .tracking(1.1)
-                                                    .foregroundStyle(palette.inkMuted)
-                                                Rectangle()
-                                                    .fill(palette.cardBorder.opacity(0.6))
-                                                    .frame(height: 0.7)
-                                            }
-                                            woodenShelfGrid(books: displayedBooks)
-                                        }
-                                        .padding(.top, 4)
-                                    }
-                                }
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                            } else {
-                                Group {
-                                    if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = displayedBooks.first {
-                                        heroReadingCard(book: heroBook)
-                                    }
-
-                                    if settings.shelfLayoutMode == .list && !isBatchEditing {
-                                        linenListSection(books: displayedBooks)
-                                    } else {
-                                        woodenShelfGrid(books: displayedBooks)
-                                    }
-                                }
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.top, 8)
-                        .padding(.bottom, 32)
-                    }
-                    .trackDockScrollCollapse()
-                    .animation(AppMotion.snappy, value: isRadarVisible)
-                    .animation(AppMotion.snappy, value: showSearchBar)
-                    .animation(AppMotion.snappy, value: isBatchEditing)
-                    .animation(AppMotion.snappy, value: updateBanner != nil)
-                    .animation(AppMotion.fluid, value: settings.shelfLayoutMode)
-                    .animation(AppMotion.snappy, value: selectedGroup)
-                    .animation(AppMotion.snappy, value: selectedMediaFilter)
-                    .animation(AppMotion.snappy, value: settings.shelfSortOrder)
-                    .refreshable {
-                        await checkOnlineBooksForUpdates()
+            AnyView(bookshelfPresentationsStage)
+                .overlay {
+                    if isProcessingImport {
+                        AppLoadingIndicator(text: "正在装帧入架…")
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 20)
+                            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
                 }
-            }
-            .overlay {
-                if let request = openingBookRequest {
-                    BookOpenTransitionOverlay(
-                        request: request,
-                        paperBackground: settings.effectiveBackgroundColor,
-                        paperInk: settings.effectiveTextColor,
-                        palette: palette,
-                        onPresentReader: {
-                            var tx = Transaction()
-                            tx.disablesAnimations = true
-                            withTransaction(tx) {
-                                activeZoomSourceID = request.zoomSourceID
-                                if request.isManga {
-                                    activeMangaBook = request.book
-                                } else {
-                                    activeBook = request.book
-                                }
-                            }
-                        },
-                        onComplete: {
-                            if openingBookRequest?.id == request.id {
-                                openingBookRequest = nil
-                            }
-                        }
-                    )
-                    .zIndex(999)
+                .alert("导入失败", isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )) {
+                    Button("好", role: .cancel) {}
+                } message: {
+                    Text(errorMessage ?? "")
                 }
-            }
-            .toolbar(.hidden, for: .navigationBar)
+                .alert("设置书架分组", isPresented: Binding(
+                    get: { groupingBook != nil },
+                    set: { if !$0 { groupingBook = nil } }
+                )) {
+                    TextField("输入分组名（留空清除分组）", text: $groupInputText)
+                    Button("取消", role: .cancel) { groupingBook = nil }
+                    Button("保存") {
+                        if let target = groupingBook {
+                            target.shelfGroup = groupInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            try? modelContext.save()
+                        }
+                        groupingBook = nil
+                    }
+                } message: {
+                    Text("为《\(groupingBook?.title ?? "")》指定书架分组")
+                }
+                .alert("批量移入分组", isPresented: $showBatchGroupAlert) {
+                    TextField("输入分组名（留空清除分组）", text: $batchGroupInput)
+                    Button("取消", role: .cancel) {}
+                    Button("应用") {
+                        applyBatchGroup(batchGroupInput.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                } message: {
+                    Text("为已选中的 \(selectedBookIDs.count) 本藏书设置书架分组")
+                }
+                .confirmationDialog(
+                    "确定将选中的 \(selectedBookIDs.count) 本书移出书架？",
+                    isPresented: $showBatchDeleteConfirm,
+                    titleVisibility: .visible
+                ) {
+                    Button("移出 \(selectedBookIDs.count) 本书", role: .destructive) {
+                        deleteSelectedBooks()
+                    }
+                    Button("取消", role: .cancel) {}
+                }
+        }
+    }
+
+    private var bookshelfPresentationsStage: some View {
+        AnyView(bookshelfCanvasStage)
             .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem, let targetBook = coverPickingBook else { return }
@@ -320,7 +231,7 @@ struct BookshelfView: View {
             }
             .fullScreenCover(item: $activeBook) { book in
                 ReaderView(book: book)
-                .id(book.id)
+                    .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
                     .onAppear {
                         book.recalculateUnreadChapters()
@@ -367,64 +278,168 @@ struct BookshelfView: View {
                 if ttsPlayer.isPrivacyLocked { updateRadar.cancel() }
             }
             .task(id: appPrivacyLocked) {
-                // One-time migration: older builds stored a delta, not a high-water mark. Doing
-                // this in `.task` keeps the write out of the first `body` evaluation.
                 guard !didRecomputeUnreadChapters, !appPrivacyLocked else { return }
                 didRecomputeUnreadChapters = true
                 for book in books { book.recalculateUnreadChapters() }
                 try? modelContext.save()
             }
-            .overlay {
-                if isProcessingImport {
-                    AppLoadingIndicator(text: "正在装帧入架…")
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 20)
-                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                }
+    }
+
+    private var bookshelfCanvasStage: some View {
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+
+            if books.isEmpty {
+                AnyView(emptyStudyView)
+            } else {
+                AnyView(bookshelfScrollStage)
             }
-            .alert("导入失败", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
-            .alert("设置书架分组", isPresented: Binding(
-                get: { groupingBook != nil },
-                set: { if !$0 { groupingBook = nil } }
-            )) {
-                TextField("输入分组名（留空清除分组）", text: $groupInputText)
-                Button("取消", role: .cancel) { groupingBook = nil }
-                Button("保存") {
-                    if let target = groupingBook {
-                        target.shelfGroup = groupInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        try? modelContext.save()
+        }
+        .overlay {
+            if let request = openingBookRequest {
+                BookOpenTransitionOverlay(
+                    request: request,
+                    paperBackground: settings.effectiveBackgroundColor,
+                    paperInk: settings.effectiveTextColor,
+                    palette: palette,
+                    onPresentReader: {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            activeZoomSourceID = request.zoomSourceID
+                            if request.isManga {
+                                activeMangaBook = request.book
+                            } else {
+                                activeBook = request.book
+                            }
+                        }
+                    },
+                    onComplete: {
+                        if openingBookRequest?.id == request.id {
+                            openingBookRequest = nil
+                        }
                     }
-                    groupingBook = nil
-                }
-            } message: {
-                Text("为《\(groupingBook?.title ?? "")》指定书架分组")
+                )
+                .zIndex(999)
             }
-            .alert("批量移入分组", isPresented: $showBatchGroupAlert) {
-                TextField("输入分组名（留空清除分组）", text: $batchGroupInput)
-                Button("取消", role: .cancel) {}
-                Button("应用") {
-                    applyBatchGroup(batchGroupInput.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var bookshelfScrollStage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                AnyView(studyHeader)
+
+                if isRadarVisible {
+                    AnyView(updateRadarCard)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-            } message: {
-                Text("为已选中的 \(selectedBookIDs.count) 本藏书设置书架分组")
-            }
-            .confirmationDialog(
-                "确定将选中的 \(selectedBookIDs.count) 本书移出书架？",
-                isPresented: $showBatchDeleteConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("移出 \(selectedBookIDs.count) 本书", role: .destructive) {
-                    deleteSelectedBooks()
+
+                if let updateBanner {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                        Text(updateBanner)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Button {
+                            self.updateBanner = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .groupedStudyCard(palette, cornerRadius: 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                Button("取消", role: .cancel) {}
+
+                if showSearchBar {
+                    AnyView(searchField)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                let displayedBooks = filteredBooks
+
+                if isBatchEditing {
+                    AnyView(batchEditToolbar(books: displayedBooks))
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                AnyView(bookshelfLayoutContent(displayedBooks: displayedBooks))
             }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+        }
+        .trackDockScrollCollapse()
+        .animation(AppMotion.snappy, value: isRadarVisible)
+        .animation(AppMotion.snappy, value: showSearchBar)
+        .animation(AppMotion.snappy, value: isBatchEditing)
+        .animation(AppMotion.snappy, value: updateBanner != nil)
+        .animation(AppMotion.fluid, value: settings.shelfLayoutMode)
+        .animation(AppMotion.snappy, value: selectedGroup)
+        .animation(AppMotion.snappy, value: selectedMediaFilter)
+        .animation(AppMotion.snappy, value: settings.shelfSortOrder)
+        .refreshable {
+            await checkOnlineBooksForUpdates()
+        }
+    }
+
+    @ViewBuilder
+    private func bookshelfLayoutContent(displayedBooks: [Book]) -> some View {
+        if settings.shelfLayoutMode == .spine3D && !isBatchEditing {
+            Group {
+                if displayedBooks.isEmpty {
+                    emptyFilteredShelfView
+                } else {
+                    Bookshelf3DSpineCarouselView(
+                        books: displayedBooks,
+                        palette: palette,
+                        shelfNamespace: shelfNamespace,
+                        openingBookID: openingBookRequest?.book.id,
+                        onOpenBook: { book in
+                            openBook(book, zoomSourceID: "spine-\(book.id)")
+                        },
+                        contextMenuBuilder: { book in
+                            bookContextMenu(for: book)
+                        }
+                    )
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("02 / ARCHIVE INDEX")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .tracking(1.1)
+                                .foregroundStyle(palette.inkMuted)
+                            Rectangle()
+                                .fill(palette.cardBorder.opacity(0.6))
+                                .frame(height: 0.7)
+                        }
+                        woodenShelfGrid(books: displayedBooks)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        } else {
+            Group {
+                if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = displayedBooks.first {
+                    heroReadingCard(book: heroBook)
+                }
+
+                if settings.shelfLayoutMode == .list && !isBatchEditing {
+                    linenListSection(books: displayedBooks)
+                } else {
+                    woodenShelfGrid(books: displayedBooks)
+                }
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
         }
     }
 

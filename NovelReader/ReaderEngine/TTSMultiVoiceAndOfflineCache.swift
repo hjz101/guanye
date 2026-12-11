@@ -1,0 +1,637 @@
+import CryptoKit
+import Foundation
+import Observation
+import SwiftData
+import SwiftUI
+
+// MARK: - Multi-Character Audio Drama Voice Casting
+
+@Observable
+@MainActor
+final class TTSMultiCharacterCastStore {
+    static let shared = TTSMultiCharacterCastStore()
+
+    enum GenderHint: String, Sendable {
+        case female
+        case male
+        case unknown
+    }
+
+    private enum Keys {
+        static let enabled = "tts.multiCharacterTheater.enabled.v1"
+        static let bookCastMap = "tts.multiCharacterTheater.castMap.v1"
+    }
+
+    private let defaults: UserDefaults
+    var isEnabled: Bool {
+        didSet { defaults.set(isEnabled, forKey: Keys.enabled) }
+    }
+    /// Per-book map: `bookID.uuidString -> [characterName: voiceID]`.
+    private(set) var bookCastMap: [String: [String: String]] = [:]
+
+    private static let edgeFemalePool = [
+        "zh-CN-XiaoyiNeural",
+        "zh-CN-XiaoxiaoNeural",
+        "zh-TW-HsiaoChenNeural",
+        "zh-CN-liaoning-XiaobeiNeural"
+    ]
+    private static let edgeMalePool = [
+        "zh-CN-YunxiNeural",
+        "zh-CN-YunjianNeural",
+        "zh-CN-YunxiaNeural",
+        "zh-CN-YunyangNeural",
+        "zh-TW-YunJheNeural"
+    ]
+    private static let openAIFemalePool = ["nova", "coral", "shimmer", "sage"]
+    private static let openAIMalePool = ["onyx", "echo", "ash", "alloy", "fable"]
+
+    private nonisolated static let stopSpeakerWords: Set<String> = [
+        "这时", "此时", "突然", "忽然", "随后", "接着", "然后", "不过", "只是", "但是",
+        "于是", "众人", "大家", "有人", "声音", "耳边", "心中", "心里", "脑海", "开口",
+        "说道", "问道", "笑道", "冷笑", "轻声", "低声", "沉声", "大喝", "摇头", "点头",
+        "看着", "望着", "听见", "听到", "微微", "缓缓", "淡淡", "轻轻", "冷冷", "慢慢",
+        "连忙", "顿时", "不由", "不禁", "一边", "一面", "同时", "最后", "终于", "已经"
+    ]
+
+    private nonisolated static let femaleMarkers = ["她", "少女", "女子", "姑娘", "师姐", "师妹", "夫人", "小姐", "公主", "女帝", "仙子", "娘", "姐", "妹", "妃", "后"]
+    private nonisolated static let maleMarkers = ["他", "少年", "男子", "老者", "老人", "师兄", "师弟", "公子", "少爷", "长老", "掌门", "皇帝", "将军", "大汉", "兄", "叔", "爷"]
+
+    private nonisolated static let beforeSpeakerRegex = try? NSRegularExpression(
+        pattern: #"([\p{Han}]{2,4})(?:微微|淡淡|轻声|低声|沉声|冷冷|冷哼|皱眉|苦笑|微笑|笑了笑|摇头|点头|看着[^，。：:]{0,6}|缓缓|突然|连忙)?(?:说道|开口道|开口|问道|笑道|喝道|冷笑道|叹道|答道|回道|叫道|喊道|低语道|轻语道|沉声道|喃喃道|怒道|道|说|问|笑|叹|哼|喊)[：:，,\s]*$"#
+    )
+    private nonisolated static let afterSpeakerRegex = try? NSRegularExpression(
+        pattern: #"^[\s，,]*([\p{Han}]{2,4})(?:微微|淡淡|轻声|低声|沉声|冷冷|冷笑|微笑|苦笑|皱眉|摇头|点头|缓缓)?(?:说道|开口道|开口|问道|笑道|喝道|叹道|答道|回道|叫道|喊道|喃喃|道|说|问|笑|叹)"#
+    )
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
+        if let data = defaults.data(forKey: Keys.bookCastMap),
+           let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
+            self.bookCastMap = decoded
+        }
+    }
+
+    /// Pure deterministic speaker extraction from narration text surrounding a quote.
+    nonisolated static func inferSpeaker(
+        before: String,
+        after: String,
+        knownCharacters: [String] = []
+    ) -> (name: String?, genderHint: GenderHint) {
+        let trimmedBefore = before.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAfter = after.trimmingCharacters(in: .whitespacesAndNewlines)
+        let windowBefore = String(trimmedBefore.suffix(36))
+        let windowAfter = String(trimmedAfter.prefix(24))
+        let gender = detectGenderHint(in: windowBefore + " " + windowAfter)
+
+        // 1. Prefer explicitly known character names appearing nearest to the quote.
+        let sortedKnown = knownCharacters
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 }
+            .sorted { $0.count > $1.count }
+
+        var bestBeforeMatch: (name: String, distFromEnd: Int)? = nil
+        for name in sortedKnown {
+            if let range = windowBefore.range(of: name, options: .backwards) {
+                let dist = windowBefore.distance(from: range.upperBound, to: windowBefore.endIndex)
+                if bestBeforeMatch == nil || dist < bestBeforeMatch!.distFromEnd {
+                    bestBeforeMatch = (name, dist)
+                }
+            }
+        }
+        if let best = bestBeforeMatch {
+            return (best.name, detectGenderHint(in: best.name + " " + windowBefore))
+        }
+
+        for name in sortedKnown {
+            if let range = windowAfter.range(of: name),
+               windowAfter.distance(from: windowAfter.startIndex, to: range.lowerBound) <= 6 {
+                return (name, detectGenderHint(in: name + " " + windowAfter))
+            }
+        }
+
+        // 2. Pattern-based CJK name extraction before/after speech verbs.
+        if let matched = matchRegex(beforeSpeakerRegex, in: windowBefore),
+           !stopSpeakerWords.contains(matched) {
+            return (matched, detectGenderHint(in: matched + " " + windowBefore))
+        }
+        if let matched = matchRegex(afterSpeakerRegex, in: windowAfter),
+           !stopSpeakerWords.contains(matched) {
+            return (matched, detectGenderHint(in: matched + " " + windowAfter))
+        }
+
+        // 3. Fallback pronoun role bucket ("女声角色" / "男声角色") when gender is obvious.
+        switch gender {
+        case .female: return ("女声角色", .female)
+        case .male: return ("男声角色", .male)
+        case .unknown: return (nil, .unknown)
+        }
+    }
+
+    private nonisolated static func matchRegex(_ regex: NSRegularExpression?, in text: String) -> String? {
+        guard let regex, !text.isEmpty else { return nil }
+        let ns = text as NSString
+        guard let hit = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              hit.numberOfRanges >= 2 else {
+            return nil
+        }
+        let range = hit.range(at: 1)
+        guard range.location != NSNotFound, range.length > 0 else { return nil }
+        return ns.substring(with: range)
+    }
+
+    private nonisolated static func detectGenderHint(in text: String) -> GenderHint {
+        let hasFemale = femaleMarkers.contains { text.contains($0) }
+        let hasMale = maleMarkers.contains { text.contains($0) }
+        if hasFemale && !hasMale { return .female }
+        if hasMale && !hasFemale { return .male }
+        return .unknown
+    }
+
+    /// Resolves the concrete TTS voice snapshot for a segment (narration vs character-specific voice).
+    func resolveVoiceSnapshot(
+        for segment: TTSDialogueSegment,
+        base: TTSEngineConfigSnapshot,
+        bookID: UUID?
+    ) -> TTSEngineConfigSnapshot {
+        guard isEnabled, segment.role == .dialogue else {
+            return base.voice(for: segment.role)
+        }
+        guard let speaker = segment.speakerName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !speaker.isEmpty else {
+            return base.voice(for: .dialogue)
+        }
+
+        switch base.activeEngine {
+        case .edgeTTS:
+            let voiceID = assignVoiceIfNeeded(
+                forCharacter: speaker,
+                bookID: bookID,
+                narrationVoice: base.edgeVoiceID,
+                femalePool: Self.edgeFemalePool,
+                malePool: Self.edgeMalePool
+            )
+            var copy = base
+            copy.edgeVoiceID = voiceID
+            return copy
+
+        case .openAICompat:
+            let voiceID = assignVoiceIfNeeded(
+                forCharacter: speaker,
+                bookID: bookID,
+                narrationVoice: base.openAIVoice,
+                femalePool: Self.openAIFemalePool,
+                malePool: Self.openAIMalePool
+            )
+            var copy = base
+            copy.openAIVoice = voiceID
+            return copy
+
+        case .system, .customHTTP:
+            return base.voice(for: .dialogue)
+        }
+    }
+
+    func castEntries(for bookID: UUID) -> [(character: String, voiceID: String)] {
+        let map = bookCastMap[bookID.uuidString] ?? [:]
+        return map.keys.sorted().compactMap { name in
+            guard let voice = map[name] else { return nil }
+            return (name, voice)
+        }
+    }
+
+    func setVoice(_ voiceID: String, forCharacter name: String, bookID: UUID) {
+        let key = bookID.uuidString
+        var cast = bookCastMap[key] ?? [:]
+        cast[name] = voiceID
+        bookCastMap[key] = cast
+        persist()
+    }
+
+    func clearCast(for bookID: UUID) {
+        bookCastMap.removeValue(forKey: bookID.uuidString)
+        persist()
+    }
+
+    private func assignVoiceIfNeeded(
+        forCharacter name: String,
+        bookID: UUID?,
+        narrationVoice: String,
+        femalePool: [String],
+        malePool: [String]
+    ) -> String {
+        let bookKey = bookID?.uuidString ?? "global"
+        if let existing = bookCastMap[bookKey]?[name], !existing.isEmpty {
+            return existing
+        }
+
+        let gender = Self.detectGenderHint(in: name)
+        let primaryPool: [String]
+        switch gender {
+        case .female: primaryPool = femalePool + malePool
+        case .male: primaryPool = malePool + femalePool
+        case .unknown: primaryPool = malePool + femalePool
+        }
+        let filtered = primaryPool.filter { $0 != narrationVoice }
+        let pool = filtered.isEmpty ? primaryPool : filtered
+
+        let usedCount = bookCastMap[bookKey]?.count ?? 0
+        let chosen = pool[usedCount % pool.count]
+
+        var cast = bookCastMap[bookKey] ?? [:]
+        cast[name] = chosen
+        bookCastMap[bookKey] = cast
+        persist()
+        return chosen
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(bookCastMap) {
+            defaults.set(data, forKey: Keys.bookCastMap)
+        }
+    }
+}
+
+// MARK: - Offline TTS Chapter Pre-Synthesis Disk Cache
+
+@Observable
+@MainActor
+final class TTSOfflineAudioCache {
+    static let shared = TTSOfflineAudioCache()
+
+    private let directory: URL
+    private let fileManager: FileManager
+
+    private(set) var isPreSynthesizing = false
+    private(set) var completedSegments = 0
+    private(set) var totalSegments = 0
+    private(set) var statusMessage = ""
+    @ObservationIgnored private var preSynthTask: Task<Void, Never>?
+
+    init(directory: URL? = nil, fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+        if let directory {
+            self.directory = directory
+        } else {
+            let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.directory = caches.appendingPathComponent("GuanyeTTSOfflineAudio", isDirectory: true)
+        }
+        try? fileManager.createDirectory(at: self.directory, withIntermediateDirectories: true)
+    }
+
+    nonisolated static func diskFilename(forKey key: String) -> String {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined() + ".audio"
+    }
+
+    func fileURL(forKey key: String) -> URL {
+        directory.appendingPathComponent(Self.diskFilename(forKey: key))
+    }
+
+    func loadAudio(forKey key: String) -> Data? {
+        let url = fileURL(forKey: key)
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    func saveAudio(_ data: Data, forKey key: String) {
+        guard !data.isEmpty else { return }
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: fileURL(forKey: key), options: .atomic)
+    }
+
+    func totalCachedBytes() -> Int64 {
+        guard let urls = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for url in urls {
+            if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
+
+    func cachedSegmentCount() -> Int {
+        (try? fileManager.contentsOfDirectory(atPath: directory.path).count) ?? 0
+    }
+
+    func clearAll() {
+        cancelPreSynthesis()
+        if let urls = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            for url in urls {
+                try? fileManager.removeItem(at: url)
+            }
+        }
+        statusMessage = "已清空 TTS 离线音频缓存"
+    }
+
+    func cancelPreSynthesis() {
+        preSynthTask?.cancel()
+        preSynthTask = nil
+        isPreSynthesizing = false
+    }
+
+    /// Pre-synthesizes every speakable segment in `paragraphs` into the local disk cache
+    /// so subsequent offline/subway playback reads straight from disk with zero network calls.
+    @discardableResult
+    func preSynthesizeParagraphs(
+        bookID: UUID?,
+        paragraphs: [String],
+        rateMultiplier: Double,
+        baseSnapshot: TTSEngineConfigSnapshot,
+        knownCharacters: [String] = [],
+        synthesize: @escaping @Sendable (String, Double, TTSEngineConfigSnapshot) async throws -> Data = { text, rate, cfg in
+            try await TTSRemoteSynthesizer.synthesize(text: text, rateMultiplier: rate, config: cfg)
+        }
+    ) async -> (synthesized: Int, skippedCached: Int, failed: Int) {
+        guard baseSnapshot.activeEngine != .system else {
+            statusMessage = "系统离线语音本身完全离线，无需预合成。"
+            return (0, 0, 0)
+        }
+
+        let castStore = TTSMultiCharacterCastStore.shared
+        var plan: [(text: String, rate: Double, snapshot: TTSEngineConfigSnapshot, key: String)] = []
+        for para in paragraphs {
+            let segs: [TTSDialogueSegment]
+            if castStore.isEnabled,
+               let attributed = TTSDialogueSplitter.attributedSegments(in: para, knownCharacters: knownCharacters) {
+                segs = attributed
+            } else if baseSnapshot.canSplitVoices,
+                      let split = TTSDialogueSplitter.segments(in: para) {
+                segs = split
+            } else {
+                segs = [TTSDialogueSegment(role: .narration, text: para)]
+            }
+            for seg in segs {
+                let voiceSnap = castStore.resolveVoiceSnapshot(for: seg, base: baseSnapshot, bookID: bookID)
+                let segRate = baseSnapshot.rate(for: seg.role, base: rateMultiplier)
+                let key = TTSPlayer.cacheKey(for: seg.text, rate: segRate, config: voiceSnap)
+                plan.append((seg.text, segRate, voiceSnap, key))
+            }
+        }
+
+        isPreSynthesizing = true
+        completedSegments = 0
+        totalSegments = plan.count
+        statusMessage = "正在预合成离线音频…"
+
+        var synthesized = 0
+        var skipped = 0
+        var failed = 0
+
+        for item in plan {
+            if Task.isCancelled { break }
+            if loadAudio(forKey: item.key) != nil {
+                skipped += 1
+            } else {
+                do {
+                    let data = try await synthesize(item.text, item.rate, item.snapshot)
+                    saveAudio(data, forKey: item.key)
+                    synthesized += 1
+                } catch {
+                    failed += 1
+                }
+            }
+            completedSegments += 1
+        }
+
+        isPreSynthesizing = false
+        statusMessage = failed == 0
+            ? "本章离线音频就绪（新合成 \(synthesized) 句，复用缓存 \(skipped) 句）"
+            : "预合成完成：成功 \(synthesized + skipped) 句，失败 \(failed) 句"
+        return (synthesized, skipped, failed)
+    }
+
+    func startChapterPreSynthesis(player: TTSPlayer, knownCharacters: [String]) {
+        guard !isPreSynthesizing else { return }
+        let bookID = player.activeBook?.id
+        let paragraphs = player.paragraphs
+        let rate = player.rateMultiplier
+        let snap = player.effectiveEngineSnapshotForActiveBook()
+        preSynthTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.preSynthesizeParagraphs(
+                bookID: bookID,
+                paragraphs: paragraphs,
+                rateMultiplier: rate,
+                baseSnapshot: snap,
+                knownCharacters: knownCharacters
+            )
+        }
+    }
+}
+
+// MARK: - Theater Casting & Offline Synthesis Sheet
+
+struct TTSTheaterAndOfflineSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    let player: TTSPlayer
+
+    @State private var castStore = TTSMultiCharacterCastStore.shared
+    @State private var offlineCache = TTSOfflineAudioCache.shared
+    @State private var cachedBytes: Int64 = 0
+    @State private var cachedCount: Int = 0
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var availableVoices: [(id: String, name: String)] {
+        switch player.engineConfig.activeEngine {
+        case .edgeTTS:
+            return EdgeVoicePreset.builtInChinese.map { ($0.id, "\($0.displayName) · \($0.styleNote)") }
+        case .openAICompat:
+            let voices = OpenAITTSPreset.presets.first?.suggestedVoices ?? ["nova", "onyx", "alloy", "echo", "shimmer"]
+            return voices.map { ($0, $0) }
+        case .system, .customHTTP:
+            return []
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    multiCharacterCard
+                    offlineSynthesisCard
+                }
+                .padding(16)
+            }
+            .studyCanvas(palette)
+            .navigationTitle("多角色剧场与离线合成")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear { refreshCacheStats() }
+            .onChange(of: offlineCache.isPreSynthesizing) { _, _ in refreshCacheStats() }
+        }
+    }
+
+    private var multiCharacterCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $castStore.isEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("AI 多角色广播剧配音")
+                        .font(.headline)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("自动识别对话说话人，为不同角色分配固定专属音色（支持 Edge / OpenAI 引擎）")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .tint(palette.accent)
+
+            if castStore.isEnabled, let bookID = player.activeBook?.id {
+                let entries = castStore.castEntries(for: bookID)
+                Divider().opacity(0.35)
+                HStack {
+                    Text("本书角色配音表（\(entries.count) 位）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    if !entries.isEmpty {
+                        Button("重置配音表") {
+                            castStore.clearCast(for: bookID)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if entries.isEmpty {
+                    Text("开始朗读包含人物对话的章节后，系统会自动识别并记录角色音色；也可随时在此调整。")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                } else {
+                    ForEach(entries, id: \.character) { item in
+                        HStack {
+                            Text(item.character)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            if !availableVoices.isEmpty {
+                                Picker(item.character, selection: Binding(
+                                    get: { item.voiceID },
+                                    set: { castStore.setVoice($0, forCharacter: item.character, bookID: bookID) }
+                                )) {
+                                    ForEach(availableVoices, id: \.id) { v in
+                                        Text(v.name).tag(v.id)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .tint(palette.accent)
+                            } else {
+                                Text(item.voiceID)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private var offlineSynthesisCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("离线章节音频预合成")
+                        .font(.headline)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("将远程 AI 神经语音提前合成为本地离线片段，地铁/飞行零流量连续听")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+
+            if offlineCache.isPreSynthesizing {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(
+                        value: Double(offlineCache.completedSegments),
+                        total: Double(max(1, offlineCache.totalSegments))
+                    )
+                    .tint(palette.accent)
+                    HStack {
+                        Text("已完成 \(offlineCache.completedSegments) / \(offlineCache.totalSegments) 句")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Button("停止") {
+                            offlineCache.cancelPreSynthesis()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                    }
+                }
+            } else {
+                Button {
+                    let known: [String]
+                    if let bookID = player.activeBook?.id {
+                        known = BookCharacterStore.entries(
+                            bookID: bookID,
+                            throughChapterIndex: player.currentChapterIndex,
+                            in: modelContext
+                        ).map(\.name)
+                    } else {
+                        known = []
+                    }
+                    offlineCache.startChapterPreSynthesis(player: player, knownCharacters: known)
+                } label: {
+                    Label("离线预合成当前章（\(player.paragraphs.count) 段）", systemImage: "arrow.down.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                .disabled(player.paragraphs.isEmpty || player.engineConfig.activeEngine == .system)
+            }
+
+            if !offlineCache.statusMessage.isEmpty {
+                Text(offlineCache.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+
+            Divider().opacity(0.35)
+
+            HStack {
+                Text("已缓存 \(cachedCount) 段 · \(ByteCountFormatter.string(fromByteCount: cachedBytes, countStyle: .file))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                if cachedCount > 0 {
+                    Button("清空缓存", role: .destructive) {
+                        offlineCache.clearAll()
+                        refreshCacheStats()
+                    }
+                    .font(.caption.weight(.medium))
+                }
+            }
+        }
+        .padding(16)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private func refreshCacheStats() {
+        cachedBytes = offlineCache.totalCachedBytes()
+        cachedCount = offlineCache.cachedSegmentCount()
+    }
+}

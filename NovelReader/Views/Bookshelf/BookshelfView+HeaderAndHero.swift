@@ -193,8 +193,17 @@ extension BookshelfView {
                 }
                 .accessibilityLabel("阅读手账")
 
-                Button {
-                    presentBookFilePicker()
+                Menu {
+                    Button {
+                        presentBookFilePicker()
+                    } label: {
+                        Label("从文件导入书籍 / 主题 / 书源", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        showWebArticleImport = true
+                    } label: {
+                        Label("收录网页长文（稍后阅读）", systemImage: "globe.badge.chevron.backward")
+                    }
                 } label: {
                     ThemeSlotIconView(slot: .bookshelfImport, size: 16, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
@@ -202,7 +211,7 @@ extension BookshelfView {
                         .contentShape(Circle())
                 }
                 .disabled(isProcessingImport)
-                .accessibilityLabel("导入本地书籍")
+                .accessibilityLabel("导入书籍或收录网页")
 
                 Menu {
                     Button {

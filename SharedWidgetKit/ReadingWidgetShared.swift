@@ -8,6 +8,53 @@ enum WidgetAppGroup {
     static let suiteName = "group.com.novelreader.app"
     static let snapshotKey = "guanye.widget.recentBooks.v1"
     static let journalStatsKey = "guanye.widget.journalStats.v1"
+    static let dailyQuoteKey = "guanye.widget.dailyQuote.v1"
+}
+
+/// Daily highlight quote snapshot shared with `DailyQuoteWidget` on Home Screen & Lock Screen.
+struct WidgetDailyQuoteSnapshot: Codable, Hashable, Sendable {
+    let quoteText: String
+    let noteText: String
+    let bookID: String
+    let bookTitle: String
+    let chapterIndex: Int
+    let chapterTitle: String
+    let paragraphIndex: Int
+    let inkHex: String
+    let dayKey: String
+
+    var deepLinkURL: URL? {
+        guard !bookID.isEmpty else { return nil }
+        return URL(string: "guanye://open?bookId=\(bookID)&chapter=\(max(0, chapterIndex))&paragraph=\(max(0, paragraphIndex))")
+    }
+}
+
+enum DailyQuoteWidgetStore {
+    private static func sharedDefaults() -> UserDefaults {
+        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+    }
+
+    static func save(
+        _ quote: WidgetDailyQuoteSnapshot?,
+        defaults: UserDefaults? = nil,
+        reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    ) {
+        let store = defaults ?? sharedDefaults()
+        if let quote, let data = try? JSONEncoder().encode(quote) {
+            store.set(data, forKey: WidgetAppGroup.dailyQuoteKey)
+        } else {
+            store.removeObject(forKey: WidgetAppGroup.dailyQuoteKey)
+        }
+        reload()
+    }
+
+    static func load(defaults: UserDefaults? = nil) -> WidgetDailyQuoteSnapshot? {
+        guard let data = (defaults ?? sharedDefaults()).data(forKey: WidgetAppGroup.dailyQuoteKey),
+              let decoded = try? JSONDecoder().decode(WidgetDailyQuoteSnapshot.self, from: data) else {
+            return nil
+        }
+        return decoded
+    }
 }
 
 /// Shared reading-goal & 28-day heatmap snapshot for Lock Screen and Large Home Screen widgets.

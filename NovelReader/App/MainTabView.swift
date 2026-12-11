@@ -1,3 +1,4 @@
+import CoreSpotlight
 import Observation
 import SwiftData
 import SwiftUI
@@ -183,6 +184,7 @@ struct MainTabView: View {
     @State private var deepLinkVideoBook: Book?
     @State private var localSearchTarget: LocalSearchTarget?
     @State private var pendingLocalSearchTarget: LocalSearchTarget?
+    @State private var webArticleImportURL: String?
 
     init() {
         let store = LaunchAnimationStore.shared
@@ -264,14 +266,39 @@ struct MainTabView: View {
                     .id(target.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
             }
+            .sheet(isPresented: Binding(
+                get: { webArticleImportURL != nil },
+                set: { if !$0 { webArticleImportURL = nil } }
+            )) {
+                if let urlStr = webArticleImportURL {
+                    WebArticleImportSheet(initialURL: urlStr) { importedBook in
+                        audioReaderBook = importedBook
+                    }
+                }
+            }
             .onOpenURL { url in
                 handleIncomingURL(url)
+            }
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                guard let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                      let routeURL = SpotlightIndexService.deepLinkURL(forSpotlightIdentifier: identifier) else {
+                    return
+                }
+                handleIncomingURL(routeURL)
             }
             .onReceive(NotificationCenter.default.publisher(for: AppIntentRouteRelay.didEnqueueRoute)) { _ in
                 drainPendingAppIntentRoutes()
             }
+            .onReceive(NotificationCenter.default.publisher(for: GuanyeControlActionBridge.didEnqueueNotification)) { _ in
+                drainPendingAppIntentRoutes()
+            }
             .onAppear {
                 drainPendingAppIntentRoutes()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    drainPendingAppIntentRoutes()
+                }
             }
     }
 
@@ -279,10 +306,14 @@ struct MainTabView: View {
         for url in AppIntentRouteRelay.shared.drain() {
             handleIncomingURL(url)
         }
+        if let controlURL = GuanyeControlActionBridge.consumePendingRoute() {
+            handleIncomingURL(controlURL)
+        }
     }
 
     private func handleIncomingURL(_ url: URL) {
-        if url.isFileURL || url.scheme?.lowercased() == AppIntentRoute.scheme {
+        let scheme = url.scheme?.lowercased()
+        if url.isFileURL || scheme == AppIntentRoute.scheme || scheme == "http" || scheme == "https" {
             isMainContentMounted = true
             activeLaunchAnimation = nil
             didPlayColdLaunch = true
@@ -604,24 +635,62 @@ struct MainTabView: View {
             ? ttsPlayer.activeBook?.id : nil
     }
 
-    /// Handles `guanye://audio` and `guanye://open?bookId=<uuid>` deep links from WidgetKit & Live Activities.
+    /// Handles `guanye://audio`, `guanye://resume`, `guanye://appearance`, and `guanye://open` deep links
+    /// from WidgetKit, Control Center, Live Activities, Siri Shortcuts, and CoreSpotlight.
     private func handleDeepLinkURL(_ url: URL) {
         let host = url.host?.lowercased() ?? ""
         if host == "audio" {
             if ttsPlayer.isActive {
                 showAudioPlayer = true
+            } else {
+                let descriptor = FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)])
+                if let latestAudio = (try? modelContext.fetch(descriptor))?.first(where: { $0.isInBookshelf && $0.isAudioBook }) {
+                    ttsPlayer.startAudioBook(
+                        book: latestAudio,
+                        modelContext: modelContext,
+                        settings: settings,
+                        apiConfig: apiConfig.snapshot
+                    )
+                    showAudioPlayer = true
+                }
             }
             return
         }
-        if host == "appearance",
-           let isDark = AppIntentRoute.appearanceIsDark(from: url) {
-            // Theming is non-destructive but still obeys the app lock: locked sessions
-            // must not change UI state behind the privacy shield.
-            guard !ingress.isLocked else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                settings.theme = isDark ? .dark : .paper
-                themeManager.appearanceMode = isDark ? .dark : .light
+        if host == "resume" {
+            let targetID = RecentBookBridge.recentBookID
+            let descriptor = FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)])
+            let books = (try? modelContext.fetch(descriptor)) ?? []
+            let target = targetID.flatMap { id in books.first(where: { $0.id == id }) }
+                ?? books.first(where: \.isInBookshelf)
+            if let target {
+                openDeepLinkedBook(target, chapterIndex: nil, paragraphIndex: nil)
             }
+            return
+        }
+        if host == "appearance" {
+            guard !ingress.isLocked else { return }
+            let targetDark: Bool?
+            if let explicit = AppIntentRoute.appearanceIsDark(from: url) {
+                targetDark = explicit
+            } else if AppIntentRoute.appearanceToggleRequested(from: url) {
+                targetDark = !settings.effectiveIsDark
+            } else {
+                targetDark = nil
+            }
+            if let isDark = targetDark {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    settings.theme = isDark ? .dark : .paper
+                    themeManager.appearanceMode = isDark ? .dark : .light
+                }
+            }
+            return
+        }
+        if host == "web",
+           let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let rawTarget = components.queryItems?.first(where: { $0.name == "url" })?.value,
+           !rawTarget.isEmpty {
+            selectedTab = .bookshelf
+            webArticleImportURL = rawTarget
             return
         }
         if host == "open",
@@ -630,23 +699,36 @@ struct MainTabView: View {
            let uuid = UUID(uuidString: bookIDStr) {
             let descriptor = FetchDescriptor<Book>(predicate: #Predicate { $0.id == uuid })
             if let book = try? modelContext.fetch(descriptor).first {
-                selectedTab = .bookshelf
-                if book.isAudioBook {
-                    ttsPlayer.startAudioBook(
-                        book: book,
-                        modelContext: modelContext,
-                        settings: settings,
-                        apiConfig: apiConfig.snapshot
-                    )
-                    showAudioPlayer = true
-                } else if book.isMangaBook {
-                    deepLinkMangaBook = book
-                } else if book.isVideoBook {
-                    deepLinkVideoBook = book
-                } else {
-                    audioReaderBook = book
-                }
+                let chapterIndex = components.queryItems?.first(where: { $0.name == "chapter" })?.value.flatMap(Int.init)
+                let paragraphIndex = components.queryItems?.first(where: { $0.name == "paragraph" })?.value.flatMap(Int.init)
+                openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
             }
+        }
+    }
+
+    private func openDeepLinkedBook(_ book: Book, chapterIndex: Int?, paragraphIndex: Int?) {
+        selectedTab = .bookshelf
+        if book.isAudioBook {
+            ttsPlayer.startAudioBook(
+                book: book,
+                modelContext: modelContext,
+                settings: settings,
+                apiConfig: apiConfig.snapshot
+            )
+            showAudioPlayer = true
+        } else if book.isMangaBook {
+            deepLinkMangaBook = book
+        } else if book.isVideoBook {
+            deepLinkVideoBook = book
+        } else if let chapterIndex {
+            let target = LocalLibraryReadingTarget(
+                chapterID: nil,
+                chapterIndex: max(0, chapterIndex),
+                position: .paragraph(max(0, paragraphIndex ?? 0))
+            )
+            localSearchTarget = LocalSearchTarget(book: book, readingTarget: target)
+        } else {
+            audioReaderBook = book
         }
     }
 

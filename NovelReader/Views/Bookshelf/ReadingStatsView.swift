@@ -31,6 +31,7 @@ struct ReadingStatsView: View {
     @State private var showMonthlyReport = false
     @State private var showAnnualReport = false
     @State private var showBooklistPoster = false
+    @State private var showDailyQuoteReview = false
     @State private var showWidgetGallery = false
     @State private var isEditingBoard = false
     @State private var editingCustomWidget: JournalWidgetDefinition?
@@ -315,6 +316,9 @@ struct ReadingStatsView: View {
         .sheet(isPresented: $showBooklistPoster) {
             BooklistPosterSheet(books: recentBooks)
         }
+        .sheet(isPresented: $showDailyQuoteReview) {
+            DailyQuoteReviewSheet(notes: notes)
+        }
         .alert("导出失败", isPresented: Binding(
             get: { exportError != nil },
             set: { if !$0 { exportError = nil } }
@@ -373,6 +377,12 @@ struct ReadingStatsView: View {
 
             if !isEditingBoard {
                 Menu {
+                    Button {
+                        showDailyQuoteReview = true
+                    } label: {
+                        Label("每日一签 · 书摘复习", systemImage: "quote.opening")
+                    }
+                    Divider()
                     Button {
                         showBooklistPoster = true
                     } label: {

@@ -10,7 +10,7 @@ extension ReaderView {
             vm: vm,
             palette: palette,
             isListeningThisBook: ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id,
-            isAutoPaging: isAutoPaging,
+            isAutoPaging: isAutoPaging || teleprompter.isActive,
             isDarkPaper: settings.effectiveIsDark,
             draggingChapterIndex: $draggingChapterIndex,
             onBack: {
@@ -20,7 +20,10 @@ extension ReaderView {
                     dismiss()
                 }
             },
-            onStopAutoPaging: { stopAutoPaging() },
+            onStopAutoPaging: {
+                stopAutoPaging()
+                teleprompter.stop()
+            },
             onToggleBookmark: {
                 vm.toggleBookmark()
                 showQuickToast(vm.isCurrentPositionBookmarked ? "已添加书签" : "已移除书签")
@@ -51,7 +54,14 @@ extension ReaderView {
                 }
             },
             onToggleAutoPage: {
-                if isAutoPaging {
+                if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                    if teleprompter.isActive {
+                        teleprompter.stop()
+                    } else {
+                        showHUD = false
+                        teleprompter.start()
+                    }
+                } else if isAutoPaging {
                     stopAutoPaging()
                 } else {
                     showHUD = false

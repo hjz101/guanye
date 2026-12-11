@@ -37,6 +37,7 @@ struct AudiobookPlayerView: View {
     @State var showAudioEnhancementsSheet = false
     @State var showAudioNotesSheet = false
     @State var showAmbientSheet = false
+    @State var showTheaterOfflineSheet = false
     @State var draftNoteText = ""
     @State var showSourceSwitch = false
     @State var showParsingLogs = false
@@ -80,6 +81,12 @@ struct AudiobookPlayerView: View {
         .sheet(isPresented: $showVoiceSheet) {
             TTSEngineConfigView(isSheet: true)
                 .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(26)
+        }
+        .sheet(isPresented: $showTheaterOfflineSheet) {
+            TTSTheaterAndOfflineSheet(player: player)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }
@@ -365,6 +372,15 @@ struct AudiobookPlayerView: View {
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
                 Spacer()
+
+                LiquidGlassIconOrb(palette: palette) {
+                    showTheaterOfflineSheet = true
+                } label: {
+                    Image(systemName: "theatermasks")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(TTSMultiCharacterCastStore.shared.isEnabled ? palette.accent : palette.inkPrimary)
+                }
+                .accessibilityLabel("多角色剧场与离线合成")
 
                 Button {
                     if let onReadOriginal {

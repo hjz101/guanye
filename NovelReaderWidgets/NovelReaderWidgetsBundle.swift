@@ -8,7 +8,11 @@ struct NovelReaderWidgetsBundle: WidgetBundle {
     var body: some Widget {
         ReadingShelfWidget()
         ReadingJournalWidget()
+        DailyQuoteWidget()
         AudiobookLiveActivityWidget()
+        ContinueReadingControlWidget()
+        ContinueListeningControlWidget()
+        ToggleNightModeControlWidget()
     }
 }
 

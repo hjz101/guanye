@@ -138,26 +138,72 @@ extension ReaderView {
                 .padding(.top, CGFloat(settings.topMargin))
                 .padding(.bottom, CGFloat(settings.bottomMargin))
             }
-        .id(vm.currentChapterIndex)
-        .onChange(of: scrollAnchor) { _, anchor in
-            scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
-        }
-        .onAppear {
-            vm.ensureVerticalStylingCurrent()
-            scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
-        }
-        .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
-            if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
+            .scrollPosition($verticalScrollPosition)
+            .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+                VerticalScrollMetrics(
+                    contentOffsetY: geo.contentOffset.y + geo.contentInsets.top,
+                    contentHeight: geo.contentSize.height,
+                    containerHeight: geo.containerSize.height
+                )
+            } action: { _, newMetrics in
+                verticalScrollMetrics = newMetrics
+            }
+            .onScrollPhaseChange { _, newPhase in
+                guard teleprompter.isActive else { return }
+                if newPhase == .interacting {
+                    teleprompter.pauseTemporarilyForUserTouch()
+                } else if newPhase == .idle {
+                    teleprompter.scheduleResumeAfterTouch(delaySeconds: 1.2)
+                }
+            }
+            .id(vm.currentChapterIndex)
+            .onChange(of: scrollAnchor) { _, anchor in
+                scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
+            }
+            .onAppear {
+                vm.ensureVerticalStylingCurrent()
+                scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
+                teleprompter.onTick = { dy in
+                    let maxY = verticalScrollMetrics.maxScrollableY
+                    let targetY = verticalScrollMetrics.contentOffsetY + dy
+                    if maxY > 20 && targetY >= maxY {
+                        if teleprompter.autoNextChapter && vm.hasNextChapter && !teleprompterAdvanceInFlight {
+                            teleprompterAdvanceInFlight = true
+                            Task { @MainActor in
+                                await vm.goToNextChapter()
+                                verticalScrollPosition.scrollTo(y: 0)
+                                teleprompterAdvanceInFlight = false
+                            }
+                        } else if !vm.hasNextChapter {
+                            teleprompter.stop()
+                        }
+                    } else {
+                        verticalScrollPosition.scrollTo(y: max(0, targetY))
+                    }
+                }
+            }
+            .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
+                if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                toggleOrDismissHUD()
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if teleprompter.isActive {
+                    TeleprompterControlPill(scroller: teleprompter, palette: palette) {
+                        teleprompter.stop()
+                    }
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 26)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            toggleOrDismissHUD()
-        }
-    }
     }
 
     /// 让滚动视口跟随模型里的字符锚点（恢复、书签与搜索定位都只改偏移）。

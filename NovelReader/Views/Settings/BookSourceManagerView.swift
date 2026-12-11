@@ -28,6 +28,7 @@ struct BookSourceManagerView: View {
     @State private var selectedMediaCategory: BookMediaCategory? = nil
     @State var healthFilter: HealthFilter = .all
     @State private var showPasteSheet = false
+    @State private var showAIGenerateSheet = false
     @State private var showURLAlert = false
     @State private var importURLString = ""
     @State var statusBanner: String?
@@ -561,6 +562,11 @@ struct BookSourceManagerView: View {
                     } label: {
                         Label("从网络 URL 导入", systemImage: "link")
                     }
+                    Button {
+                        showAIGenerateSheet = true
+                    } label: {
+                        Label("AI 从网址生成书源", systemImage: "wand.and.stars")
+                    }
                     if !sources.isEmpty {
                         Divider()
                         Button {
@@ -594,6 +600,11 @@ struct BookSourceManagerView: View {
             PasteBookSourceSheet { rawText in
                 importFromData(Data(rawText.utf8))
             }
+        }
+        .sheet(isPresented: $showAIGenerateSheet) {
+            BookSourceAIDiagnosticSheet(mode: .generate { prettyJSON in
+                importFromData(Data(prettyJSON.utf8))
+            })
         }
         .alert("从 URL 导入书源 JSON", isPresented: $showURLAlert) {
             TextField("https://.../bookSource.json", text: $importURLString)

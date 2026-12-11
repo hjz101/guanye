@@ -31,6 +31,7 @@ struct BookshelfView: View {
     @State var openingBookRequest: BookOpeningRequest? = nil
     @State var errorMessage: String?
     @State var isProcessingImport = false
+    @State var showWebArticleImport = false
     @State var searchText = ""
     @State var showSearchBar = false
     @State var selectedGroup: String = "全部"
@@ -285,6 +286,11 @@ struct BookshelfView: View {
             }
             .sheet(item: $completionCardBook) { book in
                 BookCompletionCardSheet(book: book)
+            }
+            .sheet(isPresented: $showWebArticleImport) {
+                WebArticleImportSheet { importedBook in
+                    activeBook = importedBook
+                }
             }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {

@@ -73,6 +73,10 @@ struct ReaderView: View {
     @State var isAutoPaging = false
     @State var isAutoPagePaused = false
     @State var autoPageTask: Task<Void, Never>?
+    @State var teleprompter = TeleprompterAutoScroller()
+    @State var verticalScrollPosition = ScrollPosition(edge: .top)
+    @State var verticalScrollMetrics = VerticalScrollMetrics()
+    @State var teleprompterAdvanceInFlight = false
     @State var brightnessHUDValue: CGFloat? = nil
     @State var dragStartBrightness: CGFloat? = nil
     @State var brightnessHideTask: Task<Void, Never>?
@@ -136,6 +140,7 @@ struct ReaderView: View {
                         serialEndBannerTask?.cancel()
                         serialEndBannerTask = nil
                         settings.deactivateBookScope(book.id)
+                        teleprompter.stop()
                         AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
                         ReadingFocusTimer.shared.setReaderActive(false)
                         recordReadingSession()
@@ -146,14 +151,18 @@ struct ReaderView: View {
                         updateReadingSession()
                     }
                     .onChange(of: settings.keepScreenAwake) { _, awake in
-                        UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging) && !appPrivacyLocked
+                        UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging || teleprompter.isActive) && !appPrivacyLocked
+                    }
+                    .onChange(of: teleprompter.isActive) { _, active in
+                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging || active) && !appPrivacyLocked
                     }
                     .onChange(of: appPrivacyLocked) { _, locked in
                         viewModel?.setPrivacyLocked(locked)
-                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging) && !locked
+                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging || teleprompter.isActive) && !locked
                         if locked {
                             volumeMonitor.stop()
                             stopAutoPaging()
+                            teleprompter.stop()
                             AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
                             ReadingFocusTimer.shared.setReaderActive(false)
                         } else if deferredInitialBootstrap,
@@ -199,12 +208,92 @@ struct ReaderView: View {
     }
 
     private var readerCoreCanvas: some View {
-        ZStack {
+        let shouldCaptureHardwareKeys = isReaderVisible
+            && !appPrivacyLocked
+            && !showTOC
+            && !showSettings
+            && !showInBookSearch
+            && !showAICompanion
+            && !showSourceSwitch
+            && activeCommentSelection == nil
+            && spoilerFreeRecallTerm == nil
+        return ZStack {
             ReaderPaperBackdropLayer().ignoresSafeArea()
             if let vm = viewModel {
+                ReaderHardwareKeyBridgeView(isActive: shouldCaptureHardwareKeys) { key in
+                    handleHardwareKey(key, vm: vm)
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
                 AnyView(readerMainContent(vm: vm))
                 AnyView(readerOverlayStack(vm: vm))
             }
+        }
+    }
+
+    private func handleHardwareKey(_ key: ReaderHardwareKey, vm: ReaderViewModel) {
+        let action = ReaderKeyBindingStore.shared.action(for: key)
+        switch action {
+        case .nextPage:
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                let step = max(240, verticalScrollMetrics.containerHeight * 0.78)
+                let nextY = min(verticalScrollMetrics.maxScrollableY, verticalScrollMetrics.contentOffsetY + step)
+                if verticalScrollMetrics.isNearBottom && vm.hasNextChapter {
+                    Task { await vm.goToNextChapter() }
+                } else {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        verticalScrollPosition.scrollTo(y: nextY)
+                    }
+                }
+            } else {
+                Task { await vm.turnPageForward() }
+            }
+        case .previousPage:
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                let step = max(240, verticalScrollMetrics.containerHeight * 0.78)
+                let prevY = max(0, verticalScrollMetrics.contentOffsetY - step)
+                if verticalScrollMetrics.contentOffsetY <= 4 && vm.currentChapterIndex > 0 {
+                    Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
+                } else {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        verticalScrollPosition.scrollTo(y: prevY)
+                    }
+                }
+            } else {
+                Task { await vm.turnPageBackward() }
+            }
+        case .toggleHUD:
+            toggleOrDismissHUD()
+        case .toggleTTS:
+            let listening = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
+            if listening {
+                showAudioPlayer = true
+            } else {
+                startTTSForCurrentChapter(vm: vm)
+                showAudioPlayer = true
+            }
+        case .toggleAutoScroll:
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                if teleprompter.isActive {
+                    teleprompter.stop()
+                } else {
+                    showHUD = false
+                    teleprompter.start()
+                }
+            } else if isAutoPaging {
+                stopAutoPaging()
+            } else {
+                showHUD = false
+                startAutoPaging(vm: vm)
+            }
+        case .openTOC:
+            showHUD = false
+            showTOC = true
+        case .openSearch:
+            showHUD = false
+            showInBookSearch = true
+        case .none:
+            break
         }
     }
 

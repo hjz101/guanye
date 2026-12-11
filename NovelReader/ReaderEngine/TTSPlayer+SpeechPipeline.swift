@@ -189,7 +189,7 @@ extension TTSPlayer {
         currentExcerpt = text
         // Re-splitting on every paragraph is what keeps a voice change mid-chapter consistent.
         let snapshot = effectiveEngineSnapshotForActiveBook()
-        if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) {
+        if let segments = segments(ofParagraphAt: index, snapshot: snapshot) {
             currentSegments = segments
         } else {
             currentSegments = [TTSDialogueSegment(role: .narration, text: text)]
@@ -211,7 +211,11 @@ extension TTSPlayer {
         guard wantsPlayback, previewToken == nil else { updateNowPlayingInfo(); return }
 
         let base = effectiveEngineSnapshotForActiveBook()
-        let snapshot = base.voice(for: segment.role)
+        let snapshot = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(
+            for: segment,
+            base: base,
+            bookID: activeBook?.id
+        )
         let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
         let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
         isSynthesizingAudio = snapshot.activeEngine != .system
@@ -224,8 +228,13 @@ extension TTSPlayer {
             }
             do {
                 let data: Data
-                if let cached = self.audioCache[key] { data = cached }
-                else { data = try await self.environment.synthesize(text, segmentRate, snapshot) }
+                if let cached = self.audioCache[key] {
+                    data = cached
+                } else if let diskCached = TTSOfflineAudioCache.shared.loadAudio(forKey: key) {
+                    data = diskCached
+                } else {
+                    data = try await self.environment.synthesize(text, segmentRate, snapshot)
+                }
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 self.storeInAudioCache(key: key, data: data)
                 self.isSynthesizingAudio = false
@@ -352,21 +361,21 @@ extension TTSPlayer {
         let nextSegment = segmentIndex + 1
         if currentSegments.indices.contains(nextSegment) {
             let segment = currentSegments[nextSegment]
-            let voice = base.voice(for: segment.role)
+            let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(for: segment, base: base, bookID: activeBook?.id)
             next = (segment.text, segment.role, base.rate(for: segment.role, base: rateMultiplier), voice)
         } else {
             let nextParagraph = currentParagraphIndex + 1
             guard paragraphs.indices.contains(nextParagraph),
                   let segments = segments(ofParagraphAt: nextParagraph, snapshot: base),
                   let first = segments.first else { return }
-            let voice = base.voice(for: first.role)
+            let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(for: first, base: base, bookID: activeBook?.id)
             next = (first.text, first.role, base.rate(for: first.role, base: rateMultiplier), voice)
         }
         guard let next, next.config.activeEngine != .system else { return }
 
         let rate = next.rate
         let key = cacheKey(for: next.text, rate: rate, config: next.config)
-        guard audioCache[key] == nil else { return }
+        guard audioCache[key] == nil, TTSOfflineAudioCache.shared.loadAudio(forKey: key) == nil else { return }
 
         let epoch = playbackEpoch
         prefetchTask?.cancel()
@@ -381,19 +390,36 @@ extension TTSPlayer {
     private func segments(ofParagraphAt index: Int, snapshot: TTSEngineConfigSnapshot) -> [TTSDialogueSegment]? {
         guard paragraphs.indices.contains(index) else { return nil }
         let text = paragraphs[index]
+        if TTSMultiCharacterCastStore.shared.isEnabled {
+            let known = activeBook.map {
+                TTSMultiCharacterCastStore.shared.castEntries(for: $0.id).map(\.character)
+            } ?? []
+            if let segments = TTSDialogueSplitter.attributedSegments(in: text, knownCharacters: known) {
+                return segments
+            }
+        }
         if snapshot.canSplitVoices, let segments = TTSDialogueSplitter.segments(in: text) { return segments }
         return [TTSDialogueSegment(role: .narration, text: text)]
     }
 
-    private func cacheKey(for text: String, rate: Double, config: TTSEngineConfigSnapshot) -> String {
+    static func cacheKey(
+        for text: String,
+        rate: Double,
+        config: TTSEngineConfigSnapshot,
+        systemVoiceID: String = ""
+    ) -> String {
         let voiceSig: String
         switch config.activeEngine {
-        case .system: voiceSig = selectedVoiceIdentifier
+        case .system: voiceSig = systemVoiceID
         case .edgeTTS: voiceSig = config.edgeVoiceID
         case .openAICompat: voiceSig = "\(config.openAIBaseURL)|\(config.openAIModel)|\(config.openAIVoice)"
         case .customHTTP: voiceSig = "\(config.customHTTP.urlTemplate)|\(config.customHTTP.voiceName)"
         }
         return "\(config.activeEngine.rawValue)|\(voiceSig)|\(String(format: "%.1f", rate))|\(text)"
+    }
+
+    private func cacheKey(for text: String, rate: Double, config: TTSEngineConfigSnapshot) -> String {
+        Self.cacheKey(for: text, rate: rate, config: config, systemVoiceID: selectedVoiceIdentifier)
     }
 
     private func storeInAudioCache(key: String, data: Data) {

@@ -144,13 +144,69 @@ struct ThemeEditorView: View {
     }
 
     var body: some View {
+        AnyView(themeEditorCanvasStage)
+        .onChange(of: isCodeEditorFocused) { _, focused in
+            if focused && !isDeckExpanded {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    isDeckExpanded = true
+                }
+            }
+        }
+        .onChange(of: globalPhotoItem) { _, item in
+            importPhoto(item, target: .global)
+        }
+        .onChange(of: globalDarkPhotoItem) { _, item in
+            importPhoto(item, target: .globalDark)
+        }
+        .onChange(of: readerPhotoItem) { _, item in
+            importPhoto(item, target: .readerLight)
+        }
+        .onChange(of: readerDarkPhotoItem) { _, item in
+            importPhoto(item, target: .readerDark)
+        }
+        .onChange(of: settingsCardPhotoItem) { _, item in
+            importPhoto(item, target: .settingsCard)
+        }
+        .fullScreenCover(isPresented: $showFullscreenPreview) {
+            ThemeFullscreenReaderPreview(
+                pack: session.draft,
+                initialIsDark: previewIsDark
+            )
+        }
+        .sheet(item: $editingIconSlot) { slot in
+            IconSlotPickerSheet(
+                slot: slot,
+                palette: editorChromePalette,
+                currentOverride: session.draft.iconOverrides[slot.rawValue],
+                assetStore: themeManager.assetStore,
+                onCreatedAsset: { session.recordCreatedAsset($0) }
+            ) { newOverride in
+                guard !session.isClosed else { return }
+                if let newOverride {
+                    session.draft.iconOverrides[slot.rawValue] = newOverride
+                } else {
+                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
+                }
+            }
+        }
+        .sheet(item: $assetPickerRequest) { req in
+            ThemeAssetLibraryPickerSheet(
+                kind: req.kind,
+                palette: editorChromePalette,
+                selectedFilename: req.selectedFilename,
+                title: req.title,
+                onSelect: req.onSelect
+            )
+        }
+    }
+
+    private var themeEditorCanvasStage: some View {
         GeometryReader { geo in
             let compactCanvasHeight: CGFloat = 104
             let splitCanvasHeight = min(max(geo.size.height * 0.43, 210), 340)
             let canvasHeight = isDeckExpanded ? compactCanvasHeight : splitCanvasHeight
 
             VStack(spacing: 0) {
-                // 1. Floating Top Canvas Toolbar (正文 | 书架 | 图标 + 日/夜 + 全屏)
                 HStack(spacing: 8) {
                     HStack(spacing: 2) {
                         ForEach(CanvasMode.allCases) { mode in
@@ -177,7 +233,6 @@ struct ThemeEditorView: View {
 
                     Spacer(minLength: 4)
 
-                    // Instant Light / Dark Preview Toggle
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             previewAppearance = previewIsDark ? .light : .dark
@@ -197,7 +252,6 @@ struct ThemeEditorView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("切换预览日夜外观")
 
-                    // Fullscreen Real Reader Page Preview trigger
                     Button {
                         showFullscreenPreview = true
                     } label: {
@@ -214,13 +268,11 @@ struct ThemeEditorView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 8)
 
-                // 2. Direct-Tap Live Canvas Stage (D Paradigm: Tap Element to Edit Directly)
-                activeCanvasPreview
+                AnyView(activeCanvasPreview)
                     .frame(height: canvasHeight)
                     .padding(.horizontal, 14)
                     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
 
-                // Compact Notice / Error Banner (only when needed)
                 if let error = photoError ?? session.importError ?? themeManager.storageError {
                     Text(error)
                         .font(.caption2)
@@ -256,9 +308,7 @@ struct ThemeEditorView: View {
                     .padding(.top, 6)
                 }
 
-                // 3. Lower Swipe-Deck Editor (E Paradigm: Horizontal Card Deck + Pill Breadcrumb)
                 VStack(spacing: 6) {
-                    // Breadcrumb Module Strip + Expand/Collapse Handle
                     HStack(spacing: 8) {
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -316,12 +366,11 @@ struct ThemeEditorView: View {
                     }
                     .padding(.top, 8)
 
-                    // Horizontal Swipeable Card Deck
                     let deckCardWidth = max(280, geo.size.width - 36)
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 12) {
                             ForEach(EditorDeckModule.allCases) { mod in
-                                deckCard(for: mod)
+                                AnyView(deckCard(for: mod))
                                     .frame(width: deckCardWidth)
                                     .id(mod)
                             }
@@ -362,59 +411,6 @@ struct ThemeEditorView: View {
             }
         }
         .hidesMainDock()
-        .onChange(of: isCodeEditorFocused) { _, focused in
-            if focused && !isDeckExpanded {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    isDeckExpanded = true
-                }
-            }
-        }
-        .onChange(of: globalPhotoItem) { _, item in
-            importPhoto(item, target: .global)
-        }
-        .onChange(of: globalDarkPhotoItem) { _, item in
-            importPhoto(item, target: .globalDark)
-        }
-        .onChange(of: readerPhotoItem) { _, item in
-            importPhoto(item, target: .readerLight)
-        }
-        .onChange(of: readerDarkPhotoItem) { _, item in
-            importPhoto(item, target: .readerDark)
-        }
-        .onChange(of: settingsCardPhotoItem) { _, item in
-            importPhoto(item, target: .settingsCard)
-        }
-        .fullScreenCover(isPresented: $showFullscreenPreview) {
-            ThemeFullscreenReaderPreview(
-                pack: session.draft,
-                initialIsDark: previewIsDark
-            )
-        }
-        .sheet(item: $editingIconSlot) { slot in
-            IconSlotPickerSheet(
-                slot: slot,
-                palette: editorChromePalette,
-                currentOverride: session.draft.iconOverrides[slot.rawValue],
-                assetStore: themeManager.assetStore,
-                onCreatedAsset: { session.recordCreatedAsset($0) }
-            ) { newOverride in
-                guard !session.isClosed else { return }
-                if let newOverride {
-                    session.draft.iconOverrides[slot.rawValue] = newOverride
-                } else {
-                    session.draft.iconOverrides.removeValue(forKey: slot.rawValue)
-                }
-            }
-        }
-        .sheet(item: $assetPickerRequest) { req in
-            ThemeAssetLibraryPickerSheet(
-                kind: req.kind,
-                palette: editorChromePalette,
-                selectedFilename: req.selectedFilename,
-                title: req.title,
-                onSelect: req.onSelect
-            )
-        }
     }
 
     // MARK: - Deck Card Shell

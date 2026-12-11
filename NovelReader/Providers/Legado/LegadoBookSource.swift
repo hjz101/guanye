@@ -338,6 +338,7 @@ struct LegadoRuleToc: Codable, Sendable, Hashable {
     var chapterUrl: String?
     var nextTocUrl: String?
     var updateTime: String?
+    var isVolume: String? = nil
 }
 
 struct LegadoRuleContent: Codable, Sendable, Hashable {

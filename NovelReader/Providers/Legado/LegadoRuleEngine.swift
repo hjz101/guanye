@@ -30,51 +30,80 @@ struct LegadoRuleEngine: Sendable {
             return ""
         }
 
-        let topAlternatives = splitTopLevelRuleCombinator(trimmedRaw, token: "||")
-        if topAlternatives.count > 1 {
-            for branch in topAlternatives {
-                let val = try evaluateString(rule: branch, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
-                if !val.isEmpty { return val }
-            }
-            return ""
-        }
-
-        let topConcatenated = splitTopLevelRuleCombinator(trimmedRaw, token: "&&")
-        if topConcatenated.count > 1 {
-            let parts = try topConcatenated.map {
-                try evaluateString(rule: $0, in: content, isURL: false, parseJSResultAsJSON: parseJSResultAsJSON)
-            }.filter { !$0.isEmpty }
-            let joined = parts.joined(separator: "\n")
-            return isURL ? resolveURL(joined) : joined
-        }
-
-        if let split = extractJSSection(from: trimmedRaw) {
-            var intermediate = content
-            if !split.prefix.isEmpty {
-                let cleanPrefix = expandGetDirectives(in: processPutDirectives(in: split.prefix, content: content))
-                if !cleanPrefix.isEmpty {
-                    intermediate = try evaluatePrefixRule(cleanPrefix, in: content)
+        if extractJSSection(from: trimmedRaw) != nil {
+            let topAlternatives = splitTopLevelRuleCombinator(trimmedRaw, token: "||")
+            if topAlternatives.count > 1 {
+                for branch in topAlternatives {
+                    let val = try evaluateString(rule: branch, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
+                    if !val.isEmpty { return val }
                 }
+                return ""
             }
-            let effectiveScript = try expandJSONPathPlaceholdersInScript(split.script, content: content)
-            let jsOutput = try LegadoJSSandbox.evaluateSync(
-                script: effectiveScript,
-                result: intermediate,
-                config: config,
-                parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
-            )
-            let finalOutput: String
-            if !split.suffix.isEmpty {
-                finalOutput = try evaluateString(rule: split.suffix, in: jsOutput, isURL: false)
-            } else {
-                finalOutput = jsOutput
+
+            let topConcatenated = splitTopLevelRuleCombinator(trimmedRaw, token: "&&")
+            if topConcatenated.count > 1 {
+                let parts = try topConcatenated.map {
+                    try evaluateString(rule: $0, in: content, isURL: false, parseJSResultAsJSON: parseJSResultAsJSON)
+                }.filter { !$0.isEmpty }
+                let joined = parts.joined(separator: "\n")
+                return isURL ? resolveURL(joined) : joined
             }
-            let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-            return isURL ? resolveURL(trimmed) : trimmed
+
+            if let split = extractJSSection(from: trimmedRaw) {
+                var intermediate = content
+                if !split.prefix.isEmpty {
+                    let cleanPrefix = expandGetDirectives(in: processPutDirectives(in: split.prefix, content: content))
+                    if !cleanPrefix.isEmpty {
+                        intermediate = try evaluatePrefixRule(cleanPrefix, in: content)
+                    }
+                }
+                var jsOutput: String
+                if split.script.isEmpty {
+                    jsOutput = intermediate
+                } else {
+                    let effectiveScript = try expandJSONPathPlaceholdersInScript(split.script, content: content)
+                    jsOutput = try LegadoJSSandbox.evaluateSync(
+                        script: effectiveScript,
+                        result: intermediate,
+                        rawContent: content,
+                        config: config,
+                        parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
+                    )
+                }
+                if !split.innerRegexSuffix.isEmpty {
+                    jsOutput = try evaluateRuleChainString(split.innerRegexSuffix, in: jsOutput)
+                }
+                let finalOutput: String
+                if !split.suffix.isEmpty {
+                    finalOutput = try evaluateString(rule: split.suffix, in: jsOutput, isURL: false)
+                } else {
+                    finalOutput = jsOutput
+                }
+                let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                return isURL ? resolveURL(trimmed) : trimmed
+            }
         }
 
         let rawRule = expandGetDirectives(in: processPutDirectives(in: trimmedRaw, content: content))
         guard !rawRule.isEmpty else { return "" }
+
+        let (baseWithoutOuterRegex, outerRegexSuffix) = splitRegexSuffixOutsideTemplates(rawRule)
+        if !baseWithoutOuterRegex.isEmpty && !outerRegexSuffix.isEmpty,
+           (baseWithoutOuterRegex.contains("{{")
+            || splitTopLevel(baseWithoutOuterRegex, token: "||", stopAtRegex: true).count > 1
+            || splitTopLevel(baseWithoutOuterRegex, token: "&&", stopAtRegex: true).count > 1) {
+            var evaluated = try evaluateString(
+                rule: baseWithoutOuterRegex,
+                in: content,
+                isURL: false,
+                parseJSResultAsJSON: parseJSResultAsJSON
+            )
+            let expandedRegex = outerRegexSuffix.contains("{{")
+                ? try expandTemplates(in: outerRegexSuffix, content: content, preserveNetworkPlaceholders: false)
+                : outerRegexSuffix
+            evaluated = try evaluateRuleChainString(expandedRegex, in: evaluated).trimmingCharacters(in: .whitespacesAndNewlines)
+            return isURL ? resolveURL(evaluated) : evaluated
+        }
 
         let alternatives = splitTopLevel(rawRule, token: "||", stopAtRegex: true)
         if alternatives.count > 1 {
@@ -143,12 +172,21 @@ struct LegadoRuleEngine: Sendable {
                     intermediate = try evaluatePrefixRule(cleanPrefix, in: content)
                 }
             }
-            var jsOutput = try LegadoJSSandbox.evaluateSync(
-                script: expandJSONPathPlaceholdersInScript(split.script, content: content),
-                result: intermediate,
-                config: config,
-                parseResultAsJSON: false
-            )
+            var jsOutput: String
+            if split.script.isEmpty {
+                jsOutput = intermediate
+            } else {
+                jsOutput = try LegadoJSSandbox.evaluateSync(
+                    script: expandJSONPathPlaceholdersInScript(split.script, content: content),
+                    result: intermediate,
+                    rawContent: content,
+                    config: config,
+                    parseResultAsJSON: false
+                )
+            }
+            if !split.innerRegexSuffix.isEmpty {
+                jsOutput = try evaluateRuleChainString(split.innerRegexSuffix, in: jsOutput)
+            }
             if !split.suffix.isEmpty {
                 if split.suffix.hasPrefix("##") {
                     jsOutput = try evaluateRuleChainString(split.suffix, in: jsOutput)
@@ -171,53 +209,68 @@ struct LegadoRuleEngine: Sendable {
             return ""
         }
 
-        let topAlternatives = splitTopLevelRuleCombinator(rawRule, token: "||")
-        if topAlternatives.count > 1 {
-            for branch in topAlternatives {
-                let val = try await evaluateStringAsync(rule: branch, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
-                if !val.isEmpty { return val }
+        if extractJSSection(from: rawRule) != nil {
+            let topAlternatives = splitTopLevelRuleCombinator(rawRule, token: "||")
+            if topAlternatives.count > 1 {
+                for branch in topAlternatives {
+                    let val = try await evaluateStringAsync(rule: branch, in: content, isURL: isURL, parseJSResultAsJSON: parseJSResultAsJSON)
+                    if !val.isEmpty { return val }
+                }
+                return ""
             }
-            return ""
-        }
 
-        let topConcatenated = splitTopLevelRuleCombinator(rawRule, token: "&&")
-        if topConcatenated.count > 1 {
-            var parts: [String] = []
-            for branch in topConcatenated {
-                let val = try await evaluateStringAsync(rule: branch, in: content, isURL: false, parseJSResultAsJSON: parseJSResultAsJSON)
-                if !val.isEmpty { parts.append(val) }
+            let topConcatenated = splitTopLevelRuleCombinator(rawRule, token: "&&")
+            if topConcatenated.count > 1 {
+                var parts: [String] = []
+                for branch in topConcatenated {
+                    let val = try await evaluateStringAsync(rule: branch, in: content, isURL: false, parseJSResultAsJSON: parseJSResultAsJSON)
+                    if !val.isEmpty { parts.append(val) }
+                }
+                let joined = parts.joined(separator: "\n")
+                return isURL ? resolveURL(joined) : joined
             }
-            let joined = parts.joined(separator: "\n")
-            return isURL ? resolveURL(joined) : joined
-        }
 
-        if let split = extractJSSection(from: rawRule) {
-            let engineCopy = self
-            let (intermediate, effectiveScript) = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
-                var prefixOut = content
-                if !split.prefix.isEmpty {
-                    let cleanPrefix = engineCopy.expandGetDirectives(in: engineCopy.processPutDirectives(in: split.prefix, content: content))
-                    if !cleanPrefix.isEmpty {
-                        prefixOut = try engineCopy.evaluatePrefixRule(cleanPrefix, in: content)
+            if let split = extractJSSection(from: rawRule) {
+                let engineCopy = self
+                let (intermediate, effectiveScript) = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+                    var prefixOut = content
+                    if !split.prefix.isEmpty {
+                        let cleanPrefix = engineCopy.expandGetDirectives(in: engineCopy.processPutDirectives(in: split.prefix, content: content))
+                        if !cleanPrefix.isEmpty {
+                            prefixOut = try engineCopy.evaluatePrefixRule(cleanPrefix, in: content)
+                        }
+                    }
+                    let scriptOut = split.script.isEmpty ? "" : try engineCopy.expandJSONPathPlaceholdersInScript(split.script, content: content)
+                    return (prefixOut, scriptOut)
+                }
+                var jsOutput: String
+                if effectiveScript.isEmpty {
+                    jsOutput = intermediate
+                } else {
+                    jsOutput = try await LegadoJSSandbox.evaluateAsync(
+                        script: effectiveScript,
+                        result: intermediate,
+                        rawContent: content,
+                        config: config,
+                        parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
+                    )
+                }
+                if !split.innerRegexSuffix.isEmpty {
+                    let regexTail = split.innerRegexSuffix
+                    let rawOut = jsOutput
+                    jsOutput = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+                        try engineCopy.evaluateRuleChainString(regexTail, in: rawOut)
                     }
                 }
-                let scriptOut = try engineCopy.expandJSONPathPlaceholdersInScript(split.script, content: content)
-                return (prefixOut, scriptOut)
+                let finalOutput: String
+                if !split.suffix.isEmpty {
+                    finalOutput = try await evaluateStringAsync(rule: split.suffix, in: jsOutput, isURL: false)
+                } else {
+                    finalOutput = jsOutput
+                }
+                let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                return isURL ? resolveURL(trimmed) : trimmed
             }
-            let jsOutput = try await LegadoJSSandbox.evaluateAsync(
-                script: effectiveScript,
-                result: intermediate,
-                config: config,
-                parseResultAsJSON: parseJSResultAsJSON && split.prefix.isEmpty
-            )
-            let finalOutput: String
-            if !split.suffix.isEmpty {
-                finalOutput = try await evaluateStringAsync(rule: split.suffix, in: jsOutput, isURL: false)
-            } else {
-                finalOutput = jsOutput
-            }
-            let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-            return isURL ? resolveURL(trimmed) : trimmed
         }
 
         return try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
@@ -268,18 +321,30 @@ struct LegadoRuleEngine: Sendable {
                         prefixOut = try engineCopy.evaluatePrefixRule(cleanPrefix, in: content)
                     }
                 }
-                let scriptOut = try engineCopy.expandJSONPathPlaceholdersInScript(split.script, content: content)
+                let scriptOut = split.script.isEmpty ? "" : try engineCopy.expandJSONPathPlaceholdersInScript(split.script, content: content)
                 return (prefixOut, scriptOut)
             }
-            var jsOutput = try await LegadoJSSandbox.evaluateAsync(
-                script: effectiveScript,
-                result: intermediate,
-                config: config,
-                parseResultAsJSON: false
-            )
+            var jsOutput: String
+            if effectiveScript.isEmpty {
+                jsOutput = intermediate
+            } else {
+                jsOutput = try await LegadoJSSandbox.evaluateAsync(
+                    script: effectiveScript,
+                    result: intermediate,
+                    rawContent: content,
+                    config: config,
+                    parseResultAsJSON: false
+                )
+            }
+            if !split.innerRegexSuffix.isEmpty {
+                let regexTail = split.innerRegexSuffix
+                let rawOut = jsOutput
+                jsOutput = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+                    try engineCopy.evaluateRuleChainString(regexTail, in: rawOut)
+                }
+            }
             if !split.suffix.isEmpty {
                 if split.suffix.hasPrefix("##") {
-                    let engineCopy = self
                     let regexTail = split.suffix
                     let rawOut = jsOutput
                     jsOutput = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
@@ -306,6 +371,7 @@ struct LegadoRuleEngine: Sendable {
         listRule rawListRule: String?,
         nameRule rawNameRule: String?,
         urlRule rawURLRule: String?,
+        isVolumeRule rawIsVolumeRule: String? = nil,
         in content: String,
         fallbackURL: String
     ) async throws -> [ChapterMeta] {
@@ -315,8 +381,10 @@ struct LegadoRuleEngine: Sendable {
 
         let cleanNameRule = rawNameRule?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanURLRule = rawURLRule?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanIsVolumeRule = rawIsVolumeRule?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let canUseFastJSONField = isSimpleStaticJSONFieldRule(cleanNameRule)
             && (cleanURLRule.isEmpty || isSimpleStaticJSONFieldRule(cleanURLRule))
+            && (cleanIsVolumeRule.isEmpty || isSimpleStaticJSONFieldRule(cleanIsVolumeRule))
 
         // Step 1: Evaluate chapter list (JS or static) off MainActor
         let hasTopLevelListCombinator = splitTopLevelRuleCombinator(listRule, token: "||").count > 1
@@ -331,18 +399,30 @@ struct LegadoRuleEngine: Sendable {
                         prefixOut = try engineCopy.evaluatePrefixRule(cleanPrefix, in: content)
                     }
                 }
-                let scriptOut = try engineCopy.expandJSONPathPlaceholdersInScript(split.script, content: content)
+                let scriptOut = split.script.isEmpty ? "" : try engineCopy.expandJSONPathPlaceholdersInScript(split.script, content: content)
                 return (prefixOut, scriptOut)
             }
-            var jsOutput = try await LegadoJSSandbox.evaluateAsync(
-                script: effectiveScript,
-                result: intermediate,
-                config: config,
-                parseResultAsJSON: false
-            )
+            var jsOutput: String
+            if effectiveScript.isEmpty {
+                jsOutput = intermediate
+            } else {
+                jsOutput = try await LegadoJSSandbox.evaluateAsync(
+                    script: effectiveScript,
+                    result: intermediate,
+                    rawContent: content,
+                    config: config,
+                    parseResultAsJSON: false
+                )
+            }
+            if !split.innerRegexSuffix.isEmpty {
+                let regexTail = split.innerRegexSuffix
+                let rawOut = jsOutput
+                jsOutput = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
+                    try engineCopy.evaluateRuleChainString(regexTail, in: rawOut)
+                }
+            }
             var remainingSuffix = split.suffix
             if remainingSuffix.hasPrefix("##") {
-                let engineCopy = self
                 let regexTail = remainingSuffix
                 let rawOut = jsOutput
                 jsOutput = try await LegadoJSSandbox.runAsync(timeout: config.executionTimeout) {
@@ -361,6 +441,7 @@ struct LegadoRuleEngine: Sendable {
                             trimmed,
                             nameRule: cleanNameRule,
                             urlRule: cleanURLRule,
+                            isVolumeRule: cleanIsVolumeRule,
                             fallbackURL: fallbackURL
                         )
                     }
@@ -377,6 +458,7 @@ struct LegadoRuleEngine: Sendable {
                 items,
                 nameRule: cleanNameRule,
                 urlRule: cleanURLRule,
+                isVolumeRule: cleanIsVolumeRule,
                 fallbackURL: fallbackURL
             )
         }
@@ -403,6 +485,7 @@ struct LegadoRuleEngine: Sendable {
                     objects,
                     nameRule: cleanNameRule,
                     urlRule: cleanURLRule,
+                    isVolumeRule: cleanIsVolumeRule,
                     fallbackURL: fallbackURL
                 )
             }
@@ -418,6 +501,7 @@ struct LegadoRuleEngine: Sendable {
             items,
             nameRule: cleanNameRule,
             urlRule: cleanURLRule,
+            isVolumeRule: cleanIsVolumeRule,
             fallbackURL: fallbackURL
         )
     }
@@ -478,23 +562,36 @@ struct LegadoRuleEngine: Sendable {
                 let hasTopCombinator = engineCopy.splitTopLevelRuleCombinator(trimmedRule, token: "||").count > 1
                     || engineCopy.splitTopLevelRuleCombinator(trimmedRule, token: "&&").count > 1
                 if !hasTopCombinator, let split = engineCopy.extractJSSection(from: trimmedRule) {
-                    let session = try getSession()
-                    let jsOutput: String
-                    if split.prefix.isEmpty, let parsedJSON {
-                        jsOutput = try session.evaluate(script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw), jsonObject: parsedJSON)
-                    } else {
-                        var intermediate = itemRaw
-                        if !split.prefix.isEmpty {
+                    var jsOutput: String
+                    if split.script.isEmpty {
+                        if split.prefix.isEmpty {
+                            jsOutput = itemRaw
+                        } else {
                             let cleanPrefix = engineCopy.expandGetDirectives(in: engineCopy.processPutDirectives(in: split.prefix, content: itemRaw))
-                            if !cleanPrefix.isEmpty {
-                                intermediate = try engineCopy.evaluatePrefixRule(cleanPrefix, in: itemRaw, sharedSession: &sharedJSSession)
-                            }
+                            jsOutput = cleanPrefix.isEmpty ? itemRaw : try engineCopy.evaluatePrefixRule(cleanPrefix, in: itemRaw, sharedSession: &sharedJSSession)
                         }
-                        jsOutput = try session.evaluate(
-                            script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw),
-                            result: intermediate,
-                            parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
-                        )
+                    } else {
+                        let session = try getSession()
+                        if split.prefix.isEmpty, let parsedJSON {
+                            jsOutput = try session.evaluate(script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw), jsonObject: parsedJSON)
+                        } else {
+                            var intermediate = itemRaw
+                            if !split.prefix.isEmpty {
+                                let cleanPrefix = engineCopy.expandGetDirectives(in: engineCopy.processPutDirectives(in: split.prefix, content: itemRaw))
+                                if !cleanPrefix.isEmpty {
+                                    intermediate = try engineCopy.evaluatePrefixRule(cleanPrefix, in: itemRaw, sharedSession: &sharedJSSession)
+                                }
+                            }
+                            jsOutput = try session.evaluate(
+                                script: expandJSONPathPlaceholdersInScript(split.script, content: itemRaw),
+                                result: intermediate,
+                                rawContent: itemRaw,
+                                parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
+                            )
+                        }
+                    }
+                    if !split.innerRegexSuffix.isEmpty {
+                        jsOutput = try engineCopy.evaluateRuleChainString(split.innerRegexSuffix, in: jsOutput)
                     }
                     let finalOutput: String
                     if !split.suffix.isEmpty {
@@ -585,32 +682,50 @@ struct LegadoRuleEngine: Sendable {
         _ jsonArrayString: String,
         nameRule: String,
         urlRule: String,
+        isVolumeRule: String = "",
         fallbackURL: String
     ) -> [ChapterMeta] {
         guard let data = jsonArrayString.data(using: .utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             return []
         }
-        return extractChaptersFromJSONObjects(arr, nameRule: nameRule, urlRule: urlRule, fallbackURL: fallbackURL)
+        return extractChaptersFromJSONObjects(arr, nameRule: nameRule, urlRule: urlRule, isVolumeRule: isVolumeRule, fallbackURL: fallbackURL)
+    }
+
+    private static func isTruthyVolumeFlag(_ value: String) -> Bool {
+        let lower = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "true" || lower == "1"
+    }
+
+    private static func isJSONDictionaryVolume(_ dict: [String: Any]) -> Bool {
+        if let b = dict["isVolume"] as? Bool, b { return true }
+        if let b = dict["is_volume"] as? Bool, b { return true }
+        if let s = dict["isVolume"] as? String, isTruthyVolumeFlag(s) { return true }
+        if let s = dict["is_volume"] as? String, isTruthyVolumeFlag(s) { return true }
+        return false
     }
 
     private func extractChaptersFromJSONObjects(
         _ objects: [Any],
         nameRule: String,
         urlRule: String,
+        isVolumeRule: String = "",
         fallbackURL: String
     ) -> [ChapterMeta] {
         let namePath = stripPrefix(nameRule, prefixes: ["@json:", "json:"])
         let urlPath = stripPrefix(urlRule, prefixes: ["@json:", "json:"])
+        let volPath = stripPrefix(isVolumeRule, prefixes: ["@json:", "json:"])
         let isSimpleNameKey = !namePath.contains(".") && !namePath.contains("[") && !namePath.hasPrefix("$")
         let isSimpleURLKey = !urlPath.isEmpty && !urlPath.contains(".") && !urlPath.contains("[") && !urlPath.hasPrefix("$")
+        let isSimpleVolKey = !volPath.isEmpty && !volPath.contains(".") && !volPath.contains("[") && !volPath.hasPrefix("$")
 
         var chapters: [ChapterMeta] = []
         chapters.reserveCapacity(objects.count)
 
         for obj in objects {
+            let dict = obj as? [String: Any]
             let name: String
-            if isSimpleNameKey, let dict = obj as? [String: Any], let val = dict[namePath] {
+            if isSimpleNameKey, let dict, let val = dict[namePath] {
                 name = stringifyJSONValue(val).trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
                 name = resolveJSONPath(namePath, in: obj)
@@ -624,7 +739,7 @@ struct LegadoRuleEngine: Sendable {
             let rawURL: String
             if urlPath.isEmpty {
                 rawURL = ""
-            } else if isSimpleURLKey, let dict = obj as? [String: Any], let val = dict[urlPath] {
+            } else if isSimpleURLKey, let dict, let val = dict[urlPath] {
                 rawURL = stringifyJSONValue(val).trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
                 rawURL = resolveJSONPath(urlPath, in: obj)
@@ -632,6 +747,21 @@ struct LegadoRuleEngine: Sendable {
                     .filter { !$0.isEmpty }
                     .joined(separator: "\n")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            if rawURL.isEmpty && !urlPath.isEmpty {
+                let isVolume: Bool = {
+                    if isSimpleVolKey, let dict, let val = dict[volPath] {
+                        return Self.isTruthyVolumeFlag(stringifyJSONValue(val))
+                    }
+                    if !volPath.isEmpty {
+                        let v = resolveJSONPath(volPath, in: obj).map { stringifyJSONValue($0) }.joined()
+                        if Self.isTruthyVolumeFlag(v) { return true }
+                    }
+                    if let dict, Self.isJSONDictionaryVolume(dict) { return true }
+                    return false
+                }()
+                if isVolume { continue }
             }
 
             let resolvedURL = rawURL.isEmpty ? fallbackURL : resolveURL(rawURL)
@@ -648,6 +778,7 @@ struct LegadoRuleEngine: Sendable {
         _ items: [String],
         nameRule: String,
         urlRule: String,
+        isVolumeRule: String = "",
         fallbackURL: String
     ) async throws -> [ChapterMeta] {
         let engineCopy = self
@@ -664,48 +795,76 @@ struct LegadoRuleEngine: Sendable {
                 || engineCopy.splitTopLevelRuleCombinator(nameRule, token: "&&").count > 1
             let urlHasCombinator = engineCopy.splitTopLevelRuleCombinator(urlRule, token: "||").count > 1
                 || engineCopy.splitTopLevelRuleCombinator(urlRule, token: "&&").count > 1
+            let volHasCombinator = engineCopy.splitTopLevelRuleCombinator(isVolumeRule, token: "||").count > 1
+                || engineCopy.splitTopLevelRuleCombinator(isVolumeRule, token: "&&").count > 1
             let nameJS = nameHasCombinator ? nil : engineCopy.extractJSSection(from: nameRule)
             let urlJS = urlHasCombinator ? nil : engineCopy.extractJSSection(from: urlRule)
+            let volJS = (isVolumeRule.isEmpty || volHasCombinator) ? nil : engineCopy.extractJSSection(from: isVolumeRule)
             let isSimpleName = engineCopy.isSimpleStaticJSONFieldRule(nameRule)
             let isSimpleURL = !urlRule.isEmpty && engineCopy.isSimpleStaticJSONFieldRule(urlRule)
+            let isSimpleVol = !isVolumeRule.isEmpty && engineCopy.isSimpleStaticJSONFieldRule(isVolumeRule)
             let namePath = engineCopy.stripPrefix(nameRule, prefixes: ["@json:", "json:"])
             let urlPath = engineCopy.stripPrefix(urlRule, prefixes: ["@json:", "json:"])
+            let volPath = engineCopy.stripPrefix(isVolumeRule, prefixes: ["@json:", "json:"])
+
+            func extractSimpleJSONField(_ jsonPath: String, from parsedJSON: Any) -> String {
+                if !jsonPath.contains(".") && !jsonPath.contains("[") && !jsonPath.hasPrefix("$"),
+                   let dict = parsedJSON as? [String: Any],
+                   let direct = dict[jsonPath] {
+                    return engineCopy.stringifyJSONValue(direct).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return engineCopy.resolveJSONPath(jsonPath, in: parsedJSON)
+                    .map { engineCopy.stringifyJSONValue($0) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
 
             func evalFast(_ rawRule: String, jsSplit: JSSectionSplit?, isSimpleJSON: Bool, jsonPath: String, item: String, parsedJSON: Any?, isURL: Bool) throws -> String {
                 if rawRule.isEmpty { return "" }
                 if let parsedJSON, isSimpleJSON {
-                    let val: String
-                    if !jsonPath.contains(".") && !jsonPath.contains("[") && !jsonPath.hasPrefix("$"),
-                       let dict = parsedJSON as? [String: Any],
-                       let direct = dict[jsonPath] {
-                        val = engineCopy.stringifyJSONValue(direct).trimmingCharacters(in: .whitespacesAndNewlines)
-                    } else {
-                        val = engineCopy.resolveJSONPath(jsonPath, in: parsedJSON)
-                            .map { engineCopy.stringifyJSONValue($0) }
-                            .filter { !$0.isEmpty }
-                            .joined(separator: "\n")
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
+                    let val = extractSimpleJSONField(jsonPath, from: parsedJSON)
                     return isURL ? engineCopy.resolveURL(val) : val
                 }
                 if let split = jsSplit {
-                    let session = try getSession()
-                    let jsOut: String
-                    if split.prefix.isEmpty, let parsedJSON {
-                        jsOut = try session.evaluate(script: expandJSONPathPlaceholdersInScript(split.script, content: item), jsonObject: parsedJSON)
-                    } else {
-                        var intermediate = item
-                        if !split.prefix.isEmpty {
+                    var jsOut: String
+                    if split.script.isEmpty {
+                        if split.prefix.isEmpty {
+                            jsOut = item
+                        } else if let parsedJSON, engineCopy.isSimpleStaticJSONFieldRule(split.prefix) {
+                            let prefixPath = engineCopy.stripPrefix(split.prefix, prefixes: ["@json:", "json:"])
+                            jsOut = extractSimpleJSONField(prefixPath, from: parsedJSON)
+                        } else {
                             let cleanPrefix = engineCopy.expandGetDirectives(in: engineCopy.processPutDirectives(in: split.prefix, content: item))
-                            if !cleanPrefix.isEmpty {
-                                intermediate = try engineCopy.evaluatePrefixRule(cleanPrefix, in: item, sharedSession: &sharedJSSession)
-                            }
+                            jsOut = cleanPrefix.isEmpty ? item : try engineCopy.evaluatePrefixRule(cleanPrefix, in: item, sharedSession: &sharedJSSession)
                         }
-                        jsOut = try session.evaluate(
-                            script: expandJSONPathPlaceholdersInScript(split.script, content: item),
-                            result: intermediate,
-                            parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
-                        )
+                    } else {
+                        let session = try getSession()
+                        if split.prefix.isEmpty, let parsedJSON {
+                            jsOut = try session.evaluate(script: expandJSONPathPlaceholdersInScript(split.script, content: item), jsonObject: parsedJSON)
+                        } else {
+                            var intermediate = item
+                            if !split.prefix.isEmpty {
+                                if let parsedJSON, engineCopy.isSimpleStaticJSONFieldRule(split.prefix) {
+                                    let prefixPath = engineCopy.stripPrefix(split.prefix, prefixes: ["@json:", "json:"])
+                                    intermediate = extractSimpleJSONField(prefixPath, from: parsedJSON)
+                                } else {
+                                    let cleanPrefix = engineCopy.expandGetDirectives(in: engineCopy.processPutDirectives(in: split.prefix, content: item))
+                                    if !cleanPrefix.isEmpty {
+                                        intermediate = try engineCopy.evaluatePrefixRule(cleanPrefix, in: item, sharedSession: &sharedJSSession)
+                                    }
+                                }
+                            }
+                            jsOut = try session.evaluate(
+                                script: expandJSONPathPlaceholdersInScript(split.script, content: item),
+                                result: intermediate,
+                                rawContent: item,
+                                parseResultAsJSON: parsedJSON != nil && split.prefix.isEmpty
+                            )
+                        }
+                    }
+                    if !split.innerRegexSuffix.isEmpty {
+                        jsOut = try engineCopy.evaluateRuleChainString(split.innerRegexSuffix, in: jsOut)
                     }
                     let finalOut = split.suffix.isEmpty
                         ? jsOut
@@ -732,8 +891,15 @@ struct LegadoRuleEngine: Sendable {
 
                 // Skip volume separator entries whose JS/rule intentionally returned an empty chapter URL
                 if url.isEmpty && !urlRule.isEmpty {
-                    if let dict = parsedJSON as? [String: Any],
-                       let isVol = dict["is_volume"] as? Bool, isVol {
+                    var isVol = false
+                    if !isVolumeRule.isEmpty {
+                        let volRaw = (try? evalFast(isVolumeRule, jsSplit: volJS, isSimpleJSON: isSimpleVol, jsonPath: volPath, item: item, parsedJSON: parsedJSON, isURL: false)) ?? ""
+                        isVol = Self.isTruthyVolumeFlag(volRaw)
+                    }
+                    if !isVol, let dict = parsedJSON as? [String: Any] {
+                        isVol = Self.isJSONDictionaryVolume(dict)
+                    }
+                    if isVol {
                         continue
                     }
                 }

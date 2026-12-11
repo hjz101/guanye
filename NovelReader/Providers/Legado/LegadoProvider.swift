@@ -456,6 +456,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
             listRule: ruleToc.chapterList,
             nameRule: ruleToc.chapterName,
             urlRule: ruleToc.chapterUrl,
+            isVolumeRule: ruleToc.isVolume,
             in: htmlBody,
             fallbackURL: finalURL
         )
@@ -521,6 +522,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 listRule: ruleToc.chapterList,
                 nameRule: ruleToc.chapterName,
                 urlRule: ruleToc.chapterUrl,
+                isVolumeRule: ruleToc.isVolume,
                 in: pageResp.body,
                 fallbackURL: pageResp.finalURL
             )

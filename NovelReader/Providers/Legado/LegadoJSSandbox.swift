@@ -121,12 +121,13 @@ enum LegadoJSSandbox {
     static func evaluateAsync(
         script: String,
         result: String,
+        rawContent: String? = nil,
         config: LegadoJSContextConfig,
         parseResultAsJSON: Bool = false,
         extraPrelude: String? = nil
     ) async throws -> String {
         try await runAsync(timeout: config.executionTimeout) {
-            try evaluateSync(script: script, result: result, config: config,
+            try evaluateSync(script: script, result: result, rawContent: rawContent, config: config,
                              parseResultAsJSON: parseResultAsJSON, extraPrelude: extraPrelude)
         }
     }
@@ -149,12 +150,13 @@ enum LegadoJSSandbox {
     static func evaluateSync(
         script: String,
         result: String,
+        rawContent: String? = nil,
         config: LegadoJSContextConfig,
         parseResultAsJSON: Bool = false,
         extraPrelude: String? = nil
     ) throws -> String {
         let session = try LegadoJSSession(config: config, extraPrelude: extraPrelude)
-        return try session.evaluate(script: script, result: result, parseResultAsJSON: parseResultAsJSON)
+        return try session.evaluate(script: script, result: result, rawContent: rawContent, parseResultAsJSON: parseResultAsJSON)
     }
 
     /// Creates a reusable `JSContext` with `jsLib` & bridges compiled ONCE so multi-item rules
@@ -174,9 +176,9 @@ enum LegadoJSSandbox {
             }
         }
 
-        func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+        func evaluate(script: String, result: String, rawContent: String? = nil, parseResultAsJSON: Bool = false) throws -> String {
             try LegadoExecutor.sync(worker: worker, execution: execution) {
-                try runtime.evaluate(script: script, result: result, parseResultAsJSON: parseResultAsJSON)
+                try runtime.evaluate(script: script, result: result, rawContent: rawContent, parseResultAsJSON: parseResultAsJSON)
             }
         }
 

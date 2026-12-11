@@ -714,10 +714,11 @@ extension LegadoJSSandbox {
             context.setObject(["index": index], forKeyedSubscript: "chapter" as NSString)
         }
 
-        func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+        func evaluate(script: String, result: String, rawContent: String? = nil, parseResultAsJSON: Bool = false) throws -> String {
             activeBaseUrl = initialBaseUrl
-            activeContent = result
-            context.setObject(result, forKeyedSubscript: "src" as NSString)
+            let sourceContent = rawContent ?? result
+            activeContent = sourceContent
+            context.setObject(sourceContent, forKeyedSubscript: "src" as NSString)
             if parseResultAsJSON,
                let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
                (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),

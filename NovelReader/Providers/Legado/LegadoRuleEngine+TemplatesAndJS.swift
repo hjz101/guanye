@@ -261,11 +261,23 @@ extension LegadoRuleEngine {
     struct JSSectionSplit {
         let prefix: String
         let script: String
+        let innerRegexSuffix: String
         let suffix: String
     }
 
-    /// Splits any trailing Legado `##pattern##replacement[###]` operator off a JS snippet or
-    /// template expression without touching `##` inside JS strings, template literals, comments, or `/regex/`.
+    private static func trimLeadingWhitespaceAndOuterNewlines(_ text: String) -> String {
+        var s = text
+        while let first = s.first, first.isWhitespace {
+            s.removeFirst()
+        }
+        while let last = s.last, last.isNewline {
+            s.removeLast()
+        }
+        return s
+    }
+
+    /// Splits any trailing Legado `##pattern##replacement[###]` operator (or chained `@js:` / `<js>`)
+    /// off a JS snippet or template expression without touching `##` inside JS strings, template literals, comments, or `/regex/`.
     func splitTopLevelJSRegexSuffix(_ script: String) -> (script: String, regexSuffix: String) {
         guard script.contains("##") else { return (script, "") }
         var mode = InterpolationMode.code
@@ -305,10 +317,20 @@ extension LegadoRuleEngine {
                 else if ch == "]" { regexClass = false }
                 else if ch == "/" && !regexClass { mode = .code; canEndExpression = true }
             case .code:
-                if templateDepths.isEmpty, ch == "#", next < script.endIndex, script[next] == "#" {
-                    let cleanScript = String(script[..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let regexSuffix = String(script[index...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (cleanScript, regexSuffix)
+                if templateDepths.isEmpty {
+                    let tail = script[index...]
+                    if ch == "#", next < script.endIndex, script[next] == "#" {
+                        let cleanScript = String(script[..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let regexSuffix = Self.trimLeadingWhitespaceAndOuterNewlines(String(tail))
+                        return (cleanScript, regexSuffix)
+                    }
+                    if index > script.startIndex,
+                       (tail.range(of: "@js:", options: [.caseInsensitive, .anchored]) != nil
+                        || tail.range(of: "<js>", options: [.caseInsensitive, .anchored]) != nil) {
+                        let cleanScript = String(script[..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let chainedSuffix = Self.trimLeadingWhitespaceAndOuterNewlines(String(tail))
+                        return (cleanScript, chainedSuffix)
+                    }
                 }
                 if ch == "/", next < script.endIndex, script[next] == "/" {
                     mode = .lineComment
@@ -392,15 +414,19 @@ extension LegadoRuleEngine {
 
         if let tag = tagMatch, atJSRange == nil || tag.start.lowerBound <= atJSRange!.lowerBound {
             let prefix = String(rule[..<tag.start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let script = String(rule[tag.start.upperBound..<tag.end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let suffix = String(rule[tag.end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return JSSectionSplit(prefix: prefix, script: script, suffix: suffix)
+            let rawInner = Self.trimLeadingWhitespaceAndOuterNewlines(String(rule[tag.start.upperBound..<tag.end.lowerBound]))
+            let (cleanScript, innerRegexSuffix) = splitTopLevelJSRegexSuffix(rawInner)
+            let suffix = Self.trimLeadingWhitespaceAndOuterNewlines(String(rule[tag.end.upperBound...]))
+            return JSSectionSplit(prefix: prefix, script: cleanScript, innerRegexSuffix: innerRegexSuffix, suffix: suffix)
         }
         if let range = atJSRange {
             let prefix = String(rule[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let rawScript = String(rule[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let (cleanScript, regexSuffix) = splitTopLevelJSRegexSuffix(rawScript)
-            return JSSectionSplit(prefix: prefix, script: cleanScript, suffix: regexSuffix)
+            let rawScript = Self.trimLeadingWhitespaceAndOuterNewlines(String(rule[range.upperBound...]))
+            let (cleanScript, regexOrChainedSuffix) = splitTopLevelJSRegexSuffix(rawScript)
+            if regexOrChainedSuffix.hasPrefix("##") {
+                return JSSectionSplit(prefix: prefix, script: cleanScript, innerRegexSuffix: regexOrChainedSuffix, suffix: "")
+            }
+            return JSSectionSplit(prefix: prefix, script: cleanScript, innerRegexSuffix: "", suffix: regexOrChainedSuffix)
         }
         return nil
     }
@@ -501,13 +527,17 @@ extension LegadoRuleEngine {
         let count = chars.count
         var i = 0
         var templateDepth = 0
+        var bracketDepth = 0
         var quote: Character?
         while i < count {
             let ch = chars[i]
             if let q = quote {
                 if ch == "\\" && i + 1 < count { i += 2; continue }
                 if ch == q { quote = nil }
-            } else if ch == "'" || ch == "\"" {
+            } else if ch == "\\" && i + 1 < count {
+                i += 2
+                continue
+            } else if (templateDepth > 0 || bracketDepth > 0) && (ch == "'" || ch == "\"") {
                 quote = ch
             } else if i + 1 < count && ch == "{" && chars[i + 1] == "{" {
                 templateDepth += 1
@@ -517,9 +547,13 @@ extension LegadoRuleEngine {
                 templateDepth -= 1
                 i += 2
                 continue
-            } else if templateDepth == 0 && i + 1 < count && ch == "#" && chars[i + 1] == "#" {
+            } else if templateDepth == 0 && (ch == "[" || ch == "(") {
+                bracketDepth += 1
+            } else if templateDepth == 0 && bracketDepth > 0 && (ch == "]" || ch == ")") {
+                bracketDepth -= 1
+            } else if templateDepth == 0 && bracketDepth == 0 && i + 1 < count && ch == "#" && chars[i + 1] == "#" {
                 let base = String(chars[..<i]).trimmingCharacters(in: .whitespaces)
-                let suffix = String(chars[i...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let suffix = Self.trimLeadingWhitespaceAndOuterNewlines(String(chars[i...]))
                 return (base, suffix)
             }
             i += 1
@@ -798,7 +832,10 @@ extension LegadoRuleEngine {
                 }
 
                 if let endIdx = foundEnd {
-                    let expr = String(chars[exprStart..<endIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawSlice = String(chars[exprStart..<endIdx])
+                    let expr = rawSlice.contains("##")
+                        ? Self.trimLeadingWhitespaceAndOuterNewlines(rawSlice)
+                        : rawSlice.trimmingCharacters(in: .whitespacesAndNewlines)
                     let evaluated = try evaluateTemplateExpression(
                         expr,
                         in: content,
@@ -824,7 +861,9 @@ extension LegadoRuleEngine {
         preserveNetworkPlaceholders: Bool,
         sharedSession: inout LegadoJSSandbox.LegadoJSSession?
     ) throws -> String {
-        let expr = expandGetDirectives(in: rawExpr.trimmingCharacters(in: .whitespacesAndNewlines))
+        let expr = rawExpr.contains("##")
+            ? expandGetDirectives(in: Self.trimLeadingWhitespaceAndOuterNewlines(rawExpr))
+            : expandGetDirectives(in: rawExpr.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !expr.isEmpty else { return "" }
 
         func getOrCreateSession() throws -> LegadoJSSandbox.LegadoJSSession {
@@ -839,14 +878,23 @@ extension LegadoRuleEngine {
             if !split.prefix.isEmpty {
                 intermediate = try evaluatePrefixRule(split.prefix, in: content, sharedSession: &sharedSession)
             }
-            let session = try getOrCreateSession()
-            let jsOut = try session.evaluate(
-                script: try expandJSONPathPlaceholdersInScript(split.script, content: content),
-                result: intermediate,
-                parseResultAsJSON: isJSONContent && split.prefix.isEmpty
-            )
+            var jsOut: String
+            if split.script.isEmpty {
+                jsOut = intermediate
+            } else {
+                let session = try getOrCreateSession()
+                jsOut = try session.evaluate(
+                    script: try expandJSONPathPlaceholdersInScript(split.script, content: content),
+                    result: intermediate,
+                    rawContent: content,
+                    parseResultAsJSON: isJSONContent && split.prefix.isEmpty
+                )
+            }
+            if !split.innerRegexSuffix.isEmpty {
+                jsOut = try evaluateRuleChainString(split.innerRegexSuffix, in: jsOut)
+            }
             if split.suffix.isEmpty {
-                return jsOut.trimmingCharacters(in: .whitespacesAndNewlines)
+                return split.innerRegexSuffix.isEmpty ? jsOut.trimmingCharacters(in: .whitespacesAndNewlines) : jsOut
             }
             return try evaluateString(rule: split.suffix, in: jsOut, isURL: false)
         }
@@ -922,6 +970,11 @@ extension LegadoRuleEngine {
     private func looksLikeJSExpression(_ expr: String) -> Bool {
         if hasExplicitRuleSelectorPrefix(expr) || looksLikeSelectorExtractor(expr) {
             return false
+        }
+        if (expr.hasPrefix("'") && expr.hasSuffix("'"))
+            || (expr.hasPrefix("\"") && expr.hasSuffix("\""))
+            || (expr.hasPrefix("`") && expr.hasSuffix("`")) {
+            return true
         }
         let jsMarkers = ["source.", "java.", "cookie.", "cache.", "book.", "chapter.", "baseUrl", "result", "function", "=>", "??", "(", "?", "+"]
         return jsMarkers.contains { expr.contains($0) }

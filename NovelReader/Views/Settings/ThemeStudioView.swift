@@ -63,8 +63,9 @@ struct ThemeStudioView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            // 1. Compact Sub-Header: Scope (Global | Reader) + Appearance Mode Menu
+        AnyView(
+            VStack(spacing: 12) {
+                // 1. Compact Sub-Header: Scope (Global | Reader) + Appearance Mode Menu
             HStack(spacing: 10) {
                 HStack(spacing: 3) {
                     ForEach(ThemeTargetScope.allCases) { scope in
@@ -238,6 +239,7 @@ struct ThemeStudioView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
         }
+        )
         .animation(AppMotion.snappy, value: statusBanner)
         .animation(AppMotion.snappy, value: selectedScope)
         .groupedStudyCanvas(palette)

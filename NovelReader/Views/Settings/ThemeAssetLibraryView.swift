@@ -163,33 +163,33 @@ struct ThemeAssetLibraryView: View {
                 }
 
                 if selectedFilter == .all || selectedFilter == .wallpaper {
-                    wallpaperSection
+                    AnyView(wallpaperSection)
                         .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .texture {
-                    textureSection
+                    AnyView(textureSection)
                         .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .icon {
-                    iconSection
+                    AnyView(iconSection)
                         .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .svg {
-                    svgSection
+                    AnyView(svgSection)
                         .transition(.opacity)
                 }
 
                 if selectedFilter == .all || selectedFilter == .launchAnimation {
-                    launchAnimationSection
+                    AnyView(launchAnimationSection)
                         .transition(.opacity)
-                    loadingAnimationSection
+                    AnyView(loadingAnimationSection)
                         .transition(.opacity)
                 }
 
-                storageSummaryBar
+                AnyView(storageSummaryBar)
             }
             .animation(AppMotion.snappy, value: selectedFilter)
             .animation(AppMotion.gentle, value: statusMessage)

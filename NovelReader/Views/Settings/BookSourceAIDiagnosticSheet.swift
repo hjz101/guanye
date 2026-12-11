@@ -37,7 +37,7 @@ struct BookSourceAIDiagnosticSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    inputCard
+                    AnyView(inputCard)
                     if isRunning {
                         HStack(spacing: 10) {
                             ProgressView().tint(palette.accent)
@@ -58,10 +58,10 @@ struct BookSourceAIDiagnosticSheet: View {
                             .studyCard(palette, cornerRadius: 16)
                     }
                     if let diagnosis {
-                        diagnosisResultView(diagnosis)
+                        AnyView(diagnosisResultView(diagnosis))
                     }
                     if let generatedDraft {
-                        generatedDraftView(generatedDraft)
+                        AnyView(generatedDraftView(generatedDraft))
                     }
                 }
                 .padding(16)

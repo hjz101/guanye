@@ -416,11 +416,7 @@ enum ChapterCommentParser {
                 _ = try? commentEl.remove()
             }
 
-            if let brs = try? element.select("br") {
-                for br in brs { _ = try? br.after("\n") }
-            }
-
-            let rawText = (try? element.text()) ?? ""
+            let rawText = (try? LegadoRuleEngine.extractStructuredPlainText(from: element, removingSelectors: "script, style")) ?? ((try? element.text()) ?? "")
             let lines = rawText
                 .components(separatedBy: "\n")
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

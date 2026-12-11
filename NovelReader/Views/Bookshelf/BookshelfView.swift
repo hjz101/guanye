@@ -109,13 +109,14 @@ struct BookshelfView: View {
 
     /// Unsorted group + search match set used for O(N) category counts without redundant sorting.
     private var unsortedBaseFilteredBooks: [Book] {
+        let effectiveGroup = availableGroups.contains(selectedGroup) ? selectedGroup : "全部"
         let byGroup: [Book]
-        if selectedGroup == "全部" {
+        if effectiveGroup == "全部" {
             byGroup = books
-        } else if selectedGroup == "已置顶" {
+        } else if effectiveGroup == "已置顶" {
             byGroup = books.filter(\.isPinned)
         } else {
-            byGroup = books.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == selectedGroup }
+            byGroup = books.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == effectiveGroup }
         }
 
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -164,8 +164,12 @@ extension LegadoRuleEngine {
 
         // Bare truthy check e.g. `@.isVip`
         guard let val = resolveFilterOperand(trimmed, item: item) else { return false }
+        if val is NSNull { return false }
+        if let n = val as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue }
+            return n.doubleValue != 0
+        }
         if let b = val as? Bool { return b }
-        if let n = val as? NSNumber { return n.doubleValue != 0 }
         if let s = val as? String { return !s.isEmpty }
         return true
     }
@@ -174,9 +178,10 @@ extension LegadoRuleEngine {
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.hasPrefix("@.") {
             let subPath = String(t.dropFirst(2))
-            return resolveJSONPath(subPath, in: item).first
+            let first = resolveJSONPath(subPath, in: item).first
+            return (first is NSNull) ? nil : first
         }
-        if t == "@" { return item }
+        if t == "@" { return (item is NSNull) ? nil : item }
         if (t.hasPrefix("'") && t.hasSuffix("'")) || (t.hasPrefix("\"") && t.hasSuffix("\"")) {
             return String(t.dropFirst().dropLast())
         }
@@ -188,8 +193,10 @@ extension LegadoRuleEngine {
     }
 
     private func compareFilterValues(_ lhs: Any?, _ rhs: Any?, op: String) -> Bool {
-        if lhs == nil && rhs == nil { return op == "==" }
-        guard let lhs, let rhs else { return op == "!=" }
+        let cleanLHS: Any? = (lhs is NSNull) ? nil : lhs
+        let cleanRHS: Any? = (rhs is NSNull) ? nil : rhs
+        if cleanLHS == nil && cleanRHS == nil { return op == "==" }
+        guard let lhs = cleanLHS, let rhs = cleanRHS else { return op == "!=" }
 
         if let ln = asNumericDouble(lhs), let rn = asNumericDouble(rhs) {
             switch op {
@@ -256,8 +263,14 @@ extension LegadoRuleEngine {
     }
 
     func stringifyJSONValue(_ value: Any) -> String {
+        if value is NSNull { return "" }
         if let s = value as? String { return s }
-        if let n = value as? NSNumber { return n.stringValue }
+        if let n = value as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() {
+                return n.boolValue ? "true" : "false"
+            }
+            return n.stringValue
+        }
         if JSONSerialization.isValidJSONObject(value),
            let data = try? JSONSerialization.data(withJSONObject: value),
            let s = String(data: data, encoding: .utf8) {

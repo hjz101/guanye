@@ -270,6 +270,9 @@ enum CoreTextPageRenderer {
                 }
                 let runRange = CTRunGetStringRange(run)
                 guard runRange.length > 0 else { continue }
+                // Only draw once on the non-zero-width head run, ignoring zero-width tail runs.
+                let runWidth = CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
+                guard runWidth > 0.5 else { continue }
                 let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
                 let bRect = CGRect(
                     x: startX,
@@ -381,7 +384,8 @@ enum CoreTextPageRenderer {
             for delta in [0, -1, 1, -2, 2, -3, 3, -4, 4] {
                 let candidate = baseIdx + delta
                 guard candidate >= minIdx && candidate <= maxIdx else { continue }
-                if let anchorID = attributedText.attribute(.novelCommentAnchorID, at: candidate, effectiveRange: nil) as? String {
+                if let anchorID = (attributedText.attribute(.novelCommentAnchorID, at: candidate, effectiveRange: nil) as? String)
+                    ?? (attributedText.attribute(.novelCommentBubblePayload, at: candidate, effectiveRange: nil) as? ParagraphBubbleRunPayload)?.anchorID {
                     return anchorID
                 }
             }

@@ -264,8 +264,17 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
             let desc = baseFont.fontDescriptor
             font = UIFont(descriptor: desc, size: size)
             if fontWeight != nil {
-                if let weighted = desc.withSymbolicTraits(weight.rawValue >= UIFont.Weight.semibold.rawValue ? .traitBold : []) {
-                    font = UIFont(descriptor: weighted, size: size)
+                if baseFont.familyName.hasPrefix(".") {
+                    font = UIFont.systemFont(ofSize: size, weight: weight)
+                } else if weight.rawValue >= UIFont.Weight.semibold.rawValue,
+                          let boldDesc = desc.withSymbolicTraits(desc.symbolicTraits.union(.traitBold)) {
+                    font = UIFont(descriptor: boldDesc, size: size)
+                } else {
+                    let familyDesc = UIFontDescriptor(fontAttributes: [
+                        .family: baseFont.familyName,
+                        .traits: [UIFontDescriptor.TraitKey.weight: weight]
+                    ])
+                    font = UIFont(descriptor: familyDesc, size: size)
                 }
             }
         }
@@ -450,8 +459,8 @@ enum ReaderCSSStyleSheet {
         let hasBubble = !(bubbleCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasGod = !(godCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
-        var titleBlock = hasTitle ? CSSStyleBlock() : legacyChapterTitleBlock(legacyTitle, isDark: isDark)
-        var kickerBlock = hasTitle ? defaultKickerBlock() : legacyKickerBlock(legacyTitle)
+        var titleBlock = hasTitle ? baselineChapterTitleBlock(legacyTitle) : legacyChapterTitleBlock(legacyTitle, isDark: isDark)
+        var kickerBlock = legacyKickerBlock(legacyTitle)
         if hasTitle, let css = titleCSS {
             let parsed = parse(css, defaultScope: .chapterTitle)
             applyParsed(parsed, isDark: isDark, primarySelector: ".chapter-title", primary: &titleBlock, secondaryMap: [
@@ -1242,7 +1251,7 @@ enum ReaderCSSStyleSheet {
         return b
     }
 
-    private static func legacyChapterTitleBlock(_ cfg: ChapterTitleThemeConfig, isDark: Bool) -> CSSStyleBlock {
+    private static func baselineChapterTitleBlock(_ cfg: ChapterTitleThemeConfig) -> CSSStyleBlock {
         var b = CSSStyleBlock()
         b.textAlignment = cfg.alignment.nsTextAlignment
         b.fontWeight = cfg.isBold ? .semibold : .regular
@@ -1250,6 +1259,11 @@ enum ReaderCSSStyleSheet {
         if let fam = cfg.fontFamily { b.fontFamilyName = fam.rawValue }
         b.margin.top = CGFloat(cfg.topSpacing)
         b.margin.bottom = CGFloat(cfg.bottomSpacing)
+        return b
+    }
+
+    private static func legacyChapterTitleBlock(_ cfg: ChapterTitleThemeConfig, isDark: Bool) -> CSSStyleBlock {
+        var b = baselineChapterTitleBlock(cfg)
         switch cfg.decoration {
         case .none:
             break

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// In-reader AI Reading Companion sheet: streaming recaps, follow-up questions, and a spoiler-safe
@@ -453,15 +454,49 @@ struct AIReadingCompanionSheet: View {
 
     // MARK: - Actions
 
+    private func loadChapterTextSyncIfAvailable(_ chapter: Chapter) -> String {
+        if let cached = chapter.cachedContent, !cached.isEmpty {
+            return cached
+        }
+        switch book.sourceType {
+        case .localTXT:
+            let fileURL = LocalFileStorage.normalizedTXTURL(for: book.id)
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return "" }
+            defer { try? handle.close() }
+            guard (try? handle.seek(toOffset: UInt64(max(0, chapter.byteOffset)))) != nil,
+                  let data = try? handle.read(upToCount: max(0, chapter.byteLength)),
+                  let raw = String(data: data, encoding: .utf8) else { return "" }
+            return LocalTXTProvider.cleanChapterBody(raw, title: chapter.title)
+        case .localEPUB:
+            let extractDir = LocalFileStorage.epubExtractDirectory(for: book.id).standardizedFileURL
+            let candidate = URL(fileURLWithPath: chapter.url, relativeTo: extractDir).standardizedFileURL
+            guard candidate.path.hasPrefix(extractDir.path + "/"),
+                  let data = try? Data(contentsOf: candidate),
+                  let html = try? LocalTXTProvider.decodeText(from: data),
+                  let plain = try? LocalEPUBProvider.extractPlainText(fromXHTML: html) else { return "" }
+            return plain
+        default:
+            return ""
+        }
+    }
+
     private func buildContextExcerpt() -> String {
-        let firstChapter = max(0, currentChapterIndex - max(0, min(8, store.contextChapterCount) - 1))
-        // Filter metadata before accessing cached text, which may fault large chapters into memory.
-        let previousChapters = book.sortedChapters.filter {
-            selectedMode != .chapterSummary && $0.index >= firstChapter && $0.index < currentChapterIndex
+        let sorted = book.sortedChapters
+        let upper = min(max(0, currentChapterIndex), sorted.count)
+        let firstChapter = max(0, upper - max(0, min(8, store.contextChapterCount) - 1))
+        let previousSlice = (selectedMode == .chapterSummary || firstChapter >= upper)
+            ? ArraySlice<Chapter>()
+            : sorted[firstChapter..<upper]
+        let chapterSnapshots: [AIReadingContext.ChapterExcerpt] = previousSlice.enumerated().map { offset, ch in
+            AIReadingContext.ChapterExcerpt(
+                index: firstChapter + offset,
+                title: ch.title,
+                text: loadChapterTextSyncIfAvailable(ch)
+            )
         }
         return AIReadingContext.excerpt(
             mode: selectedMode,
-            chapters: previousChapters.map { .init(index: $0.index, title: $0.title, text: $0.cachedContent ?? "") },
+            chapters: chapterSnapshots,
             currentChapterIndex: currentChapterIndex, currentChapterTitle: currentChapterTitle,
             currentReadText: currentChapterText, chapterCount: store.contextChapterCount
         )

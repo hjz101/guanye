@@ -175,6 +175,7 @@ enum AudioVoiceBoostProcessor {
         let preset: AudioTonePreset
         var sampleRate: Float = 44100
         var isFloat32: Bool = true
+        var isNonInterleaved: Bool = true
         var prevIn: [Float] = [0, 0]
         var prevOut: [Float] = [0, 0]
 
@@ -207,11 +208,12 @@ enum AudioVoiceBoostProcessor {
             prepare: { tap, _, processingFormat in
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 let st = Unmanaged<TapState>.fromOpaque(storage).takeUnretainedValue()
-                guard st.isFloat32, !st.prevIn.isEmpty else { return }
                 let sr = Float(processingFormat.pointee.mSampleRate)
                 if sr > 1000 { st.sampleRate = sr }
-                st.isFloat32 = (processingFormat.pointee.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+                let flags = processingFormat.pointee.mFormatFlags
+                st.isFloat32 = (flags & kAudioFormatFlagIsFloat) != 0
                     && processingFormat.pointee.mBitsPerChannel == 32
+                st.isNonInterleaved = (flags & kAudioFormatFlagIsNonInterleaved) != 0
                 let channels = max(1, Int(processingFormat.pointee.mChannelsPerFrame))
                 st.prevIn = [Float](repeating: 0, count: channels)
                 st.prevOut = [Float](repeating: 0, count: channels)
@@ -242,33 +244,42 @@ enum AudioVoiceBoostProcessor {
                 for (bufIdx, buffer) in abl.enumerated() {
                     guard let mData = buffer.mData else { continue }
                     let sampleCount = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
+                    guard sampleCount > 0 else { continue }
                     let samples = mData.bindMemory(to: Float.self, capacity: sampleCount)
-                    let chIdx = min(bufIdx, max(0, st.prevIn.count - 1))
-                    var lastIn = st.prevIn[chIdx]
-                    var lastOut = st.prevOut[chIdx]
+                    let strideCount = st.isNonInterleaved ? 1 : max(1, Int(buffer.mNumberChannels))
 
-                    switch st.preset {
-                    case .voiceBoost:
-                        for i in 0..<sampleCount {
-                            let x = samples[i]
-                            let hp = hpAlpha * (lastOut + x - lastIn)
-                            lastIn = x
-                            lastOut = hp
-                            samples[i] = tanhf(hp * gain) * 0.96
+                    for chOffset in 0..<strideCount {
+                        let chIdx = min(st.isNonInterleaved ? bufIdx : chOffset, max(0, st.prevIn.count - 1))
+                        var lastIn = st.prevIn[chIdx]
+                        var lastOut = st.prevOut[chIdx]
+
+                        switch st.preset {
+                        case .voiceBoost:
+                            var i = chOffset
+                            while i < sampleCount {
+                                let x = samples[i]
+                                let hp = hpAlpha * (lastOut + x - lastIn)
+                                lastIn = x
+                                lastOut = hp
+                                samples[i] = tanhf(hp * gain) * 0.96
+                                i += strideCount
+                            }
+                        case .bedtimeSoft:
+                            var i = chOffset
+                            while i < sampleCount {
+                                let x = samples[i]
+                                let lp = lastOut + lpAlpha * (x - lastOut)
+                                lastIn = x
+                                lastOut = lp
+                                samples[i] = tanhf(lp * 0.88) * 0.90
+                                i += strideCount
+                            }
+                        case .standard:
+                            break
                         }
-                    case .bedtimeSoft:
-                        for i in 0..<sampleCount {
-                            let x = samples[i]
-                            let lp = lastOut + lpAlpha * (x - lastOut)
-                            lastIn = x
-                            lastOut = lp
-                            samples[i] = tanhf(lp * 0.88) * 0.90
-                        }
-                    case .standard:
-                        break
+                        st.prevIn[chIdx] = lastIn
+                        st.prevOut[chIdx] = lastOut
                     }
-                    st.prevIn[chIdx] = lastIn
-                    st.prevOut[chIdx] = lastOut
                 }
             }
         )

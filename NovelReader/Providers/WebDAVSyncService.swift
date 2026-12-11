@@ -151,6 +151,7 @@ struct WebDAVSyncService: Sendable {
 
         var req = authorizedRequest(url: fileURL, method: "GET")
         req.setValue("0", forHTTPHeaderField: "Depth")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
@@ -167,6 +168,8 @@ struct WebDAVSyncService: Sendable {
             throw BookProviderError.networkError("读取云端版本失败（HTTP \(http.statusCode)），未执行覆盖")
         }
 
+        req.setValue(nil, forHTTPHeaderField: "Depth")
+        req.setValue(nil, forHTTPHeaderField: "Accept-Encoding")
         req.httpMethod = "PUT"
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
@@ -246,7 +249,8 @@ struct WebDAVSyncService: Sendable {
                 assetsBase64: (other.assetsBase64 ?? [:]).merging(current.assetsBase64 ?? [:]) { _, local in local }
             )
         }
-        return NovelReaderBackupPayload(schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now, books: books, bookSources: sources, replaceRules: rules, themes: themes, notes: notes, readingSessions: sessions, pendingTXTRecoveries: pending)
+        let preferences = local.preferences ?? remote.preferences
+        return NovelReaderBackupPayload(schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now, books: books, bookSources: sources, replaceRules: rules, themes: themes, notes: notes, readingSessions: sessions, pendingTXTRecoveries: pending, preferences: preferences)
     }
 
     func downloadBackup() async throws -> NovelReaderBackupPayload {

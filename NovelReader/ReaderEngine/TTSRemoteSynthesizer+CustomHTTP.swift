@@ -35,9 +35,10 @@ extension TTSRemoteSynthesizer {
         if config.isLegadoJSScript {
             // Full Legado 3.0 `@js:` / `<js>...</js>` dynamic httpTTS script
             let scriptBody: String
-            if rawTemplate.hasPrefix("@js:") {
+            if rawTemplate.range(of: "@js:", options: [.caseInsensitive, .anchored]) != nil {
                 scriptBody = String(rawTemplate.dropFirst(4))
-            } else if let s = rawTemplate.range(of: "<js>"), let e = rawTemplate.range(of: "</js>") {
+            } else if let s = rawTemplate.range(of: "<js>", options: [.caseInsensitive]),
+                      let e = rawTemplate.range(of: "</js>", options: [.caseInsensitive], range: s.upperBound..<rawTemplate.endIndex) {
                 scriptBody = String(rawTemplate[s.upperBound..<e.lowerBound])
             } else {
                 scriptBody = rawTemplate

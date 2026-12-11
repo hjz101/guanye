@@ -372,6 +372,7 @@ extension InteractiveReaderPageContainerController {
     }
 
     func runEInkFlashCommit(transition: ActiveTransition, notifyCallback: Bool) {
+        activeTransition?.isAnimatingToEnd = true
         let overlay = flashOverlayView ?? {
             let v = UIView(frame: view.bounds)
             v.isUserInteractionEnabled = false
@@ -389,8 +390,13 @@ extension InteractiveReaderPageContainerController {
         UIView.animate(withDuration: 0.055, delay: 0, options: [.curveEaseIn]) {
             overlay.alpha = 1.0
         } completion: { [weak self] _ in
-            guard let self, self.transitionEpoch == epoch, self.activeTransition != nil else { return }
+            guard let self else { return }
+            guard self.transitionEpoch == epoch, self.activeTransition != nil else {
+                self.flashOverlayView?.alpha = 0
+                return
+            }
             self.finalizeTransition(completed: true, notifyCallback: notifyCallback)
+            overlay.alpha = 1.0
             self.view.bringSubviewToFront(overlay)
             UIView.animate(withDuration: 0.065, delay: 0.01, options: [.curveEaseOut]) {
                 overlay.alpha = 0
@@ -400,6 +406,8 @@ extension InteractiveReaderPageContainerController {
 
     func finalizeTransition(completed: Bool, notifyCallback: Bool) {
         stopDisplayLink()
+        transitionEpoch &+= 1
+        flashOverlayView?.alpha = 0
         guard let transition = activeTransition else { return }
         activeTransition = nil
 

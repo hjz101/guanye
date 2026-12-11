@@ -193,8 +193,11 @@ extension ReaderView {
 
     func toggleThemeFromTapZone() {
         withAnimation(.easeInOut(duration: 0.2)) {
-            settings.theme = settings.theme.isDark ? .paper : .dark
+            let toDark = !settings.effectiveIsDark
+            settings.followThemePaperColors = false
+            settings.theme = toDark ? .dark : .paper
         }
+        viewModel?.applyTypographyChange()
     }
 
     func scheduleHideBrightnessHUD() {

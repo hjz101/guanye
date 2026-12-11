@@ -117,6 +117,83 @@ extension LegadoRuleEngine {
         return parts
     }
 
+    /// Splits top-level `||` or `&&` rule combinators safely around `<js>...</js>` blocks while stopping
+    /// at `@js:` or `##` (which consume the remainder of their branch).
+    func splitTopLevelRuleCombinator(_ text: String, token: String) -> [String] {
+        guard text.contains(token) else { return [text] }
+        var parts: [String] = []
+        var start = text.startIndex
+        var cursor = start
+        var stack: [Character] = []
+        var quote: Character?
+        var escaped = false
+
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            if escaped {
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if let activeQuote = quote {
+                if ch == activeQuote { quote = nil }
+            } else if ch == "'" || ch == "\"" {
+                quote = ch
+            } else if stack.isEmpty {
+                let tail = text[cursor...]
+                if tail.range(of: "<js>", options: [.caseInsensitive, .anchored]) != nil,
+                   let openEnd = text.index(cursor, offsetBy: 4, limitedBy: text.endIndex),
+                   let close = text.range(of: "</js>", options: [.caseInsensitive], range: openEnd..<text.endIndex) {
+                    cursor = close.upperBound
+                    continue
+                }
+                if tail.range(of: "@js:", options: [.caseInsensitive, .anchored]) != nil || tail.hasPrefix("##") {
+                    break
+                }
+                if tail.hasPrefix(token) {
+                    parts.append(String(text[start..<cursor]))
+                    cursor = text.index(cursor, offsetBy: token.count)
+                    start = cursor
+                    continue
+                }
+                if ch == "[" || ch == "(" || ch == "{" {
+                    stack.append(ch)
+                }
+            } else if ch == "[" || ch == "(" || ch == "{" {
+                stack.append(ch)
+            } else if ch == "]" || ch == ")" || ch == "}" {
+                stack.removeLast()
+            }
+            cursor = text.index(after: cursor)
+        }
+        parts.append(String(text[start...]))
+        return parts
+    }
+
+    /// Splits any trailing Legado `,{...}` request option off a URL spec so `URL(string:relativeTo:)`
+    /// does not percent-encode `,{...}` into `,%7B...%7D`.
+    static func splitURLAndRawOption(_ urlSpec: String) -> (urlPart: String, rawOptionSuffix: String) {
+        let trimmed = urlSpec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.lowercased().hasPrefix("data:"),
+              trimmed.hasSuffix("}"),
+              let optRange = trimmed.range(of: ",{") else {
+            return (trimmed, "")
+        }
+        var searchIdx: String.Index? = optRange.lowerBound
+        while let idx = searchIdx {
+            let jsonCandidate = String(trimmed[trimmed.index(after: idx)...])
+            if let data = jsonCandidate.data(using: .utf8),
+               (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) != nil {
+                return (
+                    String(trimmed[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines),
+                    "," + jsonCandidate
+                )
+            }
+            let nextStart = trimmed.index(after: idx)
+            searchIdx = trimmed.range(of: ",{", range: nextStart..<trimmed.endIndex)?.lowerBound
+        }
+        return (trimmed, "")
+    }
+
     func applyRegex(pattern: String, replacement: String, to input: String, onlyOne: Bool = false) -> String {
         guard let regex = CompiledRegexCache.regex(pattern: pattern, options: []) else {
             return onlyOne ? "" : input

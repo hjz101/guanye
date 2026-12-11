@@ -12,9 +12,15 @@ extension LegadoProvider {
         options: [.caseInsensitive]
     )
     private static let mangaImgTagRegex = try? NSRegularExpression(
-        pattern: #"<img\b[^>]*?(?:data-original|data-src|data-lazy-src|src)\s*=\s*["']([^"']+)["'][^>]*>"#,
+        pattern: #"<img\b[^>]*>"#,
         options: [.caseInsensitive]
     )
+    private static let mangaImgAttrRegexes: [NSRegularExpression] = [
+        #"\bdata-original\s*=\s*["']([^"']+)["']"#,
+        #"\bdata-src\s*=\s*["']([^"']+)["']"#,
+        #"\bdata-lazy-src\s*=\s*["']([^"']+)["']"#,
+        #"\bsrc\s*=\s*["']([^"']+)["']"#
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     private static let videoTagSrcRegex = try? NSRegularExpression(
         pattern: #"<(?:video|source)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']"#,
         options: [.caseInsensitive]
@@ -483,18 +489,30 @@ extension LegadoProvider {
             seen.insert(url.absoluteString)
             var mergedHeaders = fallbackHeaders
             for (k, v) in (parsed.option?.headers ?? [:]) { mergedHeaders[k] = v }
-            if mergedHeaders["Referer"] == nil, !baseUrl.isEmpty {
+            if !mergedHeaders.keys.contains(where: { $0.caseInsensitiveCompare("Referer") == .orderedSame }),
+               !baseUrl.isEmpty {
                 mergedHeaders["Referer"] = baseUrl
             }
             results.append(ResolvedMangaImage(index: results.count, url: url, headers: mergedHeaders))
         }
 
-        // 1. Extract `<img ...>` tags (src / data-src / data-original / data-lazy-src)
+        // 1. Extract `<img ...>` tags prioritizing lazy-load attributes (`data-original` > `data-src` > `data-lazy-src` > `src`)
         if let regex = Self.mangaImgTagRegex {
             let matches = regex.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed))
-            for m in matches where m.numberOfRanges >= 2 {
-                if let r = Range(m.range(at: 1), in: trimmed) {
-                    appendCandidate(String(trimmed[r]))
+            for m in matches {
+                guard let tagRange = Range(m.range, in: trimmed) else { continue }
+                let tag = String(trimmed[tagRange])
+                let nsTag = NSRange(tag.startIndex..., in: tag)
+                for attrRegex in Self.mangaImgAttrRegexes {
+                    if let attrMatch = attrRegex.firstMatch(in: tag, range: nsTag),
+                       attrMatch.numberOfRanges >= 2,
+                       let valRange = Range(attrMatch.range(at: 1), in: tag) {
+                        let candidate = String(tag[valRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !candidate.isEmpty && !candidate.lowercased().hasPrefix("data:") {
+                            appendCandidate(candidate)
+                            break
+                        }
+                    }
                 }
             }
         }
@@ -632,11 +650,12 @@ extension LegadoProvider {
 
     /// Fetches and extracts manga page images for a Legado manga chapter.
     func fetchMangaImages(for book: BookDescriptor, chapter: ChapterMeta) async throws -> [ResolvedMangaImage] {
-        let (raw, resolvedHeader) = try await fetchRawChapterContent(for: book, chapter: chapter)
+        let (raw, resolvedHeader, finalURL) = try await fetchRawChapterContent(for: book, chapter: chapter)
         let fallbackHeaders = Self.decodeHeaderJSON(resolvedHeader ?? source.header)
+        let effectiveBaseURL = (URL(string: finalURL)?.host != nil) ? finalURL : source.bookSourceUrl
         let images = Self.detectMangaImageURLs(
             raw,
-            baseUrl: source.bookSourceUrl,
+            baseUrl: effectiveBaseURL,
             fallbackHeaders: fallbackHeaders,
             forceManga: true
         )

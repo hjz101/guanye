@@ -129,7 +129,7 @@ struct InBookSearchSheet: View {
 
     private func highlightedSnippet(_ snippet: String, keyword: String) -> AttributedString {
         var attr = AttributedString(snippet)
-        let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let needle = settings.chineseScriptMode.convert(keyword.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !needle.isEmpty else { return attr }
         var searchStart = attr.startIndex
         while let range = attr[searchStart...].range(of: needle, options: .caseInsensitive) {
@@ -147,6 +147,7 @@ struct InBookSearchSheet: View {
         searchedOnce = true
         defer { isSearching = false }
 
+        let scriptMode = settings.chineseScriptMode
         let descriptor = BookDescriptor(book: book)
         let chapterPayload: [(position: Int, meta: ChapterMeta, cached: String?)] = chapters.enumerated().map { position, ch in
             (
@@ -176,7 +177,8 @@ struct InBookSearchSheet: View {
 
                 results.append(contentsOf: ChapterBodyText.searchMatches(
                     chapterIndex: entry.position, chapterTitle: entry.meta.title,
-                    content: text, needle: needle, limit: min(4, 120 - results.count)
+                    content: text, needle: needle, scriptMode: scriptMode,
+                    limit: min(4, 120 - results.count)
                 ))
             }
             return results

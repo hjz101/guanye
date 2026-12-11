@@ -252,6 +252,14 @@ enum AppFileImport {
         }
 
         var allBooks = inspection.extractedBooks
+        var preparedSucceeded = false
+        defer {
+            if !preparedSucceeded {
+                for item in allBooks {
+                    LocalFileStorage.deleteBookFiles(for: item.book.bookID)
+                }
+            }
+        }
         if !inspection.audioURLs.isEmpty {
             let audioBook = try await LocalAudioProvider().importAudioFiles(from: inspection.audioURLs)
             allBooks.append((audioBook, originalFileName))
@@ -266,6 +274,7 @@ enum AppFileImport {
             try? FileManager.default.removeItem(at: cleanupDir)
         }
 
+        preparedSucceeded = true
         return PreparedExternalImport(
             originalFileName: originalFileName,
             resolvedExtension: "zip",
@@ -469,9 +478,16 @@ enum AppFileImport {
 
         if !prepared.zipExtractedBooks.isEmpty || !prepared.zipExtractedAuxiliaryFiles.isEmpty {
             var bookCount = 0
-            for item in prepared.zipExtractedBooks {
-                try commitBook(item.book, originalURL: originalURL, modelContext: modelContext, fileName: item.fileName)
-                bookCount += 1
+            do {
+                for item in prepared.zipExtractedBooks {
+                    try commitBook(item.book, originalURL: originalURL, modelContext: modelContext, fileName: item.fileName)
+                    bookCount += 1
+                }
+            } catch {
+                for idx in bookCount..<prepared.zipExtractedBooks.count {
+                    LocalFileStorage.deleteBookFiles(for: prepared.zipExtractedBooks[idx].book.bookID)
+                }
+                throw error
             }
 
             var auxMessages: [String] = []
@@ -527,7 +543,13 @@ enum AppFileImport {
             modelContext.insert(Chapter(index: meta.index, title: meta.title, url: meta.url,
                 byteOffset: meta.byteOffset, byteLength: meta.byteLength, book: book))
         }
-        try modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.delete(book)
+            LocalFileStorage.deleteBookFiles(for: imported.bookID)
+            throw error
+        }
     }
 
     /// Removes temporary copies iOS places in `Documents/Inbox` after external import completes.
@@ -577,16 +599,17 @@ enum AppFileImport {
         if !fallbackExt.isEmpty { return fallbackExt }
 
         // Sniff ZIP or JSON magic bytes when filename lost its extension during sharing
-        if let handle = try? FileHandle(forReadingFrom: localURL),
-           let head = try? handle.read(upToCount: 64) {
-            try? handle.close()
-            if head.count >= 4 && head[0] == 0x50 && head[1] == 0x4B {
-                return "zip"
-            }
-            if let str = String(data: head, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               str.hasPrefix("{") || str.hasPrefix("[") {
-                return "json"
+        if let handle = try? FileHandle(forReadingFrom: localURL) {
+            defer { try? handle.close() }
+            if let head = try? handle.read(upToCount: 64) {
+                if head.count >= 4 && head[0] == 0x50 && head[1] == 0x4B {
+                    return "zip"
+                }
+                if let str = String(data: head, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   str.hasPrefix("{") || str.hasPrefix("[") {
+                    return "json"
+                }
             }
         }
         return ""

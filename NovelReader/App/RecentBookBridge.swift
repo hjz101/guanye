@@ -10,6 +10,11 @@ enum RecentBookBridge {
         UserDefaults(suiteName: suiteName)?.set(bookID.uuidString, forKey: recentBookIDKey)
     }
 
+    static func clearIfMatching(_ bookID: UUID) {
+        guard recentBookID == bookID else { return }
+        UserDefaults(suiteName: suiteName)?.removeObject(forKey: recentBookIDKey)
+    }
+
     static var recentBookID: UUID? {
         guard let raw = UserDefaults(suiteName: suiteName)?.string(forKey: recentBookIDKey) else { return nil }
         return UUID(uuidString: raw)

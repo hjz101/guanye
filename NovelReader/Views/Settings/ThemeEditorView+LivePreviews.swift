@@ -147,7 +147,7 @@ extension ThemeEditorView {
                             titleBlock: css.chapterTitle,
                             kickerBlock: css.chapterKicker,
                             baseFont: bodyUIFont,
-                            fallbackTitleSize: max(15, bodyFontSize * 1.15),
+                            fallbackTitleSize: max(13, bodyFontSize + CGFloat(titleStyle.sizeDelta)),
                             accent: accentUI,
                             ink: paperTextUI,
                             secondaryInk: secondaryInkUI,

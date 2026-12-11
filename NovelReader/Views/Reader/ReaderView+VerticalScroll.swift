@@ -25,109 +25,116 @@ extension ReaderView {
         let renderToken = vm.renderToken
         let scrollAnchor = vm.scrollAnchor
 
+        let useLazyStack = vm.verticalStyling.paragraphs.count > 48
+        @ViewBuilder
+        func chapterStackContent() -> some View {
+            Color.clear.frame(height: 1).id("vertical-chapter-top")
+
+            // CSS + SVG Driven Chapter Title Header
+            ReaderCSSChapterTitleView(
+                rawTitle: vm.currentChapterTitle,
+                splitChapterNumber: titleStyle.splitChapterNumber,
+                titleBlock: css.chapterTitle,
+                kickerBlock: css.chapterKicker,
+                baseFont: baseUIFont,
+                fallbackTitleSize: cfg.fontSize + CGFloat(titleStyle.sizeDelta),
+                accent: cfg.resolvedAccentUIColor,
+                ink: cfg.resolvedTextUIColor,
+                secondaryInk: cfg.resolvedSecondaryUIColor,
+                paper: cfg.resolvedBackgroundUIColor
+            )
+            .padding(.top, max(12, 16 + css.chapterTitle.margin.top))
+            .padding(.bottom, max(6, css.chapterTitle.margin.bottom - settings.paragraphSpacing))
+
+            ForEach(vm.verticalStyling.paragraphs) { paragraph in
+                verticalParagraphRow(
+                    paragraph: paragraph,
+                    vm: vm,
+                    cfg: cfg,
+                    bodyFont: bodyFont,
+                    accentColor: accentColor,
+                    ttsAccent: ttsAccent,
+                    bubbleFill: bubbleFill,
+                    bubbleBorder: bubbleBorder,
+                    cStyle: cStyle,
+                    anchor: paraAnchors[paragraph.id],
+                    gods: godAnchors[paragraph.id] ?? []
+                )
+                .id("para-\(paragraph.id)")
+            }
+
+            // Completion is visibility of the actual body end, not paragraph creation
+            // or chapter loading. The captured render identity rejects stale callbacks.
+            Color.clear.frame(height: 1)
+                .id(renderToken)
+                .onScrollVisibilityChange(threshold: 1) { visible in
+                    if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
+                }
+
+            // Chapter-level 本章说 customizable glass bar with inline hot comment previews
+            let chapterAnchor = vm.chapterCommentAnchor()
+            let localChapterNotes = vm.localNotes(for: -1).map(\.content)
+            let hotPreviews = vm.chapterComments.hotCommentPreviews(
+                limit: cStyle.chapterBar.previewCount,
+                localNotes: localChapterNotes
+            )
+            ChapterEndCommentsGlassCard(
+                config: cStyle.chapterBar,
+                totalCount: chapterAnchor.count,
+                previews: hotPreviews,
+                palette: palette,
+                paperColor: settings.effectiveBackgroundColor,
+                inkColor: settings.effectiveTextColor,
+                isDark: settings.effectiveIsDark
+            ) {
+                activeCommentSelection = vm.commentSelection(for: chapterAnchor)
+            }
+            .padding(.top, 14)
+
+            HStack(spacing: 14) {
+                Button {
+                    Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
+                } label: {
+                    Text("上一章")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .studyCard(palette, cornerRadius: 14)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.currentChapterIndex == 0)
+
+                Button {
+                    Task { await vm.goToNextChapter() }
+                } label: {
+                    Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至最新章")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.inkMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            vm.hasNextChapter ? palette.accent : palette.cardElevated,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(!vm.hasNextChapter)
+            }
+            .padding(.vertical, 20)
+        }
+
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
-                    Color.clear.frame(height: 1).id("vertical-chapter-top")
-
-                    // CSS + SVG Driven Chapter Title Header
-                    ReaderCSSChapterTitleView(
-                        rawTitle: vm.currentChapterTitle,
-                        splitChapterNumber: titleStyle.splitChapterNumber,
-                        titleBlock: css.chapterTitle,
-                        kickerBlock: css.chapterKicker,
-                        baseFont: baseUIFont,
-                        fallbackTitleSize: cfg.fontSize + CGFloat(titleStyle.sizeDelta),
-                        accent: cfg.resolvedAccentUIColor,
-                        ink: cfg.resolvedTextUIColor,
-                        secondaryInk: cfg.resolvedSecondaryUIColor,
-                        paper: cfg.resolvedBackgroundUIColor
-                    )
-                    .padding(.top, max(12, 16 + css.chapterTitle.margin.top))
-                    .padding(.bottom, max(6, css.chapterTitle.margin.bottom - settings.paragraphSpacing))
-
-                ForEach(vm.verticalStyling.paragraphs) { paragraph in
-                    verticalParagraphRow(
-                        paragraph: paragraph,
-                        vm: vm,
-                        cfg: cfg,
-                        bodyFont: bodyFont,
-                        accentColor: accentColor,
-                        ttsAccent: ttsAccent,
-                        bubbleFill: bubbleFill,
-                        bubbleBorder: bubbleBorder,
-                        cStyle: cStyle,
-                        anchor: paraAnchors[paragraph.id],
-                        gods: godAnchors[paragraph.id] ?? []
-                    )
-                    .id("para-\(paragraph.id)")
-                }
-
-                // Completion is visibility of the actual body end, not paragraph creation
-                // or chapter loading. The captured render identity rejects stale callbacks.
-                Color.clear.frame(height: 1)
-                    .id(renderToken)
-                    .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
-                    }
-
-                // Chapter-level 本章说 customizable glass bar with inline hot comment previews
-                let chapterAnchor = vm.chapterCommentAnchor()
-                let localChapterNotes = vm.localNotes(for: -1).map(\.content)
-                let hotPreviews = vm.chapterComments.hotCommentPreviews(
-                    limit: cStyle.chapterBar.previewCount,
-                    localNotes: localChapterNotes
+                (useLazyStack
+                    ? AnyView(LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() })
+                    : AnyView(VStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() })
                 )
-                ChapterEndCommentsGlassCard(
-                    config: cStyle.chapterBar,
-                    totalCount: chapterAnchor.count,
-                    previews: hotPreviews,
-                    palette: palette,
-                    paperColor: settings.effectiveBackgroundColor,
-                    inkColor: settings.effectiveTextColor,
-                    isDark: settings.effectiveIsDark
-                ) {
-                    activeCommentSelection = vm.commentSelection(for: chapterAnchor)
-                }
-                .padding(.top, 14)
-
-                HStack(spacing: 14) {
-                    Button {
-                        Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
-                    } label: {
-                        Text("上一章")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .studyCard(palette, cornerRadius: 14)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(vm.currentChapterIndex == 0)
-
-                    Button {
-                        Task { await vm.goToNextChapter() }
-                    } label: {
-                        Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至最新章")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.inkMuted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(
-                                vm.hasNextChapter ? palette.accent : palette.cardElevated,
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!vm.hasNextChapter)
-                }
-                .padding(.vertical, 20)
+                .padding(.leading, CGFloat(settings.leftMargin))
+                .padding(.trailing, CGFloat(settings.rightMargin))
+                .padding(.top, CGFloat(settings.topMargin))
+                .padding(.bottom, CGFloat(settings.bottomMargin))
             }
-            .padding(.leading, CGFloat(settings.leftMargin))
-            .padding(.trailing, CGFloat(settings.rightMargin))
-            .padding(.top, CGFloat(settings.topMargin))
-            .padding(.bottom, CGFloat(settings.bottomMargin))
-        }
         .id(vm.currentChapterIndex)
         .onChange(of: scrollAnchor) { _, anchor in
             scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)

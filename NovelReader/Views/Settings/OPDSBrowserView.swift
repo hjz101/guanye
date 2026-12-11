@@ -18,6 +18,7 @@ struct OPDSBrowserView: View {
     @State private var searchText = ""
     @State private var importMessage: String?
     @State private var downloadingEntryIDs: Set<String> = []
+    @State private var loadGeneration = UUID()
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -27,42 +28,44 @@ struct OPDSBrowserView: View {
     private var feedURL: URL { loadedFeedURL ?? currentURL }
 
     var body: some View {
-        StudyCanvasBackgroundView(palette: palette)
-            .ignoresSafeArea()
-            .overlay {
-                VStack(alignment: .leading, spacing: 12) {
-                    pathBar
-                    if isLoading {
-                        HStack(spacing: 8) {
-                            ProgressView().tint(palette.accent)
-                            Text("正在读取目录…").font(.caption).foregroundStyle(palette.inkSecondary)
-                        }
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette)
+                .ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 12) {
+                pathBar
+                if isLoading {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(palette.accent)
+                        Text("正在读取目录…").font(.caption).foregroundStyle(palette.inkSecondary)
                     }
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(palette.accent)
-                            .padding(12)
-                            .studyCard(palette, cornerRadius: 12, elevated: true)
-                    }
-                    if let feed {
-                        if let template = feed.searchTemplate {
-                            searchField(template: template)
-                        }
-                        entryList(feed)
-                    }
-                    if let importMessage {
-                        Text(importMessage)
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                    Spacer(minLength: 0)
                 }
-                .padding(16)
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(palette.accent)
+                        .padding(12)
+                        .studyCard(palette, cornerRadius: 12, elevated: true)
+                }
+                if let feed {
+                    if let template = feed.searchTemplate {
+                        searchField(template: template)
+                    }
+                    entryList(feed)
+                }
+                if let importMessage {
+                    Text(importMessage)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                Spacer(minLength: 0)
             }
-            .navigationTitle(catalog.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .task { await load(url: currentURL) }
+            .padding(16)
+        }
+        .navigationTitle(catalog.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .task { await load(url: currentURL) }
     }
 
     private var pathBar: some View {
@@ -175,15 +178,25 @@ struct OPDSBrowserView: View {
     }
 
     private func load(url: URL, appendToStack: Bool = true) async {
+        let generation = UUID()
+        loadGeneration = generation
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if loadGeneration == generation {
+                isLoading = false
+            }
+        }
         do {
             let credentials = try OPDSCredentials.read(for: catalog)
             let result = try await OPDSClient.fetchFeed(url: url, username: credentials?.username, password: credentials?.password, credentialOrigin: catalog.url)
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             feed = result
             loadedFeedURL = result.sourceURL ?? url
+        } catch is CancellationError {
+            return
         } catch {
+            guard loadGeneration == generation else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -231,87 +244,89 @@ struct OPDSCatalogListView: View {
     }
 
     var body: some View {
-        StudyCanvasBackgroundView(palette: palette)
-            .ignoresSafeArea()
-            .overlay {
-                VStack(alignment: .leading, spacing: 12) {
-                    StudyPageHeader(subtitle: "Calibre-Web · Komga · Kavita", title: "私有书库 OPDS", palette: palette)
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette)
+                .ignoresSafeArea()
 
-                    if store.catalogs.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "server.rack")
-                                .font(.largeTitle)
-                                .foregroundStyle(palette.inkMuted)
-                            Text("还没有添加书库。输入 NAS 上 OPDS 服务的 HTTPS 地址即可开始。")
-                                .font(.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(30)
-                        .studyCard(palette)
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 10) {
-                                ForEach(store.catalogs) { catalog in
-                                    NavigationLink {
-                                        OPDSBrowserView(catalog: catalog)
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Image(systemName: "books.vertical")
-                                                .foregroundStyle(palette.accent)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(catalog.name)
-                                                    .font(.bookSerif(size: 14, weight: .semibold))
-                                                    .foregroundStyle(palette.inkPrimary)
-                                                Text(catalog.url.host ?? catalog.url.absoluteString)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(palette.inkMuted)
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption.weight(.semibold))
+            VStack(alignment: .leading, spacing: 12) {
+                StudyPageHeader(subtitle: "Calibre-Web · Komga · Kavita", title: "私有书库 OPDS", palette: palette)
+
+                if store.catalogs.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "server.rack")
+                            .font(.largeTitle)
+                            .foregroundStyle(palette.inkMuted)
+                        Text("还没有添加书库。输入 NAS 上 OPDS 服务的 HTTPS 地址即可开始。")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(30)
+                    .studyCard(palette)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(store.catalogs) { catalog in
+                                NavigationLink {
+                                    OPDSBrowserView(catalog: catalog)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "books.vertical")
+                                            .foregroundStyle(palette.accent)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(catalog.name)
+                                                .font(.bookSerif(size: 14, weight: .semibold))
+                                                .foregroundStyle(palette.inkPrimary)
+                                            Text(catalog.url.host ?? catalog.url.absoluteString)
+                                                .font(.caption2)
                                                 .foregroundStyle(palette.inkMuted)
+                                                .lineLimit(1)
                                         }
-                                        .padding(13)
-                                        .padding(.trailing, 44)
-                                        .studyCard(palette, cornerRadius: 12)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.inkMuted)
+                                    }
+                                    .padding(13)
+                                    .padding(.trailing, 44)
+                                    .studyCard(palette, cornerRadius: 12)
+                                }
+                                .buttonStyle(.plain)
+                                .overlay(alignment: .trailing) {
+                                    Button(role: .destructive) { store.remove(id: catalog.id) } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .overlay(alignment: .trailing) {
-                                        Button(role: .destructive) { store.remove(id: catalog.id) } label: {
-                                            Image(systemName: "trash")
-                                                .font(.system(size: 14, weight: .semibold))
-                                                .foregroundStyle(palette.inkSecondary)
-                                                .frame(width: 44, height: 44)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("删除书库")
-                                    }
-                                    .contextMenu {
-                                        Button(role: .destructive) { store.remove(id: catalog.id) } label: {
-                                            Label("删除", systemImage: "trash")
-                                        }
+                                    .accessibilityLabel("删除书库")
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) { store.remove(id: catalog.id) } label: {
+                                        Label("删除", systemImage: "trash")
                                     }
                                 }
                             }
                         }
                     }
-
-                    Button("添加 OPDS 书库") { showEditor = true }
-                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-                        .frame(maxWidth: .infinity)
-                    Spacer(minLength: 0)
                 }
-                .padding(16)
+
+                Button("添加 OPDS 书库") { showEditor = true }
+                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                    .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
             }
-            .navigationTitle("私有书库")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showEditor) {
-                OPDSCatalogEditor(store: store, existing: nil)
-            }
+            .padding(16)
+        }
+        .navigationTitle("私有书库")
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .sheet(isPresented: $showEditor) {
+            OPDSCatalogEditor(store: store, existing: nil)
+        }
     }
 }
 

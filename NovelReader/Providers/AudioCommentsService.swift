@@ -230,15 +230,23 @@ enum AudioCommentsService {
         }
         let query = queryParts.joined(separator: "&")
 
-        guard let url = URL(string: "\(baseURL.absoluteString)/comment?\(query)") else { return nil }
+        guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
+        comps.fragment = nil
+        let cleanBasePath = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        comps.path = cleanBasePath.isEmpty ? "/comment" : "/\(cleanBasePath)/comment"
+        comps.percentEncodedQuery = query
+        guard let url = comps.url else { return nil }
+
         var req = URLRequest(url: url, timeoutInterval: 4.5)
         req.setValue(mobileUserAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+        if url.scheme?.lowercased() == "https",
+           let token = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        guard let (data, response) = try? await session.data(for: req),
+        guard let (data, response) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               let parsed = parseGenericOrXimalayaPayload(data, page: page, providerLabel: "书源接口"),

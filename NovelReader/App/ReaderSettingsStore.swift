@@ -579,8 +579,8 @@ final class ReaderSettingsStore {
 
     func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
         let pack = readerActivePack
+        let isPaperDark = effectiveIsDark
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
-        let preset = pack.typographyPreset
         let topInset = CGFloat(min(max(36 + topMargin, 36), 110))
         let bottomInset = CGFloat(min(max(28 + bottomMargin, 28), 104))
         let resolvedLetterSpacing = CGFloat(letterSpacing)
@@ -616,8 +616,8 @@ final class ReaderSettingsStore {
             chapterTitleCSS: pack.chapterTitleCSS,
             commentBubbleCSS: pack.commentBubbleCSS,
             godCommentCSS: pack.godCommentCSS,
-            themeAccentHex: UIColor(AppSkinPalette.palette(for: pack, colorScheme: baseIsDark ? .dark : .light).accent).hexString,
-            paperBackgroundImageFilename: eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: baseIsDark),
+            themeAccentHex: UIColor(AppSkinPalette.palette(for: pack, colorScheme: isPaperDark ? .dark : .light).accent).hexString,
+            paperBackgroundImageFilename: eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: isPaperDark),
             paperBackgroundBlur: eInkPaper ? 0 : pack.readerPaper.backgroundBlur,
             paperBackgroundTileMode: eInkPaper ? false : pack.readerPaper.backgroundTileMode,
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,

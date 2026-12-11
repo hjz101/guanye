@@ -34,6 +34,12 @@ struct LocalAudioProvider: Sendable {
         }
 
         let bookDir = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
+        var importedSuccessfully = false
+        defer {
+            if !importedSuccessfully {
+                LocalFileStorage.deleteBookFiles(for: bookID, root: storageRoot)
+            }
+        }
         var copiedTracks: [(relName: String, destURL: URL, originalStem: String)] = []
         copiedTracks.reserveCapacity(validURLs.count)
 
@@ -126,6 +132,7 @@ struct LocalAudioProvider: Sendable {
             return "本地有声书 · 共 \(chapters.count) 集"
         }()
 
+        importedSuccessfully = true
         return ImportedLocalBook(
             bookID: bookID,
             title: resolvedBookTitle,
@@ -223,8 +230,10 @@ struct LocalAudioProvider: Sendable {
         var metas: [ChapterMeta] = []
         metas.reserveCapacity(groups.count)
         for (idx, group) in groups.enumerated() {
-            let startSecs = max(0, CMTimeGetSeconds(group.timeRange.start))
-            let durSecs = max(0, CMTimeGetSeconds(group.timeRange.duration))
+            let rawStart = CMTimeGetSeconds(group.timeRange.start)
+            let rawDur = CMTimeGetSeconds(group.timeRange.duration)
+            let startSecs = rawStart.isFinite ? min(max(0, rawStart), Double(Int32.max)) : 0
+            let durSecs = rawDur.isFinite ? min(max(0, rawDur), Double(Int32.max)) : 0
             var title = "第 \(idx + 1) 节"
             for item in group.items where item.commonKey == .commonKeyTitle {
                 if let s = try? await item.load(.stringValue), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

@@ -2,21 +2,46 @@ import AppIntents
 import Foundation
 import UIKit
 
+/// In-process @MainActor relay delivering Siri / Shortcuts `AppIntentRoute` URLs to `MainTabView`'s
+/// privacy-guarded `DeepLinkIngress` when `openAppWhenRun = true` foregrounds the app.
+@MainActor
+final class AppIntentRouteRelay {
+    static let shared = AppIntentRouteRelay()
+    static let didEnqueueRoute = Notification.Name("NovelReader.AppIntentRouteRelay.didEnqueueRoute")
+
+    private var pendingURLs: [URL] = []
+
+    func enqueue(_ url: URL) {
+        pendingURLs.append(url)
+        if self === Self.shared {
+            NotificationCenter.default.post(name: Self.didEnqueueRoute, object: nil)
+        }
+    }
+
+    func drain() -> [URL] {
+        guard !pendingURLs.isEmpty else { return [] }
+        let urls = pendingURLs
+        pendingURLs.removeAll()
+        return urls
+    }
+}
+
 /// Shortcuts/Siri: resume the last book. Navigation goes through the app's guarded deep-link ingress.
 struct ResumeReadingIntent: AppIntent {
     static let title: LocalizedStringResource = "继续阅读"
     static let description = IntentDescription("打开最近阅读的书籍，隐私锁激活时会先要求解锁")
+    static let openAppWhenRun: Bool = true
 
     static var parameterSummary: some ParameterSummary {
         Summary("继续阅读最近一本书")
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let bookID = RecentBookBridge.recentBookID else {
             return .result(dialog: "还没有最近阅读的书籍")
         }
-        try? await OpenURLIntent(AppIntentRoute.openBook(id: bookID)).perform()
+        AppIntentRouteRelay.shared.enqueue(AppIntentRoute.openBook(id: bookID))
         return .result(dialog: "正在打开最近阅读的书籍")
     }
 }
@@ -25,14 +50,15 @@ struct ResumeReadingIntent: AppIntent {
 struct ResumeListeningIntent: AppIntent {
     static let title: LocalizedStringResource = "继续听书"
     static let description = IntentDescription("打开听书播放器，隐私锁激活时会先要求解锁")
+    static let openAppWhenRun: Bool = true
 
     static var parameterSummary: some ParameterSummary {
         Summary("继续听书")
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult {
-        try? await OpenURLIntent(AppIntentRoute.resumeAudio()).perform()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        AppIntentRouteRelay.shared.enqueue(AppIntentRoute.resumeAudio())
         return .result(dialog: "正在打开听书播放器")
     }
 }
@@ -41,6 +67,7 @@ struct ResumeListeningIntent: AppIntent {
 struct ToggleAppearanceIntent: AppIntent {
     static let title: LocalizedStringResource = "切换日夜外观"
     static let description = IntentDescription("在暖亚麻与胡桃木外观之间切换")
+    static let openAppWhenRun: Bool = true
 
     @Parameter(title: "目标外观", description: "选择浅色或深色；留空则按当前外观反转")
     var target: AppearanceTarget?
@@ -60,7 +87,7 @@ struct ToggleAppearanceIntent: AppIntent {
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         let isDark: Bool
         if let target {
             isDark = (target == ToggleAppearanceIntent.AppearanceTarget.dark)
@@ -79,7 +106,7 @@ struct ToggleAppearanceIntent: AppIntent {
             }
             isDark = !currentlyDark
         }
-        try? await OpenURLIntent(AppIntentRoute.toggleAppearance(isDark: isDark)).perform()
+        AppIntentRouteRelay.shared.enqueue(AppIntentRoute.toggleAppearance(isDark: isDark))
         return .result(dialog: isDark ? "已切换到胡桃木外观" : "已切换到暖亚麻外观")
     }
 }

@@ -67,28 +67,65 @@ extension LegadoRuleEngine {
         }
     }
 
-    private func extractCleanText(from element: Element) throws -> String {
-        guard let clone = element.copy() as? Element else {
-            return try element.text()
+    static func extractStructuredPlainText(from root: Element, removingSelectors: String = "script, style") throws -> String {
+        guard let clone = root.copy() as? Element else {
+            return try root.text().trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        try clone.select("script, style").remove()
-        for br in try clone.select("br") {
-            try br.after("\n")
+        if !removingSelectors.isEmpty {
+            _ = try? clone.select(removingSelectors).remove()
         }
-        let blocks = try clone.select("p, div")
-        if blocks.size() > 1 {
-            var lines: [String] = []
-            for block in blocks {
-                if try block.select("p, div").size() <= 1 {
-                    let t = try block.text().trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !t.isEmpty { lines.append(t) }
-                }
+
+        let blockTags: Set<String> = [
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "p", "div", "li", "blockquote", "pre",
+            "section", "article", "header", "footer", "tr", "dt", "dd"
+        ]
+        var paragraphs: [String] = []
+        var buffer = ""
+
+        func flushBuffer() {
+            let collapsed = buffer
+                .replacingOccurrences(of: "\u{00A0}", with: " ")
+                .replacingOccurrences(of: #"[ \t\r\n]+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !collapsed.isEmpty {
+                paragraphs.append(collapsed)
             }
-            if !lines.isEmpty {
-                return lines.joined(separator: "\n")
+            buffer = ""
+        }
+
+        func walk(_ node: Node) {
+            if let textNode = node as? TextNode {
+                buffer.append(textNode.getWholeText())
+                return
             }
+            guard let el = node as? Element else { return }
+            let tag = el.tagName().lowercased()
+            if tag == "br" {
+                flushBuffer()
+                return
+            }
+            let isBlock = blockTags.contains(tag)
+            if isBlock { flushBuffer() }
+            for child in el.getChildNodes() {
+                walk(child)
+            }
+            if isBlock { flushBuffer() }
+        }
+
+        for child in clone.getChildNodes() {
+            walk(child)
+        }
+        flushBuffer()
+
+        if !paragraphs.isEmpty {
+            return paragraphs.joined(separator: "\n")
         }
         return try clone.text().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func extractCleanText(from element: Element) throws -> String {
+        try Self.extractStructuredPlainText(from: element, removingSelectors: "script, style")
     }
 
     private func isTerminalAttributeToken(_ token: String) -> Bool {
@@ -129,7 +166,7 @@ extension LegadoRuleEngine {
         var step = rawStep
         var excludeIndices: Set<Int> = []
 
-        if let bangIdx = step.firstIndex(of: "!") {
+        if let bangIdx = Self.findTopLevelExcludeBang(in: step) {
             let suffix = String(step[step.index(after: bangIdx)...])
             step = String(step[..<bangIdx])
             for token in suffix.components(separatedBy: CharacterSet(charactersIn: ":,")) {
@@ -162,6 +199,44 @@ extension LegadoRuleEngine {
 
         let (core, index) = splitTrailingIndex(step)
         return (core, index, excludeIndices)
+    }
+
+    /// Finds Legado's trailing `!<index>([:,]<index>)*` exclusion modifier only outside `[...]` / `(...)` / quotes,
+    /// so valid CSS inequality attribute selectors like `a[href!="#"]` remain intact.
+    private static func findTopLevelExcludeBang(in step: String) -> String.Index? {
+        var cursor = step.startIndex
+        var bracketDepth = 0
+        var parenDepth = 0
+        var quote: Character?
+        var escaped = false
+        while cursor < step.endIndex {
+            let ch = step[cursor]
+            if escaped {
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if let q = quote {
+                if ch == q { quote = nil }
+            } else if ch == "'" || ch == "\"" {
+                quote = ch
+            } else if ch == "[" {
+                bracketDepth += 1
+            } else if ch == "]" {
+                bracketDepth = max(0, bracketDepth - 1)
+            } else if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                parenDepth = max(0, parenDepth - 1)
+            } else if ch == "!" && bracketDepth == 0 && parenDepth == 0 {
+                let tail = step[step.index(after: cursor)...].trimmingCharacters(in: .whitespaces)
+                if !tail.isEmpty,
+                   tail.allSatisfy({ $0.isNumber || $0 == "-" || $0 == ":" || $0 == "," || $0.isWhitespace }) {
+                    return cursor
+                }
+            }
+            cursor = step.index(after: cursor)
+        }
+        return nil
     }
 
     private func splitTrailingIndex(_ text: String) -> (core: String, index: Int?) {

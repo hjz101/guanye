@@ -89,6 +89,7 @@ struct DiscoverHardcoverThumb: View {
     let title: String
     let author: String
     let coverURL: String?
+    var referer: String? = nil
     var badge: String? = nil
     let palette: AppSkinPalette
     var compact: Bool = false
@@ -157,7 +158,7 @@ struct DiscoverHardcoverThumb: View {
     @ViewBuilder
     private var coverSurface: some View {
         if let coverURL, !coverURL.isEmpty {
-            CachedCoverImage(urlString: coverURL) {
+            CachedCoverImage(urlString: coverURL, referer: referer) {
                 clothFallback
             }
         } else {

@@ -6,6 +6,29 @@ extension TTSPlayer {
 
     // MARK: - Sleep Timer (with Smooth 10s Volume Fade-Out)
 
+    var activeSleepFadeVolume: Float {
+        if case .countdown(let remaining) = sleepTimerMode, remaining > 0, remaining <= 10 {
+            return max(0.05, Float(remaining) / 10.0)
+        }
+        return 1.0
+    }
+
+    func persistProseProgressIfNeeded() {
+        guard !isAudioStreamMode,
+              let book = activeBook,
+              !paragraphs.isEmpty,
+              currentParagraphIndex > 0,
+              paragraphs.indices.contains(currentParagraphIndex) else { return }
+        // paragraphs[0] is chapter title when present; compute approximate UTF-16 offset into body prose.
+        let precedingLength = paragraphs[1..<currentParagraphIndex].reduce(0) { $0 + $1.utf16.count + 1 }
+        if book.currentChapterIndex == currentChapterIndex && precedingLength > 0 {
+            book.currentCharOffset = precedingLength
+            book.updateUnreadProgress(position: currentChapterIndex, finishedChapter: false)
+            book.lastReadAt = environment.now()
+            try? boundModelContext?.save()
+        }
+    }
+
     func setSleepTimer(minutes: Int?) {
         cancelSleepTimer()
         guard let minutes, minutes > 0 else { return }

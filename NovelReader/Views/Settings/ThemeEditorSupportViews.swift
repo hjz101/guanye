@@ -312,20 +312,28 @@ struct ThemeFullscreenReaderPreview: View {
 
     var body: some View {
         let cfg = settings.typographyConfig
+        let typo = pack.typographyPreset ?? settings.currentTypographyPreset()
+        let bodyFontSize = CGFloat(min(max(typo.fontSize, 13), 32))
+        let lineSpace = CGFloat(min(max(typo.lineSpacing, 4), 24))
+        let paraSpace = CGFloat(min(max(typo.paragraphSpacing, 4), 32))
+        let leftPad = CGFloat(min(max(typo.resolvedLeftMargin, 8), 60))
+        let rightPad = CGFloat(min(max(typo.resolvedRightMargin, 8), 60))
+        let topPad = CGFloat(min(max(typo.verticalMarginTop, 0), 60))
+        let bottomPad = CGFloat(min(max(typo.verticalMarginBottom, 0), 60))
+        let kerning = CGFloat(min(max(typo.letterSpacing, -1), 6))
+        let bodyUIFont: UIFont = {
+            if let ps = typo.customFontPostScriptName, !ps.isEmpty, let f = UIFont(name: ps, size: bodyFontSize) {
+                return f
+            }
+            return typo.fontFamily.uiFont(size: bodyFontSize, weight: .regular)
+        }()
         let titleStyle = pack.chapterTitle
         let cStyle = pack.commentStyle
         let hf = pack.headerFooter
         let accent = previewPalette.accent
-        let titleColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? paperTextColor
         let dialogueColor = pack.readerPaper.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
         let marginColor = paperTextColor.opacity(min(max(hf.opacity, 0.2), 0.95))
-        let split = titleStyle.splitChapterNumber
-            ? ChapterTitleThemeConfig.splitHeading("第十二章 朱雀街的灯笼")
-            : (kicker: nil as String?, mainTitle: "第十二章 朱雀街的灯笼")
-        let titleWeight: UIFont.Weight = titleStyle.isBold ? .semibold : .regular
-        let titleFontSize = cfg.fontSize + CGFloat(titleStyle.sizeDelta)
-        let titleUIFont = titleStyle.fontFamily?.uiFont(size: titleFontSize, weight: titleWeight)
-            ?? cfg.resolvedUIFont(size: titleFontSize, weight: titleWeight)
+        let titleFontSize = max(13, bodyFontSize + CGFloat(titleStyle.sizeDelta))
         let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
 
         let paragraphs = [
@@ -385,11 +393,12 @@ struct ThemeFullscreenReaderPreview: View {
                         Rectangle().fill(marginColor.opacity(0.32)).frame(height: 0.6)
                     }
                 }
-                .padding(.horizontal, CGFloat(settings.horizontalMargin))
+                .padding(.leading, leftPad)
+                .padding(.trailing, rightPad)
                 .padding(.top, 10)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: CGFloat(settings.paragraphSpacing)) {
+                    VStack(alignment: .leading, spacing: paraSpace) {
                         // Chapter Title (CSS + SVG)
                         let css = pack.resolvedReaderCSS(isDark: isDark)
                         let accentUI = UIColor(accent)
@@ -400,19 +409,19 @@ struct ThemeFullscreenReaderPreview: View {
                             splitChapterNumber: titleStyle.splitChapterNumber,
                             titleBlock: css.chapterTitle,
                             kickerBlock: css.chapterKicker,
-                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            baseFont: bodyUIFont,
                             fallbackTitleSize: titleFontSize,
                             accent: accentUI,
                             ink: inkUI,
                             secondaryInk: inkUI.withAlphaComponent(0.62),
                             paper: paperUI
                         )
-                        .padding(.top, max(10, css.chapterTitle.margin.top + 12))
-                        .padding(.bottom, max(6, css.chapterTitle.margin.bottom - CGFloat(settings.paragraphSpacing)))
+                        .padding(.top, max(10, css.chapterTitle.margin.top + 12 + topPad * 0.4))
+                        .padding(.bottom, max(6, css.chapterTitle.margin.bottom - paraSpace))
 
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
                             let useDropCap = (idx == 0 && titleStyle.dropCapEnabled)
-                            let raw = (useDropCap || !settings.firstLineIndentEnabled ? "" : "　　") + para
+                            let raw = (useDropCap || !typo.firstLineIndentEnabled ? "" : "　　") + para
                             let styled: AttributedString = {
                                 var a = AttributedString(raw)
                                 if let dialogueColor {
@@ -426,8 +435,8 @@ struct ThemeFullscreenReaderPreview: View {
                                 if useDropCap, let second = raw.index(raw.startIndex, offsetBy: 1, limitedBy: raw.endIndex),
                                    let s = AttributedString.Index(raw.startIndex, within: a),
                                    let e = AttributedString.Index(second, within: a) {
-                                    let capFont = titleStyle.fontFamily?.uiFont(size: cfg.fontSize * 1.52, weight: .bold)
-                                        ?? cfg.resolvedUIFont(size: cfg.fontSize * 1.52, weight: .bold)
+                                    let capFont = titleStyle.fontFamily?.uiFont(size: bodyFontSize * 1.52, weight: .bold)
+                                        ?? cfg.resolvedUIFont(size: bodyFontSize * 1.52, weight: .bold)
                                     a[s..<e].font = Font(capFont)
                                     a[s..<e].foregroundColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
                                 }
@@ -435,8 +444,9 @@ struct ThemeFullscreenReaderPreview: View {
                             }()
 
                             Text(styled)
-                                .font(Font(cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular)))
-                                .lineSpacing(CGFloat(settings.lineSpacing))
+                                .font(Font(bodyUIFont))
+                                .kerning(kerning)
+                                .lineSpacing(lineSpace)
                                 .foregroundStyle(paperTextColor)
                         }
 
@@ -446,7 +456,7 @@ struct ThemeFullscreenReaderPreview: View {
                             containerBlock: css.godComment,
                             tagBlock: css.godCommentTag,
                             textBlock: css.godCommentText,
-                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            baseFont: bodyUIFont,
                             accent: UIColor(accent),
                             ink: UIColor(paperTextColor),
                             secondaryInk: UIColor(paperTextColor).withAlphaComponent(0.62),
@@ -463,8 +473,9 @@ struct ThemeFullscreenReaderPreview: View {
                         )
                         .padding(.top, 10)
                     }
-                    .padding(.horizontal, CGFloat(settings.horizontalMargin))
-                    .padding(.bottom, 80)
+                    .padding(.leading, leftPad)
+                    .padding(.trailing, rightPad)
+                    .padding(.bottom, 80 + bottomPad)
                 }
 
                 // Footer Margin
@@ -479,7 +490,8 @@ struct ThemeFullscreenReaderPreview: View {
                 .font(.system(size: CGFloat(hf.fontSize), design: .monospaced))
                 .foregroundStyle(marginColor)
                 .lineLimit(1)
-                .padding(.horizontal, CGFloat(settings.horizontalMargin))
+                .padding(.leading, leftPad)
+                .padding(.trailing, rightPad)
                 .padding(.bottom, 10)
             }
 

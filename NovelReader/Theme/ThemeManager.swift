@@ -454,6 +454,8 @@ final class ThemeManager {
         if remainingBindings.count != bookThemeBindings.count {
             bookThemeBindings = remainingBindings
         }
+        LaunchAnimationStore.shared.bindAnimation(nil, forThemePackID: id)
+        LoadingAnimationStore.shared.bindAnimation(nil, forThemePackID: id)
         pruneUnreferencedAssets()
         return true
     }
@@ -666,6 +668,9 @@ final class ThemeManager {
         fontDirectory: URL? = nil,
         fontDefaults: UserDefaults = .standard
     ) throws -> ThemeArchiveImportResult {
+        guard !storageReadFailed, !hasUnrecoveredPacks else {
+            throw persistenceFailure
+        }
         let store = assetStore ?? self.assetStore
         let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
         let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared

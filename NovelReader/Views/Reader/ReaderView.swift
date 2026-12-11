@@ -79,7 +79,7 @@ struct ReaderView: View {
     @State var verticalParagraphVisibility = ReaderVerticalParagraphVisibility()
 
     var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        settings.readerPalette
     }
 
     init(
@@ -106,14 +106,18 @@ struct ReaderView: View {
                 // PDF has its own PDFKit-based reader, Eye Care overlay, and reading-session recorder.
                 PDFReaderView(book: book, initialPageIndex: localSearchTarget?.chapterIndex ?? jumpToChapterIndex)
                     .onAppear {
-                        RecentBookBridge.remember(book.id)
+                        if book.isInBookshelf {
+                            RecentBookBridge.remember(book.id)
+                        }
                     }
             } else {
                 AnyView(readerRootStage)
                     .eyeCareDisplay(eyeCare, surface: .reader)
                     .onAppear {
                         isReaderVisible = true
-                        RecentBookBridge.remember(book.id)
+                        if book.isInBookshelf {
+                            RecentBookBridge.remember(book.id)
+                        }
                         updateReadingSession()
                         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
                         AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.pageTurnMode.rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
@@ -147,8 +151,12 @@ struct ReaderView: View {
                         if let vm = viewModel { syncVolumeMonitor(vm: vm) }
                     }
                     .onChange(of: scenePhase) { _, phase in
-                        if phase != .active { volumeMonitor.stop() }
-                        else if let vm = viewModel { syncVolumeMonitor(vm: vm) }
+                        if phase != .active {
+                            volumeMonitor.stop()
+                            viewModel?.flushProgressSave(updateLastReadAt: true)
+                        } else if let vm = viewModel {
+                            syncVolumeMonitor(vm: vm)
+                        }
                     }
                     .onChange(of: ttsPlayer.isActive) { _, _ in
                         if let vm = viewModel { syncVolumeMonitor(vm: vm) }
@@ -231,14 +239,40 @@ struct ReaderView: View {
                     HStack(spacing: 10) {
                         if !vm.currentChapterText.isEmpty {
                             Button("关闭") {
-                                vm.errorMessage = nil
+                                vm.dismissChapterError()
                             }
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(palette.inkSecondary)
                             .padding(.horizontal, 16)
-                            .frame(minHeight: 38)
+                            .frame(minWidth: 44, minHeight: 40)
                             .background(palette.cardElevated, in: Capsule())
                             .buttonStyle(.plain)
+                        } else {
+                            Button("返回") {
+                                if !book.isInBookshelf {
+                                    showPreviewShelfPrompt = true
+                                } else {
+                                    dismiss()
+                                }
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 16)
+                            .frame(minWidth: 44, minHeight: 40)
+                            .background(palette.cardElevated, in: Capsule())
+                            .buttonStyle(.plain)
+
+                            if book.isOnlineNovel {
+                                Button("换源") {
+                                    showSourceSwitch = true
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(minWidth: 44, minHeight: 40)
+                                .background(palette.cardElevated, in: Capsule())
+                                .buttonStyle(.plain)
+                            }
                         }
                         Button("重试") {
                             Task {

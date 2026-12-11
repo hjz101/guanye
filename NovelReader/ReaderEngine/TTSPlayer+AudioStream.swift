@@ -614,7 +614,7 @@ extension TTSPlayer {
         item: AVPlayerItem,
         player: TTSPlayer
     ) -> NSKeyValueObservation {
-        item.observe(\.status, options: [.new]) { [weak player] observedItem, _ in
+        item.observe(\.status, options: [.initial, .new]) { [weak player] observedItem, _ in
             let status = observedItem.status
             let durationSec = CMTimeGetSeconds(observedItem.duration)
             let errDesc = observedItem.error?.localizedDescription
@@ -644,7 +644,7 @@ extension TTSPlayer {
                     // byteLength 明显短于整段 asset：这是从 0 开始的分段，而非整文件播放。
                     currentChapterEndOffset = currentChapterBaseOffset + currentChapterDeclaredSeconds
                 } else {
-                    audioDuration = durationSeconds
+                    audioDuration = max(0, durationSeconds - currentChapterBaseOffset)
                 }
             }
             isLoadingChapter = false
@@ -707,7 +707,7 @@ extension TTSPlayer {
         if audioDuration <= 0, let dur = streamPlayer?.currentItem?.duration {
             let dSec = CMTimeGetSeconds(dur)
             if dSec.isFinite && dSec > 0 {
-                audioDuration = dSec
+                audioDuration = max(0, dSec - currentChapterBaseOffset)
             }
         }
 

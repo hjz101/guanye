@@ -188,6 +188,12 @@ final class ReaderViewModel {
         isLoading = false
         errorMessage = nil
         lastFailedChapterIndex = nil
+        renderToken = UUID()
+    }
+
+    func dismissChapterError() {
+        errorMessage = nil
+        renderToken = UUID()
     }
 
     private func runWithChapterTimeout<T: Sendable>(

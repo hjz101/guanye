@@ -1009,6 +1009,7 @@ struct ThemePreferencesMaintenanceView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("外观偏好与维护")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .onAppear {
             storageBytes = themeManager.assetStorageBytes()
         }

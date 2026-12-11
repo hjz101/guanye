@@ -216,6 +216,7 @@ extension BookshelfView {
         for book in targets {
             let bookID = book.id
             OfflineDownloadManager.shared.cancelDownloads(for: bookID)
+            RecentBookBridge.clearIfMatching(bookID)
             LocalFileStorage.deleteBookFiles(for: bookID)
             AudioEpisodeCache.shared.clearCache(for: bookID)
             MangaImageCache.shared.clearCache(for: bookID)

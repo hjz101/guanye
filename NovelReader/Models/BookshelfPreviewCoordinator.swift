@@ -65,6 +65,7 @@ enum BookshelfPreviewCoordinator {
         guard !book.isInBookshelf else { return }
         let bookID = book.id
         clearAccumulated(for: bookID)
+        RecentBookBridge.clearIfMatching(bookID)
         if ttsPlayer?.activeBook?.id == bookID {
             ttsPlayer?.stop()
         }

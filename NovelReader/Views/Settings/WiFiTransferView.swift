@@ -144,23 +144,26 @@ struct WiFiTransferView: View {
     @MainActor
     static func importBookSources(_ sources: [LegadoBookSource], into modelContext: ModelContext) throws -> String {
         let existing = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        var recordsByURL = Dictionary(existing.map { ($0.sourceURL, $0) }, uniquingKeysWith: { first, _ in first })
         for var src in sources {
             src.enabled = false
             let raw = src.toPrettyJSONString()
-            if let hit = existing.first(where: { $0.sourceURL == src.bookSourceUrl }) {
+            if let hit = recordsByURL[src.bookSourceUrl] {
                 hit.name = src.bookSourceName
                 hit.groupName = src.bookSourceGroup ?? ""
                 hit.enabled = src.enabled
                 hit.rawJSON = raw
                 hit.updatedAt = .now
             } else {
-                modelContext.insert(BookSourceRecord(
+                let record = BookSourceRecord(
                     sourceURL: src.bookSourceUrl,
                     name: src.bookSourceName,
                     groupName: src.bookSourceGroup ?? "",
                     enabled: src.enabled,
                     rawJSON: raw
-                ))
+                )
+                modelContext.insert(record)
+                recordsByURL[src.bookSourceUrl] = record
             }
         }
         try modelContext.save()

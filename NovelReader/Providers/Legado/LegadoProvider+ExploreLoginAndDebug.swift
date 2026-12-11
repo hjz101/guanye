@@ -322,26 +322,13 @@ extension LegadoProvider {
             return trimmed
         }
 
-        if let doc = try? SwiftSoup.parseBodyFragment(trimmed), let body = doc.body() {
-            _ = try? body.select("script, style, comment, img").remove()
-            if let brs = try? body.select("br") {
-                for br in brs { _ = try? br.after("\n") }
-            }
-            if let blocks = try? body.select("p, div"), blocks.size() > 0 {
-                var lines: [String] = []
-                for block in blocks {
-                    let hasChildBlocks = ((try? block.select("p, div").size()) ?? 0) > 1
-                    if !hasChildBlocks, let t = try? block.text().trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
-                        lines.append(t)
-                    }
-                }
-                if !lines.isEmpty {
-                    return lines.joined(separator: "\n")
-                }
-            }
-            if let plain = try? body.text().trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
-                return plain
-            }
+        if let doc = try? SwiftSoup.parseBodyFragment(trimmed), let body = doc.body(),
+           let plain = try? LegadoRuleEngine.extractStructuredPlainText(
+               from: body,
+               removingSelectors: "script, style, comment, img"
+           ),
+           !plain.isEmpty {
+            return plain
         }
 
         return trimmed

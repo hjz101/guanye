@@ -111,6 +111,7 @@ final class ReaderSettingsStore {
         static let followThemePaperColors = "reader.followThemePaperColors"
         static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
         static let chapterPreloadCount = "reader.chapterPreloadCount"
+        static let discoverSourceOrder = "discover.sourceOrder.v1"
     }
 
     static let defaultChapterPreloadCount = 2
@@ -279,6 +280,18 @@ final class ReaderSettingsStore {
         chapterPreloadCount == 0 ? "已关闭" : "后续 \(chapterPreloadCount) 章"
     }
 
+    /// Persisted `bookSourceUrl` ordering for Discover (`全部源` aggregated shelves & source picker).
+    var discoverSourceOrder: [String] {
+        didSet {
+            let deduplicated = Self.deduplicatedSourceURLs(discoverSourceOrder)
+            if deduplicated != discoverSourceOrder {
+                discoverSourceOrder = deduplicated
+                return
+            }
+            defaults.set(deduplicated, forKey: Keys.discoverSourceOrder)
+        }
+    }
+
     var importedFonts: [ImportedFont] = []
 
     init(
@@ -368,6 +381,7 @@ final class ReaderSettingsStore {
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
+        self.discoverSourceOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
         externalSyncObserver = NotificationCenter.default.addObserver(
             forName: Self.didRestoreExternalPreferences,
@@ -396,6 +410,63 @@ final class ReaderSettingsStore {
         if tabBarFourPlusOneEnabled != nextTab {
             tabBarFourPlusOneEnabled = nextTab
         }
+        let nextDiscoverOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])
+        if discoverSourceOrder != nextDiscoverOrder {
+            discoverSourceOrder = nextDiscoverOrder
+        }
+    }
+
+    private static func deduplicatedSourceURLs(_ urls: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(urls.count)
+        for raw in urls {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+
+    func sortSourcesForDiscover(_ sources: [LegadoBookSource]) -> [LegadoBookSource] {
+        guard sources.count > 1 else { return sources }
+        let indexByURL = Dictionary(uniqueKeysWithValues: discoverSourceOrder.enumerated().map { ($1, $0) })
+        return sources.sorted { lhs, rhs in
+            let lRank = indexByURL[lhs.bookSourceUrl]
+            let rRank = indexByURL[rhs.bookSourceUrl]
+            if let lRank, let rRank, lRank != rRank {
+                return lRank < rRank
+            }
+            if lRank != nil && rRank == nil { return true }
+            if lRank == nil && rRank != nil { return false }
+            if let lCustom = lhs.customOrder, let rCustom = rhs.customOrder, lCustom != rCustom {
+                return lCustom < rCustom
+            }
+            if lhs.customOrder != nil && rhs.customOrder == nil { return true }
+            if lhs.customOrder == nil && rhs.customOrder != nil { return false }
+            let nameCmp = lhs.bookSourceName.localizedStandardCompare(rhs.bookSourceName)
+            if nameCmp != .orderedSame {
+                return nameCmp == .orderedAscending
+            }
+            return lhs.bookSourceUrl < rhs.bookSourceUrl
+        }
+    }
+
+    func moveDiscoverSources(current: [LegadoBookSource], fromOffsets: IndexSet, toOffset: Int) {
+        var urls = sortSourcesForDiscover(current).map(\.bookSourceUrl)
+        urls.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        discoverSourceOrder = urls
+    }
+
+    func pinDiscoverSourceToTop(_ sourceURL: String, current: [LegadoBookSource]) {
+        var urls = sortSourcesForDiscover(current).map(\.bookSourceUrl)
+        urls.removeAll { $0 == sourceURL }
+        urls.insert(sourceURL, at: 0)
+        discoverSourceOrder = urls
+    }
+
+    func resetDiscoverSourceOrder() {
+        discoverSourceOrder = []
     }
 
     func applyTapZonePreset(_ preset: TapZonePreset) {

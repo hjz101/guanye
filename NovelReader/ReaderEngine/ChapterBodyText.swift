@@ -49,24 +49,34 @@ enum ChapterBodyText {
         return result
     }
 
-    static func searchMatches(chapterIndex: Int, chapterTitle: String, content: String, needle: String, limit: Int = 4) -> [InBookSearchMatch] {
+    static func searchMatches(
+        chapterIndex: Int,
+        chapterTitle: String,
+        content: String,
+        needle: String,
+        scriptMode: ChineseScriptMode = .original,
+        limit: Int = 4
+    ) -> [InBookSearchMatch] {
         guard !needle.isEmpty, limit > 0 else { return [] }
+        let displayNeedle = scriptMode.convert(needle)
+        guard !displayNeedle.isEmpty else { return [] }
         let body = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapterTitle, content: content)
         var result: [InBookSearchMatch] = []
         for (paragraphIndex, paragraph) in paragraphs(in: body).enumerated() {
-            let text = paragraph.text as NSString
+            let convertedParagraph = scriptMode.convert(paragraph.text)
+            let text = convertedParagraph as NSString
             var start = 0
             var occurrence = 0
             while start < text.length, result.count < limit {
-                let hit = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: start, length: text.length - start))
+                let hit = text.range(of: displayNeedle, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: start, length: text.length - start))
                 guard hit.location != NSNotFound, hit.length > 0 else { break }
                 let snippetStart = max(0, hit.location - 20)
                 let snippetEnd = min(text.length, NSMaxRange(hit) + 45)
                 let snippetRange = text.rangeOfComposedCharacterSequences(for: NSRange(location: snippetStart, length: snippetEnd - snippetStart))
                 result.append(InBookSearchMatch(
-                    chapterIndex: chapterIndex, chapterTitle: chapterTitle,
+                    chapterIndex: chapterIndex, chapterTitle: scriptMode.convert(chapterTitle),
                     bodyParagraphIndex: paragraphIndex, paragraphOccurrence: occurrence,
-                    paragraphText: paragraph.text, localHitRange: hit, needle: needle,
+                    paragraphText: paragraph.text, localHitRange: hit, needle: displayNeedle,
                     snippet: (snippetRange.location > 0 ? "…" : "") + text.substring(with: snippetRange)
                         + (NSMaxRange(snippetRange) < text.length ? "…" : "")
                 ))
@@ -88,10 +98,14 @@ enum ChapterBodyText {
         let selected = source[sourceIndex]
         let selectedText = selected.text as NSString
         var tracked = [selected.range]
+        let convertedSelectedText = scriptMode.convert(selected.text) as NSString
+        let convertedNeedle = scriptMode.convert(match.needle)
         if selected.text == match.paragraphText,
            match.localHitRange.location >= 0, match.localHitRange.location <= selectedText.length,
+           match.localHitRange.location <= convertedSelectedText.length,
            match.localHitRange.length > 0, match.localHitRange.length <= selectedText.length - match.localHitRange.location,
-           selectedText.compare(match.needle, options: [.caseInsensitive, .diacriticInsensitive], range: match.localHitRange) == .orderedSame {
+           match.localHitRange.length <= convertedSelectedText.length - match.localHitRange.location,
+           convertedSelectedText.compare(convertedNeedle, options: [.caseInsensitive, .diacriticInsensitive], range: match.localHitRange) == .orderedSame {
             tracked.append(NSRange(location: selected.range.location + match.localHitRange.location, length: match.localHitRange.length))
         }
         let replaced = ReplaceRuleEngine.apply(rules: rules, to: body, bookTitle: bookTitle, tracking: tracked)

@@ -298,12 +298,15 @@ extension BookshelfView {
     func heroReadingCard(book: Book) -> some View {
         let targetIdx = book.currentChapterIndex
         let currentChapterTitle: String = {
-            if let chapter = book.chapters.first(where: { $0.index == targetIdx }) {
-                return chapter.title
+            let ordered = book.sortedChapters
+            if ordered.indices.contains(targetIdx) {
+                return ordered[targetIdx].title
             }
             return book.totalChapters > 0 ? "第 \(targetIdx + 1) 章" : "准备开始阅读"
         }()
         let cloth = AppSkinPalette.covers.cloth(for: book.title)
+        let heroInk = AppSkinPalette.covers.titleInk
+        let heroHighlight = AppSkinPalette.covers.highlight
 
         return HStack(spacing: 14) {
             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 8)
@@ -314,22 +317,22 @@ extension BookshelfView {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(book.title)
                         .font(.appTitle(size: 17, weight: .bold, palette: palette))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(heroInk)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text("\(Int(book.readingProgress * 100))%")
                         .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .foregroundStyle(heroInk.opacity(0.82))
                 }
 
                 Text(currentChapterTitle)
                     .font(.caption)
-                    .foregroundStyle(Color.white.opacity(0.78))
+                    .foregroundStyle(heroInk.opacity(0.78))
                     .lineLimit(1)
 
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.20))
+                        Capsule().fill(heroHighlight.opacity(0.20))
                         Capsule()
                             .fill(palette.accent)
                             .frame(width: max(6, geo.size.width * book.readingProgress))
@@ -341,10 +344,10 @@ extension BookshelfView {
 
             Image(systemName: book.isAudioBook ? "headphones" : "play.fill")
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(heroInk)
                 .frame(width: 38, height: 38)
-                .background(Color.white.opacity(0.18), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6))
+                .background(heroHighlight.opacity(0.18), in: Circle())
+                .overlay(Circle().strokeBorder(heroHighlight.opacity(0.28), lineWidth: 0.6))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -357,7 +360,7 @@ extension BookshelfView {
                         endPoint: .bottomTrailing
                     )
                 )
-                .shadow(color: Color.black.opacity(palette.isDarkAppearance ? 0.35 : 0.14), radius: 14, y: 6)
+                .shadow(color: palette.shelfShadow, radius: 14, y: 6)
         }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture {
@@ -369,10 +372,12 @@ extension BookshelfView {
     }
 
     var groupFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let groups = availableGroups
+        let effectiveSelected = groups.contains(selectedGroup) ? selectedGroup : "全部"
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(availableGroups, id: \.self) { group in
-                    let isSelected = selectedGroup == group
+                ForEach(groups, id: \.self) { group in
+                    let isSelected = effectiveSelected == group
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             selectedGroup = group
@@ -461,8 +466,9 @@ extension BookshelfView {
             Label("从相册更换书封", systemImage: "photo")
         }
 
-        if book.coverLocalPath != nil {
+        if let oldPath = book.coverLocalPath {
             Button {
+                LocalCoverImageCache.invalidate(bookID: book.id, relativePath: oldPath)
                 book.coverLocalPath = nil
                 try? modelContext.save()
             } label: {

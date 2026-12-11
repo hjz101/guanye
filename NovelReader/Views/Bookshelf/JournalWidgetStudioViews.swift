@@ -21,7 +21,6 @@ struct JournalWidgetGallerySheet: View {
 
     @State private var selectedTab: FilterTab = .all
     @State private var selectedSizes: [String: JournalWidgetSize] = [:]
-    @State private var showFileImporter = false
     @State private var editingWidget: JournalWidgetDefinition?
     @State private var exportURL: URL?
     @State private var showSpecSheet = false
@@ -86,7 +85,7 @@ struct JournalWidgetGallerySheet: View {
 
                             Menu {
                                 Button {
-                                    showFileImporter = true
+                                    presentWidgetFilePicker()
                                 } label: {
                                     Label("导入 .json / .guanyewidget 文件", systemImage: "doc.badge.plus")
                                 }
@@ -140,13 +139,6 @@ struct JournalWidgetGallerySheet: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.accent)
                 }
-            }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: [.json, .plainText],
-                allowsMultipleSelection: false
-            ) { result in
-                handleFileImport(result)
             }
             .sheet(item: $editingWidget) { widget in
                 JournalWidgetEditorSheet(
@@ -222,7 +214,7 @@ struct JournalWidgetGallerySheet: View {
                 Menu {
                     Button {
                         editingWidget = widget.isBuiltInTemplate
-                            ? widgetStore.duplicateWidget(widget)
+                            ? widgetStore.makeEditableCopy(of: widget)
                             : widget
                     } label: {
                         Label(widget.isBuiltInTemplate ? "复制并自定义编辑" : "编辑内容与代码", systemImage: "slider.horizontal.3")
@@ -419,6 +411,12 @@ struct JournalWidgetGallerySheet: View {
             interactive: true,
             tintOverride: accented ? palette.primaryButtonBg.opacity(0.22) : nil
         )
+    }
+
+    private func presentWidgetFilePicker() {
+        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+            handleFileImport(.success(urls))
+        }
     }
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
@@ -851,7 +849,7 @@ struct JournalWidgetEditorSheet: View {
                         } label: {
                             Image(systemName: "trash")
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(palette.destructiveInk)
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
@@ -951,7 +949,7 @@ struct JournalWidgetEditorSheet: View {
                 if let codeError {
                     Text(codeError)
                         .font(.caption2)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.destructiveInk)
                 }
 
                 TextEditor(text: $jsonCodeBuffer)
@@ -1069,8 +1067,11 @@ struct JournalWidgetEditorSheet: View {
             return
         }
         do {
+            let originalID = draft.id
             let decoded = try JSONDecoder().decode(JournalWidgetDefinition.self, from: data)
-            let sanitized = try JournalWidgetStore.validateAndSanitize(decoded)
+            var sanitized = try JournalWidgetStore.validateAndSanitize(decoded)
+            sanitized.id = originalID
+            sanitized.isBuiltInTemplate = false
             draft = sanitized
             previewSize = sanitized.normalizedSize(previewSize)
             codeError = nil

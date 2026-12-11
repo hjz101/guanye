@@ -203,6 +203,7 @@ extension NSAttributedString.Key {
 }
 
 final class ParagraphBubbleRunPayload: NSObject, @unchecked Sendable {
+    let anchorID: String
     let badgeAttributedText: NSAttributedString
     let bubbleWidth: CGFloat
     let bubbleHeight: CGFloat
@@ -215,6 +216,7 @@ final class ParagraphBubbleRunPayload: NSObject, @unchecked Sendable {
     let hasBoxDecoration: Bool
 
     init(
+        anchorID: String,
         badgeAttributedText: NSAttributedString,
         bubbleWidth: CGFloat,
         bubbleHeight: CGFloat,
@@ -223,6 +225,7 @@ final class ParagraphBubbleRunPayload: NSObject, @unchecked Sendable {
         textShiftY: CGFloat,
         hasBoxDecoration: Bool
     ) {
+        self.anchorID = anchorID
         self.badgeAttributedText = badgeAttributedText
         self.bubbleWidth = bubbleWidth
         self.bubbleHeight = bubbleHeight
@@ -638,6 +641,7 @@ enum TextPaginator {
                 result.append(NSAttributedString(string: " ", attributes: sepAttrs))
 
                 let payload = ParagraphBubbleRunPayload(
+                    anchorID: anchor.id,
                     badgeAttributedText: labelAttrString,
                     bubbleWidth: metrics.width,
                     bubbleHeight: metrics.height,
@@ -655,7 +659,6 @@ enum TextPaginator {
                     .font: badgeFont,
                     .foregroundColor: UIColor.clear,
                     .paragraphStyle: paraStyle,
-                    .novelCommentAnchorID: anchor.id,
                     .novelCommentBubbleKind: "paragraph",
                     .novelCommentBubblePayload: payload
                 ]
@@ -671,8 +674,8 @@ enum TextPaginator {
                         .font: badgeFont,
                         .foregroundColor: UIColor.clear,
                         .paragraphStyle: paraStyle,
-                        .novelCommentAnchorID: anchor.id,
-                        .novelCommentBubbleKind: "paragraph"
+                        .novelCommentBubbleKind: "paragraph",
+                        .novelCommentBubblePayload: payload
                     ]
                     if let zeroDelegate = makeBubbleRunDelegate(width: 0, ascent: runAscent, descent: runDescent) {
                         tailAttrs[NSAttributedString.Key(rawValue: kCTRunDelegateAttributeName as String)] = zeroDelegate

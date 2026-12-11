@@ -159,8 +159,26 @@ extension ReaderViewModel {
         return scrollAnchor
     }
 
+    private func sliceContainsParagraph(_ sliceIndex: Int, paragraphIndex: Int) -> Bool {
+        guard pageSlices.indices.contains(sliceIndex), paragraphIndex >= 0 else { return false }
+        let fullLen = fullAttributedText.length
+        let clamped = NSIntersectionRange(pageSlices[sliceIndex].range, NSRange(location: 0, length: fullLen))
+        guard clamped.length > 0 else { return false }
+        var matched = false
+        fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: clamped) { value, _, stop in
+            if (value as? Int) == paragraphIndex {
+                matched = true
+                stop.pointee = true
+            }
+        }
+        return matched
+    }
+
     func updateVerticalReadingPosition(paragraphIndex: Int, renderToken: UUID) {
         guard renderToken == self.renderToken, pendingVerticalScrollAnchor == nil else { return }
+        if sliceContainsParagraph(currentPageIndex, paragraphIndex: paragraphIndex) {
+            return
+        }
         if let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
             handlePageChanged(to: page)
         }

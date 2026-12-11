@@ -78,9 +78,14 @@ struct ThemeAssetLibraryView: View {
     @State private var renameDraft = ""
     @State private var statusMessage: String?
     @State private var storageBytes: Int64 = 0
+    @State private var groupExpansionOverrides: [String: Bool] = [:]
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var activeThemeName: String {
+        themeManager.effectivePack(for: colorScheme).name
     }
 
     private var allAssets: [ThemeLibraryAsset] {
@@ -313,23 +318,256 @@ struct ThemeAssetLibraryView: View {
         }
     }
 
+    // MARK: - Group Expansion & Bucketing Helpers
+
+    private func isGroupExpanded(
+        sectionKey: String,
+        group: ThemeAssetOriginGroup,
+        bucketIndex: Int,
+        itemCount: Int
+    ) -> Bool {
+        let key = "\(sectionKey)|\(group.id)"
+        if let explicit = groupExpansionOverrides[key] {
+            return explicit
+        }
+        if selectedFilter == .all {
+            return bucketIndex == 0 && itemCount <= 6
+        }
+        return bucketIndex == 0 || itemCount <= 6
+    }
+
+    private func toggleGroupExpansion(
+        sectionKey: String,
+        group: ThemeAssetOriginGroup,
+        currentlyExpanded: Bool
+    ) {
+        let key = "\(sectionKey)|\(group.id)"
+        withAnimation(AppMotion.snappy) {
+            groupExpansionOverrides[key] = !currentlyExpanded
+        }
+    }
+
+    private func assetBuckets(for items: [ThemeLibraryAsset]) -> [ThemeAssetGroupBucket<ThemeLibraryAsset>] {
+        ThemeLibraryAsset.grouped(
+            items,
+            customPacks: themeManager.customPacks,
+            activePackName: activeThemeName
+        )
+    }
+
+    private func groupedCustomItems<Item: Identifiable>(
+        _ items: [Item],
+        nameOf: (Item) -> String,
+        idOf: (Item) -> String,
+        themeBindings: [String: String]
+    ) -> [ThemeAssetGroupBucket<Item>] {
+        guard !items.isEmpty else { return [] }
+        let packNameByAnimID: [String: String] = {
+            var map: [String: String] = [:]
+            for pack in themeManager.customPacks {
+                if let animID = themeBindings[pack.id], map[animID] == nil {
+                    map[animID] = pack.name
+                }
+            }
+            return map
+        }()
+        var buckets: [ThemeAssetOriginGroup: [Item]] = [:]
+        var order: [ThemeAssetOriginGroup] = []
+        for item in items {
+            let itemID = idOf(item)
+            let rawName = nameOf(item)
+            let group: ThemeAssetOriginGroup
+            if let boundName = packNameByAnimID[itemID] {
+                group = .theme(boundName)
+            } else if let split = ThemeLibraryAsset.splitThemePrefixName(rawName) {
+                group = .theme(split.themeName)
+            } else {
+                group = .standalone
+            }
+            if buckets[group] == nil { order.append(group) }
+            buckets[group, default: []].append(item)
+        }
+        let sorted = order.sorted { lhs, rhs in
+            func tier(_ g: ThemeAssetOriginGroup) -> Int {
+                switch g {
+                case .standalone: return 0
+                case .theme(let n): return (n == activeThemeName) ? 1 : 2
+                case .builtIn: return 3
+                }
+            }
+            let lt = tier(lhs), rt = tier(rhs)
+            if lt != rt { return lt < rt }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+        return sorted.compactMap { g in
+            guard let list = buckets[g], !list.isEmpty else { return nil }
+            return ThemeAssetGroupBucket(group: g, items: list)
+        }
+    }
+
+    private func shortDisplayName(_ rawName: String, in group: ThemeAssetOriginGroup) -> String {
+        guard case .theme(let themeName) = group else { return rawName }
+        for sep in [" · ", "·"] {
+            let prefix = "\(themeName)\(sep)"
+            if rawName.hasPrefix(prefix) {
+                let rest = String(rawName.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty { return rest }
+            }
+        }
+        return rawName
+    }
+
+    @ViewBuilder
+    private func assetMiniThumb(_ asset: ThemeLibraryAsset) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(palette.cardElevated)
+            if asset.kind == .svg, let svg = asset.svgContent {
+                ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 18, height: 18))
+            } else if let img = themeManager.assetStore.image(named: asset.filename) {
+                if asset.kind == .icon {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 16, height: 16)
+                } else {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 24, height: 24)
+                        .clipped()
+                }
+            }
+        }
+        .frame(width: 24, height: 24)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func collapsibleAssetGroupCard<Content: View>(
+        sectionKey: String,
+        bucket: ThemeAssetGroupBucket<ThemeLibraryAsset>,
+        bucketIndex: Int,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let expanded = isGroupExpanded(
+            sectionKey: sectionKey,
+            group: bucket.group,
+            bucketIndex: bucketIndex,
+            itemCount: bucket.items.count
+        )
+        let isActiveTheme: Bool = {
+            if case .theme(let n) = bucket.group { return n == activeThemeName }
+            return false
+        }()
+        let removableIDs = Set(bucket.items.filter { !$0.isBuiltIn }.map(\.id))
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(bucket.group == .builtIn ? palette.cardElevated : palette.accent.opacity(0.12))
+                        Image(systemName: bucket.group.systemImage)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(bucket.group == .builtIn ? palette.inkSecondary : palette.accent)
+                    }
+                    .frame(width: 28, height: 28)
+
+                    Text(bucket.group.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    if isActiveTheme {
+                        Text("当前主题")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+
+                    Text("\(bucket.items.count) 项")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(palette.inkMuted)
+
+                    Spacer(minLength: 4)
+
+                    if !expanded {
+                        HStack(spacing: 4) {
+                            ForEach(bucket.items.prefix(3)) { sample in
+                                assetMiniThumb(sample)
+                            }
+                        }
+                    }
+
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
+                } label: {
+                    Label(expanded ? "收起本组" : "展开本组", systemImage: expanded ? "chevron.up" : "chevron.down")
+                }
+                if !removableIDs.isEmpty {
+                    Divider()
+                    Button(role: .destructive) {
+                        let removed = (try? themeManager.assetStore.deleteLibraryAssets(
+                            ids: removableIDs,
+                            referencedByPacks: themeManager.allReferencedAssetFilenames
+                        )) ?? 0
+                        themeManager.bumpAssetLibraryRevision()
+                        storageBytes = themeManager.assetStore.totalStorageBytes()
+                        statusMessage = "已从素材库移除「\(bucket.group.title)」中的 \(removed) 项素材"
+                    } label: {
+                        Label("移除本组全部素材（\(removableIDs.count) 项）", systemImage: "trash")
+                    }
+                }
+            }
+
+            if expanded {
+                Divider()
+                    .overlay(palette.cardBorder)
+                    .padding(.horizontal, 12)
+
+                content()
+                    .padding(12)
+            }
+        }
+        .studyCard(palette, cornerRadius: 16)
+    }
+
     // MARK: - Sections
 
     private var wallpaperSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let buckets = assetBuckets(for: wallpapers)
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("壁纸", count: wallpapers.count, actionTitle: "+ 选图") {
                 presentPhotoPicker(for: .wallpaper)
             }
 
-            if wallpapers.isEmpty {
+            if buckets.isEmpty {
                 emptyPlaceholder(
                     icon: "photo.on.rectangle.angled",
                     text: "暂无入库壁纸，点击右上角导入后可在任意主题一键调用"
                 )
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(wallpapers) { asset in
-                        wallpaperCard(asset)
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                    collapsibleAssetGroupCard(sectionKey: "wallpaper", bucket: bucket, bucketIndex: idx) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(bucket.items) { asset in
+                                wallpaperCard(asset, in: bucket.group)
+                            }
+                        }
                     }
                 }
             }
@@ -337,29 +575,34 @@ struct ThemeAssetLibraryView: View {
     }
 
     private var textureSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let buckets = assetBuckets(for: textures)
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("卡片与纸张底纹", count: textures.count, actionTitle: "+ 选图") {
                 presentPhotoPicker(for: .texture)
             }
 
-            if textures.isEmpty {
+            if buckets.isEmpty {
                 emptyPlaceholder(
                     icon: "square.grid.3x3.fill",
                     text: "暂无入库底纹，导入后可用于栏目卡片底纹，也可与壁纸互选复用"
                 )
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(textures) { asset in
-                        wallpaperCard(asset)
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                    collapsibleAssetGroupCard(sectionKey: "texture", bucket: bucket, bucketIndex: idx) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(bucket.items) { asset in
+                                wallpaperCard(asset, in: bucket.group)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private func wallpaperCard(_ asset: ThemeLibraryAsset) -> some View {
+    private func wallpaperCard(_ asset: ThemeLibraryAsset, in group: ThemeAssetOriginGroup) -> some View {
         let refs = themeManager.referenceCount(for: asset)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             ZStack {
                 palette.cardElevated
                 if let img = themeManager.assetStore.image(named: asset.filename) {
@@ -375,71 +618,87 @@ struct ThemeAssetLibraryView: View {
                         .foregroundStyle(palette.inkMuted)
                 }
             }
-            .frame(height: 108)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(height: 102)
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(asset.name)
+                Text(asset.displayLabel(in: group))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Text(refs > 0 ? "\(refs) 个主题引用" : "待调用")
                     .font(.caption2)
                     .foregroundStyle(refs > 0 ? palette.accent : palette.inkMuted)
             }
             .padding(.horizontal, 4)
         }
-        .padding(8)
-        .studyCard(palette, cornerRadius: 16)
+        .padding(7)
+        .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+        )
         .contextMenu {
-            assetContextMenu(for: asset)
+            assetContextMenu(for: asset, in: group)
         }
     }
 
     private var iconSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let buckets = assetBuckets(for: icons)
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义图标", count: icons.count, actionTitle: "+ 选图") {
                 presentPhotoPicker(for: .icon)
             }
 
-            if icons.isEmpty {
+            if buckets.isEmpty {
                 emptyPlaceholder(
                     icon: "app.grid",
                     text: "导入透明 PNG 图标后，编辑全局图标槽位时可直接复用"
                 )
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 10)], spacing: 10) {
-                    ForEach(icons) { asset in
-                        let refs = themeManager.referenceCount(for: asset)
-                        VStack(spacing: 6) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(palette.cardElevated)
-                                if let img = themeManager.assetStore.image(named: asset.filename) {
-                                    Image(uiImage: img)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 34, height: 34)
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                    collapsibleAssetGroupCard(sectionKey: "icon", bucket: bucket, bucketIndex: idx) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 9)], spacing: 9) {
+                            ForEach(bucket.items) { asset in
+                                let refs = themeManager.referenceCount(for: asset)
+                                VStack(spacing: 5) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(palette.cardElevated)
+                                        if let img = themeManager.assetStore.image(named: asset.filename) {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: 32, height: 32)
+                                        }
+                                    }
+                                    .frame(width: 54, height: 54)
+
+                                    Text(asset.displayLabel(in: bucket.group))
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.82)
+
+                                    if refs > 0 {
+                                        Text("\(refs) 引用")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                }
+                                .padding(.vertical, 7)
+                                .padding(.horizontal, 5)
+                                .frame(maxWidth: .infinity)
+                                .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                                )
+                                .contextMenu {
+                                    assetContextMenu(for: asset, in: bucket.group)
                                 }
                             }
-                            .frame(width: 58, height: 58)
-
-                            Text(asset.name)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                                .lineLimit(1)
-
-                            if refs > 0 {
-                                Text("\(refs) 引用")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(palette.accent)
-                            }
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity)
-                        .studyCard(palette, cornerRadius: 14)
-                        .contextMenu {
-                            assetContextMenu(for: asset)
                         }
                     }
                 }
@@ -448,53 +707,63 @@ struct ThemeAssetLibraryView: View {
     }
 
     private var svgSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let buckets = assetBuckets(for: svgs)
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("SVG 气泡与章头装饰", count: svgs.count, actionTitle: "+ 导入 SVG") {
                 showSVGImportSheet = true
             }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(svgs) { asset in
-                    VStack(alignment: .leading, spacing: 8) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(palette.cardElevated)
-                            if let svg = asset.svgContent {
-                                ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 112, height: 52))
-                            }
-                        }
-                        .frame(height: 72)
+            ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                collapsibleAssetGroupCard(sectionKey: "svg", bucket: bucket, bucketIndex: idx) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(bucket.items) { asset in
+                            VStack(alignment: .leading, spacing: 7) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(palette.cardElevated)
+                                    if let svg = asset.svgContent {
+                                        ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 108, height: 48))
+                                    }
+                                }
+                                .frame(height: 68)
 
-                        HStack(spacing: 4) {
-                            Text(asset.name)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                                .lineLimit(1)
-                            Spacer(minLength: 2)
-                            Text(asset.isBuiltIn ? "内置" : "自导")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(asset.isBuiltIn ? palette.inkMuted : palette.accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    (asset.isBuiltIn ? palette.cardElevated : palette.accent.opacity(0.12)),
-                                    in: Capsule()
-                                )
-                        }
-                    }
-                    .padding(10)
-                    .studyCard(palette, cornerRadius: 16)
-                    .contextMenu {
-                        if let svg = asset.svgContent {
-                            Button {
-                                UIPasteboard.general.string = svg
-                                statusMessage = "已复制「\(asset.name)」SVG 代码"
-                            } label: {
-                                Label("复制 SVG 代码", systemImage: "doc.on.doc")
+                                HStack(spacing: 4) {
+                                    Text(asset.displayLabel(in: bucket.group))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                    Spacer(minLength: 2)
+                                    Text(asset.isBuiltIn ? "内置" : "自导")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(asset.isBuiltIn ? palette.inkMuted : palette.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            (asset.isBuiltIn ? palette.cardElevated : palette.accent.opacity(0.12)),
+                                            in: Capsule()
+                                        )
+                                }
                             }
-                        }
-                        if !asset.isBuiltIn {
-                            assetContextMenu(for: asset)
+                            .padding(9)
+                            .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                            )
+                            .contextMenu {
+                                if let svg = asset.svgContent {
+                                    Button {
+                                        UIPasteboard.general.string = svg
+                                        statusMessage = "已复制「\(asset.name)」SVG 代码"
+                                    } label: {
+                                        Label("复制 SVG 代码", systemImage: "doc.on.doc")
+                                    }
+                                }
+                                if !asset.isBuiltIn {
+                                    assetContextMenu(for: asset, in: bucket.group)
+                                }
+                            }
                         }
                     }
                 }
@@ -530,7 +799,7 @@ struct ThemeAssetLibraryView: View {
     }
 
     @ViewBuilder
-    private func assetContextMenu(for asset: ThemeLibraryAsset) -> some View {
+    private func assetContextMenu(for asset: ThemeLibraryAsset, in group: ThemeAssetOriginGroup) -> some View {
         if !asset.isBuiltIn {
             Button {
                 renameDraft = asset.name
@@ -538,6 +807,40 @@ struct ThemeAssetLibraryView: View {
             } label: {
                 Label("重命名", systemImage: "pencil")
             }
+
+            Menu {
+                if group != .standalone {
+                    Button {
+                        try? themeManager.assetStore.setLibraryAssetGroup(
+                            id: asset.id,
+                            groupName: ThemeLibraryAsset.standaloneExplicitMarker,
+                            sourcePackID: nil
+                        )
+                        themeManager.bumpAssetLibraryRevision()
+                        statusMessage = "已将「\(asset.displayLabel(in: group))」归入单独导入"
+                    } label: {
+                        Label("归入「单独导入」", systemImage: "tray.and.arrow.down.fill")
+                    }
+                }
+                ForEach(themeManager.customPacks) { pack in
+                    if group != .theme(pack.name) {
+                        Button {
+                            try? themeManager.assetStore.setLibraryAssetGroup(
+                                id: asset.id,
+                                groupName: pack.name,
+                                sourcePackID: pack.id
+                            )
+                            themeManager.bumpAssetLibraryRevision()
+                            statusMessage = "已将素材归入主题「\(pack.name)」"
+                        } label: {
+                            Label("归入「\(pack.name)」", systemImage: "paintpalette")
+                        }
+                    }
+                }
+            } label: {
+                Label("移动所属分类", systemImage: "folder")
+            }
+
             Button(role: .destructive) {
                 try? themeManager.assetStore.deleteLibraryAsset(
                     id: asset.id,
@@ -603,32 +906,115 @@ struct ThemeAssetLibraryView: View {
         }
     }
 
+    private func collapsibleAnimationGroupCard<Item: Identifiable, Content: View>(
+        sectionKey: String,
+        bucket: ThemeAssetGroupBucket<Item>,
+        bucketIndex: Int,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let expanded = isGroupExpanded(
+            sectionKey: sectionKey,
+            group: bucket.group,
+            bucketIndex: bucketIndex,
+            itemCount: bucket.items.count
+        )
+        let isActiveTheme: Bool = {
+            if case .theme(let n) = bucket.group { return n == activeThemeName }
+            return false
+        }()
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.accent.opacity(0.12))
+                        Image(systemName: bucket.group.systemImage)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                    .frame(width: 28, height: 28)
+
+                    Text(bucket.group.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    if isActiveTheme {
+                        Text("当前主题")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+
+                    Text("\(bucket.items.count) 项")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(palette.inkMuted)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                Divider()
+                    .overlay(palette.cardBorder)
+                    .padding(.horizontal, 12)
+
+                content()
+                    .padding(12)
+            }
+        }
+        .studyCard(palette, cornerRadius: 16)
+    }
+
     private var launchAnimationSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let buckets = groupedCustomItems(
+            launchStore.customItems,
+            nameOf: \.name,
+            idOf: \.id,
+            themeBindings: launchStore.themeBindings
+        )
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义启动动画", count: launchStore.customItems.count, actionTitle: "+ 导入") {
                 presentLaunchFilePicker()
             }
 
-            if launchStore.customItems.isEmpty {
+            if buckets.isEmpty {
                 emptyPlaceholder(
                     icon: "sparkles.tv",
                     text: "暂无第三方启动动画，支持导入 MP4/MOV、GIF/APNG、HTML/SVG 与 .guanyesplash"
                 )
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(launchStore.customItems) { item in
-                        launchAnimationCard(item)
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                    collapsibleAnimationGroupCard(sectionKey: "launch", bucket: bucket, bucketIndex: idx) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(bucket.items) { item in
+                                launchAnimationCard(item, in: bucket.group)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private func launchAnimationCard(_ item: LaunchAnimationItem) -> some View {
+    private func launchAnimationCard(_ item: LaunchAnimationItem, in group: ThemeAssetOriginGroup) -> some View {
         let isActive = (launchStore.activeAnimationID == item.id)
         return VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(isActive ? palette.accent.opacity(0.16) : palette.cardElevated)
                 VStack(spacing: 4) {
                     Image(systemName: item.kind.systemImage)
@@ -639,17 +1025,18 @@ struct ThemeAssetLibraryView: View {
                         .foregroundStyle(palette.inkSecondary)
                 }
             }
-            .frame(height: 84)
+            .frame(height: 82)
             .onTapGesture {
                 previewLaunchItem = item
             }
 
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name)
+                    Text(shortDisplayName(item.name, in: group))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Text(isActive ? "当前默认" : "长按管理 / 点图预览")
                         .font(.caption2)
                         .foregroundStyle(isActive ? palette.accent : palette.inkMuted)
@@ -673,7 +1060,11 @@ struct ThemeAssetLibraryView: View {
             .padding(.horizontal, 2)
         }
         .padding(8)
-        .studyCard(palette, cornerRadius: 16)
+        .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+        )
         .contextMenu {
             Button {
                 previewLaunchItem = item
@@ -712,42 +1103,53 @@ struct ThemeAssetLibraryView: View {
     }
 
     private var loadingAnimationSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let buckets = groupedCustomItems(
+            loaderStore.customItems,
+            nameOf: \.name,
+            idOf: \.id,
+            themeBindings: loaderStore.themeBindings
+        )
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义加载动画", count: loaderStore.customItems.count, actionTitle: "+ 导入") {
                 presentLoaderFilePicker()
             }
 
-            if loaderStore.customItems.isEmpty {
+            if buckets.isEmpty {
                 emptyPlaceholder(
                     icon: "rays",
                     text: "暂无第三方加载动画，支持导入 GIF/APNG、透明 PNG 贴纸、HTML/SVG 与 .guanyeloader"
                 )
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(loaderStore.customItems) { item in
-                        loadingAnimationCard(item)
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                    collapsibleAnimationGroupCard(sectionKey: "loader", bucket: bucket, bucketIndex: idx) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(bucket.items) { item in
+                                loadingAnimationCard(item, in: bucket.group)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private func loadingAnimationCard(_ item: LoadingAnimationItem) -> some View {
+    private func loadingAnimationCard(_ item: LoadingAnimationItem, in group: ThemeAssetOriginGroup) -> some View {
         let isActive = (loaderStore.activeAnimationID == item.id)
         return VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(isActive ? palette.accent.opacity(0.14) : palette.cardElevated)
                 AppLoadingIndicator(compact: false, explicitItem: item)
             }
-            .frame(height: 84)
+            .frame(height: 82)
 
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name)
+                    Text(shortDisplayName(item.name, in: group))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Text(isActive ? "当前默认" : item.kind.badgeTitle)
                         .font(.caption2)
                         .foregroundStyle(isActive ? palette.accent : palette.inkMuted)
@@ -770,7 +1172,11 @@ struct ThemeAssetLibraryView: View {
             .padding(.horizontal, 2)
         }
         .padding(8)
-        .studyCard(palette, cornerRadius: 16)
+        .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+        )
         .contextMenu {
             Button {
                 if let url = try? loaderStore.exportPackageFile(for: item) {
@@ -972,6 +1378,7 @@ struct ThemeLibrarySVGImportSheet: View {
 
 struct ThemeAssetLibraryPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
 
     let kind: ThemeAssetKind
@@ -985,6 +1392,7 @@ struct ThemeAssetLibraryPickerSheet: View {
     @State private var showPhotoPicker = false
     @State private var showSVGImport = false
     @State private var importError: String?
+    @State private var groupExpansionOverrides: [String: Bool] = [:]
 
     init(
         kind: ThemeAssetKind,
@@ -1008,6 +1416,140 @@ struct ThemeAssetLibraryPickerSheet: View {
     private var assets: [ThemeLibraryAsset] {
         _ = themeManager.assetLibraryRevision
         return themeManager.assetStore.libraryAssets(kind: activeKind, includeBuiltInSVG: activeKind == .svg)
+    }
+
+    private var buckets: [ThemeAssetGroupBucket<ThemeLibraryAsset>] {
+        ThemeLibraryAsset.grouped(
+            assets,
+            customPacks: themeManager.customPacks,
+            activePackName: themeManager.effectivePack(for: colorScheme).name
+        )
+    }
+
+    private func isPickerBucketExpanded(_ bucket: ThemeAssetGroupBucket<ThemeLibraryAsset>, index: Int) -> Bool {
+        let key = "\(activeKind.rawValue)|\(bucket.group.id)"
+        if let explicit = groupExpansionOverrides[key] {
+            return explicit
+        }
+        if let selectedFilename, bucket.items.contains(where: { $0.filename == selectedFilename }) {
+            return true
+        }
+        return index == 0 || bucket.items.count <= 6
+    }
+
+    @ViewBuilder
+    private func pickerGrid(for bucket: ThemeAssetGroupBucket<ThemeLibraryAsset>) -> some View {
+        if activeKind == .wallpaper || activeKind == .texture {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(bucket.items) { asset in
+                    let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
+                    Button {
+                        onSelect(asset)
+                        dismiss()
+                    } label: {
+                        VStack(spacing: 5) {
+                            ZStack(alignment: .topTrailing) {
+                                if let img = themeManager.assetStore.image(named: asset.filename) {
+                                    GeometryReader { geo in
+                                        Image(uiImage: img)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: geo.size.width, height: geo.size.height)
+                                            .clipped()
+                                    }
+                                } else {
+                                    palette.cardElevated
+                                }
+                                if isChosen {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(5)
+                                }
+                            }
+                            .frame(height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(isChosen ? palette.accent : palette.cardBorder, lineWidth: isChosen ? 2 : 0.7)
+                            )
+                            Text(asset.displayLabel(in: bucket.group))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else if activeKind == .icon {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 9)], spacing: 9) {
+                ForEach(bucket.items) { asset in
+                    let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
+                    Button {
+                        onSelect(asset)
+                        dismiss()
+                    } label: {
+                        VStack(spacing: 5) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(isChosen ? palette.accent.opacity(0.14) : palette.cardElevated)
+                                if let img = themeManager.assetStore.image(named: asset.filename) {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 30, height: 30)
+                                }
+                            }
+                            .frame(width: 54, height: 54)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(isChosen ? palette.accent : .clear, lineWidth: 1.5)
+                            )
+                            Text(asset.displayLabel(in: bucket.group))
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(bucket.items) { asset in
+                    Button {
+                        onSelect(asset)
+                        dismiss()
+                    } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(palette.cardElevated)
+                                if let svg = asset.svgContent {
+                                    ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 108, height: 46))
+                                }
+                            }
+                            .frame(height: 62)
+                            Text(asset.displayLabel(in: bucket.group))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .padding(8)
+                        .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -1043,7 +1585,7 @@ struct ThemeAssetLibraryPickerSheet: View {
                             .foregroundStyle(palette.destructiveInk)
                     }
 
-                    if assets.isEmpty {
+                    if buckets.isEmpty {
                         VStack(spacing: 10) {
                             Image(systemName: activeKind.systemImage)
                                 .font(.title2)
@@ -1056,108 +1598,56 @@ struct ThemeAssetLibraryPickerSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)
                         .studyCard(palette, cornerRadius: 16)
-                    } else if activeKind == .wallpaper || activeKind == .texture {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(assets) { asset in
-                                let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
-                                Button {
-                                    onSelect(asset)
-                                    dismiss()
-                                } label: {
-                                    VStack(spacing: 5) {
-                                        ZStack(alignment: .topTrailing) {
-                                            if let img = themeManager.assetStore.image(named: asset.filename) {
-                                                GeometryReader { geo in
-                                                    Image(uiImage: img)
-                                                        .resizable()
-                                                        .scaledToFill()
-                                                        .frame(width: geo.size.width, height: geo.size.height)
-                                                        .clipped()
-                                                }
-                                            } else {
-                                                palette.cardElevated
-                                            }
-                                            if isChosen {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .font(.caption.weight(.bold))
-                                                    .foregroundStyle(palette.accent)
-                                                    .padding(5)
-                                            }
-                                        }
-                                        .frame(height: 88)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .strokeBorder(isChosen ? palette.accent : palette.cardBorder, lineWidth: isChosen ? 2 : 0.7)
-                                        )
-                                        Text(asset.name)
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(palette.inkPrimary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } else if activeKind == .icon {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
-                            ForEach(assets) { asset in
-                                let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
-                                Button {
-                                    onSelect(asset)
-                                    dismiss()
-                                } label: {
-                                    VStack(spacing: 5) {
-                                        ZStack {
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .fill(isChosen ? palette.accent.opacity(0.14) : palette.cardElevated)
-                                            if let img = themeManager.assetStore.image(named: asset.filename) {
-                                                Image(uiImage: img)
-                                                    .resizable()
-                                                    .scaledToFit()
-                                                    .frame(width: 30, height: 30)
-                                            }
-                                        }
-                                        .frame(width: 56, height: 56)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .strokeBorder(isChosen ? palette.accent : .clear, lineWidth: 1.5)
-                                        )
-                                        Text(asset.name)
-                                            .font(.caption2)
-                                            .foregroundStyle(palette.inkPrimary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
                     } else {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(assets) { asset in
+                        ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                            let expanded = isPickerBucketExpanded(bucket, index: idx)
+                            let key = "\(activeKind.rawValue)|\(bucket.group.id)"
+                            VStack(alignment: .leading, spacing: 0) {
                                 Button {
-                                    onSelect(asset)
-                                    dismiss()
+                                    withAnimation(AppMotion.snappy) {
+                                        groupExpansionOverrides[key] = !expanded
+                                    }
                                 } label: {
-                                    VStack(spacing: 6) {
+                                    HStack(spacing: 9) {
                                         ZStack {
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .fill(palette.cardElevated)
-                                            if let svg = asset.svgContent {
-                                                ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 112, height: 48))
-                                            }
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(bucket.group == .builtIn ? palette.cardElevated : palette.accent.opacity(0.12))
+                                            Image(systemName: bucket.group.systemImage)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundStyle(bucket.group == .builtIn ? palette.inkSecondary : palette.accent)
                                         }
-                                        .frame(height: 64)
-                                        Text(asset.name)
-                                            .font(.caption.weight(.medium))
+                                        .frame(width: 26, height: 26)
+
+                                        Text(bucket.group.title)
+                                            .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(palette.inkPrimary)
                                             .lineLimit(1)
+
+                                        Text("\(bucket.items.count) 项")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(palette.inkMuted)
+
+                                        Spacer()
+
+                                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.inkMuted)
                                     }
-                                    .padding(8)
-                                    .studyCard(palette, cornerRadius: 14)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 46)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+
+                                if expanded {
+                                    Divider()
+                                        .overlay(palette.cardBorder)
+                                        .padding(.horizontal, 12)
+                                    pickerGrid(for: bucket)
+                                        .padding(12)
+                                }
                             }
+                            .studyCard(palette, cornerRadius: 16)
                         }
                     }
                 }

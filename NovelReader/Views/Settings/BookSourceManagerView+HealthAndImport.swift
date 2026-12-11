@@ -160,13 +160,15 @@ extension BookSourceManagerView {
 
     func importFromData(_ data: Data) {
         do {
-            let decoded = try LegadoBookSource.decodeSources(from: data)
+            let normalized = AppFileImport.normalizedJSONData(from: data)
+            let decoded = try LegadoBookSource.decodeSources(from: normalized)
             var inserted = 0
             var updated = 0
+            var recordsByURL = Dictionary(sources.map { ($0.sourceURL, $0) }, uniquingKeysWith: { first, _ in first })
 
             for source in decoded {
                 let rawJSON = source.toPrettyJSONString()
-                if let existing = sources.first(where: { $0.sourceURL == source.bookSourceUrl }) {
+                if let existing = recordsByURL[source.bookSourceUrl] {
                     existing.name = source.bookSourceName
                     existing.groupName = source.bookSourceGroup ?? ""
                     existing.enabled = source.enabled
@@ -182,6 +184,7 @@ extension BookSourceManagerView {
                         rawJSON: rawJSON
                     )
                     modelContext.insert(record)
+                    recordsByURL[source.bookSourceUrl] = record
                     inserted += 1
                 }
             }

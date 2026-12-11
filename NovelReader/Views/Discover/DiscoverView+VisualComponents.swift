@@ -20,6 +20,7 @@ extension DiscoverView {
                         title: current.book.title,
                         author: current.book.author,
                         coverURL: current.book.coverURL,
+                        referer: current.book.sourceIdentifier,
                         badge: subtitlePrefix,
                         palette: palette
                     )
@@ -230,6 +231,7 @@ extension DiscoverView {
                                             title: item.title,
                                             author: item.author,
                                             coverURL: item.coverURL,
+                                            referer: item.sourceIdentifier,
                                             badge: nil,
                                             palette: palette,
                                             compact: true
@@ -285,6 +287,7 @@ extension DiscoverView {
                                     title: item.title,
                                     author: item.author,
                                     coverURL: item.coverURL,
+                                    referer: item.sourceIdentifier,
                                     badge: idx < 3 ? "TOP \(idx + 1)" : nil,
                                     palette: palette
                                 )
@@ -321,6 +324,7 @@ extension DiscoverView {
                 title: item.title,
                 author: item.author,
                 coverURL: item.coverURL,
+                referer: item.sourceIdentifier,
                 badge: nil,
                 palette: palette,
                 compact: true

@@ -291,6 +291,7 @@ extension TTSPlayer {
             let targetRole = currentSegments.indices.contains(segmentIndex) ? currentSegments[segmentIndex].role : .narration
             let currentTargetRate = engineConfig.snapshot.rate(for: targetRole, base: rateMultiplier)
             player.rate = Float(min(max(currentTargetRate / activeClipSynthesizedRate, 0.5), 2.0))
+            player.volume = activeSleepFadeVolume
             let epoch = playbackEpoch
             let clipID = ObjectIdentifier(player)
             player.onFinish = { [weak self] success in

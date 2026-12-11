@@ -460,6 +460,10 @@ extension WebDAVSyncService {
                 themesMerged += 1
             }
 
+            if let activeID = themeBackup.activePackID, !activeID.isEmpty,
+               themeManager.allPacks.contains(where: { $0.id == activeID }) {
+                themeManager.selectPack(activeID)
+            }
             if let readerID = themeBackup.readerPackID {
                 themeManager.selectReaderPack(readerID)
             }

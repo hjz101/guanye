@@ -120,11 +120,26 @@ final class LegadoWebMediaSniffer: NSObject, WKNavigationDelegate, WKScriptMessa
         decisionHandler(completed ? .cancel : .allow)
     }
 
+    private static func isIgnorableWebNavigationError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return true
+        }
+        // WebKit 102 = Frame load interrupted (e.g. cancelled custom app-scheme redirect);
+        // WebKit 204 = Plug-in handled load (direct media stream response).
+        if nsError.domain == "WebKitErrorDomain" && (nsError.code == 102 || nsError.code == 204) {
+            return true
+        }
+        return false
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { inspectPage() }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard !Self.isIgnorableWebNavigationError(error) else { return }
         finish(.failure(BookProviderError.networkError("网页媒体加载失败")))
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard !Self.isIgnorableWebNavigationError(error) else { return }
         finish(.failure(BookProviderError.networkError("网页媒体加载失败")))
     }
 

@@ -95,6 +95,9 @@ struct BookDetailView: View {
     }
 
     private var resolvedTargetSourceType: BookSourceType {
+        guard activeResult.sourceType.isLegadoBacked else {
+            return activeResult.sourceType
+        }
         if isAudioTarget { return .legadoAudio }
         if isMangaTarget { return .legadoManga }
         if isVideoTarget { return .legadoVideo }
@@ -513,21 +516,22 @@ struct BookDetailView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.6)
+                    .strokeBorder(AppSkinPalette.covers.highlight.opacity(0.15), lineWidth: 0.6)
             )
             .shadow(color: palette.shelfShadow, radius: 8, y: 4)
     }
 
     private var detailCoverPlaceholder: some View {
-        LinearGradient(
-            colors: [Color(red: 0.24, green: 0.34, blue: 0.46), Color(red: 0.13, green: 0.20, blue: 0.29)],
+        let cloth = AppSkinPalette.covers.cloth(for: activeResult.title)
+        return LinearGradient(
+            colors: [cloth.top, cloth.bottom],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
         .overlay {
             Text(String(activeResult.title.prefix(1)))
                 .font(.bookSerif(size: 30, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppSkinPalette.covers.titleInk)
         }
     }
 
@@ -626,9 +630,9 @@ struct BookDetailView: View {
                 detailKindTags = info.kindTags
             }
 
-            // If user already added the book to shelf while TOC was loading, sync chapters automatically
-            if let existing = existingBook, existing.chapters.isEmpty, !fetched.isEmpty {
-                attachChapters(fetched, to: existing)
+            // If user already added or opened the book while TOC/bookInfo was loading, sync metadata & chapters
+            if let existing = existingBook ?? existingPreviewBook {
+                syncMetadataIfNeeded(existing)
             }
         } catch is CancellationError {
             // View dismissed or switched source before completion
@@ -666,13 +670,32 @@ struct BookDetailView: View {
     }
 
     private func syncMetadataIfNeeded(_ book: Book) {
+        var didMutate = false
         let targetType = resolvedTargetSourceType
         if targetType != book.sourceType && targetType != .legadoSource {
             book.sourceType = targetType
-            try? modelContext.save()
+            didMutate = true
+        }
+        if book.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !activeResult.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            book.author = activeResult.author
+            didMutate = true
+        }
+        if book.intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !activeResult.intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            book.intro = activeResult.intro
+            didMutate = true
+        }
+        if (book.coverRemoteURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           let cover = activeResult.coverURL,
+           !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            book.coverRemoteURL = cover
+            didMutate = true
         }
         if book.chapters.isEmpty && !chapters.isEmpty {
             attachChapters(chapters, to: book)
+        } else if didMutate {
+            try? modelContext.save()
         }
     }
 
@@ -705,6 +728,7 @@ struct BookDetailView: View {
             try modelContext.save()
             return book
         } catch {
+            modelContext.delete(book)
             shelfFeedback = "打开书籍失败：\(error.localizedDescription)"
             return nil
         }
@@ -723,6 +747,7 @@ struct BookDetailView: View {
             modelContext.insert(chapter)
         }
         book.totalChapters = metas.count
+        book.recalculateUnreadChapters()
         try? modelContext.save()
     }
 }

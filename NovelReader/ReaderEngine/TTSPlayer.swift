@@ -551,7 +551,11 @@ final class TTSPlayer: NSObject {
         isPaused = isActive
         pausedAt = environment.now()
         flushListeningSession()
-        if isAudioStreamMode { persistAudioProgress(force: true) }
+        if isAudioStreamMode {
+            persistAudioProgress(force: true)
+        } else {
+            persistProseProgressIfNeeded()
+        }
         releaseAudioSessionIfIdle()
     }
 
@@ -563,7 +567,11 @@ final class TTSPlayer: NSObject {
             suspendMainOutput()
             pausedAt = environment.now()
             flushListeningSession()
-            if isAudioStreamMode { persistAudioProgress(force: true) }
+            if isAudioStreamMode {
+                persistAudioProgress(force: true)
+            } else {
+                persistProseProgressIfNeeded()
+            }
         } else {
             wantsPlayback = true
             isPaused = false
@@ -797,6 +805,7 @@ final class TTSPlayer: NSObject {
 
                 book.currentChapterIndex = targetIndex
                 book.currentCharOffset = 0
+                book.updateUnreadProgress(position: targetIndex, finishedChapter: false)
                 book.lastReadAt = .now
                 try? modelContext?.save()
 
@@ -836,6 +845,8 @@ final class TTSPlayer: NSObject {
         if isAudioStreamMode {
             persistAudioProgress(force: true)
             teardownAudioStream()
+        } else {
+            persistProseProgressIfNeeded()
         }
         cancelActiveSpeechOutputs()
         finishPreview(result: .failure(CancellationError()), restorePlayback: false)

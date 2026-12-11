@@ -171,6 +171,8 @@ struct SourceSearchView: View {
                                     Spacer()
                                     Button("清空结果") {
                                         activeSearchTask?.cancel()
+                                        searchGeneration = UUID()
+                                        completedSourceCount = 0
                                         rawResults = []
                                         aggregatedResults = []
                                         statusMessage = nil
@@ -228,6 +230,9 @@ struct SourceSearchView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 loadRecentQueries()
+                if searchText.isEmpty {
+                    isSearchFieldFocused = true
+                }
             }
             .task(id: sourceFilterSignature) {
                 let sig = sourceFilterSignature
@@ -721,7 +726,7 @@ struct SourceSearchView: View {
             }
 
             for await (name, sourceCategory, outcome) in group {
-                if Task.isCancelled { break }
+                if Task.isCancelled || searchGeneration != generation { break }
                 completedSourceCount += 1
                 switch outcome {
                 case .success(let items):
@@ -740,7 +745,7 @@ struct SourceSearchView: View {
             }
         }
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, searchGeneration == generation else { return }
         if aggregatedResults.isEmpty {
             statusMessage = errors.isEmpty ? "没有找到匹配「\(trimmedKey)」的书籍" : errors.prefix(3).joined(separator: "\n")
         }

@@ -120,7 +120,7 @@ struct VideoPlayerView: View {
                 activeIndex: currentIndex,
                 poolVersion: engine.poolVersion,
                 isAspectFill: engine.isAspectFill,
-                isInteractionDisabled: privacyRequiresPlay || isPrivacyLocked || activeErrorMessage != nil,
+                isInteractionDisabled: privacyRequiresPlay || isPrivacyLocked,
                 scrollTriggerID: scrollTriggerID,
                 onPageSettled: { settledIndex in
                     handleSettledPage(settledIndex)
@@ -178,16 +178,45 @@ struct VideoPlayerView: View {
                         .foregroundStyle(AppSkinPalette.media.ink)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("重试当前集") {
-                        privacyRequiresPlay = false
-                        bootstrapErrorMessage = nil
-                        if chapters.isEmpty {
-                            Task { await bootstrap() }
-                        } else {
-                            engine.retryCurrentEpisode()
+                    HStack(spacing: 10) {
+                        Button("返回") {
+                            if !book.isInBookshelf {
+                                engine.pause()
+                                showPreviewShelfPrompt = true
+                            } else {
+                                dismiss()
+                            }
                         }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                        .padding(.horizontal, 16)
+                        .frame(minWidth: 44, minHeight: 40)
+                        .background(AppSkinPalette.media.ink.opacity(0.16), in: Capsule())
+                        .buttonStyle(.plain)
+
+                        if chapters.count > 1 {
+                            Button("选集") {
+                                showEpisodesSheet = true
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppSkinPalette.media.ink)
+                            .padding(.horizontal, 16)
+                            .frame(minWidth: 44, minHeight: 40)
+                            .background(AppSkinPalette.media.ink.opacity(0.16), in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+
+                        Button("重试当前集") {
+                            privacyRequiresPlay = false
+                            bootstrapErrorMessage = nil
+                            if chapters.isEmpty {
+                                Task { await bootstrap() }
+                            } else {
+                                engine.retryCurrentEpisode()
+                            }
+                        }
+                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     }
-                    .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
                 .padding(.horizontal, 28)
                 .padding(.vertical, 24)
@@ -196,6 +225,9 @@ struct VideoPlayerView: View {
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                 )
                 .padding(.horizontal, 24)
+                .onAppear {
+                    showHUD = true
+                }
             } else if let scrubTarget = horizontalScrubTarget {
                 horizontalScrubPill(target: scrubTarget)
                     .allowsHitTesting(false)
@@ -319,7 +351,7 @@ struct VideoPlayerView: View {
             isVisible = true
             loadBookSkipConfig()
             syncVideoIdleTimer()
-            if ttsPlayer.isPlaying { ttsPlayer.togglePlayPause() }
+            if ttsPlayer.wantsPlayback || ttsPlayer.isPlaying { ttsPlayer.togglePlayPause() }
             wireEngineCallbacks()
             guard !isPrivacyLocked else {
                 privacyRequiresPlay = true
@@ -650,7 +682,10 @@ struct VideoPlayerView: View {
                         ),
                         in: 0...max(1, engine.duration),
                         onEditingChanged: { editing in
-                            if !editing {
+                            if editing {
+                                sliderScrubValue = engine.currentTime
+                                isScrubbingSlider = true
+                            } else {
                                 isScrubbingSlider = false
                                 engine.seek(to: sliderScrubValue, accurate: true)
                             }

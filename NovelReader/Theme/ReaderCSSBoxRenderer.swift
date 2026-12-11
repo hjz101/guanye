@@ -260,9 +260,14 @@ struct ReaderCSSBoxModifier: ViewModifier {
                             }
                         }
                     } else {
+                        let borders = block.borders
+                        let topColor = resolveColor(borders.top.color)
+                        let bottomColor = resolveColor(borders.bottom.color)
+                        let leftColor = resolveColor(borders.left.color)
+                        let rightColor = resolveColor(borders.right.color)
                         GeometryReader { geo in
                             Canvas { ctx, size in
-                                func drawLine(_ p1: CGPoint, _ p2: CGPoint, normal: CGVector, edge: CSSBorderEdge) {
+                                func drawLine(_ p1: CGPoint, _ p2: CGPoint, normal: CGVector, edge: CSSBorderEdge, color: Color) {
                                     guard edge.isVisible else { return }
                                     var path = Path()
                                     path.move(to: p1); path.addLine(to: p2)
@@ -273,20 +278,19 @@ struct ReaderCSSBoxModifier: ViewModifier {
                                             : edge.style == .dotted ? [0.5, max(2.5, edge.width * 2.2)]
                                             : []
                                     )
-                                    let col = resolveColor(edge.color)
-                                    ctx.stroke(path, with: .color(col), style: style)
+                                    ctx.stroke(path, with: .color(color), style: style)
                                     if edge.style == .double {
                                         let off = max(2.4, edge.width + 1.5)
                                         var p2Path = Path()
                                         p2Path.move(to: CGPoint(x: p1.x + normal.dx * off, y: p1.y + normal.dy * off))
                                         p2Path.addLine(to: CGPoint(x: p2.x + normal.dx * off, y: p2.y + normal.dy * off))
-                                        ctx.stroke(p2Path, with: .color(col.opacity(0.68)), lineWidth: max(0.6, edge.width * 0.65))
+                                        ctx.stroke(p2Path, with: .color(color.opacity(0.68)), lineWidth: max(0.6, edge.width * 0.65))
                                     }
                                 }
-                                drawLine(CGPoint(x: 0, y: 0), CGPoint(x: size.width, y: 0), normal: CGVector(dx: 0, dy: 1), edge: block.borders.top)
-                                drawLine(CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height), normal: CGVector(dx: 0, dy: -1), edge: block.borders.bottom)
-                                drawLine(CGPoint(x: 0, y: 0), CGPoint(x: 0, y: size.height), normal: CGVector(dx: 1, dy: 0), edge: block.borders.left)
-                                drawLine(CGPoint(x: size.width, y: 0), CGPoint(x: size.width, y: size.height), normal: CGVector(dx: -1, dy: 0), edge: block.borders.right)
+                                drawLine(CGPoint(x: 0, y: 0), CGPoint(x: size.width, y: 0), normal: CGVector(dx: 0, dy: 1), edge: borders.top, color: topColor)
+                                drawLine(CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height), normal: CGVector(dx: 0, dy: -1), edge: borders.bottom, color: bottomColor)
+                                drawLine(CGPoint(x: 0, y: 0), CGPoint(x: 0, y: size.height), normal: CGVector(dx: 1, dy: 0), edge: borders.left, color: leftColor)
+                                drawLine(CGPoint(x: size.width, y: 0), CGPoint(x: size.width, y: size.height), normal: CGVector(dx: -1, dy: 0), edge: borders.right, color: rightColor)
                             }
                             .frame(width: geo.size.width, height: geo.size.height)
                         }
@@ -365,12 +369,18 @@ struct ReaderCSSChapterTitleView: View {
         let split = splitChapterNumber
             ? ChapterTitleThemeConfig.splitHeading(rawTitle)
             : (kicker: nil as String?, mainTitle: rawTitle)
-        let titleColor = Color(uiColor: (
-            titleBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? ink
-        ).withAlphaComponent(titleBlock.opacity ?? 1.0))
+        let resolvedTitleUI = titleBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? ink
+        let titleColor = Color(uiColor: resolvedTitleUI.withAlphaComponent(titleBlock.opacity ?? 1.0))
         let kickerColor = Color(uiColor: (
-            kickerBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? ink
+            kickerBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? resolvedTitleUI
         ).withAlphaComponent(kickerBlock.opacity ?? 0.66))
+        let kickerFrameAlignment: Alignment = {
+            switch kickerBlock.textAlignment ?? titleBlock.textAlignment ?? .left {
+            case .center: return .center
+            case .right: return .trailing
+            default: return .leading
+            }
+        }()
         let scale: CGFloat = compact ? 0.62 : 1.0
         let titleFont = titleBlock.resolvedFont(
             baseFont: baseFont,
@@ -386,7 +396,7 @@ struct ReaderCSSChapterTitleView: View {
                     .font(.system(size: kickerSize, weight: .medium, design: .monospaced))
                     .tracking(kickerBlock.letterSpacing ?? 0)
                     .foregroundStyle(kickerColor)
-                    .frame(maxWidth: .infinity, alignment: frameAlignment)
+                    .frame(maxWidth: .infinity, alignment: kickerFrameAlignment)
             }
 
             HStack(spacing: 0) {

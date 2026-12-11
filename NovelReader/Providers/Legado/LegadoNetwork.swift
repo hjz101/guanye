@@ -148,6 +148,9 @@ enum LegadoNetwork {
         guard let data = box.data, let response = box.response else {
             throw BookProviderError.networkError("未收到服务器响应")
         }
+        if data.count > maxResponseBytes {
+            throw BookProviderError.networkError("响应体积超出 16 MB 限制")
+        }
 
         return try processResponse(data: data, response: response, fallbackURL: request.url!, option: option, store: store, sourceKey: sourceKey, enabledCookieJar: enabledCookieJar)
     }
@@ -242,12 +245,19 @@ enum LegadoNetwork {
             let interpolatedBody = bodyTemplate
                 .replacingOccurrences(of: "{{key}}", with: encodedKey)
                 .replacingOccurrences(of: "{{page}}", with: "\(page)")
-            request.httpBody = interpolatedBody.data(using: .utf8)
+            let isGBCharset = charsetName.contains("gb")
+            if isGBCharset {
+                let gbEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                request.httpBody = interpolatedBody.data(using: String.Encoding(rawValue: gbEnc)) ?? interpolatedBody.data(using: .utf8)
+            } else {
+                request.httpBody = interpolatedBody.data(using: .utf8)
+            }
             if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                let csLabel = isGBCharset ? "GBK" : "UTF-8"
                 if interpolatedBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
-                    request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                    request.setValue("application/json; charset=\(csLabel)", forHTTPHeaderField: "Content-Type")
                 } else {
-                    request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+                    request.setValue("application/x-www-form-urlencoded; charset=\(csLabel)", forHTTPHeaderField: "Content-Type")
                 }
             }
         }
@@ -414,14 +424,25 @@ enum LegadoNetwork {
             return URL(string: raw) ?? encodeLooseURL(raw)
         }
         guard let base = URL(string: baseUrl),
-              base.scheme?.lowercased() == "http" || base.scheme?.lowercased() == "https" else {
+              let scheme = base.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
             return nil
         }
-        return URL(string: raw, relativeTo: base)?.absoluteURL ?? encodeLooseURL(baseUrl + raw)
+        if let direct = URL(string: raw, relativeTo: base)?.absoluteURL {
+            return direct
+        }
+        if raw.hasPrefix("/"), let host = base.host {
+            let portSuffix = base.port.map { ":\($0)" } ?? ""
+            return encodeLooseURL("\(scheme)://\(host)\(portSuffix)\(raw)")
+        }
+        let sep = baseUrl.hasSuffix("/") ? "" : "/"
+        return encodeLooseURL(baseUrl + sep + raw)
     }
 
     private static func encodeLooseURL(_ raw: String) -> URL? {
-        guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) else {
+        var allowed = CharacterSet.urlFragmentAllowed
+        allowed.insert(charactersIn: "%")
+        guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: allowed) else {
             return nil
         }
         return URL(string: encoded)

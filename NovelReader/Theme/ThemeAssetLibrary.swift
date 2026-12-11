@@ -39,17 +39,64 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ThemeAssetOriginGroup: Hashable, Identifiable, Sendable {
+    case standalone
+    case theme(String)
+    case builtIn
+
+    var id: String {
+        switch self {
+        case .standalone: return "0_standalone"
+        case .theme(let name): return "1_theme:\(name)"
+        case .builtIn: return "2_builtin"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .standalone: return "单独导入"
+        case .theme(let name): return name
+        case .builtIn: return "内置素材"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .standalone: return "tray.and.arrow.down.fill"
+        case .theme: return "paintpalette.fill"
+        case .builtIn: return "sparkles"
+        }
+    }
+
+    var isThemeGroup: Bool {
+        if case .theme = self { return true }
+        return false
+    }
+}
+
+struct ThemeAssetGroupBucket<Item: Identifiable>: Identifiable {
+    let group: ThemeAssetOriginGroup
+    let items: [Item]
+    var id: String { group.id }
+}
+
 struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
+    static let standaloneExplicitMarker = "__standalone__"
+
     let id: UUID
     var kind: ThemeAssetKind
     var name: String
-    /// Relative filename inside `ThemeAssetStore.directoryURL` (used by `.wallpaper` and `.icon`).
+    /// Relative filename inside `ThemeAssetStore.directoryURL` (used by `.wallpaper`, `.texture`, and `.icon`).
     var filename: String?
     /// Sanitized raw `<svg ...>...</svg>` XML (used by `.svg`).
     var svgContent: String?
     var createdAt: Date
     /// True for read-only built-in starter SVG vectors.
     var isBuiltIn: Bool
+    /// Optional theme pack ID if collected from a specific theme pack.
+    var sourcePackID: String?
+    /// Optional explicit group name (`"__standalone__"` forces standalone even if `name` contains `" · "`).
+    var groupName: String?
 
     init(
         id: UUID = UUID(),
@@ -58,7 +105,9 @@ struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
         filename: String? = nil,
         svgContent: String? = nil,
         createdAt: Date = Date(),
-        isBuiltIn: Bool = false
+        isBuiltIn: Bool = false,
+        sourcePackID: String? = nil,
+        groupName: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -67,6 +116,91 @@ struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
         self.svgContent = svgContent
         self.createdAt = createdAt
         self.isBuiltIn = isBuiltIn
+        self.sourcePackID = sourcePackID
+        self.groupName = groupName
+    }
+
+    /// Resolves origin group (`单独导入` / `<主题名>` / `内置素材`), inferring legacy `"<主题名> · <槽位>"` items automatically.
+    func resolvedOriginGroup(knownPacksByID: [String: String] = [:]) -> ThemeAssetOriginGroup {
+        if isBuiltIn { return .builtIn }
+        if let explicit = groupName?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            if explicit == Self.standaloneExplicitMarker {
+                return .standalone
+            }
+            return .theme(explicit)
+        }
+        if let pid = sourcePackID,
+           let packName = knownPacksByID[pid]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !packName.isEmpty {
+            return .theme(packName)
+        }
+        if let split = Self.splitThemePrefixName(name) {
+            return .theme(split.themeName)
+        }
+        return .standalone
+    }
+
+    /// Clean card label inside a group: strips redundant `"<主题名> · "` prefix when rendered inside that theme's card.
+    func displayLabel(in group: ThemeAssetOriginGroup) -> String {
+        guard case .theme(let themeName) = group else { return name }
+        for sep in [" · ", "·"] {
+            let prefix = "\(themeName)\(sep)"
+            if name.hasPrefix(prefix) {
+                let rest = String(name.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty { return rest }
+            }
+        }
+        return name
+    }
+
+    static func splitThemePrefixName(_ raw: String) -> (themeName: String, shortLabel: String)? {
+        guard let range = raw.range(of: " · ") else { return nil }
+        let left = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let right = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !left.isEmpty, !right.isEmpty else { return nil }
+        return (left, right)
+    }
+
+    static func grouped(
+        _ assets: [ThemeLibraryAsset],
+        customPacks: [ThemePack],
+        activePackName: String? = nil
+    ) -> [ThemeAssetGroupBucket<ThemeLibraryAsset>] {
+        guard !assets.isEmpty else { return [] }
+        let knownByID = Dictionary(uniqueKeysWithValues: customPacks.map { ($0.id, $0.name) })
+        var map: [ThemeAssetOriginGroup: [ThemeLibraryAsset]] = [:]
+        var latestByGroup: [ThemeAssetOriginGroup: Date] = [:]
+
+        for asset in assets {
+            let group = asset.resolvedOriginGroup(knownPacksByID: knownByID)
+            map[group, default: []].append(asset)
+            let prev = latestByGroup[group] ?? .distantPast
+            if asset.createdAt > prev {
+                latestByGroup[group] = asset.createdAt
+            }
+        }
+
+        let sortedGroups = map.keys.sorted { lhs, rhs in
+            func tier(_ g: ThemeAssetOriginGroup) -> Int {
+                switch g {
+                case .standalone: return 0
+                case .theme(let n): return (n == activePackName) ? 1 : 2
+                case .builtIn: return 3
+                }
+            }
+            let lt = tier(lhs)
+            let rt = tier(rhs)
+            if lt != rt { return lt < rt }
+            let ld = latestByGroup[lhs] ?? .distantPast
+            let rd = latestByGroup[rhs] ?? .distantPast
+            if ld != rd { return ld > rd }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+
+        return sortedGroups.compactMap { grp in
+            guard let list = map[grp], !list.isEmpty else { return nil }
+            return ThemeAssetGroupBucket(group: grp, items: list)
+        }
     }
 
     /// Generates ready-to-apply CSS snippet embedding this SVG asset for a target reader scope.
@@ -260,7 +394,12 @@ extension ThemeAssetStore {
     }
 
     @discardableResult
-    func saveLibrarySVG(name: String, rawSVG: String) throws -> ThemeLibraryAsset {
+    func saveLibrarySVG(
+        name: String,
+        rawSVG: String,
+        sourcePackID: String? = nil,
+        groupName: String? = nil
+    ) throws -> ThemeLibraryAsset {
         let normalized = rawSVG.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
         guard let cleaned = ReaderSVGRenderer.extractSVGXML(from: normalized) else {
             throw NSError(
@@ -275,32 +414,90 @@ extension ThemeAssetStore {
         libraryLock.lock()
         defer { libraryLock.unlock() }
         var items = loadManifestLocked()
-        if let existing = items.first(where: { $0.kind == .svg && $0.svgContent == cleaned }) {
-            return existing
+        if let idx = items.firstIndex(where: { $0.kind == .svg && $0.svgContent == cleaned }) {
+            if items[idx].groupName == nil, let groupName, !groupName.isEmpty {
+                items[idx].groupName = groupName
+                items[idx].sourcePackID = sourcePackID
+                try? saveManifestLocked(items)
+            }
+            return items[idx]
         }
-        let asset = ThemeLibraryAsset(kind: .svg, name: finalName, svgContent: cleaned)
+        let asset = ThemeLibraryAsset(
+            kind: .svg,
+            name: finalName,
+            svgContent: cleaned,
+            sourcePackID: sourcePackID,
+            groupName: groupName
+        )
         items.insert(asset, at: 0)
         try saveManifestLocked(items)
         return asset
     }
 
     @discardableResult
-    func registerExistingFile(filename: String, kind: ThemeAssetKind, name: String) throws -> ThemeLibraryAsset {
+    func registerExistingFile(
+        filename: String,
+        kind: ThemeAssetKind,
+        name: String,
+        sourcePackID: String? = nil,
+        groupName: String? = nil
+    ) throws -> ThemeLibraryAsset {
         libraryLock.lock()
         defer { libraryLock.unlock() }
         var items = loadManifestLocked()
-        if let existing = items.first(where: { $0.filename == filename && $0.kind == kind }) {
-            return existing
+        if let idx = items.firstIndex(where: { $0.filename == filename && $0.kind == kind }) {
+            if items[idx].groupName == nil, let groupName, !groupName.isEmpty {
+                items[idx].groupName = groupName
+                items[idx].sourcePackID = sourcePackID
+                try? saveManifestLocked(items)
+            }
+            return items[idx]
         }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let asset = ThemeLibraryAsset(
             kind: kind,
             name: trimmed.isEmpty ? defaultAssetName(for: kind) : trimmed,
-            filename: filename
+            filename: filename,
+            sourcePackID: sourcePackID,
+            groupName: groupName
         )
         items.insert(asset, at: 0)
         try saveManifestLocked(items)
         return asset
+    }
+
+    func setLibraryAssetGroup(id: UUID, groupName: String?, sourcePackID: String? = nil) throws {
+        libraryLock.lock()
+        defer { libraryLock.unlock() }
+        var items = loadManifestLocked()
+        guard let idx = items.firstIndex(where: { $0.id == id && !$0.isBuiltIn }) else { return }
+        items[idx].groupName = groupName
+        items[idx].sourcePackID = sourcePackID
+        try saveManifestLocked(items)
+    }
+
+    func deleteLibraryAssets(ids: Set<UUID>, referencedByPacks: Set<String>) throws -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let removed: [ThemeLibraryAsset]
+        let remainingFilenames: Set<String>
+        do {
+            libraryLock.lock()
+            defer { libraryLock.unlock() }
+            var items = loadManifestLocked()
+            removed = items.filter { ids.contains($0.id) && !$0.isBuiltIn }
+            guard !removed.isEmpty else { return 0 }
+            items.removeAll { ids.contains($0.id) && !$0.isBuiltIn }
+            try saveManifestLocked(items)
+            remainingFilenames = Set(items.compactMap(\.filename))
+        }
+        for asset in removed {
+            if let filename = asset.filename,
+               !remainingFilenames.contains(filename),
+               !referencedByPacks.contains(filename) {
+                deleteImage(named: filename)
+            }
+        }
+        return removed.count
     }
 
     func renameLibraryAsset(id: UUID, newName: String) throws {
@@ -351,7 +548,13 @@ extension ThemeAssetStore {
         for (filename, kind, label) in pairs {
             guard let filename, fileURL(for: filename) != nil else { continue }
             let before = protectedLibraryFilenames().contains(filename)
-            if !before, (try? registerExistingFile(filename: filename, kind: kind, name: label)) != nil {
+            if (try? registerExistingFile(
+                filename: filename,
+                kind: kind,
+                name: label,
+                sourcePackID: pack.id,
+                groupName: pack.name
+            )) != nil, !before {
                 added += 1
             }
         }
@@ -359,7 +562,13 @@ extension ThemeAssetStore {
             guard let filename = override.imageFilename, fileURL(for: filename) != nil else { continue }
             let before = protectedLibraryFilenames().contains(filename)
             let slotLabel = ThemeIconSlot(rawValue: slotKey)?.displayName ?? slotKey
-            if !before, (try? registerExistingFile(filename: filename, kind: .icon, name: "\(pack.name) · \(slotLabel)")) != nil {
+            if (try? registerExistingFile(
+                filename: filename,
+                kind: .icon,
+                name: "\(pack.name) · \(slotLabel)",
+                sourcePackID: pack.id,
+                groupName: pack.name
+            )) != nil, !before {
                 added += 1
             }
         }
@@ -368,8 +577,20 @@ extension ThemeAssetStore {
             if let cleaned = ReaderSVGRenderer.extractSVGXML(from: normalized) {
                 let existingSVGs = Set(libraryAssets(kind: .svg, includeBuiltInSVG: true).compactMap(\.svgContent))
                 if !existingSVGs.contains(cleaned),
-                   (try? saveLibrarySVG(name: "\(pack.name) · 栏目角花", rawSVG: cleaned)) != nil {
+                   (try? saveLibrarySVG(
+                       name: "\(pack.name) · 栏目角花",
+                       rawSVG: cleaned,
+                       sourcePackID: pack.id,
+                       groupName: pack.name
+                   )) != nil {
                     added += 1
+                } else if existingSVGs.contains(cleaned) {
+                    _ = try? saveLibrarySVG(
+                        name: "\(pack.name) · 栏目角花",
+                        rawSVG: cleaned,
+                        sourcePackID: pack.id,
+                        groupName: pack.name
+                    )
                 }
             }
         }

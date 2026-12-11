@@ -265,15 +265,33 @@ struct MainTabView: View {
                     .environment(\.appPrivacyLocked, privacyLocked)
             }
             .onOpenURL { url in
-                if url.isFileURL {
-                    isMainContentMounted = true
-                    activeLaunchAnimation = nil
-                    didPlayColdLaunch = true
-                    AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
-                }
-                ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
-                configurePrivacy(authenticate: true)
+                handleIncomingURL(url)
             }
+            .onReceive(NotificationCenter.default.publisher(for: AppIntentRouteRelay.didEnqueueRoute)) { _ in
+                drainPendingAppIntentRoutes()
+            }
+            .onAppear {
+                drainPendingAppIntentRoutes()
+            }
+    }
+
+    private func drainPendingAppIntentRoutes() {
+        for url in AppIntentRouteRelay.shared.drain() {
+            handleIncomingURL(url)
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        if url.isFileURL || url.scheme?.lowercased() == AppIntentRoute.scheme {
+            isMainContentMounted = true
+            activeLaunchAnimation = nil
+            didPlayColdLaunch = true
+            if url.isFileURL {
+                AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
+            }
+        }
+        ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
+        configurePrivacy(authenticate: true)
     }
 
     private var mainLayeredStage: some View {

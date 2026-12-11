@@ -357,9 +357,9 @@ final class ShortDramaPagingContainerView: UIView, UIScrollViewDelegate, UIGestu
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard !isInteractionDisabled else { return }
         switch recognizer.state {
         case .began:
+            guard !isInteractionDisabled else { return }
             onBoostSpeedChanged?(true)
         case .ended, .cancelled, .failed:
             onBoostSpeedChanged?(false)

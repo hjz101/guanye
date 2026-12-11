@@ -114,9 +114,15 @@ struct PDFReaderView: View {
                 pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
             }
         }
+        .onChange(of: pageIndex) { _, _ in
+            if isPDFVisible && !appPrivacyLocked {
+                persistProgress()
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 pdfReadRecorder.suspend(at: .now)
+                persistProgress()
             } else if isPDFVisible && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
                 pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
             }

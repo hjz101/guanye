@@ -11,8 +11,17 @@ struct AggregatedSearchBook: Identifiable, Sendable {
     var intro: String {
         sources.map(\.intro).max(by: { $0.count < $1.count }) ?? primary.intro
     }
+    var coverSource: SearchBookResult? {
+        sources.first {
+            guard let c = $0.coverURL else { return false }
+            return !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
     var coverURL: String? {
-        sources.compactMap(\.coverURL).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        coverSource?.coverURL
+    }
+    var coverReferer: String? {
+        coverSource?.sourceIdentifier
     }
     var latestChapter: String? {
         sources.compactMap(\.latestChapter).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
@@ -119,6 +128,7 @@ struct AggregatedSearchRow: View {
                 title: group.title,
                 author: group.author,
                 coverURL: group.coverURL,
+                referer: group.coverReferer,
                 badge: group.sourceCount > 1 ? "\(group.sourceCount)源" : nil,
                 palette: palette,
                 compact: true

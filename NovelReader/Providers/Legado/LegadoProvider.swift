@@ -444,6 +444,14 @@ struct LegadoProvider: BookContentProvider, Sendable {
             session: session
         ))
 
+        if extractBookInfo, extractedBookInfo == nil, let ruleInfo = source.ruleBookInfo {
+            extractedBookInfo = await Self.extractBookInfoMetadata(
+                ruleInfo: ruleInfo,
+                payload: htmlBody,
+                engine: tocEngine
+            )
+        }
+
         let chapters = try await tocEngine.extractChapterMetasAsync(
             listRule: ruleToc.chapterList,
             nameRule: ruleToc.chapterName,
@@ -571,21 +579,35 @@ struct LegadoProvider: BookContentProvider, Sendable {
     /// 逐行相对「当前页的实际请求 URL」解析（含重定向后的地址）；规则未命中时常拿到链接文字，
     /// 因此非 ASCII 或带空白的行一律当作没有下一页，避免拿标题去请求。
     private static func resolvePageURLs(_ raw: String, baseURL: String) -> [String] {
-        raw.components(separatedBy: .newlines).compactMap { line in
+        let trimmedRaw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidateLines: [String]
+        if trimmedRaw.hasPrefix("["),
+           let data = trimmedRaw.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+            candidateLines = arr.compactMap { item -> String? in
+                if let s = item as? String { return s }
+                return nil
+            }
+        } else {
+            candidateLines = raw.components(separatedBy: .newlines)
+        }
+
+        return candidateLines.compactMap { line in
             let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
             let lower = text.lowercased()
             if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:") {
                 return text
             }
-            guard !text.contains(" "), text.unicodeScalars.allSatisfy(\.isASCII),
+            let (urlPart, optionSuffix) = LegadoRuleEngine.splitURLAndRawOption(text)
+            guard !urlPart.isEmpty, !urlPart.contains(" "), urlPart.unicodeScalars.allSatisfy(\.isASCII),
                   let base = URL(string: baseURL),
-                  let resolved = URL(string: text, relativeTo: base)?.absoluteURL,
+                  let resolved = URL(string: urlPart, relativeTo: base)?.absoluteURL,
                   let scheme = resolved.scheme?.lowercased(), scheme == "http" || scheme == "https",
                   resolved.host?.isEmpty == false else {
                 return nil
             }
-            return resolved.absoluteString
+            return resolved.absoluteString + optionSuffix
         }
     }
 
@@ -598,7 +620,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
     /// Extracts both clean chapter prose and structured Paragraph/God/Chapter comments
     /// emitted by Legado 3.0 book sources (e.g. `<div rs-native>...<comment>`, SVG god-comment cards, `本章说`).
     func fetchStructuredContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ParsedStructuredChapter {
-        let (text, _) = try await fetchRawChapterContent(for: book, chapter: chapter)
+        let (text, _, _) = try await fetchRawChapterContent(for: book, chapter: chapter)
         let parsed = ChapterCommentParser.parse(text, sourceBaseURL: source.bookSourceUrl)
         let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -626,7 +648,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
     }
 
     /// Fetches chapter text after `ruleContent` + `replaceRegex`, before comment parsing strips HTML (manga needs `<img>`).
-    func fetchRawChapterContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> (rawText: String, resolvedHeader: String?) {
+    func fetchRawChapterContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> (rawText: String, resolvedHeader: String?, finalURL: String) {
         guard let ruleContent = source.ruleContent else {
             throw BookProviderError.notConfigured("书源未配置 ruleContent")
         }
@@ -736,6 +758,6 @@ struct LegadoProvider: BookContentProvider, Sendable {
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
 
-        return (text, resolvedHeader)
+        return (text, resolvedHeader, resp.finalURL)
     }
 }

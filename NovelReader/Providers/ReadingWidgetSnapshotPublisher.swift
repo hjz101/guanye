@@ -26,7 +26,10 @@ struct ReadingWidgetBookInput: Hashable, Sendable {
             if $0.lastReadAt != $1.lastReadAt { return $0.lastReadAt > $1.lastReadAt }
             return $0.id.uuidString < $1.id.uuidString
         }.prefix(3).map { book in
-            let chapterTitle = book.chapters.first(where: { $0.index == book.currentChapterIndex })?.title ?? ""
+            let ordered = book.sortedChapters
+            let chapterTitle = ordered.indices.contains(book.currentChapterIndex)
+                ? ordered[book.currentChapterIndex].title
+                : ""
             let coverURL = book.coverLocalPath.map {
                 LocalFileStorage.booksRootDirectory
                     .appendingPathComponent(book.id.uuidString, isDirectory: true)

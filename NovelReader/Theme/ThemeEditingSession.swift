@@ -121,6 +121,8 @@ final class ThemeEditingSession {
         guard !isClosed else { return true }
         if draft != initial, !manager.updatePack(draft, pruneOrphans: false) { return false }
         isClosed = true
+        let retiredFromInitial = initial.referencedAssetFilenames.subtracting(draft.referencedAssetFilenames)
+        createdAssets.formUnion(retiredFromInitial)
         cleanupCreatedAssets(using: manager, keeping: [])
         return true
     }

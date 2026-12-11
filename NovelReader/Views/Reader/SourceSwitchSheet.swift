@@ -44,19 +44,30 @@ struct SourceSwitchSheet: View {
         self.onSourceSwitched = onSourceSwitched
         self.preserveAudio = preserveAudio
         self.onSourceSwitching = onSourceSwitching
-        let audio = preserveAudio || book.isAudioBook || book.resolvedMediaCategory == .audio
+        let category: BookMediaCategory = preserveAudio ? .audio : book.resolvedMediaCategory
         _candidates = State(initialValue: initialCandidates.filter {
-            SourceSwitchPolicy.targetType(currentIsAudio: audio, candidate: $0,
-                sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: $0.sourceIdentifier)) != nil
+            SourceSwitchPolicy.targetType(
+                expectedCategory: category,
+                candidate: $0,
+                sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: $0.sourceIdentifier),
+                sourceInMangaMode: LegadoProvider.isSourceInMangaMode(sourceURL: $0.sourceIdentifier),
+                sourceInVideoMode: LegadoProvider.isSourceInVideoMode(sourceURL: $0.sourceIdentifier)
+            ) != nil
         }.map { TimedCandidate(item: $0, latencyMs: 0) })
     }
 
     private var isPrivacyLocked: Bool { appPrivacyLocked || OfflineDownloadManager.shared.isPrivacyLocked }
-    private var isAudioContext: Bool { preserveAudio || book.isAudioBook || book.resolvedMediaCategory == .audio }
+    private var expectedCategory: BookMediaCategory { preserveAudio ? .audio : book.resolvedMediaCategory }
+    private var isAudioContext: Bool { expectedCategory == .audio }
 
     private func targetType(for candidate: SearchBookResult) -> BookSourceType? {
-        SourceSwitchPolicy.targetType(currentIsAudio: isAudioContext, candidate: candidate,
-                                      sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: candidate.sourceIdentifier))
+        SourceSwitchPolicy.targetType(
+            expectedCategory: expectedCategory,
+            candidate: candidate,
+            sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: candidate.sourceIdentifier),
+            sourceInMangaMode: LegadoProvider.isSourceInMangaMode(sourceURL: candidate.sourceIdentifier),
+            sourceInVideoMode: LegadoProvider.isSourceInVideoMode(sourceURL: candidate.sourceIdentifier)
+        )
     }
 
     private var palette: AppSkinPalette {
@@ -228,8 +239,15 @@ struct SourceSwitchSheet: View {
     private func searchAlternatives() async {
         let queryTitle = book.title
         guard !isPrivacyLocked else { return }
-        let sources = enabledSources.compactMap(\.parsedSource).filter { !isAudioContext || $0.isAudioSource || $0.bookSourceType == 0 }
-        let includeAPI = apiConfig.isEnabled && !isAudioContext
+        let sources = enabledSources.compactMap(\.parsedSource).filter { src in
+            switch expectedCategory {
+            case .audio: return src.isAudioSource || src.bookSourceType == 0
+            case .manga: return src.isMangaSource || src.bookSourceType == 0
+            case .video: return src.isVideoSource || src.bookSourceType == 0
+            case .novel: return src.bookSourceType == 0
+            }
+        }
+        let includeAPI = apiConfig.isEnabled && expectedCategory == .novel
         let apiSnapshot = apiConfig.snapshot
 
         isSearching = true

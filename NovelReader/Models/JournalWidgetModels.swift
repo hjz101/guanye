@@ -681,6 +681,14 @@ final class JournalWidgetStore {
         boardEntries[idx].visibleFields = visibleFields
     }
 
+    func rebindCustomWidget(entryID: String, widgetID: String) {
+        guard let idx = boardEntries.firstIndex(where: { $0.id == entryID }),
+              let def = widget(for: widgetID) else { return }
+        boardEntries[idx].customWidgetID = def.id
+        boardEntries[idx].builtinModule = nil
+        boardEntries[idx].size = def.normalizedSize(boardEntries[idx].size)
+    }
+
     func resetBoardToDefault() {
         boardEntries = ReadingJournalLayoutStore.defaultItems
             .filter(\.isEnabled)
@@ -702,12 +710,17 @@ final class JournalWidgetStore {
         }
     }
 
-    @discardableResult
-    func duplicateWidget(_ definition: JournalWidgetDefinition) -> JournalWidgetDefinition {
+    func makeEditableCopy(of definition: JournalWidgetDefinition) -> JournalWidgetDefinition {
         var copy = definition
         copy.id = "widget.\(UUID().uuidString.lowercased())"
         copy.name = "\(definition.name) · 副本"
         copy.isBuiltInTemplate = false
+        return copy
+    }
+
+    @discardableResult
+    func duplicateWidget(_ definition: JournalWidgetDefinition) -> JournalWidgetDefinition {
+        let copy = makeEditableCopy(of: definition)
         customWidgets.insert(copy, at: 0)
         return copy
     }

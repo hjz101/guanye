@@ -47,6 +47,7 @@ final class ShortDramaPlayerEngine {
         var isFirstFrameReady = false
         var didTriggerSkipOutro = false
         var wantsAutoPlay = false
+        var pendingSeek: Double?
         var loadEpoch = UUID()
 
         var resolveTask: Task<Void, Never>?
@@ -74,6 +75,7 @@ final class ShortDramaPlayerEngine {
             durationObservation?.invalidate()
             durationObservation = nil
             didTriggerSkipOutro = false
+            pendingSeek = nil
             if let endObserver {
                 NotificationCenter.default.removeObserver(endObserver)
                 self.endObserver = nil
@@ -321,12 +323,17 @@ final class ShortDramaPlayerEngine {
 
             if slot.status == .ended {
                 slot.didTriggerSkipOutro = false
+                slot.pendingSeek = nil
                 slot.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                 slot.currentTime = 0
                 slot.status = .ready
             } else if let targetResume, targetResume > 0.5, abs(slot.currentTime - targetResume) > 0.8 {
-                let cm = CMTime(seconds: targetResume, preferredTimescale: 600)
-                slot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+                slot.pendingSeek = targetResume
+                if existingItem.status == .readyToPlay {
+                    slot.pendingSeek = nil
+                    let cm = CMTime(seconds: targetResume, preferredTimescale: 600)
+                    slot.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
                 slot.currentTime = targetResume
             }
 
@@ -752,7 +759,6 @@ final class ShortDramaPlayerEngine {
         _ item: AVPlayerItem,
         slotIndex: Int,
         epoch: UUID,
-        pendingSeek: Double?,
         engine: ShortDramaPlayerEngine
     ) -> NSKeyValueObservation {
         item.observe(\.status, options: [.initial, .new]) { [weak engine] observedItem, _ in
@@ -765,8 +771,7 @@ final class ShortDramaPlayerEngine {
                     errorDesc: errorDesc,
                     itemDuration: itemDuration,
                     slotIndex: slotIndex,
-                    epoch: epoch,
-                    pendingSeek: pendingSeek
+                    epoch: epoch
                 )
             }
         }
@@ -815,8 +820,7 @@ final class ShortDramaPlayerEngine {
         errorDesc: String?,
         itemDuration: Double,
         slotIndex: Int,
-        epoch: UUID,
-        pendingSeek: Double?
+        epoch: UUID
     ) {
         guard let liveSlot = slots[slotIndex],
               liveSlot.loadEpoch == epoch else { return }
@@ -828,8 +832,10 @@ final class ShortDramaPlayerEngine {
         switch status {
         case .readyToPlay:
             liveSlot.isFirstFrameReady = true
+            let requestedSeek = liveSlot.pendingSeek
+            liveSlot.pendingSeek = nil
             let startTarget = Self.effectiveStartPosition(
-                resumeSeconds: pendingSeek,
+                resumeSeconds: requestedSeek,
                 skipIntroSeconds: skipIntroSeconds,
                 duration: liveSlot.duration
             )
@@ -901,12 +907,12 @@ final class ShortDramaPlayerEngine {
     ) {
         let slotIndex = slot.episodeIndex
         let epoch = slot.loadEpoch
+        slot.pendingSeek = pendingSeek
 
         slot.statusObservation = Self.observeItemStatus(
             item,
             slotIndex: slotIndex,
             epoch: epoch,
-            pendingSeek: pendingSeek,
             engine: self
         )
         slot.durationObservation = Self.observeItemDuration(item, slotIndex: slotIndex, epoch: epoch, engine: self)
@@ -997,7 +1003,7 @@ final class ShortDramaPlayerEngine {
     }
 
     private func configurePlaybackAudioSession() {
-        DispatchQueue.global(qos: .userInitiated).async {
+        TTSAudioSession.sharedQueue.async {
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
             try? session.setActive(true)

@@ -421,9 +421,19 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     if backVC.boundaryRole == .previousChapter {
                         return makeAdjacentBoundaryVC(role: .previousChapter)
                     }
+                    if backVC.boundaryRole == .nextChapter {
+                        return makePageVC(at: max(0, parent.slices.count - 1))
+                    }
                     return makePageVC(at: backVC.frontPageIndex)
                 }
                 if let frontVC = viewController as? ReaderPageContentViewController {
+                    if frontVC.boundaryRole == .nextChapter {
+                        guard !parent.slices.isEmpty else { return nil }
+                        let lastFront = makePageVC(at: max(0, parent.slices.count - 1))
+                        lastFront.view.frame = pageViewController.view.bounds
+                        lastFront.view.layoutIfNeeded()
+                        return makeBackVC(for: lastFront, boundaryRole: .nextChapter)
+                    }
                     guard frontVC.boundaryRole == .current else { return nil }
                     if frontVC.pageIndex > 0 {
                         let prevFront = makePageVC(at: frontVC.pageIndex - 1)
@@ -439,8 +449,12 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 return nil
             }
 
-            guard let pageVC = viewController as? ReaderPageContentViewController,
-                  pageVC.boundaryRole == .current else { return nil }
+            guard let pageVC = viewController as? ReaderPageContentViewController else { return nil }
+            if pageVC.boundaryRole == .nextChapter {
+                guard !parent.slices.isEmpty else { return nil }
+                return makePageVC(at: max(0, parent.slices.count - 1))
+            }
+            guard pageVC.boundaryRole == .current else { return nil }
             if pageVC.pageIndex > 0 {
                 return makePageVC(at: pageVC.pageIndex - 1)
             }
@@ -453,6 +467,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         ) -> UIViewController? {
             if parent.transitionStyle == .pageCurl {
                 if let frontVC = viewController as? ReaderPageContentViewController {
+                    if frontVC.boundaryRole == .previousChapter {
+                        guard !parent.slices.isEmpty else { return nil }
+                        return makeBackVC(for: frontVC, boundaryRole: .previousChapter)
+                    }
                     guard frontVC.boundaryRole == .current else { return nil }
                     if frontVC.pageIndex + 1 < parent.slices.count {
                         return makeBackVC(for: frontVC, boundaryRole: .current)
@@ -462,6 +480,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     return nil
                 }
                 if let backVC = viewController as? ReaderPageBackViewController {
+                    if backVC.boundaryRole == .previousChapter {
+                        guard !parent.slices.isEmpty else { return nil }
+                        return makePageVC(at: 0)
+                    }
                     if backVC.boundaryRole == .nextChapter {
                         return makeAdjacentBoundaryVC(role: .nextChapter)
                     }
@@ -471,8 +493,12 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 return nil
             }
 
-            guard let pageVC = viewController as? ReaderPageContentViewController,
-                  pageVC.boundaryRole == .current else { return nil }
+            guard let pageVC = viewController as? ReaderPageContentViewController else { return nil }
+            if pageVC.boundaryRole == .previousChapter {
+                guard !parent.slices.isEmpty else { return nil }
+                return makePageVC(at: 0)
+            }
+            guard pageVC.boundaryRole == .current else { return nil }
             if pageVC.pageIndex + 1 < parent.slices.count {
                 return makePageVC(at: pageVC.pageIndex + 1)
             }
@@ -535,6 +561,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pendingNavigation = nil
                     }
                     emitPageChanged(currentVC.pageIndex)
+                    requestedBoundaryRenderToken = nil
                     prewarmAdjacentPages(around: currentVC.pageIndex)
                 case .nextChapter:
                     pendingNavigation = nil
@@ -729,6 +756,16 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         func goToPreviousPage() {
+            if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
+               currentPage.boundaryRole == .nextChapter,
+               !parent.slices.isEmpty {
+                requestedBoundaryRenderToken = nil
+                let target = min(max(0, lastDisplayedPage), parent.slices.count - 1)
+                navigate(to: target, direction: .reverse, animated: true) { [weak self] in
+                    self?.emitPageChanged(target)
+                }
+                return
+            }
             if lastDisplayedPage > 0 {
                 let target = lastDisplayedPage - 1
                 navigate(to: target, direction: .reverse, animated: true) { [weak self] in
@@ -755,6 +792,15 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         func goToNextPage() {
+            if let currentPage = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
+               currentPage.boundaryRole == .previousChapter,
+               !parent.slices.isEmpty {
+                requestedBoundaryRenderToken = nil
+                navigate(to: 0, direction: .forward, animated: true) { [weak self] in
+                    self?.emitPageChanged(0)
+                }
+                return
+            }
             if lastDisplayedPage + 1 < parent.slices.count {
                 let target = lastDisplayedPage + 1
                 navigate(to: target, direction: .forward, animated: true) { [weak self] in

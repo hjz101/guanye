@@ -5,6 +5,7 @@ import JavaScriptCore
 extension LegadoJSSandbox {
     final class Runtime {
         private let context: JSContext
+        private let initialBaseUrl: String
         private var jsExceptionMessage: String?
         private var activeContent: String = ""
         private var activeBaseUrl: String
@@ -14,6 +15,7 @@ extension LegadoJSSandbox {
                 throw BookProviderError.parseError("无法创建 JavaScriptCore 执行环境")
             }
             self.context = context
+            self.initialBaseUrl = config.baseUrl
             self.activeBaseUrl = config.baseUrl
 
             context.exceptionHandler = { [weak self] _, exception in
@@ -140,7 +142,24 @@ extension LegadoJSSandbox {
                 config.store.putSourceRuntimeVar(sourceKey: sourceKey, key: k, value: str)
                 return str
             }
-            let getFn: @convention(block) (String) -> String = { k in
+            let getFn: @convention(block) (String, JSValue?) -> Any = { k, headersVal in
+                // Android Legado 3.0 overloads `java.get`:
+                // - 1-arg `java.get(key)` reads runtime variable
+                // - 2-arg `java.get(url, headers)` performs HTTP GET returning `StrResponse`
+                if let headersVal, !headersVal.isUndefined, !headersVal.isNull {
+                    var optDict: [String: Any] = ["method": "GET"]
+                    if let hObj = headersVal.toObject() as? [String: Any], !hObj.isEmpty {
+                        optDict["headers"] = hObj
+                    } else if let hStr = headersVal.toString(),
+                              hStr.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{"),
+                              let hData = hStr.data(using: .utf8),
+                              let parsedH = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+                        optDict["headers"] = parsedH
+                    }
+                    let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
+                        .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                    return connectFn("\(k),\(optJSON)")
+                }
                 let local = config.varBag.get(k)
                 if !local.isEmpty { return local }
                 return config.store.getSourceRuntimeVar(sourceKey: sourceKey, key: k)
@@ -691,7 +710,12 @@ extension LegadoJSSandbox {
             }
         }
 
+        func setChapterIndex(_ index: Int) {
+            context.setObject(["index": index], forKeyedSubscript: "chapter" as NSString)
+        }
+
         func evaluate(script: String, result: String, parseResultAsJSON: Bool = false) throws -> String {
+            activeBaseUrl = initialBaseUrl
             activeContent = result
             context.setObject(result, forKeyedSubscript: "src" as NSString)
             if parseResultAsJSON,
@@ -708,6 +732,7 @@ extension LegadoJSSandbox {
         }
 
         func evaluate(script: String, jsonObject: Any) throws -> String {
+            activeBaseUrl = initialBaseUrl
             if JSONSerialization.isValidJSONObject(jsonObject),
                let data = try? JSONSerialization.data(withJSONObject: jsonObject),
                let jsonString = String(data: data, encoding: .utf8) {
@@ -739,11 +764,19 @@ extension LegadoJSSandbox {
             let wrapped = "{\n\(trimmed)\n}"
             var value = context.evaluateScript(wrapped)
 
-            // Parse-time SyntaxError for top-level `return ...` (0 statements executed) -> wrap in IIFE
-            if let err = jsExceptionMessage,
-               err.lowercased().contains("syntaxerror") && err.lowercased().contains("return") {
-                jsExceptionMessage = nil
-                value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
+            // Parse-time SyntaxError (0 statements executed):
+            // - bare object literal `<js>{"Authorization":"Bearer ..."}</js>` -> `{ {"Authorization":...} }` fails with `Unexpected token ':'`
+            // - top-level `return ...` -> wrap in IIFE
+            if let err = jsExceptionMessage, err.lowercased().contains("syntaxerror") {
+                if trimmed.hasPrefix("{") && trimmed.hasSuffix("}") {
+                    jsExceptionMessage = nil
+                    value = context.evaluateScript("(\(trimmed))")
+                }
+                if let err2 = jsExceptionMessage,
+                   err2.lowercased().contains("syntaxerror") && err2.lowercased().contains("return") {
+                    jsExceptionMessage = nil
+                    value = context.evaluateScript("(function(){\n\(trimmed)\n})()")
+                }
             }
 
             if let err = jsExceptionMessage {

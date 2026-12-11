@@ -10,6 +10,7 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
     static let shared = SystemFilePicker()
 
     private var onComplete: (([URL]) -> Void)?
+    private var isPresentingPending = false
 
     /// Presents the system document picker from the active top-most view controller.
     /// Defaults to `[.item]` so `.txt`, `.epub`, `.json`, `.ttf`, `.otf`, `.qtheme` files downloaded
@@ -31,6 +32,8 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
         allowsMultipleSelection: Bool,
         onComplete: @escaping ([URL]) -> Void
     ) {
+        guard !isPresentingPending else { return }
+        isPresentingPending = true
         self.onComplete = onComplete
 
         let types = contentTypes.isEmpty ? [UTType.item] : contentTypes
@@ -40,8 +43,11 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
 
         // Slight delay ensures any enclosing SwiftUI Menu popover finishes dismissing first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, let presenter = Self.topMostViewController() else {
-                self?.onComplete = nil
+            guard let self else { return }
+            self.isPresentingPending = false
+            guard let presenter = Self.topMostViewController(),
+                  !(presenter is UIDocumentPickerViewController) else {
+                self.onComplete = nil
                 return
             }
             presenter.present(picker, animated: true)

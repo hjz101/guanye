@@ -9,6 +9,7 @@ import UIKit
 final class VolumeKeyMonitor: NSObject {
     private var observation: NSKeyValueObservation?
     private var hiddenVolumeView: MPVolumeView?
+    private nonisolated(unsafe) weak var attachedVolumeView: MPVolumeView?
     private var baselineVolume: Float = 0.5
     private var isResetting = false
     private var isActive = false
@@ -17,6 +18,15 @@ final class VolumeKeyMonitor: NSObject {
     var onVolumeDown: (() -> Void)?
 
     private static var audioSessionQueue: DispatchQueue { TTSAudioSession.sharedQueue }
+
+    deinit {
+        let view = attachedVolumeView
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { view?.removeFromSuperview() }
+        } else if let view {
+            DispatchQueue.main.async { view.removeFromSuperview() }
+        }
+    }
 
     func start() {
         guard !isActive else { return }
@@ -35,9 +45,22 @@ final class VolumeKeyMonitor: NSObject {
 
             Task { @MainActor [weak self] in
                 guard let self, self.isActive else { return }
-                self.baselineVolume = min(max(current, 0.12), 0.88)
-                if abs(current - self.baselineVolume) > 0.01 {
-                    self.setSystemVolume(self.baselineVolume)
+                // Quantize clamp bounds to 1/16th iOS hardware volume steps (`0.125...0.875`)
+                let clamped = min(max(current, 0.125), 0.875)
+                self.baselineVolume = clamped
+                if abs(current - clamped) > 0.01 {
+                    self.isResetting = true
+                    self.setSystemVolume(clamped)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
+                        guard let self, self.isActive else { return }
+                        let settled = AVAudioSession.sharedInstance().outputVolume
+                        if settled >= 0.06 && settled <= 0.94 {
+                            self.baselineVolume = settled
+                        } else {
+                            self.setSystemVolume(clamped)
+                        }
+                        self.isResetting = false
+                    }
                 }
                 self.observation = Self.observeOutputVolume(monitor: self)
             }
@@ -58,8 +81,10 @@ final class VolumeKeyMonitor: NSObject {
         isActive = false
         observation?.invalidate()
         observation = nil
+        isResetting = false
         hiddenVolumeView?.removeFromSuperview()
         hiddenVolumeView = nil
+        attachedVolumeView = nil
     }
 
     private func handleVolumeChange(to newValue: Float) {
@@ -91,6 +116,7 @@ final class VolumeKeyMonitor: NSObject {
         volView.alpha = 0.001
         window.addSubview(volView)
         hiddenVolumeView = volView
+        attachedVolumeView = volView
     }
 
     private func setSystemVolume(_ value: Float) {

@@ -62,8 +62,11 @@ struct LocalPDFProvider: Sendable {
             for index in 0..<node.numberOfChildren {
                 guard let child = node.child(at: index) else { continue }
                 let title = (child.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !title.isEmpty, let page = child.destination?.page, let pageIndex = Optional(document.index(for: page)) {
-                    if result.last?.1 != pageIndex {
+                let destination = child.destination ?? (child.action as? PDFActionGoTo)?.destination
+                if !title.isEmpty, let page = destination?.page {
+                    let pageIndex = document.index(for: page)
+                    if pageIndex != NSNotFound, pageIndex >= 0, pageIndex < document.pageCount,
+                       result.last?.1 != pageIndex {
                         result.append((title, pageIndex))
                     }
                 }

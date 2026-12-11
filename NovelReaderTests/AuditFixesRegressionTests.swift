@@ -996,4 +996,201 @@ final class AuditFixesRegressionTests: XCTestCase {
         let afterReset = reloadedSettings.sortSourcesForDiscover([xmly, shushan, fanqie, qidian])
         XCTAssertEqual(afterReset.map(\.bookSourceUrl), ["https://qidian.test", "https://fanqie.test", "https://shushan.test", "https://xmly.test"])
     }
+
+    func testFullAuditLegadoDOMCombinatorsJSONPathAndMangaLazyLoad() async throws {
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            baseUrl: "https://full-audit.test/book/42"
+        ))
+
+        // 1. Mixed-container prose + `<br>` newlines + CSS `[href!="#"]` attribute exclusion
+        let mixedHTML = """
+        <html><body>
+          <div id="content"><div class="tip">温馨提示</div>第一段正文<br><br>第二段正文</div>
+          <div id="links"><a href="#">跳过</a><a href="/ch/1">第一章</a></div>
+          <span id="fallback">兜底文本</span>
+        </body></html>
+        """
+        let htmlProse = try await engine.evaluateStringAsync(rule: "#content@html", in: mixedHTML)
+        XCTAssertTrue(htmlProse.contains("第一段正文"))
+        XCTAssertTrue(htmlProse.contains("第二段正文"))
+        XCTAssertTrue(htmlProse.contains("\n"))
+
+        let validHref = try await engine.evaluateStringAsync(rule: "#links a[href!=\"#\"]@href", in: mixedHTML)
+        XCTAssertEqual(validHref, "/ch/1")
+
+        // 2. Top-level `||` around `<js>...</js>` evaluates fallback branch against original HTML
+        let fallbackVal = try await engine.evaluateStringAsync(rule: "<js>\"\"</js>||#fallback@text", in: mixedHTML)
+        XCTAssertEqual(fallbackVal, "兜底文本")
+
+        // 3. Bare object-literal JS (`source.header` pattern) evaluates without SyntaxError
+        let headerJSON = try await engine.evaluateStringAsync(rule: "<js>{\"Authorization\": \"Bearer tok123\"}</js>", in: "")
+        XCTAssertTrue(headerJSON.contains("Bearer tok123"))
+
+        // 4. JSONPath normalizes `null` -> "" and `Bool` -> "true"/"false"
+        let jsonPayload = #"{"a":null,"b":true,"c":false}"#
+        let nullVal = try await engine.evaluateStringAsync(rule: "$.a", in: jsonPayload)
+        let trueVal = try await engine.evaluateStringAsync(rule: "$.b", in: jsonPayload)
+        let falseVal = try await engine.evaluateStringAsync(rule: "$.c", in: jsonPayload)
+        XCTAssertEqual(nullVal, "")
+        XCTAssertEqual(trueVal, "true")
+        XCTAssertEqual(falseVal, "false")
+
+        // 5. Relative chapter URL preserves trailing Legado `,{...}` request options
+        let chaptersJSON = #"{"list":[{"n":"第一章","u":"/api/ch/1,{\"method\":\"POST\"}"}]}"#
+        let metas = try await engine.extractChapterMetasAsync(
+            listRule: "$.list[*]",
+            nameRule: "$.n",
+            urlRule: "$.u",
+            in: chaptersJSON,
+            fallbackURL: "https://full-audit.test/book/42"
+        )
+        XCTAssertEqual(metas.count, 1)
+        XCTAssertEqual(metas.first?.url, #"https://full-audit.test/api/ch/1,{"method":"POST"}"#)
+
+        // 6. Manga lazy-load `data-original` / `data-src` beats placeholder `src`, and case-insensitive `referer` is preserved
+        let mangaHTML = """
+        <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-original="https://img.full-audit.test/p1.webp">
+        <img src="https://img.full-audit.test/loading.gif" data-src="/manga/p2.jpg">
+        """
+        let pages = LegadoProvider.detectMangaImageURLs(
+            mangaHTML,
+            baseUrl: "https://full-audit.test/chapter/1",
+            fallbackHeaders: ["referer": "https://custom-ref.test/"]
+        )
+        XCTAssertEqual(pages.map(\.url.absoluteString), [
+            "https://img.full-audit.test/p1.webp",
+            "https://full-audit.test/manga/p2.jpg"
+        ])
+        XCTAssertEqual(pages.first?.headers["referer"], "https://custom-ref.test/")
+        XCTAssertNil(pages.first?.headers["Referer"])
+    }
+
+    func testFullAuditMediaIsolationTraditionalSearchAndWidgetCopySafety() throws {
+        // 1. Media-category isolation in SourceSwitchPolicy
+        let textCandidate = SearchBookResult(
+            id: "1", title: "凡人", author: "忘语", intro: "", coverURL: nil,
+            bookURL: "https://novel.test/1", tocURL: "", latestChapter: nil,
+            sourceName: "小说源", sourceIdentifier: "https://novel.test", sourceType: .legadoSource
+        )
+        let mangaCandidate = SearchBookResult(
+            id: "2", title: "凡人漫画", author: "忘语", intro: "", coverURL: nil,
+            bookURL: "https://manga.test/1", tocURL: "", latestChapter: nil,
+            sourceName: "漫画源", sourceIdentifier: "https://manga.test", sourceType: .legadoManga
+        )
+        XCTAssertNil(SourceSwitchPolicy.targetType(expectedCategory: .manga, candidate: textCandidate))
+        XCTAssertEqual(SourceSwitchPolicy.targetType(expectedCategory: .manga, candidate: textCandidate, sourceInMangaMode: true), .legadoManga)
+        XCTAssertEqual(SourceSwitchPolicy.targetType(expectedCategory: .manga, candidate: mangaCandidate), .legadoManga)
+        XCTAssertNil(SourceSwitchPolicy.targetType(expectedCategory: .novel, candidate: mangaCandidate))
+        XCTAssertNil(SourceSwitchPolicy.targetType(expectedCategory: .novel, candidate: textCandidate, sourceInVideoMode: true))
+        XCTAssertEqual(SourceSwitchPolicy.targetType(expectedCategory: .novel, candidate: textCandidate), .legadoSource)
+
+        // 2. Traditional Chinese (`s2t`) in-book search matches Simplified prose
+        let matches = ChapterBodyText.searchMatches(
+            chapterIndex: 0,
+            chapterTitle: "第一章",
+            content: "立秋后的长安城，暮色渐起。",
+            needle: "長安",
+            scriptMode: .traditional
+        )
+        XCTAssertEqual(matches.count, 1)
+
+        // 3. AppIntentRouteRelay drains once & RecentBookBridge clears only matching book ID
+        let relay = AppIntentRouteRelay()
+        let idA = UUID()
+        let idB = UUID()
+        relay.enqueue(AppIntentRoute.openBook(id: idA))
+        XCTAssertEqual(relay.drain(), [AppIntentRoute.openBook(id: idA)])
+        XCTAssertTrue(relay.drain().isEmpty)
+
+        RecentBookBridge.clearForTesting()
+        defer { RecentBookBridge.clearForTesting() }
+        RecentBookBridge.remember(idA)
+        RecentBookBridge.clearIfMatching(idB)
+        XCTAssertEqual(RecentBookBridge.recentBookID, idA)
+        RecentBookBridge.clearIfMatching(idA)
+        XCTAssertNil(RecentBookBridge.recentBookID)
+
+        // 4. JournalWidgetStore.makeEditableCopy does not persist orphan copies if cancelled, and rebindCustomWidget updates board entry
+        let suite = "widget-copy-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("WidgetCopy-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let store = JournalWidgetStore(defaults: defaults, storageDirectory: dir)
+        let initialCount = store.customWidgets.count
+        let starter = try XCTUnwrap(JournalWidgetStore.starterWidgets.first)
+        store.addCustomWidgetToBoard(starter.id, size: .medium)
+        let entryID = try XCTUnwrap(store.boardEntries.last?.id)
+
+        let draftCopy = store.makeEditableCopy(of: starter)
+        XCTAssertEqual(store.customWidgets.count, initialCount)
+        try store.saveCustomWidget(draftCopy)
+        store.rebindCustomWidget(entryID: entryID, widgetID: draftCopy.id)
+        XCTAssertEqual(store.customWidgets.count, initialCount + 1)
+        XCTAssertEqual(store.boardEntries.first(where: { $0.id == entryID })?.customWidgetID, draftCopy.id)
+    }
+
+    func testThemeAssetLibraryGroupingLegacyPrefixInferenceAndBatchCleanup() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AssetGrouping-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ThemeAssetStore(directoryURL: dir)
+
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        })
+
+        // 1. Standalone manual import
+        let standaloneIcon = try store.importLibraryIcon(from: png, name: "相册图标 #1")
+
+        // 2. Legacy theme-collected items (no explicit `groupName`, only `"<主题名> · <槽位>"` prefix)
+        let f1 = try store.saveIconImage(from: png)
+        let f2 = try store.saveIconImage(from: png)
+        let legacyGrass = try store.registerExistingFile(filename: f1, kind: .icon, name: "青青草原 · 书架")
+        let legacyGrandLine = try store.registerExistingFile(filename: f2, kind: .icon, name: "伟大航路 · 发现")
+
+        // 3. Explicit `collectAssets(from:)` stamps `sourcePackID` & `groupName`, and backfills legacy items without duplicating
+        let f3 = try store.saveIconImage(from: png)
+        var grassPack = ThemePack.builtInPacks[0]
+        grassPack.name = "青青草原"
+        grassPack.isBuiltIn = false
+        grassPack.iconOverrides = [
+            ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: nil, imageFilename: f1, useOriginalColors: true),
+            ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: nil, imageFilename: f3, useOriginalColors: true)
+        ]
+        let added = store.collectAssets(from: grassPack)
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(store.collectAssets(from: grassPack), 0)
+
+        let allIcons = store.libraryAssets(kind: .icon, includeBuiltInSVG: false)
+        let buckets = ThemeLibraryAsset.grouped(allIcons, customPacks: [grassPack], activePackName: "伟大航路")
+
+        // Order: 单独导入 -> 当前主题 (伟大航路) -> 其他主题 (青青草原)
+        XCTAssertEqual(buckets.map(\.group.title), ["单独导入", "伟大航路", "青青草原"])
+        XCTAssertEqual(buckets[0].items.map { $0.displayLabel(in: buckets[0].group) }, ["相册图标 #1"])
+        XCTAssertEqual(buckets[1].items.map { $0.displayLabel(in: buckets[1].group) }, ["发现"])
+        XCTAssertEqual(Set(buckets[2].items.map { $0.displayLabel(in: buckets[2].group) }), ["书架", "设置"])
+
+        // Built-in SVGs sort last after standalone/theme SVGs
+        _ = try store.saveLibrarySVG(name: "青青草原 · 栏目角花", rawSVG: "<svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6\" fill=\"var(--accent)\"/></svg>")
+        let svgBuckets = ThemeLibraryAsset.grouped(store.libraryAssets(kind: .svg, includeBuiltInSVG: true), customPacks: [grassPack], activePackName: nil)
+        XCTAssertEqual(svgBuckets.map(\.group.title), ["青青草原", "内置素材"])
+
+        // 4. Detach a legacy prefixed asset explicitly to `单独导入`
+        try store.setLibraryAssetGroup(id: legacyGrandLine.id, groupName: ThemeLibraryAsset.standaloneExplicitMarker)
+        let regrouped = ThemeLibraryAsset.grouped(store.libraryAssets(kind: .icon, includeBuiltInSVG: false), customPacks: [grassPack], activePackName: nil)
+        XCTAssertEqual(regrouped.map(\.group.title), ["单独导入", "青青草原"])
+        XCTAssertEqual(regrouped[0].items.count, 2)
+        XCTAssertTrue(regrouped[0].items.map(\.id).contains(standaloneIcon.id))
+
+        // 5. Batch removing a theme group preserves disk files still referenced by `grassPack`
+        let grassIDs = Set(regrouped[1].items.map(\.id))
+        XCTAssertTrue(grassIDs.contains(legacyGrass.id))
+        let removedCount = try store.deleteLibraryAssets(ids: grassIDs, referencedByPacks: grassPack.referencedAssetFilenames)
+        XCTAssertEqual(removedCount, 2)
+        XCTAssertNotNil(store.fileURL(for: f1))
+        XCTAssertNotNil(store.fileURL(for: f3))
+    }
 }

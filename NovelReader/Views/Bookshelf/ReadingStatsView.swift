@@ -32,6 +32,7 @@ struct ReadingStatsView: View {
     @State private var showWidgetGallery = false
     @State private var isEditingBoard = false
     @State private var editingCustomWidget: JournalWidgetDefinition?
+    @State private var editingCustomTargetEntryID: String?
     @State private var editingBuiltInEntry: JournalBoardEntry?
     @State private var exportURL: URL?
     @State private var exportError: String?
@@ -78,11 +79,17 @@ struct ReadingStatsView: View {
         return rows
     }
 
+    private var shelfBooks: [Book] {
+        books.filter(\.isInBookshelf)
+    }
+
     private var metricsSignature: String {
         let todayGoalSec = goals.goal(on: currentDayKey)?.readingSeconds ?? 1800
         let s0 = sessions.first
         let n0 = notes.first
-        return "\(currentDayKey)|\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(books.count)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSec)"
+        let shelf = shelfBooks
+        let latestBook = shelf.max(by: { $0.lastReadAt < $1.lastReadAt })
+        return "\(currentDayKey)|\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(shelf.count)|\(latestBook?.id.uuidString ?? "")|\(latestBook?.lastReadAt.timeIntervalSince1970 ?? 0)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSec)"
     }
 
     private func computeMetrics(signature: String) -> CachedJournalMetrics {
@@ -96,7 +103,7 @@ struct ReadingStatsView: View {
         let rankings = ReadingStatsCalculator.topBooks(sessions: snapshots)
         let todayGoalSeconds = goals.goal(on: ReadingStatsCalculator.dayKey(for: .now))?.readingSeconds
         let todayGoalMinutes = max(15, (todayGoalSeconds ?? 1800) / 60)
-        let recent = books.sorted { $0.lastReadAt > $1.lastReadAt }
+        let recent = shelfBooks.sorted { $0.lastReadAt > $1.lastReadAt }
         let widgetSnapshot = buildWidgetSnapshot(
             snapshots: snapshots,
             todayMins: todayMins,
@@ -245,14 +252,18 @@ struct ReadingStatsView: View {
                 palette: palette
             )
         }
-        .sheet(item: $editingCustomWidget) { widget in
+        .sheet(item: $editingCustomWidget, onDismiss: { editingCustomTargetEntryID = nil }) { widget in
             JournalWidgetEditorSheet(
                 initialWidget: widget,
                 widgetStore: widgetStore,
                 snapshot: widgetSnapshot,
                 recentBooks: recentBooks,
                 palette: palette
-            ) { _ in }
+            ) { saved in
+                if let targetEntryID = editingCustomTargetEntryID {
+                    widgetStore.rebindCustomWidget(entryID: targetEntryID, widgetID: saved.id)
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             currentDayKey = ReadingStatsCalculator.dayKey(for: .now)
@@ -630,8 +641,9 @@ struct ReadingStatsView: View {
 
     private func openConfig(for entry: JournalBoardEntry, customDef: JournalWidgetDefinition?) {
         if let customDef {
+            editingCustomTargetEntryID = entry.id
             editingCustomWidget = customDef.isBuiltInTemplate
-                ? widgetStore.duplicateWidget(customDef)
+                ? widgetStore.makeEditableCopy(of: customDef)
                 : customDef
         } else {
             editingBuiltInEntry = entry
@@ -966,8 +978,9 @@ struct ReadingStatsView: View {
         weekPoints: [DailyReadingPoint],
         recentBooks: [Book]
     ) -> JournalStatsSnapshot {
+        let shelf = shelfBooks
         let calDays = ReadingStatsCalculator.calendarHeatmap(sessions: snapshots, weeks: 4)
-        let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: books)
+        let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: shelf)
         let topMedia = media.first
         let latestNoteText = notes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt } ?? ""
         let cal = Calendar.current
@@ -984,7 +997,7 @@ struct ReadingStatsView: View {
             totalMinutes: totalMins,
             weekDays: weekPoints.map(\.minutes),
             heatmapLevels: calDays.map(\.level),
-            booksCount: books.count,
+            booksCount: shelf.count,
             notesCount: notes.count,
             recentBookTitle: recentBooks.first?.title ?? "",
             latestQuote: latestNoteText,

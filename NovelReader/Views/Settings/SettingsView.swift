@@ -40,7 +40,8 @@ struct SettingsView: View {
 
     private var journalStripSignature: String {
         let latest = readingSessions.max(by: { $0.recordedAt < $1.recordedAt })
-        return "\(readingSessions.count)|\(latest?.recordedAt.timeIntervalSince1970 ?? 0)|\(latest?.durationSeconds ?? 0)"
+        let todayKey = ReadingStatsCalculator.dayKey(for: .now)
+        return "\(todayKey)|\(readingSessions.count)|\(latest?.recordedAt.timeIntervalSince1970 ?? 0)|\(latest?.durationSeconds ?? 0)"
     }
 
     private func computeJournalStrip(signature: String) -> JournalStripSummary {

@@ -38,9 +38,55 @@ extension LegadoJSSandbox {
         util: {
           Base64: {
             __javaSimpleName: 'Base64',
+            DEFAULT: 0,
+            NO_PADDING: 1,
+            NO_WRAP: 2,
+            CRLF: 4,
+            URL_SAFE: 8,
             encodeToString: function(input, flags) {
-              if (typeof input === 'string') return input;
-              return String(input || '');
+              var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+              var f = Number(flags) || 0;
+              if ((f & 8) !== 0) chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+              if (!(Array.isArray(input) || (input && typeof input.length === 'number' && typeof input !== 'string'))) {
+                return String(input == null ? '' : input);
+              }
+              var bytes = [];
+              for (var i = 0; i < input.length; i++) bytes.push(((Number(input[i]) % 256) + 256) % 256);
+              var out = '';
+              for (var j = 0; j < bytes.length; j += 3) {
+                var b0 = bytes[j];
+                var has1 = (j + 1) < bytes.length;
+                var has2 = (j + 2) < bytes.length;
+                var b1 = has1 ? bytes[j + 1] : 0;
+                var b2 = has2 ? bytes[j + 2] : 0;
+                out += chars.charAt(b0 >> 2);
+                out += chars.charAt(((b0 & 3) << 4) | (b1 >> 4));
+                if (has1) out += chars.charAt(((b1 & 15) << 2) | (b2 >> 6));
+                else if ((f & 1) === 0) out += '=';
+                if (has2) out += chars.charAt(b2 & 63);
+                else if ((f & 1) === 0) out += '=';
+              }
+              return out;
+            },
+            decode: function(input, flags) {
+              if (Array.isArray(input)) input = __legadoUtf8ToStr(input);
+              var s = String(input == null ? '' : input).replace(/\\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+              var map = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+              var bytes = [];
+              var buf = 0, bits = 0;
+              for (var i = 0; i < s.length; i++) {
+                var c = s.charAt(i);
+                if (c === '=') break;
+                var v = map.indexOf(c);
+                if (v < 0) continue;
+                buf = (buf << 6) | v;
+                bits += 6;
+                if (bits >= 8) {
+                  bits -= 8;
+                  bytes.push((buf >> bits) & 255);
+                }
+              }
+              return bytes;
             }
           }
         }

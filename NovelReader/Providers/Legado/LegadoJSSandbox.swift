@@ -185,6 +185,12 @@ enum LegadoJSSandbox {
                 try runtime.evaluate(script: script, jsonObject: jsonObject)
             }
         }
+
+        func setChapterIndex(_ index: Int) {
+            try? LegadoExecutor.sync(worker: worker, execution: execution) {
+                runtime.setChapterIndex(index)
+            }
+        }
     }
 
     /// Evaluates dynamic `<js>...</js>` or `@js:` `source.header` definitions (e.g. injecting `Authorization: Bearer <Token>`).

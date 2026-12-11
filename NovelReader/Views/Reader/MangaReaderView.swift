@@ -139,6 +139,8 @@ struct MangaReaderView: View {
             } else if settings.mangaReadingMode.isPaged {
                 pagedMangaContent
             } else {
+                GeometryReader { containerGeo in
+                let containerWidth = max(1, containerGeo.size.width)
                 ScrollViewReader { proxy in
                     ScrollView([.vertical, zoomScale > 1.01 ? .horizontal : []], showsIndicators: false) {
                         LazyVStack(spacing: 0) {
@@ -162,7 +164,7 @@ struct MangaReaderView: View {
                             // Continuous auto-load tail sentinel
                             bottomStreamFooter
                         }
-                        .frame(width: UIScreen.main.bounds.width * max(1.0, min(zoomScale * gestureScale, 2.8)))
+                        .frame(width: containerWidth * max(1.0, min(zoomScale * gestureScale, 2.8)))
                     }
                     .id(scrollResetToken)
                     .simultaneousGesture(
@@ -199,6 +201,9 @@ struct MangaReaderView: View {
                             if pendingVerticalRestoreTarget == target {
                                 pendingVerticalRestoreTarget = nil
                             }
+                            if scrollTarget == target {
+                                scrollTarget = nil
+                            }
                         }
                     }
                     .onChange(of: scrollResetToken) { _, _ in
@@ -209,6 +214,7 @@ struct MangaReaderView: View {
                         guard let target = scrollTarget, canCommit(epoch: loads.epoch) else { return }
                         proxy.scrollTo(target, anchor: .top)
                     }
+                }
                 }
                 .ignoresSafeArea()
             }
@@ -782,6 +788,15 @@ struct MangaReaderView: View {
             Button {
                 let all = MangaReadingMode.allCases
                 let next = all[(all.firstIndex(of: settings.mangaReadingMode)! + 1) % all.count]
+                if !next.isPaged,
+                   let activeSection = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) ?? loadedSections.first {
+                    let clampedPage = min(max(0, visiblePageIndex), max(0, activeSection.images.count - 1))
+                    let target = PageTarget(sectionID: activeSection.id, pageIndex: clampedPage)
+                    pendingVerticalRestoreTarget = target
+                    scrollTarget = target
+                } else {
+                    scrollTarget = nil
+                }
                 settings.mangaReadingMode = next
                 scrollResetToken = UUID()
             } label: {

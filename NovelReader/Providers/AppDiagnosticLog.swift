@@ -321,7 +321,7 @@ final class AppDiagnosticLog: @unchecked Sendable {
         downloadTaskCount: Int,
         webDAVSummary: String
     ) -> String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let sizeStr = ByteCountFormatter.string(fromByteCount: totalLogBytes(), countStyle: .file)

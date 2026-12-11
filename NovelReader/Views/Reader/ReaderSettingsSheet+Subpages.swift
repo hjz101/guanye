@@ -732,6 +732,21 @@ extension ReaderSettingsSheet {
 
                     Divider().opacity(0.35)
 
+                    Toggle(isOn: $settings.landscapeDualColumnEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("横屏双栏摊开排版")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("横屏或宽屏设备自动分左右双栏阅读")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .onChange(of: settings.landscapeDualColumnEnabled) { _, _ in onTypographyChanged() }
+
+                    Divider().opacity(0.35)
+
                     HStack {
                         Text("对齐方式")
                             .font(.subheadline)
@@ -1011,6 +1026,19 @@ extension ReaderSettingsSheet {
 
         return ScrollView {
             VStack(spacing: 12) {
+                if let bookID {
+                    ReaderBookProfileOverridesCard(
+                        bookID: bookID,
+                        palette: palette,
+                        onProfileChanged: onTypographyChanged,
+                        onPurificationRulesChanged: { onPurificationRulesChanged?() }
+                    )
+                }
+
+                ReadingFocusTimerSettingsCard(palette: palette)
+
+                ReaderKeyBindingSettingsCard(palette: palette)
+
                 // Utility Actions: Search, Highlight Rules, Offline Cache
                 VStack(spacing: 0) {
                     if let onOpenInBookSearch {
@@ -1025,6 +1053,22 @@ extension ReaderSettingsSheet {
 
                         Divider().opacity(0.35).padding(.horizontal, 14)
                     }
+
+                    Button {
+                        subpage = .ambientSound
+                    } label: {
+                        let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
+                        let store = AmbientSoundStore.shared
+                        let soundName = store.resolvedSound(forThemePackID: activePackID).name
+                        appearanceActionRow(
+                            icon: store.isEnabled ? "waveform.circle.fill" : "waveform.circle",
+                            title: "伴读环境白噪音",
+                            value: store.isEnabled ? "\(soundName) · 开" : "已关闭"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().opacity(0.35).padding(.horizontal, 14)
 
                     Button {
                         showHighlightRules = true

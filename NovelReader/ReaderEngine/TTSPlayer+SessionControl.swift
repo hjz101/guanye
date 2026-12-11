@@ -44,6 +44,9 @@ extension TTSPlayer {
                     let level = max(0.05, Float(nextRemaining) / 10.0)
                     self.streamPlayer?.volume = level
                     self.audioPlayer?.volume = level
+                    if AmbientSoundPlayer.shared.isAudiblyPlaying {
+                        AmbientSoundPlayer.shared.setSleepFadeMultiplier(level)
+                    }
                 }
             }
             if !Task.isCancelled, case .countdown(let remaining) = self?.sleepTimerMode, remaining <= 0 {
@@ -119,6 +122,7 @@ extension TTSPlayer {
     func restorePlaybackVolume() {
         streamPlayer?.volume = 1.0
         audioPlayer?.volume = 1.0
+        AmbientSoundPlayer.shared.setSleepFadeMultiplier(1.0)
     }
 
     // MARK: - Audio Session Lifecycle & Interruptions

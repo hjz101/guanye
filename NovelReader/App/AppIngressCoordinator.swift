@@ -60,8 +60,11 @@ final class AppIngressCoordinator<Prepared: Sendable> {
     }
 
     func receive(_ url: URL) {
-        if url.scheme?.lowercased() == "guanye" {
+        let scheme = url.scheme?.lowercased()
+        if scheme == "guanye" {
             pendingNavigation = url
+        } else if scheme == "http" || scheme == "https" {
+            pendingNavigation = AppIntentRoute.importWebArticle(url: url.absoluteString)
         } else if url.isFileURL {
             // Preserve the callback URL's security scope; normalize only its deduplication identity.
             let normalized = url.standardizedFileURL

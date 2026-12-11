@@ -50,6 +50,31 @@ extension ReaderView {
                         onStop: { stopAutoPaging() }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if showSerialEndBanner {
+                    VStack {
+                        Spacer()
+                        Button {
+                            serialEndBannerTask?.cancel()
+                            withAnimation(AppMotion.snappy) { showSerialEndBanner = false }
+                            showCompletionCard = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "bookmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.accent)
+                                Text("已读至最新章 · 查看阅读纪念卡 ›")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                            .shadow(color: palette.shelfShadow, radius: 10, y: 4)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 18)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 // Left-edge vertical brightness gesture strip
@@ -72,6 +97,53 @@ extension ReaderView {
                         Spacer()
                     }
                     .ignoresSafeArea()
+                }
+
+                // Eye-rest Pomodoro completion glass banner
+                if case .completed(let mins) = ReadingFocusTimer.shared.state {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: "eye.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(palette.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("已专注阅读 \(mins) 分钟")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("远眺 20 秒让眼睛休息一下")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            Spacer(minLength: 4)
+                            Button("再设 \(mins)分") {
+                                ReadingFocusTimer.shared.start(minutes: mins)
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 9)
+                            .frame(minHeight: 32)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                            .buttonStyle(.plain)
+
+                            Button("知道了") {
+                                ReadingFocusTimer.shared.dismissCompletedNotice()
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(palette.accent, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .shadow(color: palette.shelfShadow, radius: 12, y: 4)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 56)
+                        Spacer()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 // Quick action toast pill (e.g. Copy / Purify feedback)
@@ -176,11 +248,14 @@ extension ReaderView {
                 .presentationCornerRadius(28)
             }
         }
-        .sheet(isPresented: $showSourceSwitch) {
+        .sheet(isPresented: $showSourceSwitch, onDismiss: {
+            autoSwitchSourceOnOpen = false
+        }) {
             if let vm = viewModel {
                 SourceSwitchSheet(
                     book: book,
-                    currentChapterTitle: vm.currentChapterTitle
+                    currentChapterTitle: vm.currentChapterTitle,
+                    autoSwitchBest: autoSwitchSourceOnOpen
                 ) {
                     Task { await vm.reloadAfterSourceSwitch() }
                 }
@@ -223,12 +298,19 @@ extension ReaderView {
                     showSettings = false
                     showQuickToast(vm.tocRefreshMessage ?? "已加入下载中心")
                 },
-                onCancelBatchCache: { viewModel?.cancelBatchCache() }
+                onCancelBatchCache: { viewModel?.cancelBatchCache() },
+                onPurificationRulesChanged: {
+                    if let vm = viewModel {
+                        Task {
+                            _ = await vm.loadChapter(at: vm.currentChapterIndex, targetCharOffset: vm.currentCharOffset, ignoreCache: true)
+                        }
+                    }
+                }
             ) {
                 viewModel?.applyTypographyChange()
             }
-            .presentationDetents([.height(422), .large])
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(422)))
+            .presentationDetents([.height(472), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(472)))
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
@@ -299,6 +381,29 @@ extension ReaderView {
             HighlightRulesView(currentBookTitle: book.title, isSheet: true)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCompletionCard) {
+            BookCompletionCardSheet(book: book)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: Binding(
+            get: { spoilerFreeRecallTerm != nil },
+            set: { if !$0 { spoilerFreeRecallTerm = nil } }
+        )) {
+            if let term = spoilerFreeRecallTerm, let vm = viewModel {
+                SpoilerFreeRecallSheet(
+                    query: term,
+                    book: book,
+                    chapters: vm.chapters,
+                    currentChapterIndex: vm.currentChapterIndex
+                ) { targetChapterIndex, charOffset in
+                    showHUD = false
+                    Task {
+                        _ = await vm.loadChapter(at: targetChapterIndex, targetCharOffset: charOffset, jumpToLastPage: false)
+                    }
+                }
+            }
         }
         .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
             if viewModel?.detectedAudioStream != nil {

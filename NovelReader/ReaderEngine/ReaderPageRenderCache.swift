@@ -15,18 +15,30 @@ private final class SendableAttributedText: @unchecked Sendable {
     }
 }
 
-/// Pre-composited opaque page bitmap plus its exact `CTFrame` geometry for hit-testing & tests.
+struct RenderedPageColumn: @unchecked Sendable {
+    let ctFrame: CTFrame
+    let drawRect: CGRect
+}
+
+/// Pre-composited opaque page bitmap plus its exact `CTFrame` column geometry for hit-testing & tests.
 final class RenderedPageEntry: @unchecked Sendable {
     let image: UIImage
+    let columns: [RenderedPageColumn]
     let ctFrame: CTFrame
     let drawRect: CGRect
     let safeTop: CGFloat
     let visibleLength: Int
 
-    init(image: UIImage, ctFrame: CTFrame, drawRect: CGRect, safeTop: CGFloat, visibleLength: Int) {
+    init(
+        image: UIImage,
+        columns: [RenderedPageColumn],
+        safeTop: CGFloat,
+        visibleLength: Int
+    ) {
         self.image = image
-        self.ctFrame = ctFrame
-        self.drawRect = drawRect
+        self.columns = columns
+        self.ctFrame = columns[0].ctFrame
+        self.drawRect = columns[0].drawRect
         self.safeTop = safeTop
         self.visibleLength = visibleLength
     }
@@ -269,11 +281,41 @@ final class ReaderPageRenderCache {
         ttsSpokenParagraphIndex: Int?
     ) -> RenderedPageEntry {
         let availableSize = CGSize(width: size.width, height: max(80, size.height - safeTop - safeBottom))
-        let drawRect = TextPaginator.textRenderRect(in: availableSize, config: config)
+        let columnRects = TextPaginator.columnRects(in: availableSize, config: config)
         let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
-        let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
-        let ctFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attributedText.length), path, nil)
-        let visibleLength = CTFrameGetVisibleStringRange(ctFrame).length
+        let totalLength = attributedText.length
+
+        var renderedColumns: [RenderedPageColumn] = []
+        var offset = 0
+        for (idx, rect) in columnRects.enumerated() {
+            if idx > 0 && offset >= totalLength {
+                break
+            }
+            let path = CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil)
+            let rawFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
+            let rawVisible = CTFrameGetVisibleStringRange(rawFrame)
+            let finalFrame: CTFrame
+            let nextOffset: Int
+            if let resolvedEnd = TextPaginator.resolvedColumnEndOffset(in: attributedText, startOffset: offset, frame: rawFrame) {
+                nextOffset = resolvedEnd
+                if resolvedEnd < offset + rawVisible.length {
+                    finalFrame = CTFramesetterCreateFrame(
+                        framesetter,
+                        CFRange(location: offset, length: resolvedEnd - offset),
+                        path,
+                        nil
+                    )
+                } else {
+                    finalFrame = rawFrame
+                }
+            } else {
+                finalFrame = rawFrame
+                nextOffset = min(totalLength, offset + max(0, rawVisible.length))
+            }
+            renderedColumns.append(RenderedPageColumn(ctFrame: finalFrame, drawRect: rect))
+            offset = nextOffset
+        }
+        let visibleLength = offset
 
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
@@ -284,28 +326,74 @@ final class ReaderPageRenderCache {
             let fullBounds = CGRect(origin: .zero, size: size)
             backdropImage.draw(in: fullBounds)
 
-            cg.saveGState()
-            cg.textMatrix = .identity
-            cg.translateBy(x: drawRect.minX, y: safeTop + drawRect.minY + drawRect.height)
-            cg.scaleBy(x: 1.0, y: -1.0)
+            // Draw a delicate book-spine fold crease between left and right columns in landscape spread mode.
+            if columnRects.count == 2 {
+                let leftRect = columnRects[0]
+                let rightRect = columnRects[1]
+                let gutterCenterX = (leftRect.maxX + rightRect.minX) * 0.5
+                let spineTop = safeTop + leftRect.minY
+                let spineHeight = leftRect.height
+                let creaseWidth: CGFloat = min(22, (rightRect.minX - leftRect.maxX) * 0.65)
+                let spineRect = CGRect(
+                    x: gutterCenterX - creaseWidth * 0.5,
+                    y: spineTop,
+                    width: creaseWidth,
+                    height: spineHeight
+                )
+                let ink = config.resolvedTextUIColor
+                let edgeAlpha: CGFloat = 0.0
+                let centerAlpha: CGFloat = config.resolvedIsDark ? 0.14 : 0.08
+                if let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: [
+                        ink.withAlphaComponent(edgeAlpha).cgColor,
+                        ink.withAlphaComponent(centerAlpha).cgColor,
+                        ink.withAlphaComponent(edgeAlpha).cgColor
+                    ] as CFArray,
+                    locations: [0.0, 0.5, 1.0]
+                ) {
+                    cg.saveGState()
+                    cg.clip(to: spineRect)
+                    cg.drawLinearGradient(
+                        gradient,
+                        start: CGPoint(x: spineRect.minX, y: spineRect.midY),
+                        end: CGPoint(x: spineRect.maxX, y: spineRect.midY),
+                        options: []
+                    )
+                    cg.restoreGState()
+                }
+                cg.saveGState()
+                cg.setStrokeColor(ink.withAlphaComponent(config.resolvedIsDark ? 0.12 : 0.08).cgColor)
+                cg.setLineWidth(0.5)
+                cg.move(to: CGPoint(x: gutterCenterX, y: spineTop + 8))
+                cg.addLine(to: CGPoint(x: gutterCenterX, y: spineTop + spineHeight - 8))
+                cg.strokePath()
+                cg.restoreGState()
+            }
 
-            CoreTextPageRenderer.drawCustomDecorations(
-                for: ctFrame,
-                in: cg,
-                drawWidth: drawRect.width,
-                config: config,
-                highlightedParagraphIndex: highlightedParagraphIndex,
-                paragraphHighlights: paragraphHighlights,
-                ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
-            )
-            CTFrameDraw(ctFrame, cg)
-            cg.restoreGState()
+            for column in renderedColumns {
+                cg.saveGState()
+                cg.textMatrix = .identity
+                cg.translateBy(x: column.drawRect.minX, y: safeTop + column.drawRect.minY + column.drawRect.height)
+                cg.scaleBy(x: 1.0, y: -1.0)
+
+                CoreTextPageRenderer.drawCustomDecorations(
+                    for: column.ctFrame,
+                    in: cg,
+                    drawWidth: column.drawRect.width,
+                    config: config,
+                    highlightedParagraphIndex: highlightedParagraphIndex,
+                    paragraphHighlights: paragraphHighlights,
+                    ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
+                )
+                CTFrameDraw(column.ctFrame, cg)
+                cg.restoreGState()
+            }
         }
 
         return RenderedPageEntry(
             image: image,
-            ctFrame: ctFrame,
-            drawRect: drawRect,
+            columns: renderedColumns,
             safeTop: safeTop,
             visibleLength: visibleLength
         )

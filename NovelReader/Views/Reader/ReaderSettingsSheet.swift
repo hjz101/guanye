@@ -21,6 +21,7 @@ struct ReaderSettingsSheet: View {
     var batchCacheTotal: Int = 0
     var onBatchCache: ((Int?) -> Void)? = nil
     var onCancelBatchCache: (() -> Void)? = nil
+    var onPurificationRulesChanged: (() -> Void)? = nil
     let onTypographyChanged: () -> Void
 
     @State var subpage: SettingsSubpage = .main
@@ -43,6 +44,7 @@ struct ReaderSettingsSheet: View {
         case fineTypography
         case pageTurn
         case ergonomics
+        case ambientSound
 
         var title: String {
             switch self {
@@ -52,6 +54,7 @@ struct ReaderSettingsSheet: View {
             case .fineTypography: return "字体与排版"
             case .pageTurn: return "翻页方式"
             case .ergonomics: return "阅读偏好"
+            case .ambientSound: return "伴读白噪音"
             }
         }
     }
@@ -167,6 +170,9 @@ struct ReaderSettingsSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .studyCanvas(palette)
         .onAppear {
+            if let bookID {
+                settings.activateBookScope(bookID)
+            }
             if let screen = activeScreen {
                 screenBrightness = Double(screen.brightness)
             }
@@ -217,6 +223,9 @@ struct ReaderSettingsSheet: View {
             return AnyView(pageTurnSubpage)
         case .ergonomics:
             return AnyView(ergonomicsSubpage)
+        case .ambientSound:
+            let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
+            return AnyView(AmbientSoundSubpageView(palette: palette, activeThemePackID: activePackID))
         }
     }
 

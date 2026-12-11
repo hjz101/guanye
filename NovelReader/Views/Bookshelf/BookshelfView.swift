@@ -31,6 +31,7 @@ struct BookshelfView: View {
     @State var openingBookRequest: BookOpeningRequest? = nil
     @State var errorMessage: String?
     @State var isProcessingImport = false
+    @State var showWebArticleImport = false
     @State var searchText = ""
     @State var showSearchBar = false
     @State var selectedGroup: String = "全部"
@@ -38,6 +39,7 @@ struct BookshelfView: View {
     @State var isMediaFilterExpanded = false
     @State var groupingBook: Book?
     @State var repairingBook: Book?
+    @State var completionCardBook: Book?
     @State var groupInputText = ""
     @State var updateBanner: String?
     @State var showRadarPanel = false
@@ -86,6 +88,18 @@ struct BookshelfView: View {
         if books.contains(where: \.isPinned) {
             result.append("已置顶")
         }
+        if books.contains(where: \.isFattenGoalReached) {
+            result.append("已肥可宰")
+        }
+        if books.contains(where: { $0.readingStatus == .fattening }) {
+            result.append("养肥池")
+        }
+        if books.contains(where: { $0.readingStatus == .wantToRead }) {
+            result.append("想读")
+        }
+        if books.contains(where: { $0.readingStatus == .finished }) {
+            result.append("已读完")
+        }
         let custom = Set(books.map { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         result.append(contentsOf: custom.sorted())
         return result
@@ -115,6 +129,14 @@ struct BookshelfView: View {
             byGroup = books
         } else if effectiveGroup == "已置顶" {
             byGroup = books.filter(\.isPinned)
+        } else if effectiveGroup == "已肥可宰" {
+            byGroup = books.filter(\.isFattenGoalReached)
+        } else if effectiveGroup == "养肥池" {
+            byGroup = books.filter { $0.readingStatus == .fattening }
+        } else if effectiveGroup == "想读" {
+            byGroup = books.filter { $0.readingStatus == .wantToRead }
+        } else if effectiveGroup == "已读完" {
+            byGroup = books.filter { $0.readingStatus == .finished }
         } else {
             byGroup = books.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == effectiveGroup }
         }
@@ -261,6 +283,14 @@ struct BookshelfView: View {
             }
             .sheet(item: $repairingBook) { book in
                 TXTTOCRepairView(book: book)
+            }
+            .sheet(item: $completionCardBook) { book in
+                BookCompletionCardSheet(book: book)
+            }
+            .sheet(isPresented: $showWebArticleImport) {
+                WebArticleImportSheet { importedBook in
+                    activeBook = importedBook
+                }
             }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {

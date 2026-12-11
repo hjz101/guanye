@@ -48,6 +48,7 @@ struct ReaderView: View {
     @State var showTOC = false
     @State var showSettings = false
     @State var showSourceSwitch = false
+    @State var autoSwitchSourceOnOpen = false
     @State var showInBookSearch = false
     @State var showAudioPlayer = false
     @State var showMangaReader = false
@@ -56,11 +57,15 @@ struct ReaderView: View {
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
     @State var showHighlightRules = false
+    @State var showCompletionCard = false
+    @State var showSerialEndBanner = false
+    @State var serialEndBannerTask: Task<Void, Never>? = nil
     @State var aiCompanionInitialQuery: String = ""
     @State var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State var selectedParagraph: SelectedParagraph? = nil
     @State var selectedText: SelectedText? = nil
     @State var dictionaryTerm: String? = nil
+    @State var spoilerFreeRecallTerm: String? = nil
     @State var quoteCardParagraph: SelectedParagraph? = nil
     @State var quickToast: String? = nil
     @State var toastTask: Task<Void, Never>? = nil
@@ -68,6 +73,10 @@ struct ReaderView: View {
     @State var isAutoPaging = false
     @State var isAutoPagePaused = false
     @State var autoPageTask: Task<Void, Never>?
+    @State var teleprompter = TeleprompterAutoScroller()
+    @State var verticalScrollPosition = ScrollPosition(edge: .top)
+    @State var verticalScrollMetrics = VerticalScrollMetrics()
+    @State var teleprompterAdvanceInFlight = false
     @State var brightnessHUDValue: CGFloat? = nil
     @State var dragStartBrightness: CGFloat? = nil
     @State var brightnessHideTask: Task<Void, Never>?
@@ -115,36 +124,56 @@ struct ReaderView: View {
                     .eyeCareDisplay(eyeCare, surface: .reader)
                     .onAppear {
                         isReaderVisible = true
+                        settings.activateBookScope(book.id)
+                        let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
+                        AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
+                        ReadingFocusTimer.shared.setReaderActive(true)
                         if book.isInBookshelf {
                             RecentBookBridge.remember(book.id)
                         }
                         updateReadingSession()
                         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
-                        AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.pageTurnMode.rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
+                        AppDiagnosticLog.shared.debug(.reader, "进入阅读器 mode=\(settings.effectivePageTurnMode(for: book.id).rawValue) source=\(book.sourceTypeRaw) chapters=\(book.totalChapters)")
                     }
                     .onDisappear {
                         isReaderVisible = false
+                        serialEndBannerTask?.cancel()
+                        serialEndBannerTask = nil
+                        settings.deactivateBookScope(book.id)
+                        teleprompter.stop()
+                        AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
+                        ReadingFocusTimer.shared.setReaderActive(false)
                         recordReadingSession()
                         UIApplication.shared.isIdleTimerDisabled = false
-                        AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.pageTurnMode.rawValue)")
+                        AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.effectivePageTurnMode(for: book.id).rawValue)")
                     }
                     .onChange(of: shouldTrackReading) { _, _ in
                         updateReadingSession()
                     }
                     .onChange(of: settings.keepScreenAwake) { _, awake in
-                        UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging) && !appPrivacyLocked
+                        UIApplication.shared.isIdleTimerDisabled = (awake || isAutoPaging || teleprompter.isActive) && !appPrivacyLocked
+                    }
+                    .onChange(of: teleprompter.isActive) { _, active in
+                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging || active) && !appPrivacyLocked
                     }
                     .onChange(of: appPrivacyLocked) { _, locked in
                         viewModel?.setPrivacyLocked(locked)
-                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging) && !locked
+                        UIApplication.shared.isIdleTimerDisabled = (settings.keepScreenAwake || isAutoPaging || teleprompter.isActive) && !locked
                         if locked {
                             volumeMonitor.stop()
                             stopAutoPaging()
+                            teleprompter.stop()
+                            AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
+                            ReadingFocusTimer.shared.setReaderActive(false)
                         } else if deferredInitialBootstrap,
                                   let vm = viewModel,
                                   vm.renderedChapterIndex == nil,
                                   !vm.isChapterLoadInFlight {
                             Task { await bootstrapReaderIfNeeded(vm: vm) }
+                        } else if isReaderVisible {
+                            let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
+                            AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
+                            ReadingFocusTimer.shared.setReaderActive(true)
                         }
                     }
                     .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
@@ -161,23 +190,110 @@ struct ReaderView: View {
                     .onChange(of: ttsPlayer.isActive) { _, _ in
                         if let vm = viewModel { syncVolumeMonitor(vm: vm) }
                     }
-                    .onChange(of: settings.typographyConfig(forBookTitle: book.title)) { _, _ in
+                    .onChange(of: settings.typographyConfig(forBookID: book.id, bookTitle: book.title)) { _, _ in
                         viewModel?.applyTypographyChange()
                     }
                     .onChange(of: settings.readerPalette.accent) { _, _ in
                         viewModel?.applyTypographyChange()
+                    }
+                    .onChange(of: themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id) { _, newPackID in
+                        AmbientSoundPlayer.shared.setActiveThemePackID(newPackID)
+                    }
+                    .onChange(of: viewModel?.reachedBookEndSignal) { _, signal in
+                        guard signal != nil, !appPrivacyLocked else { return }
+                        handleBookEndReached()
                     }
             }
         }
     }
 
     private var readerCoreCanvas: some View {
-        ZStack {
+        let shouldCaptureHardwareKeys = isReaderVisible
+            && !appPrivacyLocked
+            && !showTOC
+            && !showSettings
+            && !showInBookSearch
+            && !showAICompanion
+            && !showSourceSwitch
+            && activeCommentSelection == nil
+            && spoilerFreeRecallTerm == nil
+        return ZStack {
             ReaderPaperBackdropLayer().ignoresSafeArea()
             if let vm = viewModel {
+                ReaderHardwareKeyBridgeView(isActive: shouldCaptureHardwareKeys) { key in
+                    handleHardwareKey(key, vm: vm)
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
                 AnyView(readerMainContent(vm: vm))
                 AnyView(readerOverlayStack(vm: vm))
             }
+        }
+    }
+
+    private func handleHardwareKey(_ key: ReaderHardwareKey, vm: ReaderViewModel) {
+        let action = ReaderKeyBindingStore.shared.action(for: key)
+        switch action {
+        case .nextPage:
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                let step = max(240, verticalScrollMetrics.containerHeight * 0.78)
+                let nextY = min(verticalScrollMetrics.maxScrollableY, verticalScrollMetrics.contentOffsetY + step)
+                if verticalScrollMetrics.isNearBottom && vm.hasNextChapter {
+                    Task { await vm.goToNextChapter() }
+                } else {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        verticalScrollPosition.scrollTo(y: nextY)
+                    }
+                }
+            } else {
+                Task { await vm.turnPageForward() }
+            }
+        case .previousPage:
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                let step = max(240, verticalScrollMetrics.containerHeight * 0.78)
+                let prevY = max(0, verticalScrollMetrics.contentOffsetY - step)
+                if verticalScrollMetrics.contentOffsetY <= 4 && vm.currentChapterIndex > 0 {
+                    Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
+                } else {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        verticalScrollPosition.scrollTo(y: prevY)
+                    }
+                }
+            } else {
+                Task { await vm.turnPageBackward() }
+            }
+        case .toggleHUD:
+            toggleOrDismissHUD()
+        case .toggleTTS:
+            let listening = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
+            if listening {
+                showAudioPlayer = true
+            } else {
+                startTTSForCurrentChapter(vm: vm)
+                showAudioPlayer = true
+            }
+        case .toggleAutoScroll:
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
+                if teleprompter.isActive {
+                    teleprompter.stop()
+                } else {
+                    showHUD = false
+                    teleprompter.start()
+                }
+            } else if isAutoPaging {
+                stopAutoPaging()
+            } else {
+                showHUD = false
+                startAutoPaging(vm: vm)
+            }
+        case .openTOC:
+            showHUD = false
+            showTOC = true
+        case .openSearch:
+            showHUD = false
+            showInBookSearch = true
+        case .none:
+            break
         }
     }
 
@@ -261,18 +377,18 @@ struct ReaderView: View {
                             .frame(minWidth: 44, minHeight: 40)
                             .background(palette.cardElevated, in: Capsule())
                             .buttonStyle(.plain)
-
-                            if book.isOnlineNovel {
-                                Button("换源") {
-                                    showSourceSwitch = true
-                                }
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                                .padding(.horizontal, 16)
-                                .frame(minWidth: 44, minHeight: 40)
-                                .background(palette.cardElevated, in: Capsule())
-                                .buttonStyle(.plain)
+                        }
+                        if book.isOnlineNovel {
+                            Button("智能换源") {
+                                autoSwitchSourceOnOpen = true
+                                showSourceSwitch = true
                             }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 14)
+                            .frame(minWidth: 44, minHeight: 40)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                            .buttonStyle(.plain)
                         }
                         Button("重试") {
                             Task {
@@ -362,7 +478,7 @@ struct ReaderView: View {
                       ttsPlayer.activeBook?.id == book.id,
                       ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
                 let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                if settings.effectivePageTurnMode != .vertical,
+                if settings.effectivePageTurnMode(for: book.id) != .vertical,
                    let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
                    targetPage != vm.currentPageIndex {
                     vm.jumpToPage(targetPage)
@@ -407,7 +523,7 @@ struct ReaderView: View {
 
     @ViewBuilder
     private func readerContent(vm: ReaderViewModel) -> some View {
-        let activeTurnMode = settings.effectivePageTurnMode
+        let activeTurnMode = settings.effectivePageTurnMode(for: book.id)
         if activeTurnMode == .vertical {
             verticalScrollReader(vm: vm)
         } else {
@@ -461,6 +577,10 @@ struct ReaderView: View {
                                 onRequestPreviousChapter: {
                                     selectedParagraph = nil
                                     Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                                },
+                                onReachBookEnd: {
+                                    selectedParagraph = nil
+                                    vm.notifyReachedBookEnd()
                                 },
                                 onToggleHUD: {
                                     toggleOrDismissHUD()
@@ -537,6 +657,10 @@ struct ReaderView: View {
                                 onRequestPreviousChapter: {
                                     selectedParagraph = nil
                                     Task { await vm.goToPreviousChapter(jumpToLastPage: true) }
+                                },
+                                onReachBookEnd: {
+                                    selectedParagraph = nil
+                                    vm.notifyReachedBookEnd()
                                 },
                                 onToggleHUD: {
                                     toggleOrDismissHUD()

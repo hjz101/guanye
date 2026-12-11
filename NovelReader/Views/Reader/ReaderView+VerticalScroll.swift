@@ -5,7 +5,7 @@ extension ReaderView {
     // MARK: - Vertical Continuous Scroll Mode
 
     func verticalScrollReader(vm: ReaderViewModel) -> some View {
-        let cfg = settings.typographyConfig(forBookTitle: book.title)
+        let cfg = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         let titleStyle = cfg.chapterTitleStyle
         let cStyle = cfg.commentStyle
         let css = cfg.resolvedCSS
@@ -106,20 +106,23 @@ extension ReaderView {
                 .disabled(vm.currentChapterIndex == 0)
 
                 Button {
-                    Task { await vm.goToNextChapter() }
+                    if vm.hasNextChapter {
+                        Task { await vm.goToNextChapter() }
+                    } else {
+                        showCompletionCard = true
+                    }
                 } label: {
-                    Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至最新章")
+                    Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至末章 · 阅读纪念卡 ›")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.inkMuted)
+                        .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background(
-                            vm.hasNextChapter ? palette.accent : palette.cardElevated,
+                            vm.hasNextChapter ? palette.accent : palette.accent.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(!vm.hasNextChapter)
             }
             .padding(.vertical, 20)
         }
@@ -135,26 +138,72 @@ extension ReaderView {
                 .padding(.top, CGFloat(settings.topMargin))
                 .padding(.bottom, CGFloat(settings.bottomMargin))
             }
-        .id(vm.currentChapterIndex)
-        .onChange(of: scrollAnchor) { _, anchor in
-            scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
-        }
-        .onAppear {
-            vm.ensureVerticalStylingCurrent()
-            scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
-        }
-        .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
-            if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
+            .scrollPosition($verticalScrollPosition)
+            .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+                VerticalScrollMetrics(
+                    contentOffsetY: geo.contentOffset.y + geo.contentInsets.top,
+                    contentHeight: geo.contentSize.height,
+                    containerHeight: geo.containerSize.height
+                )
+            } action: { _, newMetrics in
+                verticalScrollMetrics = newMetrics
+            }
+            .onScrollPhaseChange { _, newPhase in
+                guard teleprompter.isActive else { return }
+                if newPhase == .interacting {
+                    teleprompter.pauseTemporarilyForUserTouch()
+                } else if newPhase == .idle {
+                    teleprompter.scheduleResumeAfterTouch(delaySeconds: 1.2)
+                }
+            }
+            .id(vm.currentChapterIndex)
+            .onChange(of: scrollAnchor) { _, anchor in
+                scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
+            }
+            .onAppear {
+                vm.ensureVerticalStylingCurrent()
+                scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
+                teleprompter.onTick = { dy in
+                    let maxY = verticalScrollMetrics.maxScrollableY
+                    let targetY = verticalScrollMetrics.contentOffsetY + dy
+                    if maxY > 20 && targetY >= maxY {
+                        if teleprompter.autoNextChapter && vm.hasNextChapter && !teleprompterAdvanceInFlight {
+                            teleprompterAdvanceInFlight = true
+                            Task { @MainActor in
+                                await vm.goToNextChapter()
+                                verticalScrollPosition.scrollTo(y: 0)
+                                teleprompterAdvanceInFlight = false
+                            }
+                        } else if !vm.hasNextChapter {
+                            teleprompter.stop()
+                        }
+                    } else {
+                        verticalScrollPosition.scrollTo(y: max(0, targetY))
+                    }
+                }
+            }
+            .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
+                if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                toggleOrDismissHUD()
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if teleprompter.isActive {
+                    TeleprompterControlPill(scroller: teleprompter, palette: palette) {
+                        teleprompter.stop()
+                    }
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 26)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            toggleOrDismissHUD()
-        }
-    }
     }
 
     /// 让滚动视口跟随模型里的字符锚点（恢复、书签与搜索定位都只改偏移）。
@@ -172,7 +221,7 @@ extension ReaderView {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            guard isReaderVisible, settings.effectivePageTurnMode == .vertical, !vm.isPrivacyLocked,
+            guard isReaderVisible, settings.effectivePageTurnMode(for: book.id) == .vertical, !vm.isPrivacyLocked,
                   vm.scrollAnchor == anchor, vm.renderToken == anchor.renderToken,
                   vm.currentChapterIndex == anchor.chapterIndex,
                   vm.beginApplyingVerticalScrollAnchor(anchor) else { return }

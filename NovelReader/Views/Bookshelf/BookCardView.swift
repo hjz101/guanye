@@ -214,8 +214,24 @@ struct BookCardView: View {
                 HardcoverBookView(book: book)
                     .aspectRatio(0.70, contentMode: .fit)
 
-                if book.unreadUpdateCount > 0 {
+                if book.isFattenGoalReached {
+                    Text("已肥可宰")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(AppSkinPalette.covers.highlight)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(palette.accent, in: Capsule())
+                        .fixedSize()
+                } else if book.unreadUpdateCount > 0 {
                     BookUnreadBadge(count: book.unreadUpdateCount)
+                } else if let fattenLabel = book.fattenStatusBadgeText {
+                    Text(fattenLabel)
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: false)
+                        .fixedSize()
                 }
             }
 

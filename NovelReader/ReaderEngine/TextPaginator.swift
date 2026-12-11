@@ -39,6 +39,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let ttsHighlightHex: String?
     let highlightRules: [HighlightRule]
     let showFooterTimeAndBattery: Bool
+    let dualColumnInLandscape: Bool
 
     init(
         fontFamily: ReaderFontFamily,
@@ -76,7 +77,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         ttsHighlightStyle: TTSHighlightStyle = .tintPill,
         ttsHighlightHex: String? = nil,
         highlightRules: [HighlightRule] = [],
-        showFooterTimeAndBattery: Bool = true
+        showFooterTimeAndBattery: Bool = true,
+        dualColumnInLandscape: Bool = true
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -116,6 +118,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.ttsHighlightHex = ttsHighlightHex
         self.highlightRules = highlightRules
         self.showFooterTimeAndBattery = showFooterTimeAndBattery
+        self.dualColumnInLandscape = dualColumnInLandscape
     }
 
     var resolvedBackgroundUIColor: UIColor {
@@ -863,6 +866,67 @@ enum TextPaginator {
         return CGRect(x: config.leftMargin, y: config.verticalInsetTop, width: width, height: height)
     }
 
+    /// Returns whether landscape dual-column spread typesetting should activate for this viewport.
+    /// Portrait phones always stay single-column; landscape phones (e.g. 844×390) and iPads get two balanced columns.
+    static func isDualColumnActive(in pageSize: CGSize, config: ReaderTypographyConfig) -> Bool {
+        guard config.dualColumnInLandscape,
+              pageSize.width.isFinite, pageSize.height.isFinite,
+              pageSize.width >= 600,
+              pageSize.width > pageSize.height else {
+            return false
+        }
+        let usableWidth = pageSize.width - config.leftMargin - config.rightMargin
+        return usableWidth >= 440
+    }
+
+    /// Computes 1 column rect (portrait / narrow / disabled) or 2 balanced book-spread column rects with center gutter.
+    static func columnRects(in pageSize: CGSize, config: ReaderTypographyConfig) -> [CGRect] {
+        let single = textRenderRect(in: pageSize, config: config)
+        guard isDualColumnActive(in: pageSize, config: config) else {
+            return [single]
+        }
+        let gutter = max(36, min(56, floor(pageSize.width * 0.055)))
+        let colWidth = floor((single.width - gutter) * 0.5)
+        guard colWidth >= 180 else {
+            return [single]
+        }
+        let leftRect = CGRect(x: single.minX, y: single.minY, width: colWidth, height: single.height)
+        let rightRect = CGRect(x: single.minX + colWidth + gutter, y: single.minY, width: colWidth, height: single.height)
+        return [leftRect, rightRect]
+    }
+
+    /// Resolves the exact UTF-16 end offset for a laid-out column while keeping the chapter-end glass bar atomic.
+    static func resolvedColumnEndOffset(
+        in attributedText: NSAttributedString,
+        startOffset: Int,
+        frame: CTFrame
+    ) -> Int? {
+        let totalLength = attributedText.length
+        let visibleRange = CTFrameGetVisibleStringRange(frame)
+        guard visibleRange.location == startOffset,
+              visibleRange.length > 0,
+              visibleRange.length <= totalLength - startOffset else {
+            return nil
+        }
+        var nextOffset = startOffset + visibleRange.length
+        guard nextOffset > startOffset else { return nil }
+        if nextOffset < totalLength,
+           (attributedText.attribute(.novelCommentBubbleKind, at: nextOffset, effectiveRange: nil) as? String) == "chapter",
+           (attributedText.attribute(.novelCommentBubbleKind, at: nextOffset - 1, effectiveRange: nil) as? String) == "chapter" {
+            var blockRange = NSRange(location: 0, length: 0)
+            _ = attributedText.attribute(
+                .novelCommentBubbleKind,
+                at: nextOffset - 1,
+                longestEffectiveRange: &blockRange,
+                in: NSRange(location: startOffset, length: nextOffset - startOffset)
+            )
+            if blockRange.location > startOffset {
+                nextOffset = blockRange.location
+            }
+        }
+        return nextOffset
+    }
+
     static func paginate(
         attributedText: NSAttributedString,
         pageSize: CGSize,
@@ -880,38 +944,37 @@ enum TextPaginator {
         let usableHeight = pageSize.height - config.verticalInsetTop - config.verticalInsetBottom
         guard usableWidth.isFinite, usableHeight.isFinite, usableWidth >= 40, usableHeight >= 60 else { return [] }
 
-        let rect = textRenderRect(in: pageSize, config: config)
-        let path = CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil)
+        let columns = columnRects(in: pageSize, config: config)
+        let columnPaths = columns.map { CGPath(rect: CGRect(origin: .zero, size: $0.size), transform: nil) }
         let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
         let nsString = attributedText.string as NSString
         var slices: [PageSlice] = []
         var currentOffset = 0
 
         while currentOffset < totalLength {
-            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: currentOffset, length: 0), path, nil)
-            let visibleRange = CTFrameGetVisibleStringRange(frame)
-            // Bound the subtraction first so adding a corrupt or non-progressing range cannot overflow.
-            guard visibleRange.location == currentOffset, visibleRange.length > 0,
-                  visibleRange.length <= totalLength - currentOffset else { return [] }
-            var nextOffset = currentOffset + visibleRange.length
-            guard nextOffset > currentOffset else { return [] }
-            // Keep the chapter-end glass bar atomic so it never splits across two pages.
-            if nextOffset < totalLength,
-               (attributedText.attribute(.novelCommentBubbleKind, at: nextOffset, effectiveRange: nil) as? String) == "chapter",
-               (attributedText.attribute(.novelCommentBubbleKind, at: nextOffset - 1, effectiveRange: nil) as? String) == "chapter" {
-                var blockRange = NSRange(location: 0, length: 0)
-                _ = attributedText.attribute(.novelCommentBubbleKind, at: nextOffset - 1, longestEffectiveRange: &blockRange, in: NSRange(location: currentOffset, length: nextOffset - currentOffset))
-                if blockRange.location > currentOffset {
-                    nextOffset = blockRange.location
+            let spreadStart = currentOffset
+            var spreadEnd = spreadStart
+
+            for path in columnPaths {
+                guard spreadEnd < totalLength else { break }
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: spreadEnd, length: 0), path, nil)
+                guard let colEnd = resolvedColumnEndOffset(in: attributedText, startOffset: spreadEnd, frame: frame) else {
+                    if spreadEnd == spreadStart {
+                        return []
+                    }
+                    break
                 }
+                spreadEnd = colEnd
             }
-            let range = NSRange(location: currentOffset, length: nextOffset - currentOffset)
-            let previewRange = nsString.rangeOfComposedCharacterSequences(for: NSRange(location: currentOffset, length: min(60, range.length)))
+
+            guard spreadEnd > spreadStart else { return [] }
+            let range = NSRange(location: spreadStart, length: spreadEnd - spreadStart)
+            let previewRange = nsString.rangeOfComposedCharacterSequences(for: NSRange(location: spreadStart, length: min(60, range.length)))
             let preview = nsString.substring(with: previewRange)
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             slices.append(PageSlice(pageIndex: slices.count, range: range, plainTextPreview: preview))
-            currentOffset = nextOffset
+            currentOffset = spreadEnd
         }
         return slices
     }

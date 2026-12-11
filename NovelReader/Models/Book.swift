@@ -97,6 +97,33 @@ enum BookMediaCategory: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum BookReadingStatus: String, CaseIterable, Identifiable, Codable, Sendable {
+    case reading
+    case fattening
+    case wantToRead
+    case finished
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .reading: return "在读"
+        case .fattening: return "养肥中"
+        case .wantToRead: return "想读"
+        case .finished: return "已读完"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .reading: return "book.fill"
+        case .fattening: return "hourglass"
+        case .wantToRead: return "bookmark.fill"
+        case .finished: return "checkmark.seal.fill"
+        }
+    }
+}
+
 @Model
 final class Book {
     @Attribute(.unique) var id: UUID
@@ -146,6 +173,32 @@ final class Book {
     var lastChapterDiscoveredAt: Date? = nil
     var isPinned: Bool = false
     var shelfGroup: String = ""
+    /// Optional explicit reading status (`nil` defaults to `.reading` for lightweight SwiftData migration).
+    var readingStatusRaw: String? = nil
+    /// Target unread chapters before a fattening serial is ready to binge (default 30).
+    var fattenTargetChapters: Int? = nil
+
+    var readingStatus: BookReadingStatus {
+        get { readingStatusRaw.flatMap(BookReadingStatus.init(rawValue:)) ?? .reading }
+        set { readingStatusRaw = newValue.rawValue }
+    }
+
+    var resolvedFattenTarget: Int {
+        let raw = fattenTargetChapters ?? 30
+        return min(max(raw, 5), 500)
+    }
+
+    var isFattenGoalReached: Bool {
+        readingStatus == .fattening && unreadUpdateCount >= resolvedFattenTarget
+    }
+
+    var fattenStatusBadgeText: String? {
+        guard readingStatus == .fattening else { return nil }
+        if isFattenGoalReached {
+            return "已肥可宰"
+        }
+        return "养肥 \(unreadUpdateCount)/\(resolvedFattenTarget)"
+    }
     /// `true` marks a temporary trial/preview book opened from search/discover before joining the bookshelf.
     /// `nil` / `false` means the book is a normal bookshelf item (preserves lightweight migration for existing stores).
     var isPreviewOnly: Bool? = nil

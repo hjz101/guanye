@@ -63,6 +63,7 @@ struct BookSourceDetailDebugView: View {
     @State private var isDebugging = false
     @State private var jsonError: String?
     @State private var draftJSON = ""
+    @State private var showAIDiagnosticSheet = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -140,6 +141,18 @@ struct BookSourceDetailDebugView: View {
                     }
                     .padding(.vertical, 4)
                 }
+
+                if record.parsedSource != nil {
+                    Button {
+                        showAIDiagnosticSheet = true
+                    } label: {
+                        Label("AI 智能诊断与一键修复规则", systemImage: "wand.and.stars")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .listRowBackground(palette.cardSurface)
 
@@ -169,6 +182,27 @@ struct BookSourceDetailDebugView: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .onAppear { if draftJSON.isEmpty { draftJSON = record.rawJSON } }
+        .sheet(isPresented: $showAIDiagnosticSheet) {
+            if let source = record.parsedSource {
+                BookSourceAIDiagnosticSheet(
+                    mode: .diagnose(source: source, debugSteps: debugSteps) { patched in
+                        applyPatchedSource(patched)
+                    }
+                )
+            }
+        }
+    }
+
+    private func applyPatchedSource(_ patched: LegadoBookSource) {
+        jsonError = nil
+        record.sourceURL = patched.bookSourceUrl
+        record.name = patched.bookSourceName
+        record.groupName = patched.bookSourceGroup ?? ""
+        record.enabled = patched.enabled
+        record.rawJSON = patched.toPrettyJSONString()
+        draftJSON = record.rawJSON
+        record.updatedAt = .now
+        try? modelContext.save()
     }
 
     private func runDebug() async {

@@ -71,9 +71,11 @@ struct TXTRepairSnapshot: Equatable, Sendable {
                 note: $0.content, color: $0.highlightColorHex, createdAt: $0.createdAt)
         }
         records = collected
-        rules = try context.fetch(FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })).map { $0.snapshot }
-        scriptMode = settings.chineseScriptMode
-        typography = settings.typographyConfig(forBookTitle: book.title)
+        rules = settings.replaceRulesEnabled(for: book.id)
+            ? try context.fetch(FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })).map { $0.snapshot }
+            : []
+        scriptMode = settings.chineseScriptMode(for: book.id)
+        typography = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         showComments = settings.showInlineComments
     }
 }

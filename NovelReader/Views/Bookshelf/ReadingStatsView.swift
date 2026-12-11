@@ -29,6 +29,9 @@ struct ReadingStatsView: View {
     }
 
     @State private var showMonthlyReport = false
+    @State private var showAnnualReport = false
+    @State private var showBooklistPoster = false
+    @State private var showDailyQuoteReview = false
     @State private var showWidgetGallery = false
     @State private var isEditingBoard = false
     @State private var editingCustomWidget: JournalWidgetDefinition?
@@ -304,6 +307,18 @@ struct ReadingStatsView: View {
                     .map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt }
             ))
         }
+        .sheet(isPresented: $showAnnualReport) {
+            AnnualReportSheet(
+                sessions: snapshots,
+                notes: notes.map { ($0.createdAt, $0.bookID) }
+            )
+        }
+        .sheet(isPresented: $showBooklistPoster) {
+            BooklistPosterSheet(books: recentBooks)
+        }
+        .sheet(isPresented: $showDailyQuoteReview) {
+            DailyQuoteReviewSheet(notes: notes)
+        }
         .alert("导出失败", isPresented: Binding(
             get: { exportError != nil },
             set: { if !$0 { exportError = nil } }
@@ -361,6 +376,37 @@ struct ReadingStatsView: View {
             .buttonStyle(.plain)
 
             if !isEditingBoard {
+                Menu {
+                    Button {
+                        showDailyQuoteReview = true
+                    } label: {
+                        Label("每日一签 · 书摘复习", systemImage: "quote.opening")
+                    }
+                    Divider()
+                    Button {
+                        showBooklistPoster = true
+                    } label: {
+                        Label("生成书单海报", systemImage: "rectangle.grid.3x2")
+                    }
+                    Button {
+                        showAnnualReport = true
+                    } label: {
+                        Label("年度阅读报告", systemImage: "calendar.badge.clock")
+                    }
+                    Button {
+                        showMonthlyReport = true
+                    } label: {
+                        Label("本月阅读报告", systemImage: "doc.richtext")
+                    }
+                } label: {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 36, height: 36)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                }
+                .accessibilityLabel("书单海报与年度报告")
+
                 Button {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                         widgetStore.toggleBuiltIn(.calendarDiary)

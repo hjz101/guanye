@@ -138,11 +138,31 @@ enum BookCharacterStore {
             if !version.summary.isEmpty { summary = version.summary }
             aliases.formUnion(version.aliases + [version.name])
         }
-        return BookCharacterEntry(id: entry.id, bookID: entry.bookID, bookTitle: entry.bookTitle,
+        let projected = BookCharacterEntry(id: entry.id, bookID: entry.bookID, bookTitle: entry.bookTitle,
             firstSeenChapterIndex: entry.firstSeenChapterIndex,
             lastSeenChapterIndex: last.chapterIndex,
             name: name, summary: summary, aliases: aliases.subtracting([name]).sorted().joined(separator: "、"),
             updatedAt: last.updatedAt)
+        projected.historyJSON = (try? JSONEncoder().encode(history)).flatMap { String(data: $0, encoding: .utf8) }
+        return projected
+    }
+
+    /// Chronological spoiler-capped appearance timeline (`chapterIndex <= throughChapterIndex`).
+    static func timeline(
+        for entry: BookCharacterEntry,
+        throughChapterIndex chapterIndex: Int
+    ) -> [CharacterTimelineMilestone] {
+        versions(for: entry)
+            .filter { $0.chapterIndex <= chapterIndex }
+            .sorted { $0.chapterIndex < $1.chapterIndex }
+            .map { v in
+                CharacterTimelineMilestone(
+                    chapterIndex: v.chapterIndex,
+                    name: v.name,
+                    summary: v.summary,
+                    aliases: v.aliases
+                )
+            }
     }
 
     static func deleteAll(bookID: UUID, in context: ModelContext) throws {

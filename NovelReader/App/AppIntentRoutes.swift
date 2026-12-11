@@ -8,11 +8,25 @@ import Foundation
 enum AppIntentRoute {
     static let scheme = "guanye"
 
-    static func openBook(id: UUID) -> URL {
+    static func openBook(id: UUID, chapterIndex: Int? = nil, paragraphIndex: Int? = nil) -> URL {
         var components = URLComponents()
         components.scheme = scheme
         components.host = "open"
-        components.queryItems = [URLQueryItem(name: "bookId", value: id.uuidString)]
+        var items = [URLQueryItem(name: "bookId", value: id.uuidString)]
+        if let chapterIndex, chapterIndex >= 0 {
+            items.append(URLQueryItem(name: "chapter", value: String(chapterIndex)))
+        }
+        if let paragraphIndex, paragraphIndex >= 0 {
+            items.append(URLQueryItem(name: "paragraph", value: String(paragraphIndex)))
+        }
+        components.queryItems = items
+        return components.url!
+    }
+
+    static func resumeLastBook() -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "resume"
         return components.url!
     }
 
@@ -31,6 +45,14 @@ enum AppIntentRoute {
         return components.url!
     }
 
+    static func importWebArticle(url: String) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "web"
+        components.queryItems = [URLQueryItem(name: "url", value: url)]
+        return components.url!
+    }
+
     /// Parses the `dark` query for the appearance route. Nil means malformed/missing.
     static func appearanceIsDark(from url: URL) -> Bool? {
         guard url.host?.lowercased() == "appearance" else { return nil }
@@ -41,5 +63,12 @@ enum AppIntentRoute {
         case "0": return false
         default: return nil
         }
+    }
+
+    static func appearanceToggleRequested(from url: URL) -> Bool {
+        guard url.host?.lowercased() == "appearance" else { return false }
+        let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "toggle" })?.value
+        return value == "1"
     }
 }

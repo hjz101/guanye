@@ -12,6 +12,10 @@ extension InteractiveReaderPageContainerController {
         }
         let mode = state.pageTurnMode
         guard beginInteractiveTransition(direction: direction, mode: mode, explicitPageIndex: targetPageIndex) else {
+            if direction == .forward, targetPageIndex == nil, !state.hasNextChapter,
+               let currentVC, currentVC.boundaryRole == .current, currentVC.pageIndex + 1 >= state.slices.count {
+                state.onReachBookEnd?()
+            }
             return
         }
         guard let transition = activeTransition else { return }

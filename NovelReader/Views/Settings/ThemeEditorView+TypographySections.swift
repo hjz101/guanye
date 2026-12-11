@@ -281,35 +281,158 @@ extension ThemeEditorView {
     var commentBubbleCSSDeckControls: some View {
         inlineCSSEditorPanel(
             title: "段评气泡样式",
-            subtitle: "支持 SVG 对话气泡（配合 svg-cap-insets）、::before/::after 与 .dark",
+            subtitle: "支持自由调节气泡大小、文字大小与位置，以及 SVG/CSS 自定义",
             scope: .commentBubble,
             cssBinding: optionalCSSBinding(\.commentBubbleCSS),
             templates: ReaderCSSTemplates.commentBubbleTemplates,
             quickSnippets: [
                 ("胶囊圆角", "border-radius: 999px;"),
+                ("固定尺寸", "width: 32px;\nheight: 24px;"),
+                ("文字偏移", "text-offset-x: 0px;\ntext-offset-y: -2px;"),
                 ("前缀✦", "\n::before { content: \"✦\"; }"),
-                ("括弧", "\n::before { content: \"〔\"; }\n::after { content: \"〕\"; }"),
                 ("边框", "border: 0.8px solid var(--accent);"),
                 ("暗色", "\n.dark {\n  background: rgba(255,255,255,0.12);\n}")
             ]
         ) {
-            labeledSlider(
-                "段评显示热度门槛",
-                valueText: session.draft.commentStyle.minHotCommentCount <= 1
-                    ? "全部显示"
-                    : "≥ \(session.draft.commentStyle.minHotCommentCount) 条"
-            ) {
-                Slider(
-                    value: Binding(
-                        get: { Double(session.draft.commentStyle.minHotCommentCount) },
-                        set: { session.draft.commentStyle.minHotCommentCount = Int($0.rounded()) }
-                    ),
-                    in: 1...50,
-                    step: 1
-                )
-                .tint(editorChromePalette.accent)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("气泡尺寸与文字位置")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+                    Spacer()
+                    if session.draft.commentStyle.hasCustomBubbleGeometry {
+                        Button("恢复默认") {
+                            session.draft.commentStyle.bubbleScale = 1.0
+                            session.draft.commentStyle.bubbleWidth = 0
+                            session.draft.commentStyle.bubbleHeight = 0
+                            session.draft.commentStyle.bubbleTextSize = 0
+                            session.draft.commentStyle.bubbleTextOffsetX = 0
+                            session.draft.commentStyle.bubbleTextOffsetY = 0
+                            session.draft.commentStyle.bubbleBaselineOffset = 0
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                    }
+                }
+
+                labeledSlider(
+                    "气泡整体大小",
+                    valueText: "\(Int((session.draft.commentStyle.bubbleScale * 100).rounded()))%"
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleScale,
+                        in: 0.5...2.5,
+                        step: 0.05
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                labeledSlider(
+                    "气泡宽度",
+                    valueText: session.draft.commentStyle.bubbleWidth < 1
+                        ? "自动"
+                        : "\(max(12, Int(session.draft.commentStyle.bubbleWidth.rounded()))) pt"
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleWidth,
+                        in: 0...100,
+                        step: 1
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                labeledSlider(
+                    "气泡高度",
+                    valueText: session.draft.commentStyle.bubbleHeight < 1
+                        ? "自动"
+                        : "\(max(12, Int(session.draft.commentStyle.bubbleHeight.rounded()))) pt"
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleHeight,
+                        in: 0...80,
+                        step: 1
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                Divider().opacity(0.2)
+
+                labeledSlider(
+                    "气泡内文字大小",
+                    valueText: session.draft.commentStyle.bubbleTextSize < 1
+                        ? "跟随主题"
+                        : String(format: "%.1f pt", max(6.0, session.draft.commentStyle.bubbleTextSize))
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleTextSize,
+                        in: 0...32,
+                        step: 0.5
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                labeledSlider(
+                    "文字左右位置",
+                    valueText: formatSignedPt(session.draft.commentStyle.bubbleTextOffsetX)
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleTextOffsetX,
+                        in: -24...24,
+                        step: 0.5
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                labeledSlider(
+                    "文字上下位置",
+                    valueText: formatSignedPt(session.draft.commentStyle.bubbleTextOffsetY)
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleTextOffsetY,
+                        in: -24...24,
+                        step: 0.5
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                labeledSlider(
+                    "气泡相对正文上下",
+                    valueText: formatSignedPt(session.draft.commentStyle.bubbleBaselineOffset)
+                ) {
+                    Slider(
+                        value: $session.draft.commentStyle.bubbleBaselineOffset,
+                        in: -12...12,
+                        step: 0.5
+                    )
+                    .tint(editorChromePalette.accent)
+                }
+
+                Divider().opacity(0.2)
+
+                labeledSlider(
+                    "段评显示热度门槛",
+                    valueText: session.draft.commentStyle.minHotCommentCount <= 1
+                        ? "全部显示"
+                        : "≥ \(session.draft.commentStyle.minHotCommentCount) 条"
+                ) {
+                    Slider(
+                        value: Binding(
+                            get: { Double(session.draft.commentStyle.minHotCommentCount) },
+                            set: { session.draft.commentStyle.minHotCommentCount = Int($0.rounded()) }
+                        ),
+                        in: 1...50,
+                        step: 1
+                    )
+                    .tint(editorChromePalette.accent)
+                }
             }
         }
+    }
+
+    private func formatSignedPt(_ value: Double) -> String {
+        if abs(value) < 0.05 { return "居中 (0)" }
+        let prefix = value > 0 ? "+" : ""
+        return "\(prefix)\(String(format: "%.1f", value)) pt"
     }
 
     var godCommentCSSDeckControls: some View {

@@ -731,4 +731,87 @@ final class AuditFixesRegressionTests: XCTestCase {
         )
         XCTAssertEqual(extractedGradient.hexString.uppercased(), "#1A2234")
     }
+
+    func testCommentBubbleSizeAndTextPositionOverridesPropagateToCoreTextAndCSS() throws {
+        // 1. Legacy JSON without new bubble geometry fields decodes cleanly with defaults.
+        let legacyJSON = #"{"bubbleStyle":"capsule","bubbleCornerRadius":8,"bubbleFontScale":0.72,"bubbleOpacity":1.0,"bubbleShowIcon":false,"minHotCommentCount":1,"godCommentStyle":"accentBar"}"#
+        let decodedLegacy = try JSONDecoder().decode(CommentStyleThemeConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.bubbleScale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(decodedLegacy.bubbleWidth, 0, accuracy: 0.001)
+        XCTAssertEqual(decodedLegacy.bubbleHeight, 0, accuracy: 0.001)
+        XCTAssertEqual(decodedLegacy.bubbleTextSize, 0, accuracy: 0.001)
+        XCTAssertEqual(decodedLegacy.bubbleTextOffsetX, 0, accuracy: 0.001)
+        XCTAssertEqual(decodedLegacy.bubbleTextOffsetY, 0, accuracy: 0.001)
+        XCTAssertFalse(decodedLegacy.hasCustomBubbleGeometry)
+
+        // 2. CSS width/height/text-offset parse properly and slider overrides apply even over custom CSS.
+        let cssString = """
+        .comment-bubble {
+            background: #222222;
+            width: 36px;
+            height: 26px;
+            font-size: 10px;
+            text-offset-x: 3px;
+            text-offset-y: -2px;
+        }
+        """
+        let cssOnly = ReaderCSSStyleSheet.resolve(
+            titleCSS: nil,
+            bubbleCSS: cssString,
+            godCSS: nil,
+            legacyTitle: .default,
+            legacyComments: .default,
+            isDark: false
+        ).commentBubble
+        let cssMetrics = cssOnly.resolvedCommentBubbleMetrics(textWidth: 12, ascent: 9, descent: 2)
+        XCTAssertEqual(cssMetrics.width, 36, accuracy: 0.1)
+        XCTAssertEqual(cssMetrics.height, 26, accuracy: 0.1)
+        XCTAssertEqual(cssMetrics.textShiftX, 3, accuracy: 0.1)
+        XCTAssertEqual(cssMetrics.textShiftY, -2, accuracy: 0.1)
+
+        // 3. Visual slider overrides propagate into CoreText ParagraphBubbleRunPayload even with custom CSS.
+        var customStyle = CommentStyleThemeConfig.default
+        customStyle.bubbleScale = 1.5
+        customStyle.bubbleWidth = 44
+        customStyle.bubbleHeight = 32
+        customStyle.bubbleTextSize = 15
+        customStyle.bubbleTextOffsetX = 6
+        customStyle.bubbleTextOffsetY = -4
+        customStyle.bubbleBaselineOffset = 3
+
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 14,
+            paragraphSpacing: 18,
+            horizontalMargin: 24,
+            verticalInsetTop: 32,
+            verticalInsetBottom: 32,
+            theme: .paper,
+            commentStyle: customStyle,
+            commentBubbleCSS: cssString
+        )
+        let bundle = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "p0", paragraphIndex: 0, kind: .paragraph, count: 99, previewText: "段落", title: "段评")
+        ])
+        let attr = TextPaginator.buildAttributedChapter(
+            title: "",
+            content: "测试自定义段评气泡尺寸与文字位置。",
+            config: config,
+            comments: bundle,
+            showComments: true
+        )
+
+        var foundPayload: ParagraphBubbleRunPayload?
+        attr.enumerateAttribute(.novelCommentBubblePayload, in: NSRange(location: 0, length: attr.length)) { value, _, _ in
+            if let p = value as? ParagraphBubbleRunPayload { foundPayload = p }
+        }
+        let payload = try XCTUnwrap(foundPayload)
+        XCTAssertEqual(payload.bubbleWidth, 66, accuracy: 0.1) // 44 * 1.5
+        XCTAssertEqual(payload.bubbleHeight, 48, accuracy: 0.1) // 32 * 1.5
+        XCTAssertEqual(payload.textShiftX, 6, accuracy: 0.1)
+        XCTAssertEqual(payload.textShiftY, -4, accuracy: 0.1)
+        let labelFont = payload.badgeAttributedText.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(labelFont?.pointSize ?? 0, 15, accuracy: 0.1)
+    }
 }

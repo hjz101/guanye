@@ -434,17 +434,50 @@ struct ReaderCSSCommentBubbleView: View {
             block.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? accent
         ).withAlphaComponent(block.opacity ?? 1.0))
         let rawSize = block.resolvedFontSize(baseFontSize: baseFont.pointSize, fallback: max(10, baseFont.pointSize * 0.68))
-        let fontSize = compact ? max(8, rawSize * 0.78) : rawSize
-        let font = block.fontFamilyName != nil
+        let compactScale: CGFloat = compact ? 0.78 : 1.0
+        let fontSize = max(6, rawSize * compactScale)
+        let uiFont: UIFont = block.fontFamilyName != nil
+            ? block.resolvedFont(baseFont: baseFont, fallbackSize: rawSize, fallbackWeight: block.fontWeight ?? .semibold)
+            : UIFont.monospacedDigitSystemFont(ofSize: rawSize, weight: block.fontWeight ?? .semibold)
+        let displayFont: Font = block.fontFamilyName != nil
             ? Font(block.resolvedFont(baseFont: baseFont, fallbackSize: fontSize, fallbackWeight: block.fontWeight ?? .semibold))
             : Font.system(size: fontSize, weight: .semibold, design: .monospaced)
         let label = (block.before.text ?? "") + "\(count)" + (block.after.text ?? "")
 
+        let textAttrs: [NSAttributedString.Key: Any] = {
+            var a: [NSAttributedString.Key: Any] = [.font: uiFont]
+            if let kern = block.letterSpacing, abs(kern) > 0.01 { a[.kern] = kern }
+            return a
+        }()
+        let measuredWidth = ceil((label as NSString).size(withAttributes: textAttrs).width)
+        let metrics = block.resolvedCommentBubbleMetrics(
+            textWidth: measuredWidth,
+            ascent: uiFont.ascender,
+            descent: -uiFont.descender
+        )
+        let boxBlock: CSSStyleBlock = {
+            var copy = block
+            copy.padding = CSSEdgeInsets()
+            return copy
+        }()
+
         Text(label)
-            .font(font)
-            .tracking(block.letterSpacing ?? 0)
+            .font(displayFont)
+            .tracking((block.letterSpacing ?? 0) * compactScale)
             .foregroundStyle(fg)
-            .readerCSSBox(block, accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper)
+            .lineLimit(1)
+            .fixedSize()
+            .offset(
+                x: metrics.textShiftX * compactScale,
+                y: metrics.textShiftY * compactScale
+            )
+            .frame(
+                width: metrics.width * compactScale,
+                height: metrics.height * compactScale,
+                alignment: .center
+            )
+            .readerCSSBox(boxBlock, accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper)
+            .offset(y: -(block.baselineOffset ?? 0) * compactScale)
     }
 }
 

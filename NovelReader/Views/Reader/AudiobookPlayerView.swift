@@ -69,95 +69,7 @@ struct AudiobookPlayerView: View {
     }
 
     var body: some View {
-        ZStack {
-            StudyCanvasBackgroundView(palette: palette)
-                .ignoresSafeArea()
-
-            if stageMode == .cover {
-                RadialGradient(
-                    colors: [
-                        palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.13),
-                        palette.accent.opacity(colorScheme == .dark ? 0.10 : 0.05),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.5, y: 0.28),
-                    startRadius: 20,
-                    endRadius: 320
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .transition(.opacity)
-            }
-
-            if player.isAudioStreamMode {
-                // Full-screen horizontal paging: Cover (default) <- swipe left -> Full-screen Liquid Glass Comments
-                TabView(selection: $audioPage) {
-                    VStack(spacing: 0) {
-                        topBar
-
-                        if let err = player.errorMessage {
-                            errorBanner(err)
-                        } else if let notice = player.statusNotice {
-                            noticeBanner(notice)
-                        }
-
-                        coverStudioStage
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        bottomConsole
-                    }
-                    .tag(AudioStreamPage.cover)
-
-                    if let book = player.activeBook {
-                        let currentChapterURL: String? = player.chapters.indices.contains(player.currentChapterIndex)
-                            ? player.chapters[player.currentChapterIndex].url
-                            : nil
-                        AudiobookCommentsSheet(
-                            bookTitle: book.title,
-                            episodeTitle: player.currentChapterTitle,
-                            bookURL: book.bookURL,
-                            tocURL: book.tocURL,
-                            chapterURL: currentChapterURL,
-                            sourceIdentifier: book.sourceIdentifier,
-                            isActivePage: audioPage == .comments,
-                            onBackToCover: {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                    audioPage = .cover
-                                }
-                            }
-                        )
-                        .tag(AudioStreamPage.comments)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: audioPage)
-            } else {
-                VStack(spacing: 0) {
-                    topBar
-
-                    if let err = player.errorMessage {
-                        errorBanner(err)
-                    } else if let notice = player.statusNotice {
-                        noticeBanner(notice)
-                    }
-
-                    // Fused Middle Stage: Style 1 (Cover Studio) <-> Style 2 (Synced Transcript Desk)
-                    Group {
-                        if stageMode == .cover {
-                            coverStudioStage
-                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                        } else {
-                            transcriptDeskStage
-                                .transition(.opacity)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    bottomConsole
-                }
-            }
-        }
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: stageMode)
+        AnyView(audiobookStageCanvas)
         .sheet(isPresented: $showSpeedSheet) {
             speedPickerSheet
                 .presentationDetents([.height(290)])
@@ -235,6 +147,90 @@ struct AudiobookPlayerView: View {
         } message: {
             Text("是否将《\(player.activeBook?.title ?? "")》加入书架，保留当前听书进度？")
         }
+    }
+
+    private var audiobookStageCanvas: some View {
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette)
+                .ignoresSafeArea()
+
+            if stageMode == .cover {
+                RadialGradient(
+                    colors: [
+                        palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.13),
+                        palette.accent.opacity(colorScheme == .dark ? 0.10 : 0.05),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.28),
+                    startRadius: 20,
+                    endRadius: 320
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
+            if player.isAudioStreamMode {
+                TabView(selection: $audioPage) {
+                    VStack(spacing: 0) {
+                        AnyView(topBar)
+                        if let err = player.errorMessage {
+                            AnyView(errorBanner(err))
+                        } else if let notice = player.statusNotice {
+                            AnyView(noticeBanner(notice))
+                        }
+                        AnyView(coverStudioStage)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        AnyView(bottomConsole)
+                    }
+                    .tag(AudioStreamPage.cover)
+
+                    if let book = player.activeBook {
+                        let currentChapterURL: String? = player.chapters.indices.contains(player.currentChapterIndex)
+                            ? player.chapters[player.currentChapterIndex].url
+                            : nil
+                        AudiobookCommentsSheet(
+                            bookTitle: book.title,
+                            episodeTitle: player.currentChapterTitle,
+                            bookURL: book.bookURL,
+                            tocURL: book.tocURL,
+                            chapterURL: currentChapterURL,
+                            sourceIdentifier: book.sourceIdentifier,
+                            isActivePage: audioPage == .comments,
+                            onBackToCover: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                    audioPage = .cover
+                                }
+                            }
+                        )
+                        .tag(AudioStreamPage.comments)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: audioPage)
+            } else {
+                VStack(spacing: 0) {
+                    AnyView(topBar)
+                    if let err = player.errorMessage {
+                        AnyView(errorBanner(err))
+                    } else if let notice = player.statusNotice {
+                        AnyView(noticeBanner(notice))
+                    }
+                    Group {
+                        if stageMode == .cover {
+                            AnyView(coverStudioStage)
+                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        } else {
+                            AnyView(transcriptDeskStage)
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    AnyView(bottomConsole)
+                }
+            }
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: stageMode)
     }
 
     // MARK: - Top Bar (Clean 3-Control Liquid Glass Layout)

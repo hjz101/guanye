@@ -814,4 +814,60 @@ final class AuditFixesRegressionTests: XCTestCase {
         let labelFont = payload.badgeAttributedText.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
         XCTAssertEqual(labelFont?.pointSize ?? 0, 15, accuracy: 0.1)
     }
+
+    func testChapterLoadTimeoutAndManualCancelNeverLeaveLoadingStuck() async throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let ctx = ModelContext(container)
+
+        let book = Book(title: "超时防卡死测试", author: "作者", sourceType: .legadoSource, sourceIdentifier: "https://example.com")
+        let ch0 = Chapter(index: 0, title: "第一章", url: "https://example.com/0", cachedContent: "第一章已缓存正文。", book: book)
+        let ch1 = Chapter(index: 1, title: "第二章", url: "https://example.com/1", book: book)
+        ctx.insert(book)
+        ctx.insert(ch0)
+        ctx.insert(ch1)
+        try ctx.save()
+
+        let suite = "chapter-timeout-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ReaderSettingsStore(defaults: defaults)
+
+        let vm = ReaderViewModel(
+            book: book,
+            modelContext: ctx,
+            settings: settings,
+            chapterResolver: { ch in
+                if ch.index == 0 {
+                    return ParsedStructuredChapter(plainText: "第一章已缓存正文。", comments: .empty)
+                }
+                try await Task.sleep(for: .seconds(30))
+                return ParsedStructuredChapter(plainText: "永远不会返回", comments: .empty)
+            }
+        )
+        vm.viewportSize = CGSize(width: 390, height: 740)
+        vm.chapterLoadTimeoutSeconds = 0.15
+
+        await vm.loadInitialChapter()
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertEqual(vm.currentChapterIndex, 0)
+
+        // 1. Timeout must exit cleanly without sticking on `isLoading == true`.
+        await vm.loadChapter(at: 1)
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertFalse(vm.isChapterLoadInFlight)
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertEqual(vm.lastFailedChapterIndex, 1)
+
+        // 2. Manual cancel during a long load must clear `isLoading` immediately.
+        vm.chapterLoadTimeoutSeconds = 10
+        let loadTask = Task { await vm.loadChapter(at: 1) }
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(vm.isLoading)
+        vm.cancelChapterLoading()
+        await loadTask.value
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertFalse(vm.isChapterLoadInFlight)
+        XCTAssertNil(vm.errorMessage)
+    }
 }

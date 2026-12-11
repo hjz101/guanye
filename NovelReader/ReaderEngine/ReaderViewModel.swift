@@ -108,6 +108,7 @@ final class ReaderViewModel {
     var isLoading: Bool = false
     var errorMessage: String?
     var isChapterLoadInFlight = false
+    var lastFailedChapterIndex: Int? = nil
     var hasPaginationError = false
     static let paginationErrorMessage = "正文排版失败，请调整字体或页边距后重试"
     var viewportSize: CGSize = .zero
@@ -146,6 +147,89 @@ final class ReaderViewModel {
     var preloadTask: Task<Void, Never>?
     var typographyTask: Task<Void, Never>?
     var batchCacheTask: Task<Void, Never>?
+    @ObservationIgnored var activeChapterLoadCancel: (() -> Void)?
+    @ObservationIgnored var chapterLoadTimeoutSeconds: Double = 20
+
+    private final class SingleShotRace<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, Error>?
+        private var result: Result<Value, Error>?
+
+        func attach(_ continuation: CheckedContinuation<Value, Error>) {
+            lock.lock()
+            if let result {
+                lock.unlock()
+                continuation.resume(with: result)
+            } else {
+                self.continuation = continuation
+                lock.unlock()
+            }
+        }
+
+        func finish(_ result: Result<Value, Error>) {
+            lock.lock()
+            guard self.result == nil else { lock.unlock(); return }
+            self.result = result
+            let cont = self.continuation
+            self.continuation = nil
+            lock.unlock()
+            cont?.resume(with: result)
+        }
+    }
+
+    func cancelChapterLoading() {
+        chapterLoadGeneration &+= 1
+        activeChapterLoadCancel?()
+        activeChapterLoadCancel = nil
+        preloadTask?.cancel()
+        preloadTask = nil
+        typographyTask?.cancel()
+        isChapterLoadInFlight = false
+        isLoading = false
+        errorMessage = nil
+        lastFailedChapterIndex = nil
+    }
+
+    private func runWithChapterTimeout<T: Sendable>(
+        seconds: Double,
+        operation: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        let clampedSeconds = max(0.05, seconds)
+        let race = SingleShotRace<T>()
+        let workTask = Task { @MainActor in
+            do {
+                let value = try await operation()
+                race.finish(.success(value))
+            } catch {
+                race.finish(.failure(error))
+            }
+        }
+        let timeoutTask = Task {
+            try? await Task.sleep(for: .seconds(clampedSeconds))
+            guard !Task.isCancelled else { return }
+            workTask.cancel()
+            race.finish(.failure(BookProviderError.networkError("章节加载超时，请点击重试或切换书源")))
+        }
+        let cancelBoth: @Sendable () -> Void = {
+            workTask.cancel()
+            timeoutTask.cancel()
+            race.finish(.failure(CancellationError()))
+        }
+        activeChapterLoadCancel?()
+        activeChapterLoadCancel = cancelBoth
+        defer {
+            timeoutTask.cancel()
+            workTask.cancel()
+        }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                race.attach(continuation)
+            }
+        } onCancel: {
+            cancelBoth()
+        }
+    }
 
     init(
         book: Book,
@@ -180,7 +264,10 @@ final class ReaderViewModel {
         pendingVerticalScrollAnchor = nil
         applyingVerticalScrollAnchor = nil
         chapterLoadGeneration &+= 1
+        activeChapterLoadCancel?()
+        activeChapterLoadCancel = nil
         preloadTask?.cancel()
+        preloadTask = nil
         typographyTask?.cancel()
         cancelBatchCache()
         isChapterLoadInFlight = false
@@ -228,7 +315,10 @@ final class ReaderViewModel {
         applyingVerticalScrollAnchor = nil
         privacyGeneration &+= 1
         chapterLoadGeneration &+= 1
+        activeChapterLoadCancel?()
+        activeChapterLoadCancel = nil
         preloadTask?.cancel()
+        preloadTask = nil
         typographyTask?.cancel()
         progressSaveTask?.cancel()
         cancelBatchCache()
@@ -298,25 +388,25 @@ final class ReaderViewModel {
 
         let descriptor = BookDescriptor(book: book)
         do {
-            let fetched: [ChapterMeta]
-            if let chapterListResolver {
-                fetched = try await chapterListResolver()
-            } else {
-                switch book.sourceType {
+            let fetched: [ChapterMeta] = try await runWithChapterTimeout(seconds: chapterLoadTimeoutSeconds) {
+                if let chapterListResolver = self.chapterListResolver {
+                    return try await chapterListResolver()
+                }
+                switch self.book.sourceType {
                 case .customAPI:
-                    fetched = try await CustomAPIProvider(config: apiConfigSnapshot).fetchChapters(for: descriptor)
+                    return try await CustomAPIProvider(config: self.apiConfigSnapshot).fetchChapters(for: descriptor)
                 case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
-                    let sourceURL = book.sourceIdentifier
+                    let sourceURL = self.book.sourceIdentifier
                     let query = FetchDescriptor<BookSourceRecord>(
                         predicate: #Predicate { $0.sourceURL == sourceURL }
                     )
-                    guard let record = try? modelContext.fetch(query).first,
+                    guard let record = try? self.modelContext.fetch(query).first,
                           let source = record.parsedSource else {
                         throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置")
                     }
-                    fetched = try await LegadoProvider(source: source).fetchChapters(for: descriptor)
+                    return try await LegadoProvider(source: source).fetchChapters(for: descriptor)
                 case .localTXT, .localEPUB, .localAudio, .localPDF, .localCBZ:
-                    fetched = []
+                    return []
                 }
             }
 
@@ -360,10 +450,11 @@ final class ReaderViewModel {
             await loadInitialChapter()
             return
         }
-        let targetIndex = min(max(0, currentChapterIndex), chapters.count - 1)
+        let targetIndex = min(max(0, lastFailedChapterIndex ?? currentChapterIndex), chapters.count - 1)
+        let targetOffset = (lastFailedChapterIndex != nil && lastFailedChapterIndex != currentChapterIndex) ? 0 : currentCharOffset
         await loadChapter(
             at: targetIndex,
-            targetCharOffset: currentCharOffset,
+            targetCharOffset: targetOffset,
             jumpToLastPage: false,
             ignoreCache: true
         )
@@ -379,6 +470,10 @@ final class ReaderViewModel {
     ) async -> UInt64? {
         let privacyEpoch = currentPrivacyGeneration()
         guard canContinue(privacyGeneration: privacyEpoch), chapters.indices.contains(index) else { return nil }
+        activeChapterLoadCancel?()
+        activeChapterLoadCancel = nil
+        preloadTask?.cancel()
+        preloadTask = nil
         typographyTask?.cancel()
         chapterLoadGeneration &+= 1
         let generation = chapterLoadGeneration
@@ -397,6 +492,13 @@ final class ReaderViewModel {
         isChapterLoadInFlight = true
         errorMessage = nil
         hasPaginationError = false
+        defer {
+            if generation == chapterLoadGeneration {
+                isChapterLoadInFlight = false
+                isLoading = false
+                activeChapterLoadCancel = nil
+            }
+        }
         AppDiagnosticLog.shared.debug(
             .reader,
             "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.effectivePageTurnMode.rawValue) cached=\(isInstantAvailable) forceRefresh=\(ignoreCache)"
@@ -404,10 +506,18 @@ final class ReaderViewModel {
 
         do {
             let structured: ParsedStructuredChapter
-            if let chapterResolver {
+            if isInstantAvailable, let chapterResolver {
                 structured = try await chapterResolver(chapter)
-            } else {
+            } else if isInstantAvailable {
                 structured = try await resolveStructuredContent(for: chapter, ignoreCache: ignoreCache)
+            } else {
+                let resolver = chapterResolver
+                structured = try await runWithChapterTimeout(seconds: chapterLoadTimeoutSeconds) {
+                    if let resolver {
+                        return try await resolver(chapter)
+                    }
+                    return try await self.resolveStructuredContent(for: chapter, ignoreCache: ignoreCache)
+                }
             }
             guard generation == chapterLoadGeneration, directoryConfiguration == book.txtChapterConfigurationData,
                   isCurrentChapterRequest(chapterID: chapterID, meta: chapterMeta, sourceGeneration: sourceEpoch,
@@ -593,6 +703,7 @@ final class ReaderViewModel {
             isChapterLoadInFlight = false
             isLoading = false
             errorMessage = nil
+            lastFailedChapterIndex = nil
             hasPaginationError = false
             // If `viewportSize` updated while chapter parsing/pagination was running on a background task,
             // immediately repaginate for the settled viewport so the first frame fills the full screen.
@@ -616,6 +727,7 @@ final class ReaderViewModel {
                 errorMessage = nil
             } else {
                 AppDiagnosticLog.shared.error(.reader, "章节加载失败 idx=\(index): \(error.localizedDescription)")
+                lastFailedChapterIndex = index
                 errorMessage = error.localizedDescription
             }
             return nil

@@ -175,12 +175,12 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         guard !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else {
             throw BookProviderError.invalidEPUB("非法 EPUB 路径")
         }
-        let url = directory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        guard url.path.hasPrefix(rootPath + "/") || (allowRoot && url.path == rootPath) else {
+        let resolvedPath = LocalArchiveSafety.canonicalPath(for: directory.appendingPathComponent(path))
+        let rootPath = LocalArchiveSafety.canonicalPath(for: root)
+        guard resolvedPath.hasPrefix(rootPath + "/") || (allowRoot && resolvedPath == rootPath) else {
             throw BookProviderError.invalidEPUB("EPUB 路径超出书籍目录")
         }
-        return url
+        return URL(fileURLWithPath: resolvedPath)
     }
 
     private struct ParsedEPUB {
@@ -206,7 +206,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         let opfData = try Data(contentsOf: opfURL)
         let opf = try OPFXMLParser.parse(data: opfData)
         let opfDir = opfURL.deletingLastPathComponent()
-        let rootPath = rootDir.standardizedFileURL.resolvingSymlinksInPath().path
+        let rootPath = LocalArchiveSafety.canonicalPath(for: rootDir)
 
         func relativeToRoot(_ href: String, directory: URL? = nil) throws -> String {
             let url = try sandboxedURL(href, relativeTo: directory ?? opfDir, root: rootDir)

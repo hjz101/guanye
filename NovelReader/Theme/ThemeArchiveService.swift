@@ -200,8 +200,8 @@ enum ThemeArchiveService {
     /// Removes a `.qtheme` produced by exportArchive after its share session ends.
     static func cleanupExportedArchive(at url: URL) {
         guard url.pathExtension.lowercased() == "qtheme" else { return }
-        let tempRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
-        let resolved = url.resolvingSymlinksInPath().path
+        let tempRoot = LocalArchiveSafety.canonicalPath(for: FileManager.default.temporaryDirectory)
+        let resolved = LocalArchiveSafety.canonicalPath(for: url)
         guard resolved.hasPrefix(tempRoot + "/") else { return }
         try? FileManager.default.removeItem(at: url)
     }
@@ -477,8 +477,8 @@ enum ThemeArchiveService {
     }
 
     private static func isSafeRegularFile(_ candidate: URL, inside extractDir: URL) -> Bool {
-        let rootPath = extractDir.resolvingSymlinksInPath().path
-        let resolved = candidate.resolvingSymlinksInPath().path
+        let rootPath = LocalArchiveSafety.canonicalPath(for: extractDir)
+        let resolved = LocalArchiveSafety.canonicalPath(for: candidate)
         let normalizedRoot = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         guard resolved.hasPrefix(normalizedRoot),
               let rv = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
@@ -559,10 +559,10 @@ enum ThemeArchiveService {
         )
     }
 
-    private static func safelyExtractArchive(at fileURL: URL, to destination: URL) throws {
+    static func safelyExtractArchive(at fileURL: URL, to destination: URL) throws {
         let fm = FileManager.default
         let archive = try Archive(url: fileURL, accessMode: .read)
-        let destBase = destination.standardizedFileURL.resolvingSymlinksInPath().path
+        let destBase = LocalArchiveSafety.canonicalPath(for: destination)
         var count = 0
         var totalWritten: UInt64 = 0
         let maxRatio: UInt64 = 120
@@ -587,21 +587,22 @@ enum ThemeArchiveService {
             }
 
             let targetURL = destination.appendingPathComponent(entry.path)
-            let resolvedTarget = targetURL.standardizedFileURL.resolvingSymlinksInPath().path
+            let resolvedTarget = LocalArchiveSafety.canonicalPath(for: targetURL)
             guard resolvedTarget == destBase || resolvedTarget.hasPrefix(destBase + "/") else {
                 throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
             }
+            let safeTargetURL = URL(fileURLWithPath: resolvedTarget)
 
             if entry.type == .directory {
-                try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
+                try fm.createDirectory(at: safeTargetURL, withIntermediateDirectories: true)
                 continue
             }
 
-            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard fm.createFile(atPath: targetURL.path, contents: nil) else {
+            try fm.createDirectory(at: safeTargetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard fm.createFile(atPath: safeTargetURL.path, contents: nil) else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            let handle = try FileHandle(forWritingTo: targetURL)
+            let handle = try FileHandle(forWritingTo: safeTargetURL)
             defer { try? handle.close() }
 
             var entryWritten: UInt64 = 0

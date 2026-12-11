@@ -147,10 +147,11 @@ struct ReadingStatsView: View {
         let recentBooks = metrics.recentBooks
         let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
 
-        ZStack {
-            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+        AnyView(
+            ZStack {
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
-            ScrollView {
+                ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if isRootTab {
                         rootHeaderBar(calendarDiaryOn: calendarDiaryOn)
@@ -220,6 +221,7 @@ struct ReadingStatsView: View {
             }
             .trackDockScrollCollapse()
         }
+        )
         .navigationTitle("阅读手帐")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isRootTab ? .hidden : .visible, for: .navigationBar)

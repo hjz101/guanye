@@ -126,7 +126,8 @@ struct BookSourceManagerView: View {
     }
 
     var body: some View {
-        List {
+        AnyView(
+            List {
             if let statusBanner {
                 Section {
                     HStack(spacing: 8) {
@@ -505,6 +506,7 @@ struct BookSourceManagerView: View {
         .animation(AppMotion.snappy, value: isHealthChecking)
         .animation(AppMotion.gentle, value: statusBanner)
         .studyCanvas(palette)
+        )
         .navigationTitle("书源 3.0 管理")
         .hidesMainDock()
         .alert("彻底清理失效书源？", isPresented: $showDeleteFailedConfirm) {

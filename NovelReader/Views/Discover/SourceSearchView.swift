@@ -126,7 +126,8 @@ struct SourceSearchView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
+            AnyView(
+                ZStack {
                 StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
@@ -227,6 +228,7 @@ struct SourceSearchView: View {
                 .trackDockScrollCollapse()
                 .scrollDismissesKeyboard(.interactively)
             }
+            )
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 loadRecentQueries()

@@ -30,7 +30,7 @@ struct WebArticleImportSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    inputSection
+                    AnyView(inputSection)
 
                     if isFetching {
                         HStack(spacing: 10) {
@@ -54,7 +54,7 @@ struct WebArticleImportSheet: View {
                     }
 
                     if let article = extracted {
-                        previewCard(article)
+                        AnyView(previewCard(article))
                     }
                 }
                 .padding(16)

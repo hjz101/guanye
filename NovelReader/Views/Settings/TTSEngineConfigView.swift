@@ -54,36 +54,38 @@ struct TTSEngineConfigView: View {
         }
     }
 
-    private var contentScroll: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                enginePickerBar
-                testAndFallbackCard
+    private var contentScroll: AnyView {
+        AnyView(
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    AnyView(enginePickerBar)
+                    AnyView(testAndFallbackCard)
 
-                switch config.activeEngine {
-                case .system:
-                    systemVoiceSection
-                    dualVoiceSection
-                case .edgeTTS:
-                    edgeTTSSection
-                    dualVoiceSection
-                case .openAICompat:
-                    openAICompatSection
-                    dualVoiceSection
-                case .customHTTP:
-                    customHTTPSection
+                    switch config.activeEngine {
+                    case .system:
+                        AnyView(systemVoiceSection)
+                        AnyView(dualVoiceSection)
+                    case .edgeTTS:
+                        AnyView(edgeTTSSection)
+                        AnyView(dualVoiceSection)
+                    case .openAICompat:
+                        AnyView(openAICompatSection)
+                        AnyView(dualVoiceSection)
+                    case .customHTTP:
+                        AnyView(customHTTPSection)
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 34)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
-            .padding(.bottom, 34)
-        }
-        .studyCanvas(palette)
-        .navigationTitle("听书引擎与音色")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesMainDock()
-        .onSubmit { config.flushCredentials() }
-        .onDisappear { config.flushCredentials() }
+            .studyCanvas(palette)
+            .navigationTitle("听书引擎与音色")
+            .navigationBarTitleDisplayMode(.inline)
+            .hidesMainDock()
+            .onSubmit { config.flushCredentials() }
+            .onDisappear { config.flushCredentials() }
+        )
     }
 
     // MARK: - 4-Engine Segmented Selector

@@ -732,6 +732,21 @@ extension ReaderSettingsSheet {
 
                     Divider().opacity(0.35)
 
+                    Toggle(isOn: $settings.landscapeDualColumnEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("横屏双栏摊开排版")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("横屏或宽屏设备自动分左右双栏阅读")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .onChange(of: settings.landscapeDualColumnEnabled) { _, _ in onTypographyChanged() }
+
+                    Divider().opacity(0.35)
+
                     HStack {
                         Text("对齐方式")
                             .font(.subheadline)
@@ -1019,6 +1034,8 @@ extension ReaderSettingsSheet {
                         onPurificationRulesChanged: { onPurificationRulesChanged?() }
                     )
                 }
+
+                ReadingFocusTimerSettingsCard(palette: palette)
 
                 // Utility Actions: Search, Highlight Rules, Offline Cache
                 VStack(spacing: 0) {

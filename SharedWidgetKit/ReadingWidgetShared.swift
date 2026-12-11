@@ -7,6 +7,56 @@ import ActivityKit
 enum WidgetAppGroup {
     static let suiteName = "group.com.novelreader.app"
     static let snapshotKey = "guanye.widget.recentBooks.v1"
+    static let journalStatsKey = "guanye.widget.journalStats.v1"
+}
+
+/// Shared reading-goal & 28-day heatmap snapshot for Lock Screen and Large Home Screen widgets.
+struct WidgetJournalStatsSnapshot: Codable, Hashable, Sendable {
+    let todayReadingMinutes: Int
+    let dailyGoalMinutes: Int
+    let streakDays: Int
+    let monthTotalMinutes: Int
+    /// Chronological oldest -> today (28 days) daily reading minutes for heatmap intensity rendering.
+    let recent28DayMinutes: [Int]
+    let updatedAt: Date
+
+    var goalProgress: Double {
+        guard dailyGoalMinutes > 0 else { return todayReadingMinutes > 0 ? 1.0 : 0.0 }
+        return min(max(Double(todayReadingMinutes) / Double(dailyGoalMinutes), 0), 1)
+    }
+
+    static let empty = WidgetJournalStatsSnapshot(
+        todayReadingMinutes: 0,
+        dailyGoalMinutes: 30,
+        streakDays: 0,
+        monthTotalMinutes: 0,
+        recent28DayMinutes: Array(repeating: 0, count: 28),
+        updatedAt: .now
+    )
+}
+
+enum ReadingJournalWidgetStore {
+    private static func sharedDefaults() -> UserDefaults {
+        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+    }
+
+    static func save(
+        _ snapshot: WidgetJournalStatsSnapshot,
+        defaults: UserDefaults? = nil,
+        reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    ) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        (defaults ?? sharedDefaults()).set(data, forKey: WidgetAppGroup.journalStatsKey)
+        reload()
+    }
+
+    static func load(defaults: UserDefaults? = nil) -> WidgetJournalStatsSnapshot {
+        guard let data = (defaults ?? sharedDefaults()).data(forKey: WidgetAppGroup.journalStatsKey),
+              let decoded = try? JSONDecoder().decode(WidgetJournalStatsSnapshot.self, from: data) else {
+            return .empty
+        }
+        return decoded
+    }
 }
 
 /// Lightweight snapshot shared between the main `NovelReader` app and `NovelReaderWidgets`.

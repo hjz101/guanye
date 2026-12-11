@@ -242,9 +242,14 @@ extension ReaderView {
 
                 Divider().opacity(0.32)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     paragraphActionPill(title: "词典", icon: "book", accent: true) {
                         dictionaryTerm = selection.text
+                    }
+                    paragraphActionPill(title: "溯源", icon: "clock.arrow.circlepath") {
+                        let term = selection.text
+                        selectedText = nil
+                        spoilerFreeRecallTerm = term
                     }
                     paragraphActionPill(title: "AI 解释", icon: "sparkles") {
                         aiCompanionInitialQuery = ReaderTextSelectionResolver.context(
@@ -253,7 +258,7 @@ extension ReaderView {
                         selectedText = nil
                         showAICompanion = true
                     }
-                    paragraphActionPill(title: "写摘录", icon: "square.and.pencil") {
+                    paragraphActionPill(title: "摘录", icon: "square.and.pencil") {
                         quoteCardParagraph = SelectedParagraph(index: -1, text: selection.text)
                         selectedText = nil
                     }
@@ -682,53 +687,90 @@ private struct ReaderHUDChapterSliderView: View {
 
     var body: some View {
         let maxChapterIndex = Double(max(1, vm.chapters.count - 1))
-        HStack(spacing: 10) {
-            Button {
-                Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(vm.currentChapterIndex == 0)
-            .accessibilityLabel("上一章")
-
-            Slider(
-                value: Binding(
-                    get: {
-                        let raw = draggingChapterIndex ?? Double(vm.currentChapterIndex)
-                        return min(max(0, raw), maxChapterIndex)
-                    },
-                    set: { draggingChapterIndex = min(max(0, $0), maxChapterIndex) }
-                ),
-                in: 0...maxChapterIndex,
-                step: 1,
-                onEditingChanged: { editing in
-                    guard !editing, let pending = draggingChapterIndex else { return }
-                    let idx = Int(pending.rounded())
-                    draggingChapterIndex = nil
-                    if idx != vm.currentChapterIndex {
-                        Task { await vm.loadChapter(at: idx) }
-                    }
+        let focusTimer = ReadingFocusTimer.shared
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                if !vm.pageSlices.isEmpty {
+                    Text("第 \(vm.currentPageIndex + 1)/\(vm.pageSlices.count) 页")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
                 }
-            )
-            .tint(palette.accent)
-
-            Button {
-                Task { await vm.goToNextChapter() }
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                let eta = vm.chapterRemainingETAText
+                if !eta.isEmpty {
+                    Text("· \(eta)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer(minLength: 4)
+                if let focusText = focusTimer.formattedRemaining {
+                    Button {
+                        focusTimer.stop()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(focusText)
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                        }
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消护眼专注倒计时")
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
-            .accessibilityLabel("下一章")
+            .padding(.horizontal, 8)
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.currentChapterIndex == 0)
+                .accessibilityLabel("上一章")
+
+                Slider(
+                    value: Binding(
+                        get: {
+                            let raw = draggingChapterIndex ?? Double(vm.currentChapterIndex)
+                            return min(max(0, raw), maxChapterIndex)
+                        },
+                        set: { draggingChapterIndex = min(max(0, $0), maxChapterIndex) }
+                    ),
+                    in: 0...maxChapterIndex,
+                    step: 1,
+                    onEditingChanged: { editing in
+                        guard !editing, let pending = draggingChapterIndex else { return }
+                        let idx = Int(pending.rounded())
+                        draggingChapterIndex = nil
+                        if idx != vm.currentChapterIndex {
+                            Task { await vm.loadChapter(at: idx) }
+                        }
+                    }
+                )
+                .tint(palette.accent)
+
+                Button {
+                    Task { await vm.goToNextChapter() }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(vm.currentChapterIndex + 1 >= vm.chapters.count ? palette.inkMuted : palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
+                .accessibilityLabel("下一章")
+            }
         }
     }
 }

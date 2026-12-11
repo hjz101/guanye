@@ -87,6 +87,18 @@ struct BookshelfView: View {
         if books.contains(where: \.isPinned) {
             result.append("已置顶")
         }
+        if books.contains(where: \.isFattenGoalReached) {
+            result.append("已肥可宰")
+        }
+        if books.contains(where: { $0.readingStatus == .fattening }) {
+            result.append("养肥池")
+        }
+        if books.contains(where: { $0.readingStatus == .wantToRead }) {
+            result.append("想读")
+        }
+        if books.contains(where: { $0.readingStatus == .finished }) {
+            result.append("已读完")
+        }
         let custom = Set(books.map { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         result.append(contentsOf: custom.sorted())
         return result
@@ -116,6 +128,14 @@ struct BookshelfView: View {
             byGroup = books
         } else if effectiveGroup == "已置顶" {
             byGroup = books.filter(\.isPinned)
+        } else if effectiveGroup == "已肥可宰" {
+            byGroup = books.filter(\.isFattenGoalReached)
+        } else if effectiveGroup == "养肥池" {
+            byGroup = books.filter { $0.readingStatus == .fattening }
+        } else if effectiveGroup == "想读" {
+            byGroup = books.filter { $0.readingStatus == .wantToRead }
+        } else if effectiveGroup == "已读完" {
+            byGroup = books.filter { $0.readingStatus == .finished }
         } else {
             byGroup = books.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == effectiveGroup }
         }

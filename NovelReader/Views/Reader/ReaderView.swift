@@ -48,6 +48,7 @@ struct ReaderView: View {
     @State var showTOC = false
     @State var showSettings = false
     @State var showSourceSwitch = false
+    @State var autoSwitchSourceOnOpen = false
     @State var showInBookSearch = false
     @State var showAudioPlayer = false
     @State var showMangaReader = false
@@ -64,6 +65,7 @@ struct ReaderView: View {
     @State var selectedParagraph: SelectedParagraph? = nil
     @State var selectedText: SelectedText? = nil
     @State var dictionaryTerm: String? = nil
+    @State var spoilerFreeRecallTerm: String? = nil
     @State var quoteCardParagraph: SelectedParagraph? = nil
     @State var quickToast: String? = nil
     @State var toastTask: Task<Void, Never>? = nil
@@ -121,6 +123,7 @@ struct ReaderView: View {
                         settings.activateBookScope(book.id)
                         let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
                         AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
+                        ReadingFocusTimer.shared.setReaderActive(true)
                         if book.isInBookshelf {
                             RecentBookBridge.remember(book.id)
                         }
@@ -134,6 +137,7 @@ struct ReaderView: View {
                         serialEndBannerTask = nil
                         settings.deactivateBookScope(book.id)
                         AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
+                        ReadingFocusTimer.shared.setReaderActive(false)
                         recordReadingSession()
                         UIApplication.shared.isIdleTimerDisabled = false
                         AppDiagnosticLog.shared.debug(.reader, "离开阅读器 mode=\(settings.effectivePageTurnMode(for: book.id).rawValue)")
@@ -151,6 +155,7 @@ struct ReaderView: View {
                             volumeMonitor.stop()
                             stopAutoPaging()
                             AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
+                            ReadingFocusTimer.shared.setReaderActive(false)
                         } else if deferredInitialBootstrap,
                                   let vm = viewModel,
                                   vm.renderedChapterIndex == nil,
@@ -159,6 +164,7 @@ struct ReaderView: View {
                         } else if isReaderVisible {
                             let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
                             AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
+                            ReadingFocusTimer.shared.setReaderActive(true)
                         }
                     }
                     .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in
@@ -282,18 +288,18 @@ struct ReaderView: View {
                             .frame(minWidth: 44, minHeight: 40)
                             .background(palette.cardElevated, in: Capsule())
                             .buttonStyle(.plain)
-
-                            if book.isOnlineNovel {
-                                Button("换源") {
-                                    showSourceSwitch = true
-                                }
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                                .padding(.horizontal, 16)
-                                .frame(minWidth: 44, minHeight: 40)
-                                .background(palette.cardElevated, in: Capsule())
-                                .buttonStyle(.plain)
+                        }
+                        if book.isOnlineNovel {
+                            Button("智能换源") {
+                                autoSwitchSourceOnOpen = true
+                                showSourceSwitch = true
                             }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 14)
+                            .frame(minWidth: 44, minHeight: 40)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                            .buttonStyle(.plain)
                         }
                         Button("重试") {
                             Task {

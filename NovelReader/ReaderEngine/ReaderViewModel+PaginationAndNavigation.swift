@@ -129,6 +129,7 @@ extension ReaderViewModel {
         if pageSlices.indices.contains(currentPageIndex) {
             currentCharOffset = pageSlices[currentPageIndex].range.location
         }
+        ReadingPaceEstimator.shared.resetPageAnchor(charOffset: currentCharOffset)
         renderToken = UUID()
         publishScrollAnchor(charOffset: anchorOffset)
         AppDiagnosticLog.shared.debug(
@@ -189,12 +190,25 @@ extension ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), pageSlices.indices.contains(pageIndex) else { return }
         currentPageIndex = pageIndex
         currentCharOffset = pageSlices[pageIndex].range.location
+        ReadingPaceEstimator.shared.recordPageAdvance(toCharOffset: currentCharOffset)
         if deferIntraChapterPersistence {
             scheduleDebouncedProgressSave()
         } else {
             let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
             saveProgress(updateLastReadAt: shouldTouchTimestamp)
         }
+    }
+
+    var chapterRemainingETAText: String {
+        let totalLen = fullAttributedText.length
+        guard totalLen > 0 else { return "" }
+        let remaining: Int
+        if pageSlices.indices.contains(currentPageIndex) {
+            remaining = max(0, totalLen - pageSlices[currentPageIndex].range.location)
+        } else {
+            remaining = max(0, totalLen - currentCharOffset)
+        }
+        return ReadingPaceEstimator.shared.estimatedRemainingText(remainingCharacters: remaining)
     }
 
     private func scheduleDebouncedProgressSave() {

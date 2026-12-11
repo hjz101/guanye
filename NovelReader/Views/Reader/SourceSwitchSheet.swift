@@ -5,12 +5,7 @@ import SwiftUI
 /// displays candidates as soon as each source responds with latency telemetry, and preserves
 /// reading progress on the matching chapter when switching.
 struct SourceSwitchSheet: View {
-    private struct TimedCandidate: Identifiable {
-        let item: SearchBookResult
-        let latencyMs: Int
-
-        var id: String { "\(item.sourceIdentifier)|\(item.bookURL)" }
-    }
+    private typealias TimedCandidate = SourceSwitchRanker.RankedEntry
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -26,6 +21,7 @@ struct SourceSwitchSheet: View {
     let currentChapterTitle: String
     let onSourceSwitched: () -> Void
     let preserveAudio: Bool
+    let autoSwitchBest: Bool
     let onSourceSwitching: () -> Void
 
     @State private var candidates: [TimedCandidate] = []
@@ -33,19 +29,22 @@ struct SourceSwitchSheet: View {
     @State private var completedSources = 0
     @State private var totalSources = 0
     @State private var isSwitching = false
+    @State private var didAutoSwitch = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
     @State private var switchTask: Task<Void, Never>?
 
     init(book: Book, currentChapterTitle: String, initialCandidates: [SearchBookResult] = [], preserveAudio: Bool = false,
+         autoSwitchBest: Bool = false,
          onSourceSwitching: @escaping () -> Void = {}, onSourceSwitched: @escaping () -> Void) {
         self.book = book
         self.currentChapterTitle = currentChapterTitle
         self.onSourceSwitched = onSourceSwitched
         self.preserveAudio = preserveAudio
+        self.autoSwitchBest = autoSwitchBest
         self.onSourceSwitching = onSourceSwitching
         let category: BookMediaCategory = preserveAudio ? .audio : book.resolvedMediaCategory
-        _candidates = State(initialValue: initialCandidates.filter {
+        let filtered = initialCandidates.filter {
             SourceSwitchPolicy.targetType(
                 expectedCategory: category,
                 candidate: $0,
@@ -53,7 +52,15 @@ struct SourceSwitchSheet: View {
                 sourceInMangaMode: LegadoProvider.isSourceInMangaMode(sourceURL: $0.sourceIdentifier),
                 sourceInVideoMode: LegadoProvider.isSourceInVideoMode(sourceURL: $0.sourceIdentifier)
             ) != nil
-        }.map { TimedCandidate(item: $0, latencyMs: 0) })
+        }.map { (item: $0, latencyMs: 0) }
+        _candidates = State(initialValue: SourceSwitchRanker.rank(
+            candidates: filtered,
+            targetTitle: book.title,
+            targetAuthor: book.author,
+            currentSourceURL: book.sourceIdentifier,
+            currentBookURL: book.bookURL,
+            prioritizeAlternatives: autoSwitchBest
+        ))
     }
 
     private var isPrivacyLocked: Bool { appPrivacyLocked || OfflineDownloadManager.shared.isPrivacyLocked }
@@ -141,19 +148,29 @@ struct SourceSwitchSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         List {
+                            let bestAltID = SourceSwitchRanker.bestAutoRecoveryCandidate(in: candidates)?.id
                             ForEach(candidates) { entry in
                                 let item = entry.item
-                                let isCurrent = (item.sourceIdentifier == book.sourceIdentifier && item.bookURL == book.bookURL)
+                                let isCurrent = entry.isCurrent
+                                let isBestAlt = (entry.id == bestAltID)
                                 Button {
                                     switchTask?.cancel()
                                     switchTask = Task { await switchTo(item) }
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
-                                        HStack(spacing: 8) {
+                                        HStack(spacing: 6) {
                                             Text(item.title)
                                                 .font(.bookSerif(size: 15.5, weight: .semibold))
                                                 .foregroundStyle(palette.inkPrimary)
                                                 .lineLimit(1)
+                                            if isBestAlt {
+                                                Text("推荐")
+                                                    .font(.system(size: 9.5, weight: .bold))
+                                                    .foregroundStyle(palette.primaryButtonFg)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(palette.accent, in: Capsule())
+                                            }
                                             Spacer(minLength: 4)
                                             Text("\(entry.latencyMs)ms")
                                                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -260,15 +277,15 @@ struct SourceSwitchSheet: View {
         guard totalSources > 0 else { return }
 
         var seenKeys: Set<String> = []
-        var collected: [TimedCandidate] = []
+        var collected: [(item: SearchBookResult, latencyMs: Int)] = []
 
-        await withTaskGroup(of: [TimedCandidate].self) { group in
+        await withTaskGroup(of: [(item: SearchBookResult, latencyMs: Int)].self) { group in
             if includeAPI {
                 group.addTask {
                     let start = ContinuousClock.now
                     let items = (try? await CustomAPIProvider(config: apiSnapshot).search(keyword: queryTitle)) ?? []
                     let ms = Self.durationMillis(since: start)
-                    return items.map { TimedCandidate(item: $0, latencyMs: ms) }
+                    return items.map { ($0, ms) }
                 }
             }
 
@@ -277,7 +294,7 @@ struct SourceSwitchSheet: View {
                     let start = ContinuousClock.now
                     let items = (try? await LegadoProvider(source: src).search(keyword: queryTitle)) ?? []
                     let ms = Self.durationMillis(since: start)
-                    return items.map { TimedCandidate(item: $0, latencyMs: ms) }
+                    return items.map { ($0, ms) }
                 }
             }
 
@@ -287,7 +304,8 @@ struct SourceSwitchSheet: View {
                 var changed = false
                 for entry in batch {
                     guard targetType(for: entry.item) != nil else { continue }
-                    if seenKeys.insert(entry.id).inserted {
+                    let key = "\(entry.item.sourceIdentifier)|\(entry.item.bookURL)"
+                    if seenKeys.insert(key).inserted {
                         collected.append(entry)
                         changed = true
                     }
@@ -297,22 +315,23 @@ struct SourceSwitchSheet: View {
                 }
             }
         }
+
+        if autoSwitchBest && !didAutoSwitch && !Task.isCancelled && !isSwitching,
+           let best = SourceSwitchRanker.bestAutoRecoveryCandidate(in: candidates) {
+            didAutoSwitch = true
+            await switchTo(best.item)
+        }
     }
 
-    private func sortCandidates(_ list: [TimedCandidate]) -> [TimedCandidate] {
-        let normBookTitle = AggregatedSearchBook.normalizeTitle(book.title)
-        return list.sorted { lhs, rhs in
-            let lCurrent = (lhs.item.sourceIdentifier == book.sourceIdentifier && lhs.item.bookURL == book.bookURL)
-            let rCurrent = (rhs.item.sourceIdentifier == book.sourceIdentifier && rhs.item.bookURL == book.bookURL)
-            if lCurrent != rCurrent { return lCurrent }
-
-            let lExact = AggregatedSearchBook.normalizeTitle(lhs.item.title) == normBookTitle
-            let rExact = AggregatedSearchBook.normalizeTitle(rhs.item.title) == normBookTitle
-            if lExact != rExact { return lExact }
-
-            if lhs.latencyMs != rhs.latencyMs { return lhs.latencyMs < rhs.latencyMs }
-            return lhs.item.sourceName < rhs.item.sourceName
-        }
+    private func sortCandidates(_ list: [(item: SearchBookResult, latencyMs: Int)]) -> [TimedCandidate] {
+        SourceSwitchRanker.rank(
+            candidates: list,
+            targetTitle: book.title,
+            targetAuthor: book.author,
+            currentSourceURL: book.sourceIdentifier,
+            currentBookURL: book.bookURL,
+            prioritizeAlternatives: autoSwitchBest
+        )
     }
 
     private nonisolated static func durationMillis(since start: ContinuousClock.Instant) -> Int {

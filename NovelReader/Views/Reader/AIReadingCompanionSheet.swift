@@ -300,7 +300,8 @@ struct AIReadingCompanionSheet: View {
                 }
 
                 ForEach(characters.prefix(12)) { entry in
-                    VStack(alignment: .leading, spacing: 3) {
+                    let milestones = BookCharacterStore.timeline(for: entry, throughChapterIndex: currentChapterIndex)
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(entry.name)
                                 .font(.bookSerif(size: 14, weight: .semibold))
@@ -312,15 +313,31 @@ struct AIReadingCompanionSheet: View {
                                     .lineLimit(1)
                             }
                             Spacer()
-                            Text("第\(entry.lastSeenChapterIndex + 1)章")
+                            Text(entry.firstSeenChapterIndex == entry.lastSeenChapterIndex
+                                 ? "第\(entry.firstSeenChapterIndex + 1)章"
+                                 : "第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
                                 .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                .foregroundStyle(palette.inkMuted)
+                                .foregroundStyle(palette.accent)
                         }
                         if !entry.summary.isEmpty {
                             Text(entry.summary)
                                 .font(.caption)
                                 .foregroundStyle(palette.inkSecondary)
                                 .lineSpacing(2)
+                        }
+                        if milestones.count > 1 {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(milestones) { point in
+                                        Text("第\(point.chapterIndex + 1)章")
+                                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(palette.cardElevated, in: Capsule())
+                                    }
+                                }
+                            }
                         }
                     }
                     .padding(.vertical, 4)

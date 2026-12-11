@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import UIKit
 
@@ -134,28 +135,118 @@ final class ReadingWidgetSnapshotPublisher {
 struct ReadingWidgetSnapshotModifier: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appPrivacyLocked) private var appPrivacyLocked
+    @Environment(\.modelContext) private var modelContext
     let books: [Book]
     let publisher: ReadingWidgetSnapshotPublisher
     var redactForPrivacyLock: Bool = false
 
+    private var isRedacted: Bool {
+        redactForPrivacyLock || appPrivacyLocked
+    }
+
     private var currentInputs: [ReadingWidgetBookInput] {
-        (redactForPrivacyLock || appPrivacyLocked) ? [] : ReadingWidgetBookInput.recent(from: books)
+        isRedacted ? [] : ReadingWidgetBookInput.recent(from: books)
     }
 
     func body(content: Content) -> some View {
         let inputs = currentInputs
         content
-            .onChange(of: inputs, initial: true) { _, latest in publisher.update(latest) }
+            .onChange(of: inputs, initial: true) { _, latest in
+                publisher.update(latest)
+                publishJournalSnapshot()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     let latest = currentInputs
+                    publishJournalSnapshot()
                     Task { await publisher.flush(latest) }
                 }
             }
             .onDisappear {
                 let latest = currentInputs
+                publishJournalSnapshot()
                 Task { await publisher.flush(latest) }
             }
+    }
+
+    private func publishJournalSnapshot() {
+        if isRedacted {
+            ReadingJournalWidgetStore.save(.empty)
+            return
+        }
+        let sessions = (try? modelContext.fetch(FetchDescriptor<ReadingSession>())) ?? []
+        let todayKey = ReadingStatsCalculator.dayKey(for: .now)
+        let snapshot = Self.buildJournalStatsSnapshot(
+            sessions: sessions,
+            dailyGoalMinutes: max(1, (ReadingGoalStore.shared.goal(on: todayKey)?.readingSeconds ?? 1800) / 60),
+            now: .now
+        )
+        ReadingJournalWidgetStore.save(snapshot)
+    }
+
+    nonisolated static func buildJournalStatsSnapshot(
+        sessions: [ReadingSession],
+        dailyGoalMinutes: Int,
+        now: Date = .now
+    ) -> WidgetJournalStatsSnapshot {
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+
+        var secondsByDay: [String: Int] = [:]
+        for session in sessions {
+            secondsByDay[session.dayKey, default: 0] += max(0, session.durationSeconds)
+        }
+
+        let todayKey = formatter.string(from: todayStart)
+        let todayMins = (secondsByDay[todayKey] ?? 0) / 60
+
+        // Consecutive reading days streak ending today (or yesterday if not read yet today).
+        var streak = 0
+        var cursor = todayStart
+        if (secondsByDay[todayKey] ?? 0) == 0,
+           let yesterday = cal.date(byAdding: .day, value: -1, to: todayStart) {
+            cursor = yesterday
+        }
+        for _ in 0..<365 {
+            let key = formatter.string(from: cursor)
+            if (secondsByDay[key] ?? 0) > 0 {
+                streak += 1
+                guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+                cursor = prev
+            } else {
+                break
+            }
+        }
+
+        // Last 28 days (oldest -> today)
+        var recent28: [Int] = []
+        recent28.reserveCapacity(28)
+        for offset in stride(from: -27, through: 0, by: 1) {
+            if let day = cal.date(byAdding: .day, value: offset, to: todayStart) {
+                let key = formatter.string(from: day)
+                recent28.append((secondsByDay[key] ?? 0) / 60)
+            } else {
+                recent28.append(0)
+            }
+        }
+
+        // Current month total reading minutes
+        let monthPrefix = String(todayKey.prefix(7))
+        var monthSeconds = 0
+        for (key, value) in secondsByDay where key.hasPrefix(monthPrefix) {
+            monthSeconds += value
+        }
+
+        return WidgetJournalStatsSnapshot(
+            todayReadingMinutes: todayMins,
+            dailyGoalMinutes: max(1, dailyGoalMinutes),
+            streakDays: streak,
+            monthTotalMinutes: monthSeconds / 60,
+            recent28DayMinutes: recent28,
+            updatedAt: now
+        )
     }
 }
 

@@ -41,6 +41,9 @@ struct BookCompletionSummary: Equatable, Sendable {
     /// Distinguishes local / completed books (auto-show completion card at book end)
     /// from ongoing online serial web novels (show unobtrusive bottom glass pill instead).
     static func isLikelyCompletedBook(_ book: Book) -> Bool {
+        if book.readingStatus == .finished {
+            return true
+        }
         if !book.sourceType.isLegadoBacked && book.sourceType != .customAPI {
             return true
         }

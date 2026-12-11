@@ -446,37 +446,52 @@ final class ReaderPageContentViewController: UIViewController {
     /// Hit-tests whether a tap in this view controller's coordinate space landed on an inline comment anchor.
     func commentAnchorID(at pointInView: CGPoint) -> String? {
         guard let entry = renderedEntry else { return nil }
-        return CoreTextPageRenderer.commentAnchorID(
-            at: pointInView,
-            frame: entry.ctFrame,
-            attributedText: pageAttributedText,
-            drawRect: entry.drawRect,
-            safeTop: entry.safeTop
-        )
+        for column in entry.columns {
+            if let anchorID = CoreTextPageRenderer.commentAnchorID(
+                at: pointInView,
+                frame: column.ctFrame,
+                attributedText: pageAttributedText,
+                drawRect: column.drawRect,
+                safeTop: entry.safeTop
+            ) {
+                return anchorID
+            }
+        }
+        return nil
     }
 
     /// Hit-tests which 0-based body paragraph lies under a long-press point.
     func paragraphIndex(at pointInView: CGPoint) -> Int? {
         guard let entry = renderedEntry else { return nil }
-        return CoreTextPageRenderer.paragraphIndex(
-            at: pointInView,
-            frame: entry.ctFrame,
-            attributedText: pageAttributedText,
-            drawRect: entry.drawRect,
-            safeTop: entry.safeTop
-        )
+        for column in entry.columns {
+            if let paraIndex = CoreTextPageRenderer.paragraphIndex(
+                at: pointInView,
+                frame: column.ctFrame,
+                attributedText: pageAttributedText,
+                drawRect: column.drawRect,
+                safeTop: entry.safeTop
+            ) {
+                return paraIndex
+            }
+        }
+        return nil
     }
 
     /// Hit-tests the UTF-16 character index under a point, for word selection.
     func characterIndex(at pointInView: CGPoint) -> Int? {
         guard let entry = renderedEntry else { return nil }
-        return CoreTextPageRenderer.characterIndex(
-            at: pointInView,
-            frame: entry.ctFrame,
-            attributedText: pageAttributedText,
-            drawRect: entry.drawRect,
-            safeTop: entry.safeTop
-        )
+        for column in entry.columns {
+            if let charIdx = CoreTextPageRenderer.characterIndex(
+                at: pointInView,
+                frame: column.ctFrame,
+                attributedText: pageAttributedText,
+                drawRect: column.drawRect,
+                safeTop: entry.safeTop
+            ) {
+                return charIdx
+            }
+        }
+        return nil
     }
 
     /// Plain-text copy of the rendered page, matching the UTF-16 indices `characterIndex` returns.

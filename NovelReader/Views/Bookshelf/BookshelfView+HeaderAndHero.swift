@@ -56,8 +56,23 @@ extension BookshelfView {
                 .tint(palette.accent)
                 .disabled(updateRadar.isRunning || appPrivacyLocked || ttsPlayer.isPrivacyLocked)
                 .accessibilityIdentifier("bookshelf.updateRadar.precache")
+            Toggle("后台静默追更通知", isOn: Binding(
+                get: { BackgroundUpdateNotifier.shared.isEnabled },
+                set: { newValue in
+                    Task { await BackgroundUpdateNotifier.shared.setEnabledWithPermissionCheck(newValue) }
+                }
+            ))
+            .font(.caption)
+            .tint(palette.accent)
+            if BackgroundUpdateNotifier.shared.notificationPermissionDenied {
+                Text("未授予系统通知权限，请在 iOS 设置中开启「观页」通知。")
+                    .font(.caption2)
+                    .foregroundStyle(palette.destructiveInk)
+            }
             if !updateRadar.entries.isEmpty {
-                Text(updateRadar.summary).font(.caption.monospacedDigit())
+                let ripeCount = books.filter(\.isFattenGoalReached).count
+                Text(ripeCount > 0 ? "\(updateRadar.summary) · 养肥池 \(ripeCount) 本已肥可宰" : updateRadar.summary)
+                    .font(.caption.monospacedDigit())
                 DisclosureGroup("本批详情") {
                     ForEach(updateRadar.entries) { entry in
                         HStack(alignment: .top) {
@@ -477,6 +492,43 @@ extension BookshelfView {
         }
 
         if !book.isAudioBook && !book.isMangaBook && !book.isVideoBook {
+            Menu {
+                Button {
+                    book.readingStatus = .reading
+                    try? modelContext.save()
+                } label: {
+                    Label("标记为在读", systemImage: book.readingStatus == .reading ? "checkmark" : "book.fill")
+                }
+                Menu {
+                    ForEach([20, 30, 50, 100], id: \.self) { target in
+                        Button("攒够 \(target) 章提醒开宰") {
+                            book.readingStatus = .fattening
+                            book.fattenTargetChapters = target
+                            try? modelContext.save()
+                        }
+                    }
+                } label: {
+                    Label(
+                        book.readingStatus == .fattening ? "养肥中（目标 \(book.resolvedFattenTarget) 章）" : "放入养肥池",
+                        systemImage: "hourglass"
+                    )
+                }
+                Button {
+                    book.readingStatus = .wantToRead
+                    try? modelContext.save()
+                } label: {
+                    Label("标记为想读", systemImage: book.readingStatus == .wantToRead ? "checkmark" : "bookmark.fill")
+                }
+                Button {
+                    book.readingStatus = .finished
+                    try? modelContext.save()
+                } label: {
+                    Label("标记为已读完", systemImage: book.readingStatus == .finished ? "checkmark" : "checkmark.seal.fill")
+                }
+            } label: {
+                Label("阅读状态（\(book.readingStatus.displayName)）", systemImage: book.readingStatus.systemImage)
+            }
+
             Button {
                 completionCardBook = book
             } label: {

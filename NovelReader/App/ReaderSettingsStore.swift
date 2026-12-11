@@ -113,6 +113,7 @@ final class ReaderSettingsStore {
         static let chapterPreloadCount = "reader.chapterPreloadCount"
         static let discoverSourceOrder = "discover.sourceOrder.v1"
         static let bookProfiles = "reader.bookProfiles.v1"
+        static let landscapeDualColumn = "reader.landscapeDualColumn"
     }
 
     static let defaultChapterPreloadCount = 2
@@ -347,6 +348,9 @@ final class ReaderSettingsStore {
     var followThemePaperColors: Bool {
         didSet { defaults.set(followThemePaperColors, forKey: Keys.followThemePaperColors) }
     }
+    var landscapeDualColumnEnabled: Bool {
+        didSet { defaults.set(landscapeDualColumnEnabled, forKey: Keys.landscapeDualColumn) }
+    }
     var tabBarFourPlusOneEnabled: Bool {
         didSet { defaults.set(tabBarFourPlusOneEnabled, forKey: Keys.tabBarFourPlusOneEnabled) }
     }
@@ -466,6 +470,7 @@ final class ReaderSettingsStore {
         self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
         self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
         self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
+        self.landscapeDualColumnEnabled = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
@@ -497,6 +502,10 @@ final class ReaderSettingsStore {
         let nextTab = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         if tabBarFourPlusOneEnabled != nextTab {
             tabBarFourPlusOneEnabled = nextTab
+        }
+        let nextDualCol = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
+        if landscapeDualColumnEnabled != nextDualCol {
+            landscapeDualColumnEnabled = nextDualCol
         }
         let nextDiscoverOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])
         if discoverSourceOrder != nextDiscoverOrder {
@@ -834,7 +843,8 @@ final class ReaderSettingsStore {
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
             highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),
-            showFooterTimeAndBattery: showFooterTimeAndBattery
+            showFooterTimeAndBattery: showFooterTimeAndBattery,
+            dualColumnInLandscape: landscapeDualColumnEnabled
         )
     }
 

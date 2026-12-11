@@ -219,6 +219,7 @@ struct NovelReaderApp: App {
             priorityFonts.insert(readerThemeFont)
         }
         CustomFontManager.registerStoredFontsForLaunch(priorityPostScriptNames: priorityFonts)
+        BackgroundUpdateNotifier.shared.registerHandler(modelContainer: sharedModelContainer)
         #if DEBUG
         if FeatureUITestFixture.enabled {
             do { try FeatureUITestFixture.install(in: sharedModelContainer.mainContext) }
@@ -279,6 +280,9 @@ struct NovelReaderApp: App {
         .modelContainer(sharedModelContainer)
         .onChange(of: scenePhase, initial: true) { _, phase in
             themeManager.setApplicationActive(phase == .active)
+            if phase == .background {
+                BackgroundUpdateNotifier.shared.scheduleNextRefresh()
+            }
         }
     }
 }

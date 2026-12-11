@@ -329,7 +329,7 @@ enum ChapterCommentParser {
                         id: "chapter-main",
                         paragraphIndex: -1,
                         kind: .chapter,
-                        count: max(1, count),
+                        count: max(0, count),
                         previewText: "查看本章说与读者热评",
                         remoteURL: targetURL,
                         title: title.isEmpty ? "本章说" : title
@@ -459,7 +459,9 @@ enum ChapterCommentParser {
                     handleTextBlock(el)
                 }
             } else if let textNode = node as? TextNode {
-                let lines = textNode.text()
+                let lines = textNode.getWholeText()
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
                     .components(separatedBy: "\n")
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
@@ -502,6 +504,9 @@ enum ChapterCommentParser {
     private static func extractFirstHTTPURL(in text: String) -> String? {
         let unescaped = text
             .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&#x27;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "\\/", with: "/")
         let pattern = #"https?://[^\s'"\\,)}>]+"#
         guard let range = unescaped.range(of: pattern, options: .regularExpression) else {

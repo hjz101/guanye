@@ -1193,4 +1193,126 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertNotNil(store.fileURL(for: f1))
         XCTAssertNotNil(store.fileURL(for: f3))
     }
+
+    func testFanqieQimoCommentEditionEndToEndBookInfoTocAndParagraphComments() async throws {
+        let sourceJSON = ####"""
+        {
+          "bookSourceName": "番茄小说（qimo）（段评版）",
+          "bookSourceGroup": "正版",
+          "loginUi": "[{\"name\": \"Token\", \"type\": \"password\"}]",
+          "bookSourceUrl": "https://fqgo.qimo.host",
+          "bookSourceType": 0,
+          "enabled": true,
+          "ruleBookInfo": {
+            "init": "$.data",
+            "name": "book_name",
+            "author": "author##<em>|</em>",
+            "intro": "&nbsp;&nbsp;🔖 更新时间：{{java.timeFormat(java.getString('$..last_publish_time')*1000)}}\n{{'\\n&lrm;\\n'}}\n✏️ 开坑：{{$.create_time##T|\\+.*## }}\n🔗 源站：{{$..source}}{{'\\n&lrm;\\n'}}\n📖 阅读：count={count}{{'\\n&lrm;\\n'}}\n🏷️ 简介：{{$..abstract}}\n<js>\nread_count=java.getString('$..read_count')\nif(read_count>10000)read_count=(Number(read_count)/10000).toFixed(2)+'万'\nresult.replace('{count}',read_count).replace(/.+：\\n&lrm;\\n/,'')\n</js>",
+            "kind": "{{$..category}},连载{{$..creation_status}}完结,{{$..score}}分,{{$..create_time##T.*}}@js:result.replace(/连载0完结/g,'完结').replace(/连载1完结/g,'连载')",
+            "tocUrl": "@js:\nvar id = String(java.getString('$..book_id'));\nid === 'tokengate-notice-book' ? source.bookSourceUrl + '/catalog?book_id=' + id : 'https://fanqienovel.com/api/reader/directory/detail?bookId=' + id;"
+          },
+          "ruleToc": {
+            "chapterList": "<js>\n  let defaultVariable = { \"volume\": { \"status\": true, \"mode\": 1, \"spacer\": \" | \", \"emptyVolumeName\": { \"action\": false, \"replace\": \"第一卷：默认\" }, \"onlyOneShow\": true } };\n  let variable = defaultVariable;\n  let data = JSON.parse(result).data;\n  let list = data.chapterListWithVolume;\n  let volume = data.volumeNameList;\n  let chapters = [];\n  let volume_names = [];\n  for(let i in list){\n    for(let x in list[i]){\n      let c = list[i][x];\n      if(variable.volume.status == true && variable.volume.mode == 1 && volume_names.indexOf(c.volume_name) == -1){\n        volume_names.push(c.volume_name);\n        if(volume.length != 1 || variable.volume.onlyOneShow){\n          chapters.push({ title: c.volume_name, isVolume: true });\n        }\n      }\n      c.url = source.bookSourceUrl + `/content?item_id=${c.itemId}&book_id=${(String(baseUrl).match(/[?&](?:bookId|book_id)=([^&,]+)/) || [\"\", \"\"])[1]}&token=test_tok`;\n      chapters.push(c);\n    }\n  }\n  chapters\n</js>",
+            "chapterName": "title<js>##正文卷.|正文.|VIP章节.|免费章节.|VIP卷.|默认卷.|章节目录.|最新章节.|[\\(（【].*?[求更谢乐发订/万架字票合补加].*?[】）\\)]</js>",
+            "chapterUrl": "url",
+            "isVolume": "isVolume"
+          },
+          "jsLib": "function openSourceComments(url, bridge) { bridge.showBrowser(String(url), null, null, '{}'); }\nfunction commentBubble(count, url, platform, bridge) {\n  var svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"180\" height=\"100\"><text x=\"90\" y=\"68\">' + Math.min(Number(count) || 0, 999) + '</text></svg>';\n  var options = { style: 'TEXT', type: 'fq', click: 'openSourceComments(' + JSON.stringify(url) + ', java)' };\n  return \"<img src='data:image/svg+xml;base64,\" + bridge.base64Encode(svg) + ',' + JSON.stringify(options).replace(/'/g, '&#39;') + \"' />\";\n}"
+        }
+        """####
+        let source = try JSONDecoder().decode(LegadoBookSource.self, from: Data(sourceJSON.utf8))
+        let ruleInfo = try XCTUnwrap(source.ruleBookInfo)
+        let ruleToc = try XCTUnwrap(source.ruleToc)
+
+        // 0. `ruleSearch` (`book_name||title@put:{book_id: book_id}##<em>|</em>|《|》` + `@get:{book_id}` when `book_name` wins)
+        let searchBag = LegadoVarBag()
+        let searchEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: source.bookSourceUrl,
+            varBag: searchBag
+        ))
+        let searchItemJSON = #"{"book_id":"7399888","book_name":"<em>《神通者》</em>","author":"<em>天蚕土豆</em>","creation_status":1}"#
+        let parsedSearchName = try searchEngine.evaluateString(
+            rule: "book_name||title@put:{book_id: book_id}##<em>|</em>|《|》",
+            in: searchItemJSON
+        )
+        XCTAssertEqual(parsedSearchName, "神通者")
+        let parsedSearchURL = try searchEngine.evaluateString(
+            rule: "{{source.bookSourceUrl}}/detail?book_id=@get:{book_id}&token=tok",
+            in: searchItemJSON,
+            isURL: true
+        )
+        XCTAssertEqual(parsedSearchURL, "https://fqgo.qimo.host/detail?book_id=7399888&token=tok")
+        let parsedWordCount = try searchEngine.evaluateString(
+            rule: "连载{{$.creation_status}}完本##连载0|1完本",
+            in: searchItemJSON
+        )
+        XCTAssertEqual(parsedWordCount, "连载")
+
+        // 1. `ruleBookInfo` (`init` + `intro` reading `java.getString('$..read_count')` from raw `src` + `tocUrl`)
+        let detailJSON = """
+        {"data":{"book_id":"7399888","book_name":"神通者","author":"<em>天蚕土豆</em>","last_publish_time":1730000000,"create_time":"2026-05-01T12:30:00+08:00","source":"番茄小说","read_count":158000,"abstract":"世间生灵，体生异骨。","category":"玄幻","creation_status":1,"score":"9.6"}}
+        """
+        let infoEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: "https://fqgo.qimo.host/detail?book_id=7399888"
+        ))
+        let infoPayload = try await infoEngine.evaluateStringAsync(rule: ruleInfo.initRule, in: detailJSON)
+        let intro = try await infoEngine.evaluateStringAsync(rule: ruleInfo.intro, in: infoPayload)
+        XCTAssertTrue(intro.contains("15.80万"))
+        XCTAssertTrue(intro.contains("2026-05-01 12:30:00 "))
+        let kind = try await infoEngine.evaluateStringAsync(rule: ruleInfo.kind, in: infoPayload)
+        XCTAssertEqual(kind, "玄幻,连载,9.6分,2026-05-01")
+        let tocURL = try await infoEngine.evaluateStringAsync(rule: ruleInfo.tocUrl, in: infoPayload, isURL: true, parseJSResultAsJSON: true)
+        XCTAssertEqual(tocURL, "https://fanqienovel.com/api/reader/directory/detail?bookId=7399888")
+
+        // 2. `ruleToc` (`title<js>##正文卷.|...[\\(（【].*?[求更...].*?[】）\\)]</js>` + `isVolume: true` skipping)
+        let tocPayload = """
+        {"data":{"volumeNameList":["第一卷"],"chapterListWithVolume":[[{"itemId":"1001","volume_name":"第一卷","title":"正文卷.第1章 神通骨【求追读求票！】"},{"itemId":"1002","volume_name":"第一卷","title":"VIP章节.第2章 灵妙之法（加更）"}]]}}
+        """
+        let tocEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: tocURL
+        ))
+        let chapters = try await tocEngine.extractChapterMetasAsync(
+            listRule: ruleToc.chapterList,
+            nameRule: ruleToc.chapterName,
+            urlRule: ruleToc.chapterUrl,
+            isVolumeRule: ruleToc.isVolume,
+            in: tocPayload,
+            fallbackURL: tocURL
+        )
+        XCTAssertEqual(chapters.map(\.title), ["第1章 神通骨", "第2章 灵妙之法"])
+        XCTAssertEqual(chapters.map(\.url), [
+            "https://fqgo.qimo.host/content?item_id=1001&book_id=7399888&token=test_tok",
+            "https://fqgo.qimo.host/content?item_id=1002&book_id=7399888&token=test_tok"
+        ])
+
+        // 3. `ruleContent` + `jsLib` qimo `\n`-joined plain paragraphs with inline `<img ...>` 段评 bubbles & 本章讨论
+        let contentEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: chapters[0].url
+        ))
+        let simulatedQimoRule = """
+        <js>
+        var p0 = '世间生灵，体生异骨。' + commentBubble(17, 'https://dp.qimo.host/fanqie/fqdlpl.php?book_id=7399888&item_id=1001&para=0', 'fanqie', java);
+        var p1 = '第二段没有评论的正文。';
+        var p2 = '第三段有六条热评。' + commentBubble(6, 'https://dp.qimo.host/fanqie/fqdlpl.php?book_id=7399888&item_id=1001&para=2', 'fanqie', java);
+        var chSvg = '<svg xmlns="http://www.w3.org/2000/svg"><text>本章讨论 ›</text></svg>';
+        var chOpt = {style:'TEXT',type:'fq',click:'openSourceComments("https://qdgo.qimo.host/fanqie/chapter?book_id=7399888&item_id=1001", java)'};
+        var chImg = "\\n<img src='data:image/svg+xml;base64," + java.base64Encode(chSvg) + ',' + JSON.stringify(chOpt).replace(/'/g, '&#39;') + "' />";
+        [p0, p1, p2].join('\\n') + chImg;
+        </js>
+        """
+        let rawChapterMarkup = try await contentEngine.evaluateStringAsync(rule: simulatedQimoRule, in: "")
+        let parsed = ChapterCommentParser.parse(rawChapterMarkup, sourceBaseURL: source.bookSourceUrl)
+        let lines = parsed.plainText.components(separatedBy: "\n")
+        XCTAssertEqual(lines, ["世间生灵，体生异骨。", "第二段没有评论的正文。", "第三段有六条热评。"])
+        XCTAssertEqual(parsed.comments.paragraphAnchorsByIndex[0]?.count, 17)
+        XCTAssertEqual(parsed.comments.paragraphAnchorsByIndex[0]?.remoteURL, "https://dp.qimo.host/fanqie/fqdlpl.php?book_id=7399888&item_id=1001&para=0")
+        XCTAssertNil(parsed.comments.paragraphAnchorsByIndex[1])
+        XCTAssertEqual(parsed.comments.paragraphAnchorsByIndex[2]?.count, 6)
+        XCTAssertEqual(parsed.comments.paragraphAnchorsByIndex[2]?.remoteURL, "https://dp.qimo.host/fanqie/fqdlpl.php?book_id=7399888&item_id=1001&para=2")
+        XCTAssertEqual(parsed.comments.chapterAnchor?.remoteURL, "https://qdgo.qimo.host/fanqie/chapter?book_id=7399888&item_id=1001")
+    }
 }

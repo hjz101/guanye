@@ -150,6 +150,15 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
     var padding = CSSEdgeInsets()
     var margin = CSSEdgeInsets()
     var shadow: CSSShadow? = nil
+    var width: CGFloat? = nil
+    var minWidth: CGFloat? = nil
+    var height: CGFloat? = nil
+    var minHeight: CGFloat? = nil
+    var bubbleScale: CGFloat = 1.0
+    /// Horizontal shift of the label inside the bubble (pt, positive = right).
+    var textOffsetX: CGFloat = 0
+    /// Vertical shift of the label inside the bubble (pt, positive = down).
+    var textOffsetY: CGFloat = 0
 
     var contentOverride: String? = nil
     var before = CSSPseudoContent()
@@ -159,12 +168,67 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
         backgroundColor != nil || backgroundGradient != nil || backgroundSVGXML != nil || borders.hasAny || shadow != nil
     }
 
+    var hasExplicitBubbleGeometry: Bool {
+        width != nil || minWidth != nil || height != nil || minHeight != nil ||
+        abs(bubbleScale - 1.0) > 0.005 || abs(textOffsetX) > 0.05 || abs(textOffsetY) > 0.05
+    }
+
+    struct CommentBubbleMetrics: Equatable, Sendable {
+        let width: CGFloat
+        let height: CGFloat
+        /// Combined X shift of text from bubble center (positive = right).
+        let textShiftX: CGFloat
+        /// Combined Y shift of text from bubble center (positive = down).
+        let textShiftY: CGFloat
+    }
+
+    /// Single source of truth for paragraph comment bubble size & text offset shared by
+    /// CoreText paginated rendering and SwiftUI vertical-scroll / live-preview rendering.
+    func resolvedCommentBubbleMetrics(textWidth: CGFloat, ascent: CGFloat, descent: CGFloat) -> CommentBubbleMetrics {
+        let scale = min(max(bubbleScale, 0.5), 2.5)
+        let padLeft = hasBoxDecoration ? max(4.0, padding.left) : padding.left
+        let padRight = hasBoxDecoration ? max(4.0, padding.right) : padding.right
+        let padTop = hasBoxDecoration ? max(1.5, padding.top) : padding.top
+        let padBottom = hasBoxDecoration ? max(1.5, padding.bottom) : padding.bottom
+
+        let textHeight = max(1, ascent + descent)
+        let naturalHeight = textHeight + padTop + padBottom
+        let naturalWidth = textWidth + padLeft + padRight
+
+        let baseHeight: CGFloat
+        if let explicitH = height, explicitH > 0 {
+            baseHeight = explicitH
+        } else {
+            baseHeight = max(naturalHeight, minHeight ?? 0)
+        }
+
+        let baseWidth: CGFloat
+        if let explicitW = width, explicitW > 0 {
+            baseWidth = explicitW
+        } else {
+            let minAutoW = hasBoxDecoration ? max(18.0, baseHeight) : 0
+            baseWidth = max(max(naturalWidth, minWidth ?? 0), minAutoW)
+        }
+
+        let resolvedWidth = max(8, baseWidth * scale)
+        let resolvedHeight = max(8, baseHeight * scale)
+        let padShiftX = (padLeft - padRight) * 0.5 * scale
+        let padShiftY = (padTop - padBottom) * 0.5 * scale
+
+        return CommentBubbleMetrics(
+            width: resolvedWidth,
+            height: resolvedHeight,
+            textShiftX: padShiftX + textOffsetX,
+            textShiftY: padShiftY + textOffsetY
+        )
+    }
+
     func resolvedFontSize(baseFontSize: CGFloat, fallback: CGFloat) -> CGFloat {
         if let em = fontSizeEm {
-            return min(max(baseFontSize * em, 8), 54)
+            return min(max(baseFontSize * em, 6), 54)
         }
         if let len = fontSize {
-            return min(max(len.resolve(relativeTo: baseFontSize), 8), 54)
+            return min(max(len.resolve(relativeTo: baseFontSize), 6), 54)
         }
         return fallback
     }
@@ -248,6 +312,13 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
         if other.margin.bottom != 0 { margin.bottom = other.margin.bottom }
         if other.margin.left != 0 { margin.left = other.margin.left }
         if let v = other.shadow { shadow = v }
+        if let v = other.width { width = v }
+        if let v = other.minWidth { minWidth = v }
+        if let v = other.height { height = v }
+        if let v = other.minHeight { minHeight = v }
+        if abs(other.bubbleScale - 1.0) > 0.005 { bubbleScale = other.bubbleScale }
+        if abs(other.textOffsetX) > 0.005 { textOffsetX = other.textOffsetX }
+        if abs(other.textOffsetY) > 0.005 { textOffsetY = other.textOffsetY }
 
         if let v = other.contentOverride { contentOverride = v }
         if let v = other.before.text { before.text = v }
@@ -394,6 +465,7 @@ enum ReaderCSSStyleSheet {
             let parsed = parse(css, defaultScope: .commentBubble)
             applyParsed(parsed, isDark: isDark, primarySelector: ".comment-bubble", primary: &bubbleBlock, secondaryMap: [:])
         }
+        applyCommentBubbleGeometryOverrides(from: legacyComments, to: &bubbleBlock)
 
         var godBlock = hasGod ? CSSStyleBlock() : legacyGodCommentBlock(legacyComments)
         var godTagBlock = hasGod ? defaultGodTagBlock() : legacyGodTagBlock(legacyComments)
@@ -724,6 +796,8 @@ enum ReaderCSSStyleSheet {
              "border-width", "border-color", "border-style", "border-radius",
              "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
              "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+             "width", "min-width", "height", "min-height",
+             "text-offset-x", "text-offset-y", "transform",
              "box-shadow", "content":
             return true
         default:
@@ -859,6 +933,20 @@ enum ReaderCSSStyleSheet {
             if let v = parseNumericPoints(value) { block.margin.bottom = v }
         case "margin-left":
             if let v = parseNumericPoints(value) { block.margin.left = v }
+        case "width":
+            if let v = parseNumericPoints(value), v > 0 { block.width = min(max(v, 10), 160) }
+        case "min-width":
+            if let v = parseNumericPoints(value), v > 0 { block.minWidth = min(max(v, 10), 160) }
+        case "height":
+            if let v = parseNumericPoints(value), v > 0 { block.height = min(max(v, 10), 120) }
+        case "min-height":
+            if let v = parseNumericPoints(value), v > 0 { block.minHeight = min(max(v, 10), 120) }
+        case "text-offset-x":
+            if let v = parseNumericPoints(value) { block.textOffsetX = min(max(v, -36), 36) }
+        case "text-offset-y":
+            if let v = parseNumericPoints(value) { block.textOffsetY = min(max(v, -36), 36) }
+        case "transform":
+            applyTransform(value, to: &block)
         case "box-shadow":
             block.shadow = parseShadow(value)
         case "content":
@@ -1186,6 +1274,57 @@ enum ReaderCSSStyleSheet {
             b.padding.bottom = 14
         }
         return b
+    }
+
+    private static func applyTransform(_ raw: String, to block: inout CSSStyleBlock) {
+        let ns = raw as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        if let regex = try? NSRegularExpression(pattern: #"translate(?:x|y)?\s*\(([^)]+)\)"#, options: [.caseInsensitive]) {
+            for match in regex.matches(in: raw, options: [], range: full) {
+                let whole = ns.substring(with: match.range).lowercased()
+                let args = ns.substring(with: match.range(at: 1))
+                    .split(separator: ",")
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                if whole.hasPrefix("translatex") {
+                    if let x = args.first.flatMap(parseNumericPoints) { block.textOffsetX = min(max(x, -36), 36) }
+                } else if whole.hasPrefix("translatey") {
+                    if let y = args.first.flatMap(parseNumericPoints) { block.textOffsetY = min(max(y, -36), 36) }
+                } else {
+                    if let x = args.first.flatMap(parseNumericPoints) { block.textOffsetX = min(max(x, -36), 36) }
+                    if args.count >= 2, let y = parseNumericPoints(args[1]) { block.textOffsetY = min(max(y, -36), 36) }
+                }
+            }
+        }
+        if let regex = try? NSRegularExpression(pattern: #"scale\s*\(\s*([0-9.]+)\s*\)"#, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: raw, options: [], range: full),
+           let s = Double(ns.substring(with: match.range(at: 1))) {
+            block.bubbleScale = CGFloat(min(max(s, 0.5), 2.5))
+        }
+    }
+
+    private static func applyCommentBubbleGeometryOverrides(from cfg: CommentStyleThemeConfig, to block: inout CSSStyleBlock) {
+        if abs(cfg.bubbleScale - 1.0) > 0.005 {
+            block.bubbleScale = CGFloat(min(max(cfg.bubbleScale, 0.5), 2.5))
+        }
+        if cfg.bubbleWidth > 0.5 {
+            block.width = CGFloat(min(max(cfg.bubbleWidth, 12), 120))
+        }
+        if cfg.bubbleHeight > 0.5 {
+            block.height = CGFloat(min(max(cfg.bubbleHeight, 12), 96))
+        }
+        if cfg.bubbleTextSize > 0.5 {
+            block.fontSize = .points(CGFloat(min(max(cfg.bubbleTextSize, 6), 36)))
+            block.fontSizeEm = nil
+        }
+        if abs(cfg.bubbleTextOffsetX) > 0.05 {
+            block.textOffsetX = CGFloat(min(max(cfg.bubbleTextOffsetX, -36), 36))
+        }
+        if abs(cfg.bubbleTextOffsetY) > 0.05 {
+            block.textOffsetY = CGFloat(min(max(cfg.bubbleTextOffsetY, -36), 36))
+        }
+        if abs(cfg.bubbleBaselineOffset) > 0.05 {
+            block.baselineOffset = (block.baselineOffset ?? 0) + CGFloat(min(max(cfg.bubbleBaselineOffset, -16), 16))
+        }
     }
 
     private static func legacyCommentBubbleBlock(_ cfg: CommentStyleThemeConfig) -> CSSStyleBlock {

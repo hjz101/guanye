@@ -188,6 +188,8 @@ extension NSAttributedString.Key {
     static let novelCommentAnchorID = NSAttributedString.Key("novelCommentAnchorID")
     /// Marks visual decoration role (`"paragraph"`, `"god"`, `"chapter"`) for CoreText custom bubble rendering.
     static let novelCommentBubbleKind = NSAttributedString.Key("novelCommentBubbleKind")
+    /// Carries exact precomputed geometry & styled badge line for atomic CTRunDelegate paragraph comment bubbles.
+    static let novelCommentBubblePayload = NSAttributedString.Key("novelCommentBubblePayload")
     /// Marks sub-role (`"header"` / `"item"`) inside the chapter-end glass bar.
     static let novelChapterBarRole = NSAttributedString.Key("novelChapterBarRole")
     /// Marks chapter title lines so CoreText can draw CSS/SVG decorative title boxes & dividers.
@@ -200,9 +202,76 @@ extension NSAttributedString.Key {
     static let novelRuleHighlightBackgroundColor = NSAttributedString.Key("novelRuleHighlightBackgroundColor")
 }
 
+final class ParagraphBubbleRunPayload: NSObject, @unchecked Sendable {
+    let badgeAttributedText: NSAttributedString
+    let bubbleWidth: CGFloat
+    let bubbleHeight: CGFloat
+    /// Visual Y offset from the host line's baseline to the bottom edge of the bubble rect (CoreText Y-up).
+    let bubbleBottomFromBaseline: CGFloat
+    /// Horizontal offset of the label from bubble center (positive = right).
+    let textShiftX: CGFloat
+    /// Vertical offset of the label from bubble center (positive = down).
+    let textShiftY: CGFloat
+    let hasBoxDecoration: Bool
+
+    init(
+        badgeAttributedText: NSAttributedString,
+        bubbleWidth: CGFloat,
+        bubbleHeight: CGFloat,
+        bubbleBottomFromBaseline: CGFloat,
+        textShiftX: CGFloat,
+        textShiftY: CGFloat,
+        hasBoxDecoration: Bool
+    ) {
+        self.badgeAttributedText = badgeAttributedText
+        self.bubbleWidth = bubbleWidth
+        self.bubbleHeight = bubbleHeight
+        self.bubbleBottomFromBaseline = bubbleBottomFromBaseline
+        self.textShiftX = textShiftX
+        self.textShiftY = textShiftY
+        self.hasBoxDecoration = hasBoxDecoration
+    }
+}
+
+private final class BubbleRunDelegateBox {
+    let width: CGFloat
+    let ascent: CGFloat
+    let descent: CGFloat
+
+    init(width: CGFloat, ascent: CGFloat, descent: CGFloat) {
+        self.width = width
+        self.ascent = ascent
+        self.descent = descent
+    }
+}
+
 /// CoreText-based paginator that slices a single chapter into exact page ranges
 /// and supports character-offset anchoring across font/layout changes.
 enum TextPaginator {
+    nonisolated private static func makeBubbleRunDelegate(
+        width: CGFloat,
+        ascent: CGFloat,
+        descent: CGFloat
+    ) -> CTRunDelegate? {
+        let box = BubbleRunDelegateBox(width: width, ascent: ascent, descent: descent)
+        let refCon = Unmanaged.passRetained(box).toOpaque()
+        var callbacks = CTRunDelegateCallbacks(
+            version: kCTRunDelegateVersion1,
+            dealloc: { ptr in
+                Unmanaged<BubbleRunDelegateBox>.fromOpaque(ptr).release()
+            },
+            getAscent: { ptr in
+                Unmanaged<BubbleRunDelegateBox>.fromOpaque(ptr).takeUnretainedValue().ascent
+            },
+            getDescent: { ptr in
+                Unmanaged<BubbleRunDelegateBox>.fromOpaque(ptr).takeUnretainedValue().descent
+            },
+            getWidth: { ptr in
+                Unmanaged<BubbleRunDelegateBox>.fromOpaque(ptr).takeUnretainedValue().width
+            }
+        )
+        return CTRunDelegateCreate(&callbacks, refCon)
+    }
     /// Legacy test hook retained only to verify that stored page caps no longer truncate text.
     static let paginationTestCountKey = "NovelReaderPaginationMaxPagesForTesting"
 
@@ -533,13 +602,34 @@ enum TextPaginator {
             if let anchor = paraAnchors[idx], anchor.count >= minHot {
                 let rawInner = (bubbleCSS.before.text ?? "") + "\(anchor.count)" + (bubbleCSS.after.text ?? "")
                 let unbreakableInner = rawInner.replacingOccurrences(of: " ", with: "\u{00A0}")
-                let nbsp = "\u{00A0}"
-                let badgeText = bubbleCSS.hasBoxDecoration
-                    ? "\(nbsp)\(unbreakableInner)\(nbsp)"
-                    : unbreakableInner
+
+                var labelAttrs: [NSAttributedString.Key: Any] = [
+                    .font: badgeFont,
+                    .foregroundColor: bubbleTextColor
+                ]
+                if let kern = bubbleCSS.letterSpacing, abs(kern) > 0.01 { labelAttrs[.kern] = kern }
+                let labelAttrString = NSAttributedString(string: unbreakableInner, attributes: labelAttrs)
+                let measureLine = CTLineCreateWithAttributedString(labelAttrString)
+                var textAscent: CGFloat = 0
+                var textDescent: CGFloat = 0
+                var textLeading: CGFloat = 0
+                let textWidth = CGFloat(CTLineGetTypographicBounds(measureLine, &textAscent, &textDescent, &textLeading))
+
+                let metrics = bubbleCSS.resolvedCommentBubbleMetrics(
+                    textWidth: textWidth,
+                    ascent: textAscent,
+                    descent: textDescent
+                )
+                let bodyCenterY = (baseBodyFont.ascender + baseBodyFont.descender) * 0.5
+                let baselineShift = bubbleCSS.baselineOffset ?? 0
+                let bubbleBottomFromBaseline = bodyCenterY - metrics.height * 0.5 + baselineShift
+                let bubbleTopFromBaseline = bubbleBottomFromBaseline + metrics.height
+
+                let runAscent = max(baseBodyFont.ascender, max(0, bubbleTopFromBaseline))
+                let runDescent = max(-baseBodyFont.descender, max(0, -bubbleBottomFromBaseline))
 
                 // Breakable separator before the badge (no bubble decoration) so CoreText wraps the
-                // entire badge cleanly onto the next line instead of splitting padding across lines.
+                // entire atomic bubble cleanly onto the next line instead of splitting across lines.
                 let sepAttrs: [NSAttributedString.Key: Any] = [
                     .font: badgeFont,
                     .paragraphStyle: paraStyle,
@@ -547,16 +637,48 @@ enum TextPaginator {
                 ]
                 result.append(NSAttributedString(string: " ", attributes: sepAttrs))
 
-                var badgeAttrs: [NSAttributedString.Key: Any] = [
+                let payload = ParagraphBubbleRunPayload(
+                    badgeAttributedText: labelAttrString,
+                    bubbleWidth: metrics.width,
+                    bubbleHeight: metrics.height,
+                    bubbleBottomFromBaseline: bubbleBottomFromBaseline,
+                    textShiftX: metrics.textShiftX,
+                    textShiftY: metrics.textShiftY,
+                    hasBoxDecoration: bubbleCSS.hasBoxDecoration
+                )
+                let visibleToken = unbreakableInner.isEmpty ? "\u{FFFC}" : unbreakableInner
+                let firstCharEnd = visibleToken.index(after: visibleToken.startIndex)
+                let headStr = String(visibleToken[..<firstCharEnd])
+                let tailStr = String(visibleToken[firstCharEnd...])
+
+                var headAttrs: [NSAttributedString.Key: Any] = [
                     .font: badgeFont,
-                    .foregroundColor: bubbleTextColor,
+                    .foregroundColor: UIColor.clear,
                     .paragraphStyle: paraStyle,
-                    .baselineOffset: bubbleCSS.baselineOffset ?? 1.0,
                     .novelCommentAnchorID: anchor.id,
-                    .novelCommentBubbleKind: "paragraph"
+                    .novelCommentBubbleKind: "paragraph",
+                    .novelCommentBubblePayload: payload
                 ]
-                if let kern = bubbleCSS.letterSpacing, abs(kern) > 0.01 { badgeAttrs[.kern] = kern }
-                result.append(NSAttributedString(string: badgeText, attributes: badgeAttrs))
+                if let delegate = makeBubbleRunDelegate(width: metrics.width, ascent: runAscent, descent: runDescent) {
+                    headAttrs[NSAttributedString.Key(rawValue: kCTRunDelegateAttributeName as String)] = delegate
+                }
+                result.append(NSAttributedString(string: headStr, attributes: headAttrs))
+
+                if !tailStr.isEmpty {
+                    // Zero-width trailing chars preserve exact plain-text token ("✦15", "42") for VoiceOver/tests
+                    // without adding advance width or allowing a line wrap after the bubble head.
+                    var tailAttrs: [NSAttributedString.Key: Any] = [
+                        .font: badgeFont,
+                        .foregroundColor: UIColor.clear,
+                        .paragraphStyle: paraStyle,
+                        .novelCommentAnchorID: anchor.id,
+                        .novelCommentBubbleKind: "paragraph"
+                    ]
+                    if let zeroDelegate = makeBubbleRunDelegate(width: 0, ascent: runAscent, descent: runDescent) {
+                        tailAttrs[NSAttributedString.Key(rawValue: kCTRunDelegateAttributeName as String)] = zeroDelegate
+                    }
+                    result.append(NSAttributedString(string: tailStr, attributes: tailAttrs))
+                }
             }
 
             if !isLast || hasGodBelow || chapterAnchor != nil {

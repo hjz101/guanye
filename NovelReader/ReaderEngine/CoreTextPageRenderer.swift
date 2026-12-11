@@ -259,69 +259,26 @@ enum CoreTextPageRenderer {
                 }
             }
 
-            // 2. Paragraph comment inline bubble framing (CSS box / gradient / border / SVG bubble)
-            if css.commentBubble.hasBoxDecoration {
-                let runs = CTLineGetGlyphRuns(line) as NSArray
-                var r = 0
-                while r < runs.count {
-                    let run = runs[r] as! CTRun
-                    let attrs = CTRunGetAttributes(run) as NSDictionary
-                    guard (attrs[NSAttributedString.Key.novelCommentBubbleKind] as? String) == "paragraph" else {
-                        r += 1
-                        continue
-                    }
-                    let anchorID = attrs[NSAttributedString.Key.novelCommentAnchorID] as? String
-                    let baselineShift = (attrs[NSAttributedString.Key.baselineOffset] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+            // 2. Paragraph comment inline bubble framing + positioned label (CSS box / SVG / custom offset)
+            let runs = CTLineGetGlyphRuns(line) as NSArray
+            for r in 0..<runs.count {
+                let run = runs[r] as! CTRun
+                let attrs = CTRunGetAttributes(run) as NSDictionary
+                guard (attrs[NSAttributedString.Key.novelCommentBubbleKind] as? String) == "paragraph",
+                      let payload = attrs[NSAttributedString.Key.novelCommentBubblePayload] as? ParagraphBubbleRunPayload else {
+                    continue
+                }
+                let runRange = CTRunGetStringRange(run)
+                guard runRange.length > 0 else { continue }
+                let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
+                let bRect = CGRect(
+                    x: startX,
+                    y: origin.y + payload.bubbleBottomFromBaseline,
+                    width: payload.bubbleWidth,
+                    height: payload.bubbleHeight
+                )
 
-                    var minStartX = CGFloat.greatestFiniteMagnitude
-                    var maxEndX = -CGFloat.greatestFiniteMagnitude
-                    var maxAscent: CGFloat = 0
-                    var maxDescent: CGFloat = 0
-                    var hasVisibleGlyph = false
-
-                    // Merge contiguous runs of the same paragraph comment badge (e.g. emoji + digits font fallback)
-                    while r < runs.count {
-                        let candidate = runs[r] as! CTRun
-                        let cAttrs = CTRunGetAttributes(candidate) as NSDictionary
-                        guard (cAttrs[NSAttributedString.Key.novelCommentBubbleKind] as? String) == "paragraph",
-                              (cAttrs[NSAttributedString.Key.novelCommentAnchorID] as? String) == anchorID else {
-                            break
-                        }
-                        let runRange = CTRunGetStringRange(candidate)
-                        if runRange.length > 0 {
-                            let sX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
-                            let eX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location + runRange.length, nil)
-                            minStartX = min(minStartX, min(sX, eX))
-                            maxEndX = max(maxEndX, max(sX, eX))
-
-                            var rAscent: CGFloat = 0
-                            var rDescent: CGFloat = 0
-                            var rLeading: CGFloat = 0
-                            _ = CTRunGetTypographicBounds(candidate, CFRange(location: 0, length: 0), &rAscent, &rDescent, &rLeading)
-                            maxAscent = max(maxAscent, rAscent)
-                            maxDescent = max(maxDescent, rDescent)
-
-                            if CTRunGetImageBounds(candidate, ctx, CFRange(location: 0, length: 0)).width > 0.1 {
-                                hasVisibleGlyph = true
-                            }
-                        }
-                        r += 1
-                    }
-
-                    guard hasVisibleGlyph, maxEndX > minStartX else { continue }
-
-                    let pad = css.commentBubble.padding
-                    let extraTop = max(1.5, pad.top)
-                    let extraBottom = max(1.5, pad.bottom)
-                    let bHeight = maxAscent + maxDescent + extraTop + extraBottom
-                    let bWidth = max(max(18, bHeight), maxEndX - minStartX)
-                    let midX = (minStartX + maxEndX) / 2.0
-                    let bRect = CGRect(
-                        x: midX - bWidth / 2.0,
-                        y: origin.y + baselineShift - maxDescent - extraBottom,
-                        width: bWidth,
-                        height: bHeight
-                    )
+                if payload.hasBoxDecoration {
                     ReaderCSSBoxRenderer.drawInCoreTextContext(
                         ctx,
                         block: css.commentBubble,
@@ -332,6 +289,21 @@ enum CoreTextPageRenderer {
                         paper: paperColor
                     )
                 }
+
+                let badgeLine = CTLineCreateWithAttributedString(payload.badgeAttributedText)
+                var textAscent: CGFloat = 0
+                var textDescent: CGFloat = 0
+                var textLeading: CGFloat = 0
+                let textWidth = CGFloat(CTLineGetTypographicBounds(badgeLine, &textAscent, &textDescent, &textLeading))
+                let textX = bRect.midX - textWidth * 0.5 + payload.textShiftX
+                // CoreText is Y-up while positive `textShiftY` moves visually downward (matching SwiftUI).
+                let textBaselineY = bRect.midY - (textAscent - textDescent) * 0.5 - payload.textShiftY
+
+                ctx.saveGState()
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(x: textX, y: textBaselineY)
+                CTLineDraw(badgeLine, ctx)
+                ctx.restoreGState()
             }
         }
     }

@@ -980,6 +980,20 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
     var minHotCommentCount: Int
     var godCommentStyle: GodCommentCardStyle
     var chapterBar: ChapterCommentBarThemeConfig
+    /// Overall scale multiplier for the paragraph comment bubble (`0.5...2.5`, default `1.0`).
+    var bubbleScale: Double
+    /// Explicit bubble width in pt (`0` = auto fit text + padding, else `12...120`).
+    var bubbleWidth: Double
+    /// Explicit bubble height in pt (`0` = auto fit text + padding, else `12...96`).
+    var bubbleHeight: Double
+    /// Explicit text font size in pt inside the bubble (`0` = auto/CSS/fontScale, else `6...36`).
+    var bubbleTextSize: Double
+    /// Horizontal offset of the text inside the bubble in pt (`-36...36`, positive = right).
+    var bubbleTextOffsetX: Double
+    /// Vertical offset of the text inside the bubble in pt (`-36...36`, positive = down).
+    var bubbleTextOffsetY: Double
+    /// Vertical alignment offset of the entire bubble relative to the body line (`-16...16`, positive = up).
+    var bubbleBaselineOffset: Double
 
     init(
         bubbleStyle: CommentBubbleStyle = .brackets,
@@ -992,7 +1006,14 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         bubbleShowIcon: Bool = false,
         minHotCommentCount: Int = 1,
         godCommentStyle: GodCommentCardStyle = .accentBar,
-        chapterBar: ChapterCommentBarThemeConfig = .default
+        chapterBar: ChapterCommentBarThemeConfig = .default,
+        bubbleScale: Double = 1.0,
+        bubbleWidth: Double = 0,
+        bubbleHeight: Double = 0,
+        bubbleTextSize: Double = 0,
+        bubbleTextOffsetX: Double = 0,
+        bubbleTextOffsetY: Double = 0,
+        bubbleBaselineOffset: Double = 0
     ) {
         self.bubbleStyle = bubbleStyle
         self.bubbleFillHex = bubbleFillHex
@@ -1005,6 +1026,13 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         self.minHotCommentCount = minHotCommentCount
         self.godCommentStyle = godCommentStyle
         self.chapterBar = chapterBar
+        self.bubbleScale = bubbleScale
+        self.bubbleWidth = bubbleWidth
+        self.bubbleHeight = bubbleHeight
+        self.bubbleTextSize = bubbleTextSize
+        self.bubbleTextOffsetX = bubbleTextOffsetX
+        self.bubbleTextOffsetY = bubbleTextOffsetY
+        self.bubbleBaselineOffset = bubbleBaselineOffset
     }
 
     init(from decoder: Decoder) throws {
@@ -1020,6 +1048,23 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         minHotCommentCount = try c.decodeIfPresent(Int.self, forKey: .minHotCommentCount) ?? 1
         godCommentStyle = decodeLenientEnum(GodCommentCardStyle.self, c, key: .godCommentStyle, fallback: .accentBar)
         chapterBar = (try? c.decodeIfPresent(ChapterCommentBarThemeConfig.self, forKey: .chapterBar)) ?? .default
+        bubbleScale = clampedThemeDouble(c, key: .bubbleScale, fallback: 1.0, min: 0.5, max: 2.5)
+        bubbleWidth = clampedThemeDouble(c, key: .bubbleWidth, fallback: 0, min: 0, max: 120)
+        bubbleHeight = clampedThemeDouble(c, key: .bubbleHeight, fallback: 0, min: 0, max: 96)
+        bubbleTextSize = clampedThemeDouble(c, key: .bubbleTextSize, fallback: 0, min: 0, max: 36)
+        bubbleTextOffsetX = clampedThemeDouble(c, key: .bubbleTextOffsetX, fallback: 0, min: -36, max: 36)
+        bubbleTextOffsetY = clampedThemeDouble(c, key: .bubbleTextOffsetY, fallback: 0, min: -36, max: 36)
+        bubbleBaselineOffset = clampedThemeDouble(c, key: .bubbleBaselineOffset, fallback: 0, min: -16, max: 16)
+    }
+
+    var hasCustomBubbleGeometry: Bool {
+        abs(bubbleScale - 1.0) > 0.005 ||
+        bubbleWidth > 0.5 ||
+        bubbleHeight > 0.5 ||
+        bubbleTextSize > 0.5 ||
+        abs(bubbleTextOffsetX) > 0.05 ||
+        abs(bubbleTextOffsetY) > 0.05 ||
+        abs(bubbleBaselineOffset) > 0.05
     }
 
     static let `default` = CommentStyleThemeConfig()

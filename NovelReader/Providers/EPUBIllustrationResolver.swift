@@ -43,9 +43,8 @@ enum EPUBIllustrationResolver {
         let decoded = withoutQuery.removingPercentEncoding ?? withoutQuery
         guard !decoded.hasPrefix("/"), !decoded.contains("\\"), !decoded.contains("\0") else { return nil }
 
-        let resolved = chapterDirectory.appendingPathComponent(decoded).standardizedFileURL
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let resolvedPath = resolved.resolvingSymlinksInPath().path
+        let rootPath = LocalArchiveSafety.canonicalPath(for: root)
+        let resolvedPath = LocalArchiveSafety.canonicalPath(for: chapterDirectory.appendingPathComponent(decoded))
         guard resolvedPath.hasPrefix(rootPath + "/") else { return nil }
 
         // Return the path relative to the EPUB root, using `/` separators.

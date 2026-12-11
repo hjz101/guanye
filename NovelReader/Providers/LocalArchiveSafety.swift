@@ -60,6 +60,27 @@ enum LocalArchiveSafety {
         }
     }
 
+    /// Canonicalizes a file URL even when leaf path components do not exist yet,
+    /// resolving symlinks on the deepest existing ancestor so iOS `/private/var`
+    /// and `/var` never diverge between an existing root and a not-yet-extracted entry.
+    static func canonicalPath(for url: URL) -> String {
+        let standardized = url.standardizedFileURL
+        let fm = FileManager.default
+        var current = standardized
+        var tail: [String] = []
+        while !fm.fileExists(atPath: current.path) {
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { break }
+            tail.append(current.lastPathComponent)
+            current = parent
+        }
+        var resolved = current.resolvingSymlinksInPath()
+        for component in tail.reversed() {
+            resolved.appendPathComponent(component)
+        }
+        return resolved.standardizedFileURL.path
+    }
+
     /// Resolves an archive path inside `directory`, rejecting absolute paths, backslashes and escapes.
     static func sandboxedURL(
         _ reference: String, relativeTo directory: URL, root: URL,
@@ -79,11 +100,11 @@ enum LocalArchiveSafety {
         guard !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else {
             throw BookProviderError.invalidEPUB("非法压缩包路径")
         }
-        let url = directory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        guard url.path.hasPrefix(rootPath + "/") || (allowRoot && url.path == rootPath) else {
+        let resolvedPath = canonicalPath(for: directory.appendingPathComponent(path))
+        let rootPath = canonicalPath(for: root)
+        guard resolvedPath.hasPrefix(rootPath + "/") || (allowRoot && resolvedPath == rootPath) else {
             throw BookProviderError.invalidEPUB("压缩包路径超出书籍目录")
         }
-        return url
+        return URL(fileURLWithPath: resolvedPath)
     }
 }

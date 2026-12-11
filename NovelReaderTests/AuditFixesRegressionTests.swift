@@ -181,6 +181,44 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertThrowsError(try LocalArchiveSafety.preflight(archive, destination: root.appendingPathComponent("out", isDirectory: true)))
     }
 
+    func testPrivateVarPrefixDoesNotBreakArchiveExtractionOnRealIOS() throws {
+        let fm = FileManager.default
+        // Simulates real-device iOS `FileManager.default.temporaryDirectory` which starts with `/private/var/...`.
+        let privateRoot = URL(fileURLWithPath: "/private/var/tmp/qtheme-private-var-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: privateRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: privateRoot) }
+
+        // 1. LocalArchiveSafety must resolve not-yet-existing nested paths under `/private/var` cleanly.
+        let safeNested = try LocalArchiveSafety.sandboxedURL(
+            "assets/bg_dark.jpg",
+            relativeTo: privateRoot,
+            root: privateRoot,
+            percentEncoded: false
+        )
+        XCTAssertTrue(safeNested.path.hasSuffix("/assets/bg_dark.jpg"))
+        XCTAssertThrowsError(
+            try LocalArchiveSafety.sandboxedURL("../escape.txt", relativeTo: privateRoot, root: privateRoot, percentEncoded: false)
+        )
+
+        // 2. ThemeArchiveService must extract a ZIP with implicit subdirectories (no explicit `assets/` dir entry) into `/private/var/...`.
+        let zipURL = privateRoot.appendingPathComponent("theme.zip")
+        let archive = try Archive(url: zipURL, accessMode: .create)
+        let manifestData = try JSONEncoder().encode(ThemePack.builtInPacks[0])
+        try archive.addEntry(with: "theme.json", type: .file, uncompressedSize: Int64(manifestData.count), provider: { pos, size in
+            manifestData.subdata(in: Int(pos)..<Int(pos) + size)
+        })
+        let dummyImage = Data([0x89, 0x50, 0x4E, 0x47])
+        try archive.addEntry(with: "assets/bg_dark.jpg", type: .file, uncompressedSize: Int64(dummyImage.count), provider: { pos, size in
+            dummyImage.subdata(in: Int(pos)..<Int(pos) + size)
+        })
+
+        let extractDest = privateRoot.appendingPathComponent("extract_dest", isDirectory: true)
+        try fm.createDirectory(at: extractDest, withIntermediateDirectories: true)
+        try ThemeArchiveService.safelyExtractArchive(at: zipURL, to: extractDest)
+        XCTAssertTrue(fm.fileExists(atPath: extractDest.appendingPathComponent("assets/bg_dark.jpg").path))
+        XCTAssertTrue(fm.fileExists(atPath: extractDest.appendingPathComponent("theme.json").path))
+    }
+
     // MARK: - 13. MangaImageCache pixel memory cost
 
     func testMangaImageCacheUsesDecodedPixelCost() {

@@ -54,6 +54,9 @@ struct ReaderView: View {
     @State var showMangaReader = false
     @State var showVideoPlayer = false
     @State var showAICompanion = false
+    @State var showVocabularySheet = false
+    @State var vocabularySeedTerm: String = ""
+    @State var vocabularySeedContext: String = ""
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
     @State var showHighlightRules = false

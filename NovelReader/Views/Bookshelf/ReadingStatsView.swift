@@ -32,6 +32,8 @@ struct ReadingStatsView: View {
     @State private var showAnnualReport = false
     @State private var showBooklistPoster = false
     @State private var showDailyQuoteReview = false
+    @State private var showNotesHub = false
+    @State private var showVocabularyBook = false
     @State private var showWidgetGallery = false
     @State private var isEditingBoard = false
     @State private var editingCustomWidget: JournalWidgetDefinition?
@@ -321,6 +323,19 @@ struct ReadingStatsView: View {
         .sheet(isPresented: $showDailyQuoteReview) {
             DailyQuoteReviewSheet(notes: notes)
         }
+        .sheet(isPresented: $showNotesHub) {
+            NavigationStack {
+                ReadingNotesLibraryView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { showNotesHub = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $showVocabularyBook) {
+            VocabularySheet(initialWord: "", contextSentence: "", bookTitle: "")
+        }
         .alert("导出失败", isPresented: Binding(
             get: { exportError != nil },
             set: { if !$0 { exportError = nil } }
@@ -379,6 +394,16 @@ struct ReadingStatsView: View {
 
             if !isEditingBoard {
                 Menu {
+                    Button {
+                        showNotesHub = true
+                    } label: {
+                        Label("书摘与批注中心", systemImage: "highlighter")
+                    }
+                    Button {
+                        showVocabularyBook = true
+                    } label: {
+                        Label("外文生词本", systemImage: "character.book.closed")
+                    }
                     Button {
                         showDailyQuoteReview = true
                     } label: {

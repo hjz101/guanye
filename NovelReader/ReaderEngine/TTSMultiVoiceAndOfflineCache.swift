@@ -442,6 +442,8 @@ struct TTSTheaterAndOfflineSheet: View {
     @State private var offlineCache = TTSOfflineAudioCache.shared
     @State private var cachedBytes: Int64 = 0
     @State private var cachedCount: Int = 0
+    @State private var newCharacterName = ""
+    @State private var castImportStatus: String? = nil
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -498,19 +500,50 @@ struct TTSTheaterAndOfflineSheet: View {
             if castStore.isEnabled, let bookID = player.activeBook?.id {
                 let entries = castStore.castEntries(for: bookID)
                 Divider().opacity(0.35)
-                HStack {
+                HStack(spacing: 10) {
                     Text("本书角色配音表（\(entries.count) 位）")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.inkMuted)
                     Spacer()
+                    Button("从人物志导入") {
+                        importCharactersFromArchive(bookID: bookID)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
                     if !entries.isEmpty {
-                        Button("重置配音表") {
+                        Button("重置") {
                             castStore.clearCast(for: bookID)
+                            castImportStatus = nil
                         }
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.inkSecondary)
                         .buttonStyle(.plain)
                     }
+                }
+
+                HStack(spacing: 8) {
+                    TextField("手动添加角色名（如 萧炎 / 林动）", text: $newCharacterName)
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Button("添加") {
+                        addManualCharacter(bookID: bookID)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .background(palette.primaryButtonBg, in: Capsule())
+                    .buttonStyle(.plain)
+                    .disabled(newCharacterName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if let castImportStatus {
+                    Text(castImportStatus)
+                        .font(.caption2)
+                        .foregroundStyle(palette.accent)
                 }
 
                 if entries.isEmpty {
@@ -628,6 +661,41 @@ struct TTSTheaterAndOfflineSheet: View {
         }
         .padding(16)
         .studyCard(palette, cornerRadius: 18)
+    }
+
+    private func importCharactersFromArchive(bookID: UUID) {
+        let archived = BookCharacterStore.entries(
+            bookID: bookID,
+            throughChapterIndex: player.currentChapterIndex,
+            in: modelContext
+        )
+        guard !archived.isEmpty else {
+            castImportStatus = "当前进度的人物志暂无角色，请先在「AI 伴读」中整理人物志。"
+            return
+        }
+        let existing = Set(castStore.castEntries(for: bookID).map(\.character))
+        let pool = availableVoices.map(\.id)
+        let fallbackVoice = pool.first ?? "zh-CN-YunxiNeural"
+        var added = 0
+        for (idx, entry) in archived.enumerated() {
+            let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !existing.contains(name) else { continue }
+            let voice = pool.isEmpty ? fallbackVoice : pool[(existing.count + idx) % pool.count]
+            castStore.setVoice(voice, forCharacter: name, bookID: bookID)
+            added += 1
+        }
+        castImportStatus = added > 0 ? "已从人物志导入 \(added) 位角色并自动分配音色" : "人物志中的所有角色均已存在配音表"
+    }
+
+    private func addManualCharacter(bookID: UUID) {
+        let trimmed = newCharacterName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let existingCount = castStore.castEntries(for: bookID).count
+        let pool = availableVoices.map(\.id)
+        let voice = pool.isEmpty ? "zh-CN-YunxiNeural" : pool[existingCount % pool.count]
+        castStore.setVoice(voice, forCharacter: trimmed, bookID: bookID)
+        newCharacterName = ""
+        castImportStatus = "已为「\(trimmed)」分配专属配音"
     }
 
     private func refreshCacheStats() {

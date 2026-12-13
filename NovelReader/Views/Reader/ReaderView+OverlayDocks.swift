@@ -33,6 +33,12 @@ extension ReaderView {
                 showHUD = false
                 showAICompanion = true
             },
+            onOpenVocabulary: {
+                vocabularySeedTerm = ""
+                vocabularySeedContext = ""
+                showHUD = false
+                showVocabularySheet = true
+            },
             onOpenSourceSwitch: { showSourceSwitch = true },
             onOpenInBookSearch: {
                 showHUD = false
@@ -253,7 +259,15 @@ extension ReaderView {
                 Divider().opacity(0.32)
 
                 HStack(spacing: 6) {
-                    paragraphActionPill(title: "词典", icon: "book", accent: true) {
+                    paragraphActionPill(title: "译/生词", icon: "character.book.closed", accent: true) {
+                        vocabularySeedTerm = selection.text
+                        vocabularySeedContext = ReaderTextSelectionResolver.context(
+                            in: selection.pageText, around: selection.range
+                        )
+                        selectedText = nil
+                        showVocabularySheet = true
+                    }
+                    paragraphActionPill(title: "词典", icon: "book") {
                         dictionaryTerm = selection.text
                     }
                     paragraphActionPill(title: "溯源", icon: "clock.arrow.circlepath") {
@@ -267,10 +281,6 @@ extension ReaderView {
                         )
                         selectedText = nil
                         showAICompanion = true
-                    }
-                    paragraphActionPill(title: "摘录", icon: "square.and.pencil") {
-                        quoteCardParagraph = SelectedParagraph(index: -1, text: selection.text)
-                        selectedText = nil
                     }
                     paragraphActionPill(title: "复制", icon: "doc.on.doc") {
                         UIPasteboard.general.string = selection.text
@@ -343,6 +353,7 @@ private struct ReaderHUDOverlayView: View {
     let onStopAutoPaging: () -> Void
     let onToggleBookmark: () -> Void
     let onOpenAICompanion: () -> Void
+    let onOpenVocabulary: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -369,6 +380,7 @@ private struct ReaderHUDOverlayView: View {
                 onStopAutoPaging: onStopAutoPaging,
                 onToggleBookmark: onToggleBookmark,
                 onOpenAICompanion: onOpenAICompanion,
+                onOpenVocabulary: onOpenVocabulary,
                 onOpenSourceSwitch: onOpenSourceSwitch,
                 onOpenInBookSearch: onOpenInBookSearch,
                 onOpenHighlightRules: onOpenHighlightRules,
@@ -414,6 +426,7 @@ private struct ReaderHUDTopBarView: View {
     let onStopAutoPaging: () -> Void
     let onToggleBookmark: () -> Void
     let onOpenAICompanion: () -> Void
+    let onOpenVocabulary: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -455,6 +468,7 @@ private struct ReaderHUDTopBarView: View {
                     palette: palette,
                     onToggleBookmark: onToggleBookmark,
                     onOpenAICompanion: onOpenAICompanion,
+                    onOpenVocabulary: onOpenVocabulary,
                     onOpenSourceSwitch: onOpenSourceSwitch,
                     onOpenInBookSearch: onOpenInBookSearch,
                     onOpenHighlightRules: onOpenHighlightRules,
@@ -508,6 +522,7 @@ private struct ReaderHUDMoreMenuView: View {
 
     let onToggleBookmark: () -> Void
     let onOpenAICompanion: () -> Void
+    let onOpenVocabulary: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -526,6 +541,10 @@ private struct ReaderHUDMoreMenuView: View {
 
             Button(action: onOpenAICompanion) {
                 ThemeMenuLabel(title: "AI 伴读助手", slot: .readerAI)
+            }
+
+            Button(action: onOpenVocabulary) {
+                Label("翻译与生词本", systemImage: "character.book.closed")
             }
 
             Button(action: onOpenSourceSwitch) {

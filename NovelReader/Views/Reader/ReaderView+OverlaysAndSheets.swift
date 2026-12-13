@@ -372,6 +372,15 @@ extension ReaderView {
                 .presentationDragIndicator(.visible)
             }
         }
+        .sheet(isPresented: $showVocabularySheet) {
+            VocabularySheet(
+                initialWord: vocabularySeedTerm,
+                contextSentence: vocabularySeedContext,
+                bookTitle: book.title
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showHighlightRules, onDismiss: {
             viewModel?.applyTypographyChange()
         }) {

@@ -26,6 +26,7 @@ struct AIReadingCompanionSheet: View {
     @State private var characters: [BookCharacterEntry] = []
     @State private var isExtractingCharacters = false
     @State private var characterError: String?
+    @State private var showCharacterGraph = false
     @FocusState private var followUpFocused: Bool
 
     private var palette: AppSkinPalette {
@@ -97,6 +98,12 @@ struct AIReadingCompanionSheet: View {
             .onDisappear {
                 requestState.cancel()
                 store.flushCredentials()
+            }
+            .sheet(isPresented: $showCharacterGraph) {
+                CharacterRelationGraphSheet(
+                    book: book,
+                    currentChapterIndex: currentChapterIndex
+                )
             }
         }
     }
@@ -276,7 +283,7 @@ struct AIReadingCompanionSheet: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 10) {
                     Text("随读人物志")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.accent)
@@ -284,6 +291,14 @@ struct AIReadingCompanionSheet: View {
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.inkMuted)
                     Spacer()
+                    Button {
+                        showCharacterGraph = true
+                    } label: {
+                        Label("关系图谱", systemImage: "point.3.connected.trianglepath.dotted")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         extractCharacters()
                     } label: {

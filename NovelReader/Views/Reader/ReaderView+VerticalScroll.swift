@@ -354,6 +354,13 @@ extension ReaderView {
                             }
                         }
                         Button {
+                            vocabularySeedTerm = String(para.prefix(40))
+                            vocabularySeedContext = para
+                            showVocabularySheet = true
+                        } label: {
+                            Label("翻译并收入生词本", systemImage: "character.book.closed")
+                        }
+                        Button {
                             quoteCardParagraph = SelectedParagraph(index: idx, text: para)
                         } label: {
                             Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")

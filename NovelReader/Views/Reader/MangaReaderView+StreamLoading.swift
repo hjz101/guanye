@@ -5,11 +5,14 @@ extension MangaReaderView {
     // MARK: - Continuous Stream Loading & Progress Tracking
 
     func pauseForPrivacyLock() {
+        flushPendingProgressSave()
         privacyRequiresReload = true
         resources.pauseForPrivacy()
         _ = loads.begin()
         prefetchTask?.cancel()
         prefetchTask = nil
+        pagePrefetchTask?.cancel()
+        pagePrefetchTask = nil
         loadingNextChapterIndex = nil
         isLoadingInitial = false
         resetZoom()
@@ -91,6 +94,11 @@ extension MangaReaderView {
             persistProgress(chapterIndex: section.chapterIndex, pageIndex: pageIndex, force: false)
         }
 
+        // Continuously prewarm the next 4 pages in the active section for stutter-free scrolling
+        if pageIndex + 1 < section.images.count {
+            prewarmUpcomingPages(in: section, after: pageIndex, epoch: section.epoch)
+        }
+
         // Seamless infinite scroll: when reaching the last 3 pages of the final loaded chapter,
         // automatically append the next chapter directly into `loadedSections`!
         if section.chapterIndex == loadedSections.last?.chapterIndex,
@@ -99,11 +107,41 @@ extension MangaReaderView {
         }
     }
 
+    func flushPendingProgressSave() {
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        guard let pending = pendingProgressSave else { return }
+        pendingProgressSave = nil
+        commitProgressImmediately(chapterIndex: pending.chapterIndex, pageIndex: pending.pageIndex)
+    }
+
     private func persistProgress(chapterIndex: Int, pageIndex: Int = 0, force: Bool = true) {
         guard canCommit(epoch: loads.epoch) else { return }
         let safePage = max(0, pageIndex)
-        let changed = force
-            || book.currentChapterIndex != chapterIndex
+        if force {
+            progressSaveTask?.cancel()
+            progressSaveTask = nil
+            pendingProgressSave = nil
+            commitProgressImmediately(chapterIndex: chapterIndex, pageIndex: safePage)
+            return
+        }
+        let changed = book.currentChapterIndex != chapterIndex
+            || book.currentCharOffset != safePage
+            || book.unreadUpdateCount > 0
+        guard changed else { return }
+        pendingProgressSave = (chapterIndex, safePage)
+        progressSaveTask?.cancel()
+        let epoch = loads.epoch
+        progressSaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled, canCommit(epoch: epoch) else { return }
+            flushPendingProgressSave()
+        }
+    }
+
+    private func commitProgressImmediately(chapterIndex: Int, pageIndex: Int) {
+        let safePage = max(0, pageIndex)
+        let changed = book.currentChapterIndex != chapterIndex
             || book.currentCharOffset != safePage
             || book.unreadUpdateCount > 0
         guard changed else { return }
@@ -160,10 +198,13 @@ extension MangaReaderView {
     /// Resets the continuous stream cleanly to `index` (used on initial open, TOC jump, or HUD prev/next tap).
     func jumpToChapter(_ index: Int, initialPageIndex: Int = 0) async {
         guard isVisible, !isPrivacyLocked, !privacyRequiresReload, !Task.isCancelled else { return }
+        flushPendingProgressSave()
         resources.beginChapter()
         let epoch = beginLoad()
         prefetchTask?.cancel()
         prefetchTask = nil
+        pagePrefetchTask?.cancel()
+        pagePrefetchTask = nil
         loadedSections = []
         loadingNextChapterIndex = nil
         nextChapterError = nil
@@ -277,6 +318,21 @@ extension MangaReaderView {
         prefetchTask = Task(priority: .utility) {
             for item in items {
                 guard canCommit(epoch: epoch) else { return }
+                _ = try? await MangaImageCache.shared.fetchImage(item)
+            }
+        }
+    }
+
+    private func prewarmUpcomingPages(in section: LoadedChapterSection, after pageIndex: Int, epoch: UUID) {
+        let start = pageIndex + 1
+        let end = min(section.images.count, start + 4)
+        guard start < end, canCommit(epoch: epoch) else { return }
+        let targets = section.images[start..<end].filter { MangaImageCache.shared.memoryImage(for: $0) == nil }
+        guard !targets.isEmpty else { return }
+        pagePrefetchTask?.cancel()
+        pagePrefetchTask = Task(priority: .utility) {
+            for item in targets {
+                guard !Task.isCancelled, canCommit(epoch: epoch) else { return }
                 _ = try? await MangaImageCache.shared.fetchImage(item)
             }
         }

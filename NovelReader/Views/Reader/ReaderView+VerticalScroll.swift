@@ -249,7 +249,7 @@ extension ReaderView {
         paragraph: ReaderParagraphStyler.Paragraph,
         vm: ReaderViewModel,
         cfg: ReaderTypographyConfig,
-        css: ReaderCSSStyleSheet,
+        css: ResolvedReaderCSS,
         baseUIFont: UIFont,
         bodyFont: Font,
         accentColor: Color,

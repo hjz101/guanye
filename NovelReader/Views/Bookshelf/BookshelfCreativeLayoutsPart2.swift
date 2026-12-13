@@ -338,6 +338,14 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
 
 // MARK: - 10. 阅读时间轴胶片 (Reading Timeline Filmstrip)
 
+private enum BookshelfTimelineFormatters {
+    static let monthDay: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM月dd日"
+        return f
+    }()
+}
+
 struct BookshelfReadingTimelineView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
@@ -348,16 +356,10 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MM月dd日"
-        return f
-    }()
-
     private func dateLabel(for date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "今日" }
         if Calendar.current.isDateInYesterday(date) { return "昨日" }
-        return Self.dateFormatter.string(from: date)
+        return BookshelfTimelineFormatters.monthDay.string(from: date)
     }
 
     var body: some View {

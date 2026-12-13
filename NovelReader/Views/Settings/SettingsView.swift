@@ -403,6 +403,21 @@ struct SettingsView: View {
     private var syncStorageGroupSection: AnyView {
         settingsGroupCard {
             NavigationLink {
+                CloudKitSyncSettingsView()
+            } label: {
+                SettingsCompactRow(
+                    palette: palette,
+                    systemImage: "icloud.fill",
+                    title: "iCloud 跨设备同步",
+                    badge: CloudKitSyncService.shared.isEnabled ? "已开启" : "未开启",
+                    accentBadge: CloudKitSyncService.shared.isEnabled
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
+            NavigationLink {
                 WebDAVSettingsView()
             } label: {
                 SettingsCompactRow(

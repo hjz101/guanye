@@ -111,7 +111,60 @@ struct ToggleAppearanceIntent: AppIntent {
     }
 }
 
-/// Registers all three intents with the Shortcuts app.
+/// Siri / Shortcuts: bedtime listening with automatic sleep timer.
+struct BedtimeListenIntent: AppIntent {
+    static let title: LocalizedStringResource = "睡前定时听书"
+    static let description = IntentDescription("打开观页听书播放器并自动开启定时关闭")
+    static let openAppWhenRun: Bool = true
+
+    @Parameter(title: "定时分钟数", default: 30)
+    var minutes: Int
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("睡前听书 \(\.$minutes) 分钟")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let clamped = max(5, min(180, minutes))
+        if let url = URL(string: "guanye://audio?sleepMinutes=\(clamped)") {
+            AppIntentRouteRelay.shared.enqueue(url)
+        }
+        return .result(dialog: "正在为你开启 \(clamped) 分钟睡前听书")
+    }
+}
+
+/// Siri / Shortcuts: open the cross-book notes & highlights hub.
+struct OpenNotesHubIntent: AppIntent {
+    static let title: LocalizedStringResource = "打开书摘中心"
+    static let description = IntentDescription("直达观页跨书摘录与批注中心")
+    static let openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        if let url = URL(string: "guanye://notes") {
+            AppIntentRouteRelay.shared.enqueue(url)
+        }
+        return .result(dialog: "正在打开书房摘录与批注中心")
+    }
+}
+
+/// Siri / Shortcuts: open the foreign vocabulary notebook.
+struct OpenVocabularyIntent: AppIntent {
+    static let title: LocalizedStringResource = "打开外文生词本"
+    static let description = IntentDescription("快速复习或查询观页外文生词本")
+    static let openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        if let url = URL(string: "guanye://vocabulary") {
+            AppIntentRouteRelay.shared.enqueue(url)
+        }
+        return .result(dialog: "正在打开外文生词本")
+    }
+}
+
+/// Registers Guanye intents with the iOS Shortcuts app and Siri.
 struct GuanyeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -125,6 +178,24 @@ struct GuanyeShortcuts: AppShortcutsProvider {
             phrases: ["用\(.applicationName)继续听书"],
             shortTitle: "继续听书",
             systemImageName: "headphones"
+        )
+        AppShortcut(
+            intent: BedtimeListenIntent(),
+            phrases: ["用\(.applicationName)睡前听书", "\(.applicationName)定时听书"],
+            shortTitle: "睡前定时听书",
+            systemImageName: "moon.zzz.fill"
+        )
+        AppShortcut(
+            intent: OpenNotesHubIntent(),
+            phrases: ["用\(.applicationName)打开书摘中心", "查看\(.applicationName)书摘"],
+            shortTitle: "打开书摘中心",
+            systemImageName: "highlighter"
+        )
+        AppShortcut(
+            intent: OpenVocabularyIntent(),
+            phrases: ["用\(.applicationName)打开生词本", "复习\(.applicationName)生词"],
+            shortTitle: "打开生词本",
+            systemImageName: "character.book.closed"
         )
         AppShortcut(
             intent: ToggleAppearanceIntent(),

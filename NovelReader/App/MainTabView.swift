@@ -185,6 +185,8 @@ struct MainTabView: View {
     @State private var localSearchTarget: LocalSearchTarget?
     @State private var pendingLocalSearchTarget: LocalSearchTarget?
     @State private var webArticleImportURL: String?
+    @State private var showDeepLinkNotesHub = false
+    @State private var showDeepLinkVocabulary = false
 
     init() {
         let store = LaunchAnimationStore.shared
@@ -275,6 +277,19 @@ struct MainTabView: View {
                         audioReaderBook = importedBook
                     }
                 }
+            }
+            .sheet(isPresented: $showDeepLinkNotesHub) {
+                NavigationStack {
+                    ReadingNotesLibraryView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { showDeepLinkNotesHub = false }
+                            }
+                        }
+                }
+            }
+            .sheet(isPresented: $showDeepLinkVocabulary) {
+                VocabularySheet(initialWord: "", contextSentence: "", bookTitle: "")
             }
             .onOpenURL { url in
                 handleIncomingURL(url)
@@ -411,6 +426,9 @@ struct MainTabView: View {
                 themeManager.refreshScheduleTick()
                 configurePrivacy(authenticate: true)
                 triggerLaunchAnimationIfNeeded(isWarmResume: true)
+                if CloudKitSyncService.shared.isEnabled {
+                    Task { await CloudKitSyncService.shared.syncNow(modelContext: modelContext) }
+                }
             } else {
                 configurePrivacy()
                 if lastBackgroundDate != nil {
@@ -639,8 +657,19 @@ struct MainTabView: View {
     /// from WidgetKit, Control Center, Live Activities, Siri Shortcuts, and CoreSpotlight.
     private func handleDeepLinkURL(_ url: URL) {
         let host = url.host?.lowercased() ?? ""
+        if host == "notes" {
+            showDeepLinkNotesHub = true
+            return
+        }
+        if host == "vocabulary" {
+            showDeepLinkVocabulary = true
+            return
+        }
         if host == "audio" {
+            let sleepMins = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "sleepMinutes" })?.value.flatMap(Int.init)
             if ttsPlayer.isActive {
+                if let sleepMins, sleepMins > 0 { ttsPlayer.setSleepTimer(minutes: sleepMins) }
                 showAudioPlayer = true
             } else {
                 let descriptor = FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)])
@@ -651,6 +680,7 @@ struct MainTabView: View {
                         settings: settings,
                         apiConfig: apiConfig.snapshot
                     )
+                    if let sleepMins, sleepMins > 0 { ttsPlayer.setSleepTimer(minutes: sleepMins) }
                     showAudioPlayer = true
                 }
             }

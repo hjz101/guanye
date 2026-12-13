@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum SpotlightIndexService {
     static let booksDomain = "com.novelreader.spotlight.books"
     static let notesDomain = "com.novelreader.spotlight.notes"
+    static let vocabDomain = "com.novelreader.spotlight.vocab"
 
     struct BookRecord: Hashable, Sendable {
         let id: UUID
@@ -66,6 +67,9 @@ enum SpotlightIndexService {
                 paragraphIndex: max(0, paragraphIndex)
             )
         }
+        if identifier.hasPrefix("guanye.vocab.") {
+            return URL(string: "guanye://vocabulary")
+        }
         return nil
     }
 
@@ -121,6 +125,24 @@ enum SpotlightIndexService {
         }
     }
 
+    static func buildVocabularyItems(_ entries: [VocabularyEntry]) -> [CSSearchableItem] {
+        entries.prefix(200).map { entry in
+            let attrs = CSSearchableItemAttributeSet(contentType: .text)
+            attrs.title = "生词 · \(entry.word)"
+            let desc = [entry.translation, entry.bookTitle.isEmpty ? "" : "《\(entry.bookTitle)》"]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            attrs.contentDescription = desc.isEmpty ? entry.contextSentence : desc
+            attrs.keywords = [entry.word, entry.translation, entry.bookTitle, "观页生词本"].filter { !$0.isEmpty }
+            attrs.contentCreationDate = entry.createdAt
+            return CSSearchableItem(
+                uniqueIdentifier: "guanye.vocab.\(entry.id.uuidString)",
+                domainIdentifier: vocabDomain,
+                attributeSet: attrs
+            )
+        }
+    }
+
     @MainActor
     private static var lastFingerprint: Int?
 
@@ -135,7 +157,7 @@ enum SpotlightIndexService {
             guard lastFingerprint != -1 else { return }
             lastFingerprint = -1
             CSSearchableIndex.default().deleteSearchableItems(
-                withDomainIdentifiers: [booksDomain, notesDomain]
+                withDomainIdentifiers: [booksDomain, notesDomain, vocabDomain]
             ) { _ in }
             return
         }
@@ -173,17 +195,20 @@ enum SpotlightIndexService {
                 )
             }
 
+        let vocabEntries = VocabularyStore.shared.entries
         var hasher = Hasher()
         hasher.combine(bookRecords)
         hasher.combine(noteRecords)
+        hasher.combine(vocabEntries.count)
+        hasher.combine(vocabEntries.first?.id)
         let fingerprint = hasher.finalize()
         guard fingerprint != lastFingerprint else { return }
         lastFingerprint = fingerprint
 
         Task.detached(priority: .utility) {
-            let items = buildBookItems(bookRecords) + buildNoteItems(noteRecords)
+            let items = buildBookItems(bookRecords) + buildNoteItems(noteRecords) + buildVocabularyItems(vocabEntries)
             let index = CSSearchableIndex.default()
-            try? await index.deleteSearchableItems(withDomainIdentifiers: [booksDomain, notesDomain])
+            try? await index.deleteSearchableItems(withDomainIdentifiers: [booksDomain, notesDomain, vocabDomain])
             if !items.isEmpty {
                 try? await index.indexSearchableItems(items)
             }

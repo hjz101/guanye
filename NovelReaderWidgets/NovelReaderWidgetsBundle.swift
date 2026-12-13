@@ -10,6 +10,7 @@ struct NovelReaderWidgetsBundle: WidgetBundle {
         ReadingJournalWidget()
         DailyQuoteWidget()
         AudiobookLiveActivityWidget()
+        GuanyeTaskLiveActivityWidget()
         ContinueReadingControlWidget()
         ContinueListeningControlWidget()
         ToggleNightModeControlWidget()

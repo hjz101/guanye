@@ -113,6 +113,13 @@ final class ReadingFocusTimer {
         tickTask?.cancel()
         isPausedForBackground = false
         state = .running(remainingSeconds: clamped * 60, totalMinutes: clamped)
+        GuanyeLiveActivityManager.shared.startOrUpdate(
+            kind: .focusTimer,
+            title: "观页 · 护眼专注阅读",
+            subtitle: "专注 \(clamped) 分钟后提醒远眺护眼",
+            progress: 0.0,
+            statusBadge: String(format: "%02d:00", clamped)
+        )
         scheduleLoop()
     }
 
@@ -121,6 +128,7 @@ final class ReadingFocusTimer {
         tickTask = nil
         isPausedForBackground = false
         state = .off
+        GuanyeLiveActivityManager.shared.end(kind: .focusTimer)
     }
 
     func dismissCompletedNotice() {
@@ -151,6 +159,14 @@ final class ReadingFocusTimer {
                 let next = remaining - 1
                 if next <= 0 {
                     self.state = .completed(totalMinutes: total)
+                    GuanyeLiveActivityManager.shared.startOrUpdate(
+                        kind: .focusTimer,
+                        title: "专注阅读完成",
+                        subtitle: "已专注 \(total) 分钟，远眺 20 秒护眼吧",
+                        progress: 1.0,
+                        statusBadge: "完成",
+                        isCompleted: true
+                    )
                     if self.fadeOutAmbientOnComplete {
                         let ambient = AmbientSoundPlayer.shared
                         if ambient.isAudiblyPlaying && !ambient.isTTSPlaying {
@@ -160,6 +176,19 @@ final class ReadingFocusTimer {
                     return
                 }
                 self.state = .running(remainingSeconds: next, totalMinutes: total)
+                if next % 15 == 0 {
+                    let totalSecs = max(1, total * 60)
+                    let progress = Double(totalSecs - next) / Double(totalSecs)
+                    let mins = next / 60
+                    let secs = next % 60
+                    GuanyeLiveActivityManager.shared.startOrUpdate(
+                        kind: .focusTimer,
+                        title: "观页 · 护眼专注阅读",
+                        subtitle: "专注 \(total) 分钟护眼倒计时",
+                        progress: progress,
+                        statusBadge: String(format: "%02d:%02d", mins, secs)
+                    )
+                }
             }
         }
     }

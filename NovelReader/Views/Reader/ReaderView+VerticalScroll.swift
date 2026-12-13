@@ -24,6 +24,7 @@ extension ReaderView {
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
         let renderToken = vm.renderToken
         let scrollAnchor = vm.scrollAnchor
+        let useLazyStack = vm.verticalStyling.paragraphs.count > 48
         @ViewBuilder
         func chapterStackContent() -> some View {
             Color.clear.frame(height: 1).id("vertical-chapter-top")
@@ -129,9 +130,9 @@ extension ReaderView {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
-                    chapterStackContent()
-                }
+                (useLazyStack
+                    ? AnyView(LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() })
+                    : AnyView(VStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() }))
                 .padding(.leading, CGFloat(settings.leftMargin))
                 .padding(.trailing, CGFloat(settings.rightMargin))
                 .padding(.top, CGFloat(settings.topMargin))

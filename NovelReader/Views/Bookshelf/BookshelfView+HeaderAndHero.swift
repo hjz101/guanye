@@ -237,6 +237,30 @@ extension BookshelfView {
                                 }
                             }
                         }
+
+                        if settings.shelfLayoutMode.isInteractiveShowcase {
+                            Divider()
+                            Button {
+                                withAnimation(AppMotion.fluid) {
+                                    settings.shelfShowcaseFullscreen = false
+                                }
+                            } label: {
+                                Label(
+                                    "展区 + 下方藏书网格",
+                                    systemImage: settings.shelfShowcaseFullscreen ? "rectangle.split.1x2" : "checkmark"
+                                )
+                            }
+                            Button {
+                                withAnimation(AppMotion.fluid) {
+                                    settings.shelfShowcaseFullscreen = true
+                                }
+                            } label: {
+                                Label(
+                                    "全屏沉浸展区",
+                                    systemImage: settings.shelfShowcaseFullscreen ? "checkmark" : "arrow.up.left.and.arrow.down.right"
+                                )
+                            }
+                        }
                     } label: {
                         Label("书架视图（\(settings.shelfLayoutMode.displayName)）", systemImage: settings.shelfLayoutMode.systemImage)
                     }

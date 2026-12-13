@@ -29,7 +29,21 @@ enum BookshelfShowcaseMeta {
     }
 }
 
-/// Shared active-book caption bar + open button + `< 03 / 12 >` pager stepper used across showcase layouts.
+private struct ConditionalZoomTransitionSource: ViewModifier {
+    let enabled: Bool
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+/// Shared active-book caption bar + open button + fullscreen/grid toggle + `< 03 / 12 >` pager stepper used across all 8 showcase layouts.
 struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
     let book: Book
     let activeIndex: Int
@@ -39,6 +53,9 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
     let palette: AppSkinPalette
     let zoomSourceID: String
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var attachZoomSource: Bool = true
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     let onStep: (Int) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
@@ -85,48 +102,71 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("打开阅读《\(book.title)》")
             }
-            .matchedTransitionSource(id: zoomSourceID, in: shelfNamespace)
+            .modifier(ConditionalZoomTransitionSource(enabled: attachZoomSource, id: zoomSourceID, namespace: shelfNamespace))
             .contextMenu {
                 contextMenuBuilder(book)
             }
 
-            if totalCount > 1 {
-                HStack {
-                    Spacer()
-                    HStack(spacing: 4) {
+            if totalCount > 1 || onToggleFullscreen != nil {
+                HStack(spacing: 10) {
+                    if let onToggleFullscreen {
                         Button {
-                            onStep(-1)
+                            onToggleFullscreen()
                         } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(canStepBackward ? palette.inkSecondary : palette.inkMuted)
-                                .frame(width: 36, height: 34)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 5) {
+                                Image(systemName: isFullscreen ? "rectangle.split.1x2" : "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(isFullscreen ? "显示网格" : "全屏展区")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(isFullscreen ? palette.accent : palette.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .contentShape(Capsule())
+                            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                         }
                         .buttonStyle(.plain)
-                        .disabled(!canStepBackward)
-                        .accessibilityLabel("上一本书")
-
-                        Text(String(format: "%02d / %02d", activeIndex + 1, totalCount))
-                            .font(.caption.monospacedDigit().weight(.medium))
-                            .foregroundStyle(palette.inkSecondary)
-                            .frame(minWidth: 52)
-
-                        Button {
-                            onStep(1)
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(canStepForward ? palette.inkSecondary : palette.inkMuted)
-                                .frame(width: 36, height: 34)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canStepForward)
-                        .accessibilityLabel("下一本书")
+                        .accessibilityLabel(isFullscreen ? "切换为展区加藏书网格" : "切换为全屏沉浸展区")
                     }
-                    .padding(.horizontal, 4)
-                    .liquidGlassSurface(palette, in: Capsule())
+
+                    Spacer(minLength: 4)
+
+                    if totalCount > 1 {
+                        HStack(spacing: 4) {
+                            Button {
+                                onStep(-1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(canStepBackward ? palette.inkSecondary : palette.inkMuted)
+                                    .frame(width: 36, height: 34)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canStepBackward)
+                            .accessibilityLabel("上一本书")
+
+                            Text(String(format: "%02d / %02d", activeIndex + 1, totalCount))
+                                .font(.caption.monospacedDigit().weight(.medium))
+                                .foregroundStyle(palette.inkSecondary)
+                                .frame(minWidth: 52)
+
+                            Button {
+                                onStep(1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(canStepForward ? palette.inkSecondary : palette.inkMuted)
+                                    .frame(width: 36, height: 34)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canStepForward)
+                            .accessibilityLabel("下一本书")
+                        }
+                        .padding(.horizontal, 4)
+                        .liquidGlassSurface(palette, in: Capsule())
+                    }
                 }
             }
         }
@@ -140,6 +180,8 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -147,7 +189,7 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
     @State private var activeIndex: Int = 0
     @State private var dragOffset: CGFloat = 0
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -272,8 +314,9 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
                 .allowsHitTesting(false)
                 .zIndex(20)
             }
+            .scaleEffect(isFullscreen ? 1.10 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: 326)
+            .frame(height: isFullscreen ? 448 : 326)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 12)
@@ -312,6 +355,8 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "crate-\(list[safeIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }
@@ -337,13 +382,15 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var activeIndex: Int = 0
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -410,7 +457,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 332)
+            .frame(height: isFullscreen ? 454 : 332)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .highPriorityGesture(
                 DragGesture(minimumDistance: 16)
@@ -434,6 +481,8 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "desk-\(list[safeIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }
@@ -481,6 +530,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
 
     private func openBookSpread(book: Book) -> some View {
         let paperBg = colorScheme == .dark ? palette.cardElevated : palette.cardSurface
+        let creaseOpacity = colorScheme == .dark ? 0.24 : 0.14
         return ZStack(alignment: .bottom) {
             HStack(spacing: 0) {
                 // Left page: Cover + subtle inner crease shadow
@@ -490,7 +540,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                         .padding(6)
                         .background(paperBg)
                     LinearGradient(
-                        colors: [.clear, Color.black.opacity(0.16)],
+                        colors: [.clear, palette.shelfShadow.opacity(creaseOpacity)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -555,7 +605,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                     .background(paperBg)
 
                     LinearGradient(
-                        colors: [Color.black.opacity(0.14), .clear],
+                        colors: [palette.shelfShadow.opacity(creaseOpacity), .clear],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -574,8 +624,9 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                 .fill(palette.accent)
                 .frame(width: 6, height: 22)
                 .offset(x: -1, y: 18)
-                .shadow(color: Color.black.opacity(0.25), radius: 2, y: 2)
+                .shadow(color: palette.shelfShadow.opacity(0.28), radius: 2, y: 2)
         }
+        .scaleEffect(isFullscreen ? 1.12 : 1.0)
     }
 
     private func selectIndex(_ target: Int) {
@@ -592,6 +643,8 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -599,7 +652,7 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     @State private var dragStart: CGFloat? = nil
     @State private var lastHaptic: Int = 0
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
     private var isLooping: Bool { featured.count >= 5 }
 
     private func wrapped(_ raw: Int) -> Int {
@@ -713,8 +766,9 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
                     .zIndex(200)
                 }
             }
+            .scaleEffect(isFullscreen ? 1.10 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: 310)
+            .frame(height: isFullscreen ? 444 : 310)
             .padding(.horizontal, -18)
             .contentShape(Rectangle())
             .highPriorityGesture(
@@ -756,6 +810,8 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "arc-\(list[activeIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }
@@ -791,6 +847,8 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -798,7 +856,7 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
     @State private var activeIndex: Int = 0
     @State private var dragY: CGFloat = 0
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -931,7 +989,7 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 326)
+            .frame(height: isFullscreen ? 448 : 326)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 12)
@@ -964,6 +1022,8 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "card-\(list[safeIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }

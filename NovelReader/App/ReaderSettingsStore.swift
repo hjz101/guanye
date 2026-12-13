@@ -129,6 +129,7 @@ final class ReaderSettingsStore {
         static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
         static let shelfLayoutMode = "shelf.layoutMode"
+        static let shelfShowcaseFullscreen = "shelf.showcaseFullscreen"
         static let shelfSortOrder = "shelf.sortOrder"
         static let shelfPrecacheLatestChapter = "shelf.precacheLatestChapter"
         static let volumeKeyPaging = "reader.volumeKeyPaging"
@@ -323,6 +324,12 @@ final class ReaderSettingsStore {
             defaults.set(shelfLayoutMode != .list, forKey: Keys.shelfIsGrid)
         }
     }
+    /// When true, interactive showcase layouts (3D spine & 7 creative stages) display full-screen without the Archive Index grid below.
+    var shelfShowcaseFullscreen: Bool {
+        didSet {
+            defaults.set(shelfShowcaseFullscreen, forKey: Keys.shelfShowcaseFullscreen)
+        }
+    }
     var shelfIsGrid: Bool {
         get { shelfLayoutMode != .list }
         set { shelfLayoutMode = newValue ? .grid : .list }
@@ -466,6 +473,7 @@ final class ReaderSettingsStore {
         } else {
             self.shelfLayoutMode = .spine3D
         }
+        self.shelfShowcaseFullscreen = defaults.object(forKey: Keys.shelfShowcaseFullscreen) as? Bool ?? false
         self.shelfSortOrder = ShelfSortOrder(rawValue: defaults.string(forKey: Keys.shelfSortOrder) ?? "") ?? .recentRead
         self.shelfPrecacheLatestChapter = defaults.bool(forKey: Keys.shelfPrecacheLatestChapter)
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false

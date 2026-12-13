@@ -414,6 +414,7 @@ struct BookshelfView: View {
         .animation(AppMotion.snappy, value: isBatchEditing)
         .animation(AppMotion.snappy, value: updateBanner != nil)
         .animation(AppMotion.fluid, value: settings.shelfLayoutMode)
+        .animation(AppMotion.fluid, value: settings.shelfShowcaseFullscreen)
         .animation(AppMotion.snappy, value: selectedGroup)
         .animation(AppMotion.snappy, value: selectedMediaFilter)
         .animation(AppMotion.snappy, value: settings.shelfSortOrder)
@@ -429,21 +430,29 @@ struct BookshelfView: View {
                 if displayedBooks.isEmpty {
                     emptyFilteredShelfView
                 } else {
-                    interactiveShowcaseView(for: settings.shelfLayoutMode, books: displayedBooks)
+                    interactiveShowcaseView(
+                        for: settings.shelfLayoutMode,
+                        books: displayedBooks,
+                        isFullscreen: settings.shelfShowcaseFullscreen
+                    )
+                    .padding(.top, settings.shelfShowcaseFullscreen ? 12 : 0)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Text("02 / ARCHIVE INDEX")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .tracking(1.1)
-                                .foregroundStyle(palette.inkMuted)
-                            Rectangle()
-                                .fill(palette.cardBorder.opacity(0.6))
-                                .frame(height: 0.7)
+                    if !settings.shelfShowcaseFullscreen {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text("02 / ARCHIVE INDEX")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .tracking(1.1)
+                                    .foregroundStyle(palette.inkMuted)
+                                Rectangle()
+                                    .fill(palette.cardBorder.opacity(0.6))
+                                    .frame(height: 0.7)
+                            }
+                            woodenShelfGrid(books: displayedBooks)
                         }
-                        woodenShelfGrid(books: displayedBooks)
+                        .padding(.top, 4)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
-                    .padding(.top, 4)
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -466,8 +475,19 @@ struct BookshelfView: View {
         }
     }
 
+    private func toggleShowcaseFullscreen() {
+        withAnimation(AppMotion.fluid) {
+            settings.shelfShowcaseFullscreen.toggle()
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+    }
+
     @ViewBuilder
-    private func interactiveShowcaseView(for mode: BookshelfLayoutMode, books displayedBooks: [Book]) -> some View {
+    private func interactiveShowcaseView(
+        for mode: BookshelfLayoutMode,
+        books displayedBooks: [Book],
+        isFullscreen: Bool
+    ) -> some View {
         switch mode {
         case .spine3D:
             Bookshelf3DSpineCarouselView(
@@ -475,6 +495,8 @@ struct BookshelfView: View {
                 palette: palette,
                 shelfNamespace: shelfNamespace,
                 openingBookID: openingBookRequest?.book.id,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "spine-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -483,6 +505,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "crate-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -491,6 +515,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "desk-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -499,6 +525,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "arc-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -507,6 +535,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "card-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -515,6 +545,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "screen-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -523,6 +555,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "tower-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
@@ -531,6 +565,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "orbit-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )

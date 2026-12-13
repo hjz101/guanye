@@ -10,6 +10,8 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
     var openingBookID: UUID? = nil
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -32,7 +34,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     private let dragPointsPerBook: CGFloat = 78
 
     private var featuredBooks: [Book] {
-        Array(books.prefix(maxFeaturedCount))
+        isFullscreen ? books : Array(books.prefix(maxFeaturedCount))
     }
 
     private var isLooping: Bool {
@@ -113,8 +115,9 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                     }
                 }
             }
+            .scaleEffect(isFullscreen ? 1.12 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: 348)
+            .frame(height: isFullscreen ? 460 : 348)
             .mask {
                 // Fade only the far left/right stage edges cleanly so solid boxes never x-ray through each other
                 LinearGradient(
@@ -173,99 +176,23 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                 }
             }
 
-            // Active Book Caption Bar + Open Arrow + Pager Stepper
+            // Active Book Caption Bar + Fullscreen Toggle + Open Arrow + Pager Stepper
             if let book = activeBook {
-                VStack(spacing: 12) {
-                    HStack(alignment: .center, spacing: 12) {
-                        Button {
-                            onOpenBook(book)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(book.title)
-                                    .font(.appTitle(size: 19, weight: .bold, palette: palette))
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .lineLimit(1)
-
-                                HStack(spacing: 6) {
-                                    Text(book.author.isEmpty ? book.sourceType.mediaCategory.label : book.author)
-                                        .lineLimit(1)
-                                    Text("·")
-                                    if book.unreadUpdateCount > 0 {
-                                        Text("更新 \(book.unreadUpdateCount) 章")
-                                            .foregroundStyle(palette.accent)
-                                    } else if book.totalChapters > 0 {
-                                        Text("已读 \(Int((book.readingProgress * 100).rounded()))%")
-                                    } else {
-                                        Text(book.sourceType.mediaCategory.label)
-                                    }
-                                }
-                                .font(.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            onOpenBook(book)
-                        } label: {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                                .frame(width: 44, height: 44)
-                                .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("打开阅读《\(book.title)》")
-                    }
-                    .matchedTransitionSource(id: "spine-\(book.id)", in: shelfNamespace)
-                    .contextMenu {
-                        contextMenuBuilder(book)
-                    }
-
-                    // Compact Pager Stepper: < 06 / 10 >
-                    if count > 1 {
-                        HStack {
-                            Spacer()
-                            HStack(spacing: 4) {
-                                Button {
-                                    step(by: -1)
-                                } label: {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(!isLooping && activeIndex == 0 ? palette.inkMuted : palette.inkSecondary)
-                                        .frame(width: 36, height: 34)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!isLooping && activeIndex == 0)
-                                .accessibilityLabel("上一本书")
-
-                                Text(String(format: "%02d / %02d", activeIndex + 1, count))
-                                    .font(.caption.monospacedDigit().weight(.medium))
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .frame(minWidth: 52)
-
-                                Button {
-                                    step(by: 1)
-                                } label: {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(!isLooping && activeIndex + 1 >= count ? palette.inkMuted : palette.inkSecondary)
-                                        .frame(width: 36, height: 34)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!isLooping && activeIndex + 1 >= count)
-                                .accessibilityLabel("下一本书")
-                            }
-                            .padding(.horizontal, 4)
-                            .liquidGlassSurface(palette, in: Capsule())
-                        }
-                    }
-                }
-                .padding(.horizontal, 2)
+                BookshelfShowcaseCaptionBar(
+                    book: book,
+                    activeIndex: activeIndex,
+                    totalCount: count,
+                    canStepBackward: isLooping || activeIndex > 0,
+                    canStepForward: isLooping || activeIndex + 1 < count,
+                    palette: palette,
+                    zoomSourceID: "spine-\(book.id)",
+                    shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
+                    onOpenBook: onOpenBook,
+                    onStep: { delta in step(by: delta) },
+                    contextMenuBuilder: contextMenuBuilder
+                )
             }
         }
     }

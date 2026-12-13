@@ -7,13 +7,15 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var activeIndex: Int = 0
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -70,8 +72,9 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                     }
                 }
             }
+            .scaleEffect(isFullscreen ? 1.12 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: 318)
+            .frame(height: isFullscreen ? 446 : 318)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 14)
@@ -95,6 +98,8 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "screen-\(list[safeIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }
@@ -159,7 +164,7 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
             }
             .frame(width: width, height: 268)
             .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(Color.black.opacity(dim).clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)))
+            .overlay(palette.shelfShadow.opacity(colorScheme == .dark ? dim * 1.15 : dim * 0.55).clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)))
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .strokeBorder(frameBorder, lineWidth: 1.4)
@@ -184,6 +189,8 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -191,7 +198,7 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
     @State private var dragStartAngle: Double? = nil
     @State private var lastHapticSector: Int = 0
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? Array(books.prefix(20)) : Array(books.prefix(12)) }
     private var tiers: [[Book]] {
         let list = featured
         let perTier = 4
@@ -244,8 +251,9 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                 }
                 .offset(y: -8)
             }
+            .scaleEffect(isFullscreen ? 1.10 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: 332)
+            .frame(height: isFullscreen ? 452 : 332)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8)
@@ -283,6 +291,9 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "tower-\(list[frontBookIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    attachZoomSource: false,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.84)) {
@@ -323,6 +334,7 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .strokeBorder(palette.inkPrimary.opacity(0.18), lineWidth: 0.7)
                     )
+                    .matchedTransitionSource(id: "tower-\(book.id)", in: shelfNamespace)
                     .scaleEffect(scale)
                     .rotation3DEffect(.degrees(-sinVal * 26), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                     .offset(x: xPos, y: yPos)
@@ -496,6 +508,8 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var isFullscreen: Bool = false
+    var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
@@ -503,7 +517,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
     @State private var orbitPhase: Double = 0
     @State private var dragStartPhase: Double? = nil
 
-    private var featured: [Book] { Array(books.prefix(12)) }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -593,8 +607,9 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                         .contextMenu { contextMenuBuilder(centerBook) }
                 }
             }
+            .scaleEffect(isFullscreen ? 1.12 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: 326)
+            .frame(height: isFullscreen ? 448 : 326)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8)
@@ -621,6 +636,8 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                     palette: palette,
                     zoomSourceID: "orbit-\(list[safeIndex].id)",
                     shelfNamespace: shelfNamespace,
+                    isFullscreen: isFullscreen,
+                    onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }

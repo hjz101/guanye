@@ -42,6 +42,8 @@ struct BookshelfView: View {
     @State var completionCardBook: Book?
     @State var crossMediaLinkBook: Book?
     @State var showUpdateCalendar = false
+    @State var showShelfHealthCheck = false
+    @State var showBlindBox = false
     @State var groupInputText = ""
     @State var updateBanner: String?
     @State var showRadarPanel = false
@@ -299,6 +301,14 @@ struct BookshelfView: View {
                     if let target = books.first(where: { $0.id == bookID }) {
                         openBook(target)
                     }
+                }
+            }
+            .sheet(isPresented: $showShelfHealthCheck) {
+                BookshelfHealthCheckSheet(books: books)
+            }
+            .sheet(isPresented: $showBlindBox) {
+                ReadingBlindBoxSheet(books: books) { book in
+                    openBook(book)
                 }
             }
             .sheet(isPresented: $showWebArticleImport) {

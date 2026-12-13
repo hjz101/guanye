@@ -292,6 +292,18 @@ extension BookshelfView {
                     }
 
                     Button {
+                        showBlindBox = true
+                    } label: {
+                        Label("书荒盲盒 · 今日抽书", systemImage: "sparkles")
+                    }
+
+                    Button {
+                        showShelfHealthCheck = true
+                    } label: {
+                        Label("书架一键体检（去重与分组）", systemImage: "wand.and.stars")
+                    }
+
+                    Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             isBatchEditing.toggle()
                             if !isBatchEditing { selectedBookIDs.removeAll() }

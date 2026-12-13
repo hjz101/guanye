@@ -248,13 +248,17 @@ struct QuoteCardSheet: View {
 
                     Spacer()
 
-                    // Classic Cinnabar Square Seal ("观页")
-                    Text("观页")
-                        .font(.bookSerif(size: 11, weight: .bold))
-                        .foregroundStyle(AppSkinPalette.covers.highlight)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                        .background(resolved.accent, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    if StudySealAchievementStore.shared.stampOnCardsEnabled {
+                        let stamp = StudySealAchievementStore.shared.activeStampDescriptor
+                        StudySealStampView(sealText: stamp.text, style: stamp.style, size: 38)
+                    } else {
+                        Text("观页")
+                            .font(.bookSerif(size: 11, weight: .bold))
+                            .foregroundStyle(AppSkinPalette.covers.highlight)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 5)
+                            .background(resolved.accent, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                 }
             }
             .padding(28)

@@ -34,6 +34,7 @@ struct ReadingStatsView: View {
     @State private var showDailyQuoteReview = false
     @State private var showNotesHub = false
     @State private var showVocabularyBook = false
+    @State private var showSealWall = false
     @State private var showWidgetGallery = false
     @State private var isEditingBoard = false
     @State private var editingCustomWidget: JournalWidgetDefinition?
@@ -336,6 +337,9 @@ struct ReadingStatsView: View {
         .sheet(isPresented: $showVocabularyBook) {
             VocabularySheet(initialWord: "", contextSentence: "", bookTitle: "")
         }
+        .sheet(isPresented: $showSealWall) {
+            StudySealWallView(sessions: snapshots, books: books, notesCount: notes.count)
+        }
         .alert("导出失败", isPresented: Binding(
             get: { exportError != nil },
             set: { if !$0 { exportError = nil } }
@@ -403,6 +407,11 @@ struct ReadingStatsView: View {
                         showVocabularyBook = true
                     } label: {
                         Label("外文生词本", systemImage: "character.book.closed")
+                    }
+                    Button {
+                        showSealWall = true
+                    } label: {
+                        Label("书房篆刻成就印章", systemImage: "seal.fill")
                     }
                     Button {
                         showDailyQuoteReview = true

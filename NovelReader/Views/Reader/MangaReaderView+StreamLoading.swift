@@ -122,7 +122,7 @@ extension MangaReaderView {
             progressSaveTask?.cancel()
             progressSaveTask = nil
             pendingProgressSave = nil
-            commitProgressImmediately(chapterIndex: chapterIndex, pageIndex: safePage)
+            commitProgressImmediately(chapterIndex: chapterIndex, pageIndex: safePage, force: true)
             return
         }
         let changed = book.currentChapterIndex != chapterIndex
@@ -139,9 +139,10 @@ extension MangaReaderView {
         }
     }
 
-    private func commitProgressImmediately(chapterIndex: Int, pageIndex: Int) {
+    private func commitProgressImmediately(chapterIndex: Int, pageIndex: Int, force: Bool = false) {
         let safePage = max(0, pageIndex)
-        let changed = book.currentChapterIndex != chapterIndex
+        let changed = force
+            || book.currentChapterIndex != chapterIndex
             || book.currentCharOffset != safePage
             || book.unreadUpdateCount > 0
         guard changed else { return }

@@ -73,7 +73,6 @@ struct VideoPlayerView: View {
     @State private var skipIntroSeconds: Int = 0
     @State private var skipOutroSeconds: Int = 0
     @State private var isScrubbingSlider = false
-    @State private var sliderScrubValue: Double = 0
     @State private var horizontalScrubOrigin: Double?
     @State private var horizontalScrubTarget: Double?
     @State var gestureToast: String?
@@ -82,7 +81,7 @@ struct VideoPlayerView: View {
     @State private var previewAutoAdd = PreviewAutoAddTimer()
     @State private var showPreviewShelfPrompt = false
 
-    private let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
+    private let rates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
 
     var isPrivacyLocked: Bool { appPrivacyLocked || ttsPlayer.isPrivacyLocked }
 
@@ -103,11 +102,6 @@ struct VideoPlayerView: View {
         return chapters[currentIndex].title
     }
 
-    private var displayedTime: Double {
-        if let horizontalScrubTarget { return horizontalScrubTarget }
-        if isScrubbingSlider { return sliderScrubValue }
-        return engine.currentTime
-    }
 
     var body: some View {
         ZStack {
@@ -550,6 +544,7 @@ struct VideoPlayerView: View {
                     ForEach(rates, id: \.self) { r in
                         Button {
                             engine.playbackRate = r
+                            UserDefaults.standard.set(r, forKey: "video.playbackRate")
                             showToast(String(format: "倍速 %.2g×", r))
                         } label: {
                             HStack {
@@ -569,6 +564,77 @@ struct VideoPlayerView: View {
                         .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
                 Text("倍速")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
+            }
+
+            // Video Quality Menu
+            VStack(spacing: 4) {
+                let isCustomQuality = engine.selectedVariantID != nil || engine.qualityPreference != .auto
+                Menu {
+                    if engine.activeResolution.width > 0 && engine.activeResolution.height > 0 {
+                        Text("当前画面 \(Int(engine.activeResolution.width.rounded()))×\(Int(engine.activeResolution.height.rounded()))")
+                        Divider()
+                    }
+                    if engine.discoveredQualities.count > 1 {
+                        Button {
+                            engine.selectQualityPreference(.auto)
+                            UserDefaults.standard.set(VideoQualityPreference.auto.rawValue, forKey: "video.preferredQuality")
+                            showToast("清晰度：自动")
+                        } label: {
+                            HStack {
+                                Text("自动（自适应）")
+                                if engine.selectedVariantID == nil && engine.qualityPreference == .auto {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        ForEach(engine.discoveredQualities) { variant in
+                            Button {
+                                engine.selectDiscoveredQuality(variant)
+                                showToast("清晰度：\(variant.label)")
+                            } label: {
+                                HStack {
+                                    Text(variant.menuTitle)
+                                    if engine.selectedVariantID == variant.id {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(VideoQualityPreference.allCases) { pref in
+                            Button {
+                                engine.selectQualityPreference(pref)
+                                UserDefaults.standard.set(pref.rawValue, forKey: "video.preferredQuality")
+                                showToast("清晰度：\(pref.shortLabel)")
+                            } label: {
+                                HStack {
+                                    Text(pref.displayTitle)
+                                    if engine.selectedVariantID == nil && engine.qualityPreference == pref {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(engine.activeQualityShortLabel)
+                        .font(.system(size: 11, weight: .bold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .liquidGlassSurface(
+                            palette,
+                            in: Circle(),
+                            interactive: true,
+                            tintOverride: isCustomQuality ? palette.accent.opacity(0.35) : nil
+                        )
+                }
+                .accessibilityLabel("视频清晰度")
+                Text("清晰度")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
             }
@@ -654,52 +720,13 @@ struct VideoPlayerView: View {
 
     private var bottomHUD: some View {
         VStack(spacing: 10) {
-            // Seek bar with buffered progress hint
-            HStack(spacing: 8) {
-                Text(Self.formatClock(displayedTime))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.88))
-                    .frame(width: 42, alignment: .leading)
-
-                ZStack(alignment: .leading) {
-                    GeometryReader { geo in
-                        let total = max(1, engine.duration)
-                        let bufferedRatio = min(1, max(0, engine.bufferedTime / total))
-                        Capsule()
-                            .fill(AppSkinPalette.media.ink.opacity(0.28))
-                            .frame(width: geo.size.width * bufferedRatio, height: 3)
-                            .frame(maxHeight: .infinity, alignment: .center)
-                    }
-                    .allowsHitTesting(false)
-
-                    Slider(
-                        value: Binding(
-                            get: { displayedTime },
-                            set: { newVal in
-                                isScrubbingSlider = true
-                                sliderScrubValue = newVal
-                            }
-                        ),
-                        in: 0...max(1, engine.duration),
-                        onEditingChanged: { editing in
-                            if editing {
-                                sliderScrubValue = engine.currentTime
-                                isScrubbingSlider = true
-                            } else {
-                                isScrubbingSlider = false
-                                engine.seek(to: sliderScrubValue, accurate: true)
-                            }
-                        }
-                    )
-                    .tint(palette.accent)
-                }
-                .frame(height: 28)
-
-                Text(Self.formatClock(engine.duration))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.75))
-                    .frame(width: 42, alignment: .trailing)
-            }
+            // Seek bar isolated into its own view so 200 ms time ticks do not invalidate VideoPlayerView
+            VideoSeekBarView(
+                engine: engine,
+                palette: palette,
+                horizontalScrubTarget: horizontalScrubTarget,
+                isScrubbingSlider: $isScrubbingSlider
+            )
 
             // Action Controls Row (all ≥ 44×44pt)
             HStack(spacing: 8) {
@@ -1018,6 +1045,15 @@ struct VideoPlayerView: View {
         skipOutroSeconds = min(max(0, outro), 120)
         engine.skipIntroSeconds = skipIntroSeconds
         engine.skipOutroSeconds = skipOutroSeconds
+
+        let savedRate = UserDefaults.standard.float(forKey: "video.playbackRate")
+        if savedRate >= 0.5 && savedRate <= 3.0 {
+            engine.playbackRate = savedRate
+        }
+        if let rawQuality = UserDefaults.standard.string(forKey: "video.preferredQuality"),
+           let pref = VideoQualityPreference(rawValue: rawQuality) {
+            engine.selectQualityPreference(pref)
+        }
     }
 
     private func saveBookSkipConfig(intro: Int, outro: Int) {
@@ -1060,5 +1096,69 @@ struct VideoPlayerView: View {
         videoSleepTask = nil
         videoSleepMode = .off
         showToast("已关闭定时")
+    }
+}
+
+/// Isolated seek bar subview so 5 Hz playback time and buffered-range updates
+/// do not trigger full-body re-evaluation of `VideoPlayerView` or `ShortDramaFeedView`.
+private struct VideoSeekBarView: View {
+    let engine: ShortDramaPlayerEngine
+    let palette: AppSkinPalette
+    let horizontalScrubTarget: Double?
+    @Binding var isScrubbingSlider: Bool
+    @State private var sliderScrubValue: Double = 0
+
+    private var displayedTime: Double {
+        if let horizontalScrubTarget { return horizontalScrubTarget }
+        if isScrubbingSlider { return sliderScrubValue }
+        return engine.currentTime
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(VideoPlayerView.formatClock(displayedTime))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(AppSkinPalette.media.ink.opacity(0.88))
+                .frame(width: 42, alignment: .leading)
+
+            ZStack(alignment: .leading) {
+                GeometryReader { geo in
+                    let total = max(1, engine.duration)
+                    let bufferedRatio = min(1, max(0, engine.bufferedTime / total))
+                    Capsule()
+                        .fill(AppSkinPalette.media.ink.opacity(0.28))
+                        .frame(width: geo.size.width * bufferedRatio, height: 3)
+                        .frame(maxHeight: .infinity, alignment: .center)
+                }
+                .allowsHitTesting(false)
+
+                Slider(
+                    value: Binding(
+                        get: { displayedTime },
+                        set: { newVal in
+                            isScrubbingSlider = true
+                            sliderScrubValue = newVal
+                        }
+                    ),
+                    in: 0...max(1, engine.duration),
+                    onEditingChanged: { editing in
+                        if editing {
+                            sliderScrubValue = engine.currentTime
+                            isScrubbingSlider = true
+                        } else {
+                            isScrubbingSlider = false
+                            engine.seek(to: sliderScrubValue, accurate: true)
+                        }
+                    }
+                )
+                .tint(palette.accent)
+            }
+            .frame(height: 28)
+
+            Text(VideoPlayerView.formatClock(engine.duration))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(AppSkinPalette.media.ink.opacity(0.75))
+                .frame(width: 42, alignment: .trailing)
+        }
     }
 }

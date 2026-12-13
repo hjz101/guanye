@@ -164,4 +164,26 @@ final class ReaderOptimizationTests: XCTestCase {
         let bounds = TTSFloatingOrbGeometry.verticalBounds(in: size.height)
         XCTAssertEqual(centerRight.y, (bounds.minY + bounds.maxY) / 2, accuracy: 0.001)
     }
+
+    func testDiscoverScrollOptimizationLimitsAndShelfEquality() {
+        XCTAssertGreaterThanOrEqual(DiscoverView.maxConcurrentAggregatedShelves, 2)
+        XCTAssertLessThanOrEqual(DiscoverView.maxConcurrentAggregatedShelves, 6)
+        XCTAssertGreaterThanOrEqual(DiscoverView.lazyShelfDwellMilliseconds, 40)
+
+        let bookA = SearchBookResult(
+            id: "book-1", title: "书一", author: "作者", intro: "", coverURL: "https://cdn.test/1.jpg",
+            bookURL: "https://site.test/1", tocURL: "toc", latestChapter: nil,
+            sourceName: "源", sourceIdentifier: "src", sourceType: .legadoSource
+        )
+        let shelf1 = DiscoverShelfState(
+            id: "s1", sourceURL: "src", sourceName: "源", kind: nil,
+            title: "热榜", books: [bookA], isLoading: false, hasLoaded: true, errorMessage: nil
+        )
+        let shelf2 = shelf1
+        var shelf3 = shelf1
+        shelf3.isLoading = true
+
+        XCTAssertEqual(shelf1, shelf2)
+        XCTAssertNotEqual(shelf1, shelf3)
+    }
 }

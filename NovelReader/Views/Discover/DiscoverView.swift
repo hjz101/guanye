@@ -84,6 +84,7 @@ struct DiscoverView: View {
     @State var activeReloadTask: Task<Void, Never>?
     @State var focusedLoadTask: Task<Void, Never>?
     @State var focusedLoadGeneration = UUID()
+    @State var lazyShelfTasks: [String: Task<Void, Never>] = [:]
     @State var exploreCache = DiscoverExploreCache.shared
 
     var palette: AppSkinPalette {
@@ -184,6 +185,7 @@ struct DiscoverView: View {
                 activeFilterTask = nil
                 activeReloadTask?.cancel()
                 activeReloadTask = nil
+                cancelAllLazySingleStoreShelfLoads()
                 isApplyingFilter = false
             }
             .onChange(of: settings.discoverSourceOrder) { _, _ in
@@ -250,9 +252,6 @@ struct DiscoverView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 34)
-                .animation(AppMotion.gentle, value: selection)
-                .animation(AppMotion.gentle, value: isApplyingFilter)
-                .animation(AppMotion.gentle, value: exploreCache.revision)
             }
             .trackDockScrollCollapse()
             .refreshable {

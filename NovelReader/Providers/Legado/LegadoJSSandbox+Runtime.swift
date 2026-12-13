@@ -322,14 +322,14 @@ extension LegadoJSSandbox {
                     return ["body": emptyFn, "url": { url } as @convention(block) () -> String]
                 }
                 let box = LegadoBrowserWait(url: url)
-                let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 30)
+                let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 180)
                 Task { @MainActor in
                     guard !box.isComplete, (try? execution.check()) != nil else { return }
                     LegadoUIBridge.shared.openBrowser(requestID: box.requestID, url: url, title: title.isEmpty ? "浏览器验证" : title, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store) { res in
                         box.complete(res)
                     }
                 }
-                do { try execution.wait(box.semaphore, maximum: 30) }
+                do { try execution.wait(box.semaphore, maximum: 180) }
                 catch {
                     box.complete(LegadoBrowserResult(url: url, body: ""))
                     Task { @MainActor in LegadoUIBridge.shared.cancelBrowserRequest(box.requestID) }

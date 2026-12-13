@@ -188,11 +188,18 @@ extension LegadoProvider {
             source: source,
             baseUrl: source.bookSourceUrl,
             store: store,
-            session: session
+            session: session,
+            executionTimeout: 180
         )
 
+        let script = """
+        var infoMap = result || {};
+        var info = infoMap;
+        \(action)
+        """
+
         return try await LegadoJSSandbox.evaluateAsync(
-            script: action,
+            script: script,
             result: formJSON,
             config: config,
             parseResultAsJSON: true,

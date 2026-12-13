@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "widget.little-carp-adventure-journal",
+  "name": "今日冒险日志",
+  "author": "观页主题创作",
+  "version": "1.0",
+  "summary": "把今日阅读进度写成一张水下探险小记。",
+  "engine": "html",
+  "supportedSizes": ["small", "medium", "large"],
+  "defaultSize": "medium",
+  "accentHex": "#087C88",
+  "backgroundHex": "#EAF7FA",
+  "useLiquidGlass": true,
+  "blocks": [],
+  "htmlTemplate": "<div class='card'><div class='eyebrow'>UNDERSEA JOURNAL · 今日冒险</div><div class='main'><div class='minutes'>{{todayMinutes}}<small>分钟</small></div><div class='bubble'><span>连续阅读</span><b>{{streakDays}} 天</b></div></div><div class='quote'>“{{latestQuote}}”</div><div class='foot'><span>书架 {{booksCount}} 本</span><span>继续向前游 →</span></div></div>",
+  "cssTemplate": ".card{height:100%;box-sizing:border-box;padding:16px;display:flex;flex-direction:column;justify-content:space-between;color:var(--ink);font-family:-apple-system,'PingFang SC',sans-serif;background:linear-gradient(145deg,#F7FEFF,#DDF2F2);border:1px solid #B8DCE1;border-radius:20px}.eyebrow{font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--accent)}.main{display:flex;align-items:center;justify-content:space-between}.minutes{font-size:36px;font-weight:800;line-height:1}.minutes small{font-size:12px;margin-left:4px;color:var(--ink-secondary)}.bubble{width:65px;height:65px;border:1px solid var(--accent);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;transform:rotate(-8deg)}.bubble span{font-size:9px;color:var(--ink-secondary)}.bubble b{font-size:11px;color:var(--accent)}.quote{font-size:11px;line-height:1.4;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.foot{display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:7px;font-size:9px;color:var(--ink-secondary)}",
+  "isBuiltInTemplate": false
+}

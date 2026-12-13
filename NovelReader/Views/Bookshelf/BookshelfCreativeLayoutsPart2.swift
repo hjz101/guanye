@@ -1,0 +1,636 @@
+import SwiftUI
+import UIKit
+
+// MARK: - 8. 折页屏风书册 (Oriental Folding Screen Accordion)
+
+struct BookshelfFoldingScreenView<MenuContent: View>: View {
+    let books: [Book]
+    let palette: AppSkinPalette
+    let shelfNamespace: Namespace.ID
+    let onOpenBook: (Book) -> Void
+    @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var activeIndex: Int = 0
+
+    private var featured: [Book] { Array(books.prefix(12)) }
+    private var safeIndex: Int {
+        guard !featured.isEmpty else { return 0 }
+        return min(max(0, activeIndex), featured.count - 1)
+    }
+
+    var body: some View {
+        let list = featured
+        let count = list.count
+
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack {
+                HStack(spacing: -4) {
+                    if count > 2 {
+                        wingPanel(
+                            book: list[(safeIndex - 2 + count) % count],
+                            angle: 34,
+                            width: 34,
+                            dim: 0.24
+                        ) { selectIndex((safeIndex - 2 + count) % count) }
+                    }
+                    if count > 1 {
+                        wingPanel(
+                            book: list[(safeIndex - 1 + count) % count],
+                            angle: -28,
+                            width: 44,
+                            dim: 0.12
+                        ) { selectIndex((safeIndex - 1 + count) % count) }
+                    }
+
+                    if list.indices.contains(safeIndex) {
+                        centerScreenPanel(book: list[safeIndex])
+                            .id(list[safeIndex].id)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                            .onTapGesture { onOpenBook(list[safeIndex]) }
+                            .contextMenu { contextMenuBuilder(list[safeIndex]) }
+                            .zIndex(5)
+                    }
+
+                    if count > 1 {
+                        wingPanel(
+                            book: list[(safeIndex + 1) % count],
+                            angle: 28,
+                            width: 44,
+                            dim: 0.12
+                        ) { selectIndex((safeIndex + 1) % count) }
+                    }
+                    if count > 2 {
+                        wingPanel(
+                            book: list[(safeIndex + 2) % count],
+                            angle: -34,
+                            width: 34,
+                            dim: 0.24
+                        ) { selectIndex((safeIndex + 2) % count) }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 318)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 14)
+                    .onEnded { value in
+                        guard count > 1, abs(value.translation.width) > abs(value.translation.height) else { return }
+                        if value.translation.width < -32 {
+                            selectIndex((safeIndex + 1) % count)
+                        } else if value.translation.width > 32 {
+                            selectIndex((safeIndex - 1 + count) % count)
+                        }
+                    }
+            )
+
+            if list.indices.contains(safeIndex) {
+                BookshelfShowcaseCaptionBar(
+                    book: list[safeIndex],
+                    activeIndex: safeIndex,
+                    totalCount: count,
+                    canStepBackward: count > 1,
+                    canStepForward: count > 1,
+                    palette: palette,
+                    zoomSourceID: "screen-\(list[safeIndex].id)",
+                    shelfNamespace: shelfNamespace,
+                    onOpenBook: onOpenBook,
+                    onStep: { delta in
+                        guard count > 1 else { return }
+                        selectIndex((safeIndex + delta + count) % count)
+                    },
+                    contextMenuBuilder: contextMenuBuilder
+                )
+            }
+        }
+    }
+
+    private func centerScreenPanel(book: Book) -> some View {
+        let frameBorder = palette.accent.opacity(colorScheme == .dark ? 0.55 : 0.42)
+        return VStack(spacing: 10) {
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: true)
+                .frame(width: 112, height: 158)
+
+            VStack(spacing: 4) {
+                Text("《\(book.title)》")
+                    .font(.bookSerif(size: 13.5, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Text(BookshelfShowcaseMeta.currentChapterLine(for: book))
+                    .font(.system(size: 10))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+        }
+        .padding(.vertical, 16)
+        .frame(width: 176, height: 286)
+        .background(
+            LinearGradient(
+                colors: [palette.cardSurface, palette.cardElevated],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(frameBorder, lineWidth: 2.2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(frameBorder.opacity(0.45), lineWidth: 0.8)
+                .padding(6)
+        )
+        .shadow(color: palette.shelfShadow.opacity(0.36), radius: 14, y: 10)
+    }
+
+    private func wingPanel(book: Book, angle: Double, width: CGFloat, dim: Double, onTap: @escaping () -> Void) -> some View {
+        let chars = Array(book.title.prefix(7)).map(String.init)
+        let frameBorder = palette.accent.opacity(colorScheme == .dark ? 0.36 : 0.28)
+        return ZStack {
+            VStack(spacing: 2) {
+                ForEach(Array(chars.enumerated()), id: \.offset) { _, ch in
+                    Text(ch)
+                        .font(.bookSerif(size: 12, weight: .medium))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .frame(width: width, height: 268)
+            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(Color.black.opacity(dim).clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(frameBorder, lineWidth: 1.4)
+            )
+        }
+        .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+        .onTapGesture(perform: onTap)
+        .contextMenu { contextMenuBuilder(book) }
+    }
+
+    private func selectIndex(_ target: Int) {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
+            activeIndex = target
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+    }
+}
+
+// MARK: - 9. 书店旋转书塔 (Rotating Bookstore Tower)
+
+struct BookshelfRotatingTowerView<MenuContent: View>: View {
+    let books: [Book]
+    let palette: AppSkinPalette
+    let shelfNamespace: Namespace.ID
+    let onOpenBook: (Book) -> Void
+    @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
+
+    @State private var rotationAngle: Double = 0
+    @State private var dragStartAngle: Double? = nil
+    @State private var lastHapticSector: Int = 0
+
+    private var featured: [Book] { Array(books.prefix(12)) }
+    private var tiers: [[Book]] {
+        let list = featured
+        let perTier = 4
+        return stride(from: 0, to: list.count, by: perTier).map {
+            Array(list[$0..<min($0 + perTier, list.count)])
+        }
+    }
+
+    private var frontBookIndex: Int {
+        guard !featured.isEmpty else { return 0 }
+        let slotsPerTier = min(4, featured.count)
+        guard slotsPerTier > 0 else { return 0 }
+        let stepDeg = 360.0 / Double(slotsPerTier)
+        let normalized = ((-rotationAngle).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+        return Int((normalized / stepDeg).rounded()) % slotsPerTier
+    }
+
+    var body: some View {
+        let list = featured
+        let allTiers = tiers
+
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack {
+                // Central vertical spindle pole
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [palette.cardBorder, palette.cardElevated, palette.cardBorder],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 12, height: 300)
+                    .zIndex(0)
+
+                // Circular pedestal base
+                Ellipse()
+                    .fill(palette.cardElevated)
+                    .overlay(Ellipse().strokeBorder(palette.cardBorder, lineWidth: 1))
+                    .frame(width: 176, height: 28)
+                    .shadow(color: palette.shelfShadow.opacity(0.3), radius: 10, y: 6)
+                    .offset(y: 146)
+                    .zIndex(-1)
+
+                // Stacked rotating tiers
+                VStack(spacing: 14) {
+                    ForEach(Array(allTiers.enumerated()), id: \.offset) { tierIdx, tierBooks in
+                        towerTier(tierBooks: tierBooks, tierOffsetAngle: Double(tierIdx) * 18)
+                    }
+                }
+                .offset(y: -8)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 332)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        if dragStartAngle == nil {
+                            guard abs(value.translation.width) >= abs(value.translation.height) * 0.8 else { return }
+                            dragStartAngle = rotationAngle
+                        }
+                        guard let start = dragStartAngle else { return }
+                        rotationAngle = start + Double(value.translation.width) * 0.72
+                        let sector = Int((rotationAngle / 45.0).rounded())
+                        if sector != lastHapticSector {
+                            lastHapticSector = sector
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
+                        }
+                    }
+                    .onEnded { value in
+                        guard let start = dragStartAngle else { return }
+                        dragStartAngle = nil
+                        let predicted = start + Double(value.predictedEndTranslation.width) * 0.72
+                        let snapped = (predicted / 90.0).rounded() * 90.0
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                            rotationAngle = snapped
+                        }
+                    }
+            )
+
+            if list.indices.contains(frontBookIndex) {
+                BookshelfShowcaseCaptionBar(
+                    book: list[frontBookIndex],
+                    activeIndex: frontBookIndex,
+                    totalCount: list.count,
+                    canStepBackward: list.count > 1,
+                    canStepForward: list.count > 1,
+                    palette: palette,
+                    zoomSourceID: "tower-\(list[frontBookIndex].id)",
+                    shelfNamespace: shelfNamespace,
+                    onOpenBook: onOpenBook,
+                    onStep: { delta in
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.84)) {
+                            rotationAngle -= Double(delta) * 90.0
+                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+                    },
+                    contextMenuBuilder: contextMenuBuilder
+                )
+            }
+        }
+    }
+
+    private func towerTier(tierBooks: [Book], tierOffsetAngle: Double) -> some View {
+        let slotCount = max(1, tierBooks.count)
+        let radiusX: CGFloat = 92
+
+        return ZStack {
+            // Wire rack ring
+            Ellipse()
+                .strokeBorder(palette.cardBorder.opacity(0.75), lineWidth: 1.5)
+                .frame(width: radiusX * 2 + 28, height: 22)
+                .offset(y: 28)
+
+            ForEach(Array(tierBooks.enumerated()), id: \.element.id) { idx, book in
+                let deg = rotationAngle + tierOffsetAngle + Double(idx) * (360.0 / Double(slotCount))
+                let rad = deg * .pi / 180.0
+                let sinVal = sin(rad)
+                let cosVal = cos(rad) // +1 front, -1 back
+                let xPos = CGFloat(sinVal) * radiusX
+                let yPos = CGFloat(cosVal) * 8
+                let scale = CGFloat(0.74 + 0.26 * (cosVal + 1) * 0.5)
+                let opacity = max(0.32, 0.35 + 0.65 * (cosVal + 1) * 0.5)
+
+                HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: cosVal > 0.3)
+                    .frame(width: 60, height: 84)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(palette.inkPrimary.opacity(0.18), lineWidth: 0.7)
+                    )
+                    .scaleEffect(scale)
+                    .rotation3DEffect(.degrees(-sinVal * 26), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                    .offset(x: xPos, y: yPos)
+                    .opacity(opacity)
+                    .zIndex(cosVal * 10)
+                    .onTapGesture { onOpenBook(book) }
+                    .contextMenu { contextMenuBuilder(book) }
+            }
+        }
+        .frame(height: 88)
+    }
+}
+
+// MARK: - 10. 阅读时间轴胶片 (Reading Timeline Filmstrip)
+
+struct BookshelfReadingTimelineView<MenuContent: View>: View {
+    let books: [Book]
+    let palette: AppSkinPalette
+    let isBatchEditing: Bool
+    let selectedBookIDs: Set<UUID>
+    let shelfNamespace: Namespace.ID
+    let onToggleSelection: (Book) -> Void
+    let onOpenBook: (Book) -> Void
+    @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM月dd日"
+        return f
+    }()
+
+    private func dateLabel(for date: Date) -> String {
+        if Calendar.current.isDateInToday(date) { return "今日" }
+        if Calendar.current.isDateInYesterday(date) { return "昨日" }
+        return Self.dateFormatter.string(from: date)
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(books.enumerated()), id: \.element.id) { idx, book in
+                let isSelected = selectedBookIDs.contains(book.id)
+                let isLast = (idx == books.count - 1)
+
+                HStack(alignment: .top, spacing: 12) {
+                    // Left timeline rail + date stamp
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(dateLabel(for: book.lastReadAt))
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(idx == 0 ? palette.accent : palette.inkPrimary)
+                        Text(book.readingStatus.displayName)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .frame(width: 56, alignment: .trailing)
+                    .padding(.top, 14)
+
+                    VStack(spacing: 0) {
+                        Circle()
+                            .fill(idx == 0 ? palette.accent : palette.inkMuted.opacity(0.65))
+                            .frame(width: 9, height: 9)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(palette.accent.opacity(idx == 0 ? 0.35 : 0), lineWidth: 4)
+                                    .frame(width: 17, height: 17)
+                            )
+                            .padding(.top, 16)
+
+                        if !isLast {
+                            Rectangle()
+                                .fill(palette.cardBorder)
+                                .frame(width: 1.5)
+                                .frame(maxHeight: .infinity)
+                        }
+                    }
+                    .frame(width: 14)
+
+                    // Right filmstrip card
+                    Button {
+                        if isBatchEditing {
+                            onToggleSelection(book)
+                        } else {
+                            onOpenBook(book)
+                        }
+                    } label: {
+                        VStack(spacing: 0) {
+                            sprocketRow
+
+                            HStack(spacing: 12) {
+                                if isBatchEditing {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                }
+
+                                HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: false)
+                                    .frame(width: 56, height: 78)
+                                    .matchedTransitionSource(id: "timeline-\(book.id)", in: shelfNamespace)
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 6) {
+                                        Text(book.title)
+                                            .font(.bookSerif(size: 15.5, weight: .bold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if let badge = BookshelfShowcaseMeta.unreadBadgeText(for: book) {
+                                            Text("+\(badge)")
+                                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(palette.primaryButtonFg)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(palette.accent, in: Capsule())
+                                        }
+                                    }
+
+                                    Text(BookshelfShowcaseMeta.currentChapterLine(for: book))
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .lineLimit(1)
+
+                                    GeometryReader { g in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(palette.inkMuted.opacity(0.18))
+                                            Capsule()
+                                                .fill(palette.accent)
+                                                .frame(width: max(5, g.size.width * book.readingProgress))
+                                        }
+                                    }
+                                    .frame(height: 3.5)
+                                    .padding(.top, 2)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+
+                            sprocketRow
+                        }
+                        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 1.4 : 0.85)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { contextMenuBuilder(book) }
+                    .padding(.bottom, 14)
+                }
+            }
+        }
+    }
+
+    private var sprocketRow: some View {
+        HStack(spacing: 10) {
+            ForEach(0..<10, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(palette.canvasTop.opacity(0.75))
+                    .frame(width: 10, height: 5)
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
+        .background(palette.cardElevated.opacity(0.55))
+    }
+}
+
+// MARK: - 11. 书海星轨 (Orbital Bookshelf)
+
+struct BookshelfOrbitalView<MenuContent: View>: View {
+    let books: [Book]
+    let palette: AppSkinPalette
+    let shelfNamespace: Namespace.ID
+    let onOpenBook: (Book) -> Void
+    @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
+
+    @State private var activeIndex: Int = 0
+    @State private var orbitPhase: Double = 0
+    @State private var dragStartPhase: Double? = nil
+
+    private var featured: [Book] { Array(books.prefix(12)) }
+    private var safeIndex: Int {
+        guard !featured.isEmpty else { return 0 }
+        return min(max(0, activeIndex), featured.count - 1)
+    }
+
+    var body: some View {
+        let list = featured
+        let count = list.count
+        let orbiters: [(bookIndex: Int, book: Book)] = (0..<count)
+            .filter { $0 != safeIndex }
+            .prefix(7)
+            .map { ($0, list[$0]) }
+
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack {
+                // Soft deep-space radial aura
+                RadialGradient(
+                    colors: [palette.accent.opacity(0.16), .clear],
+                    center: .center,
+                    startRadius: 12,
+                    endRadius: 155
+                )
+
+                // Concentric glowing orbit rings
+                Ellipse()
+                    .strokeBorder(palette.inkMuted.opacity(0.22), style: StrokeStyle(lineWidth: 0.9, dash: [4, 4]))
+                    .frame(width: 244, height: 146)
+                    .rotationEffect(.degrees(-14))
+
+                Ellipse()
+                    .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.85)
+                    .frame(width: 318, height: 212)
+                    .rotationEffect(.degrees(10))
+
+                // Orbiting books along outer & inner ellipses
+                ForEach(Array(orbiters.enumerated()), id: \.element.book.id) { slot, item in
+                    let isOuter = (slot % 2 == 0)
+                    let rx: CGFloat = isOuter ? 132 : 108
+                    let ry: CGFloat = isOuter ? 98 : 68
+                    let baseAngle = Double(slot) * (360.0 / Double(max(1, orbiters.count))) + orbitPhase
+                    let rad = baseAngle * .pi / 180.0
+                    let x = CGFloat(cos(rad)) * rx
+                    let y = CGFloat(sin(rad)) * ry
+                    let depthFactor = (sin(rad) + 1) * 0.5 // 0 top/back, 1 bottom/front
+                    let scale = CGFloat(0.76 + 0.22 * depthFactor)
+
+                    VStack(spacing: 3) {
+                        HardcoverBookView(book: item.book, showBellyBand: false, cornerRadius: 5, showShadow: false)
+                            .frame(width: 52, height: 72)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(palette.inkPrimary.opacity(0.2), lineWidth: 0.7)
+                            )
+                        Text(item.book.title)
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: 64)
+                    }
+                    .scaleEffect(scale)
+                    .opacity(0.55 + 0.45 * depthFactor)
+                    .offset(x: x, y: y)
+                    .zIndex(depthFactor > 0.65 ? 12 : 2)
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                            activeIndex = item.bookIndex
+                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                    }
+                    .contextMenu { contextMenuBuilder(item.book) }
+                }
+
+                // Center hero star book
+                if list.indices.contains(safeIndex) {
+                    let centerBook = list[safeIndex]
+                    HardcoverBookView(book: centerBook, showBellyBand: false, cornerRadius: 8, showShadow: true)
+                        .frame(width: 112, height: 158)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.2)
+                        )
+                        .shadow(color: palette.accent.opacity(0.28), radius: 18, y: 4)
+                        .id(centerBook.id)
+                        .transition(.scale(scale: 0.88).combined(with: .opacity))
+                        .zIndex(8)
+                        .onTapGesture { onOpenBook(centerBook) }
+                        .contextMenu { contextMenuBuilder(centerBook) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 326)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        if dragStartPhase == nil {
+                            guard abs(value.translation.width) >= abs(value.translation.height) * 0.7 else { return }
+                            dragStartPhase = orbitPhase
+                        }
+                        guard let start = dragStartPhase else { return }
+                        orbitPhase = start + Double(value.translation.width) * 0.55
+                    }
+                    .onEnded { _ in
+                        dragStartPhase = nil
+                    }
+            )
+
+            if list.indices.contains(safeIndex) {
+                BookshelfShowcaseCaptionBar(
+                    book: list[safeIndex],
+                    activeIndex: safeIndex,
+                    totalCount: count,
+                    canStepBackward: count > 1,
+                    canStepForward: count > 1,
+                    palette: palette,
+                    zoomSourceID: "orbit-\(list[safeIndex].id)",
+                    shelfNamespace: shelfNamespace,
+                    onOpenBook: onOpenBook,
+                    onStep: { delta in
+                        guard count > 1 else { return }
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                            activeIndex = (safeIndex + delta + count) % count
+                            orbitPhase += Double(delta) * 42
+                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+                    },
+                    contextMenuBuilder: contextMenuBuilder
+                )
+            }
+        }
+    }
+}

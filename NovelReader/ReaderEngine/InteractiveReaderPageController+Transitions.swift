@@ -250,7 +250,9 @@ extension InteractiveReaderPageContainerController {
                 backContainer.isHidden = foldW < 0.5
                 if let mirrored = backContainer.subviews.first {
                     // Align mirrored content so text near the fold matches the crease continuously.
-                    mirrored.bounds = CGRect(origin: .zero, size: bounds.size)
+                    if mirrored.bounds.size != bounds.size {
+                        mirrored.bounds = CGRect(origin: .zero, size: bounds.size)
+                    }
                     mirrored.center = CGPoint(x: foldW - (w - cutX) + w * 0.5 - foldW * 0.5, y: h * 0.5)
                 }
                 transition.curlHighlightLayer?.frame = CGRect(x: 0, y: 0, width: foldW, height: h)
@@ -548,6 +550,7 @@ extension InteractiveReaderPageContainerController {
 
     private func makeEdgeShadowLayer(vertical: Bool) -> CAGradientLayer {
         let layer = CAGradientLayer()
+        layer.anchorPoint = .zero
         layer.colors = [
             UIColor.black.withAlphaComponent(0.24).cgColor,
             UIColor.black.withAlphaComponent(0.08).cgColor,
@@ -575,11 +578,13 @@ extension InteractiveReaderPageContainerController {
         let clampedIntensity = min(max(intensity, 0), 1)
         shadow.opacity = Float(clampedIntensity)
         let shadowThickness: CGFloat = 24
-        if vertical {
-            shadow.frame = CGRect(x: 0, y: edgePos, width: bounds.width, height: shadowThickness)
-        } else {
-            shadow.frame = CGRect(x: edgePos, y: 0, width: shadowThickness, height: bounds.height)
+        let targetSize = vertical
+            ? CGSize(width: bounds.width, height: shadowThickness)
+            : CGSize(width: shadowThickness, height: bounds.height)
+        if shadow.bounds.size != targetSize {
+            shadow.bounds = CGRect(origin: .zero, size: targetSize)
         }
+        shadow.position = vertical ? CGPoint(x: 0, y: edgePos) : CGPoint(x: edgePos, y: 0)
     }
 }
 

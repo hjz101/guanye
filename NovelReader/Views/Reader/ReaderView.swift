@@ -73,9 +73,13 @@ struct ReaderView: View {
     @State var isAutoPaging = false
     @State var isAutoPagePaused = false
     @State var autoPageTask: Task<Void, Never>?
+    final class VerticalScrollMetricsBox {
+        var value = VerticalScrollMetrics()
+    }
+
     @State var teleprompter = TeleprompterAutoScroller()
     @State var verticalScrollPosition = ScrollPosition(edge: .top)
-    @State var verticalScrollMetrics = VerticalScrollMetrics()
+    @State var verticalScrollMetricsBox = VerticalScrollMetricsBox()
     @State var teleprompterAdvanceInFlight = false
     @State var brightnessHUDValue: CGFloat? = nil
     @State var dragStartBrightness: CGFloat? = nil
@@ -236,9 +240,10 @@ struct ReaderView: View {
         switch action {
         case .nextPage:
             if settings.effectivePageTurnMode(for: book.id) == .vertical {
-                let step = max(240, verticalScrollMetrics.containerHeight * 0.78)
-                let nextY = min(verticalScrollMetrics.maxScrollableY, verticalScrollMetrics.contentOffsetY + step)
-                if verticalScrollMetrics.isNearBottom && vm.hasNextChapter {
+                let metrics = verticalScrollMetricsBox.value
+                let step = max(240, metrics.containerHeight * 0.78)
+                let nextY = min(metrics.maxScrollableY, metrics.contentOffsetY + step)
+                if metrics.isNearBottom && vm.hasNextChapter {
                     Task { await vm.goToNextChapter() }
                 } else {
                     withAnimation(.easeOut(duration: 0.22)) {
@@ -250,9 +255,10 @@ struct ReaderView: View {
             }
         case .previousPage:
             if settings.effectivePageTurnMode(for: book.id) == .vertical {
-                let step = max(240, verticalScrollMetrics.containerHeight * 0.78)
-                let prevY = max(0, verticalScrollMetrics.contentOffsetY - step)
-                if verticalScrollMetrics.contentOffsetY <= 4 && vm.currentChapterIndex > 0 {
+                let metrics = verticalScrollMetricsBox.value
+                let step = max(240, metrics.containerHeight * 0.78)
+                let prevY = max(0, metrics.contentOffsetY - step)
+                if metrics.contentOffsetY <= 4 && vm.currentChapterIndex > 0 {
                     Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
                 } else {
                     withAnimation(.easeOut(duration: 0.22)) {

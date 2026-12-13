@@ -208,6 +208,7 @@ extension ReaderView {
                             guard !appPrivacyLocked, !vm.isPrivacyLocked else { return }
                             vm.enqueueOfflineChapters(limit: limit)
                         } : nil,
+                    lightweightChapterRows: true,
                     bookmarks: appPrivacyLocked || vm.isPrivacyLocked ? [] : book.sortedBookmarks,
                     notes: appPrivacyLocked ? [] : vm.tocNotes,
                     onSelectBookmark: { bookmark in

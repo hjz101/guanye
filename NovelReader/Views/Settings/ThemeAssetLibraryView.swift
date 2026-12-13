@@ -51,6 +51,7 @@ struct ThemeAssetLibraryView: View {
         case texture = "底纹"
         case icon = "图标"
         case svg = "SVG"
+        case css = "CSS"
         case launchAnimation = "动效"
         var id: String { rawValue }
 
@@ -61,6 +62,7 @@ struct ThemeAssetLibraryView: View {
             case .texture: return .texture
             case .icon: return .icon
             case .svg: return .svg
+            case .css: return .css
             }
         }
     }
@@ -72,6 +74,7 @@ struct ThemeAssetLibraryView: View {
     @State private var activePhotoImportKind: ThemeAssetKind = .wallpaper
     @State private var showPhotoPicker = false
     @State private var showSVGImportSheet = false
+    @State private var showCSSImportSheet = false
     @State private var previewLaunchItem: LaunchAnimationItem?
     @State private var launchExportURL: URL?
     @State private var renamingAsset: ThemeLibraryAsset?
@@ -107,6 +110,10 @@ struct ThemeAssetLibraryView: View {
 
     private var svgs: [ThemeLibraryAsset] {
         allAssets.filter { $0.kind == .svg }
+    }
+
+    private var cssAssets: [ThemeLibraryAsset] {
+        allAssets.filter { $0.kind == .css }
     }
 
     var body: some View {
@@ -182,6 +189,11 @@ struct ThemeAssetLibraryView: View {
                         .transition(.opacity)
                 }
 
+                if selectedFilter == .all || selectedFilter == .css {
+                    AnyView(cssSection)
+                        .transition(.opacity)
+                }
+
                 if selectedFilter == .all || selectedFilter == .launchAnimation {
                     AnyView(launchAnimationSection)
                         .transition(.opacity)
@@ -223,6 +235,11 @@ struct ThemeAssetLibraryView: View {
                         showSVGImportSheet = true
                     } label: {
                         Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
+                    }
+                    Button {
+                        showCSSImportSheet = true
+                    } label: {
+                        Label("导入 CSS 样式（文件 / 代码）", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
                     Button {
                         presentLaunchFilePicker()
@@ -268,6 +285,19 @@ struct ThemeAssetLibraryView: View {
                     themeManager.bumpAssetLibraryRevision()
                     storageBytes = themeManager.assetStore.totalStorageBytes()
                     statusMessage = "已保存 SVG 素材「\(name)」"
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }
+        }
+        .sheet(isPresented: $showCSSImportSheet) {
+            ThemeLibraryCSSImportSheet(palette: palette) { name, rawCSS, scope in
+                do {
+                    _ = try themeManager.assetStore.saveLibraryCSS(name: name, rawCSS: rawCSS, scope: scope)
+                    themeManager.bumpAssetLibraryRevision()
+                    storageBytes = themeManager.assetStore.totalStorageBytes()
+                    statusMessage = "已保存 CSS 样式「\(name)」"
                     return nil
                 } catch {
                     return error.localizedDescription
@@ -421,6 +451,10 @@ struct ThemeAssetLibraryView: View {
                 .fill(palette.cardElevated)
             if asset.kind == .svg, let svg = asset.svgContent {
                 ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 18, height: 18))
+            } else if asset.kind == .css {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.accent)
             } else if let img = themeManager.assetStore.image(named: asset.filename) {
                 if asset.kind == .icon {
                     Image(uiImage: img)
@@ -758,6 +792,76 @@ struct ThemeAssetLibraryView: View {
                                     }
                                 }
                                 if !asset.isBuiltIn {
+                                    assetContextMenu(for: asset, in: bucket.group)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var cssSection: some View {
+        let buckets = assetBuckets(for: cssAssets)
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("CSS 样式片段", count: cssAssets.count, actionTitle: "+ 导入 CSS") {
+                showCSSImportSheet = true
+            }
+
+            if buckets.isEmpty {
+                emptyPlaceholder(
+                    icon: "chevron.left.forwardslash.chevron.right",
+                    text: "暂无入库 CSS，支持导入 .css 文件或粘贴代码，可在章节标题、段评气泡与神评卡片中复用"
+                )
+            } else {
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
+                    collapsibleAssetGroupCard(sectionKey: "css", bucket: bucket, bucketIndex: idx) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(bucket.items) { asset in
+                                VStack(alignment: .leading, spacing: 7) {
+                                    ZStack(alignment: .topLeading) {
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .fill(palette.cardElevated)
+                                        Text((asset.cssContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .lineLimit(3)
+                                            .multilineTextAlignment(.leading)
+                                            .padding(8)
+                                    }
+                                    .frame(height: 68)
+
+                                    HStack(spacing: 4) {
+                                        Text(asset.displayLabel(in: bucket.group))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+                                        Spacer(minLength: 2)
+                                        Text(asset.cssScopeLabel)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(palette.accent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(palette.accent.opacity(0.12), in: Capsule())
+                                    }
+                                }
+                                .padding(9)
+                                .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                                )
+                                .contextMenu {
+                                    if let css = asset.cssContent {
+                                        Button {
+                                            UIPasteboard.general.string = css
+                                            statusMessage = "已复制「\(asset.name)」CSS 代码"
+                                        } label: {
+                                            Label("复制 CSS 代码", systemImage: "doc.on.doc")
+                                        }
+                                    }
                                     assetContextMenu(for: asset, in: bucket.group)
                                 }
                             }
@@ -1198,7 +1302,7 @@ struct ThemeAssetLibraryView: View {
         }
         storageBytes = themeManager.assetStore.totalStorageBytes()
         statusMessage = totalAdded > 0
-            ? "已从现有自定义主题收录 \(totalAdded) 项壁纸、图标与 SVG"
+            ? "已从现有自定义主题收录 \(totalAdded) 项壁纸、图标、SVG 与 CSS"
             : "现有自定义主题中的资源均已在素材库中"
     }
 
@@ -1371,6 +1475,187 @@ struct ThemeLibrarySVGImportSheet: View {
     }
 }
 
+// MARK: - Inline CSS Import Sheet (File or Paste)
+
+struct ThemeLibraryCSSImportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let palette: AppSkinPalette
+    var defaultScope: ReaderCSSScope? = nil
+    let onSave: (String, String, ReaderCSSScope?) -> String?
+
+    static var supportedCSSTypes: [UTType] {
+        var types: [UTType] = [.plainText, .text, .sourceCode]
+        if let cssType = UTType(filenameExtension: "css") {
+            types.insert(cssType, at: 0)
+        }
+        return types
+    }
+
+    @State private var name = ""
+    @State private var cssText = ""
+    @State private var selectedScope: ReaderCSSScope?
+    @State private var errorMsg: String?
+
+    init(
+        palette: AppSkinPalette,
+        defaultScope: ReaderCSSScope? = nil,
+        onSave: @escaping (String, String, ReaderCSSScope?) -> String?
+    ) {
+        self.palette = palette
+        self.defaultScope = defaultScope
+        self.onSave = onSave
+        _selectedScope = State(initialValue: defaultScope)
+    }
+
+    private static let scopeOptions: [(label: String, scope: ReaderCSSScope?)] = [
+        ("通用", nil),
+        ("章节标题", .chapterTitle),
+        ("段评气泡", .commentBubble),
+        ("神评卡片", .godComment)
+    ]
+
+    var body: some View {
+        let trimmed = cssText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = trimmed.isEmpty ? nil : ReaderCSSStyleSheet.parse(trimmed, defaultScope: selectedScope ?? .chapterTitle)
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    TextField("素材名称（如：水墨章头 / 磨砂气泡）", text: $name)
+                        .font(.subheadline)
+                        .padding(12)
+                        .studyCard(palette, cornerRadius: 12)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("适用位置")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                        HStack(spacing: 6) {
+                            ForEach(Self.scopeOptions, id: \.label) { opt in
+                                let selected = (selectedScope == opt.scope)
+                                Button(opt.label) {
+                                    selectedScope = opt.scope
+                                }
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .background(
+                                    selected ? palette.accent : palette.cardElevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            SystemFilePicker.present(contentTypes: Self.supportedCSSTypes, allowsMultipleSelection: false) { urls in
+                                guard let url = urls.first else { return }
+                                let scoped = url.startAccessingSecurityScopedResource()
+                                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                                if let data = try? Data(contentsOf: url),
+                                   let text = String(data: data, encoding: .utf8) {
+                                    cssText = text
+                                    if name.isEmpty {
+                                        name = url.deletingPathExtension().lastPathComponent
+                                    }
+                                    errorMsg = nil
+                                } else {
+                                    errorMsg = "无法以 UTF-8 文本读取该 CSS 文件"
+                                }
+                            }
+                        } label: {
+                            Label("从文件导入 .css", systemImage: "doc.badge.plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            if let clip = UIPasteboard.general.string {
+                                cssText = clip
+                                errorMsg = nil
+                            }
+                        } label: {
+                            Label("粘贴剪贴板 CSS", systemImage: "doc.on.clipboard")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let parsed {
+                        HStack(spacing: 6) {
+                            Image(systemName: parsed.diagnostics.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(palette.accent)
+                            if let firstDiag = parsed.diagnostics.first {
+                                Text("已解析 \(parsed.rules.count) 组规则 · 第 \(firstDiag.line) 行：\(firstDiag.message)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                            } else {
+                                Text("语法正常 · 已解析 \(parsed.rules.count) 组样式规则")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studyCard(palette, cornerRadius: 12)
+                    }
+
+                    TextEditor(text: $cssText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(palette.inkPrimary)
+                        .scrollContentBackground(.hidden)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .frame(minHeight: 180)
+                        .padding(10)
+                        .studyCard(palette, cornerRadius: 14)
+
+                    if let errorMsg {
+                        Text(errorMsg)
+                            .font(.caption)
+                            .foregroundStyle(palette.destructiveInk)
+                    }
+                }
+                .padding(16)
+            }
+            .groupedStudyCanvas(palette)
+            .navigationTitle("导入 CSS 样式")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("入库") {
+                        let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let err = onSave(finalName.isEmpty ? "自定义 CSS" : finalName, cssText, selectedScope) {
+                            errorMsg = err
+                        } else {
+                            dismiss()
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .disabled(trimmed.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 // MARK: - One-Tap Asset Picker Sheet (Called Directly Inside ThemeEditorView)
 
 struct ThemeAssetLibraryPickerSheet: View {
@@ -1382,12 +1667,14 @@ struct ThemeAssetLibraryPickerSheet: View {
     let palette: AppSkinPalette
     var selectedFilename: String? = nil
     var title: String = "从素材库调用"
+    var preferredCSSScope: ReaderCSSScope? = nil
     let onSelect: (ThemeLibraryAsset) -> Void
 
     @State private var activeKind: ThemeAssetKind
     @State private var photoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
     @State private var showSVGImport = false
+    @State private var showCSSImport = false
     @State private var importError: String?
     @State private var groupExpansionOverrides: [String: Bool] = [:]
 
@@ -1396,12 +1683,14 @@ struct ThemeAssetLibraryPickerSheet: View {
         palette: AppSkinPalette,
         selectedFilename: String? = nil,
         title: String = "从素材库调用",
+        preferredCSSScope: ReaderCSSScope? = nil,
         onSelect: @escaping (ThemeLibraryAsset) -> Void
     ) {
         self.kind = kind
         self.palette = palette
         self.selectedFilename = selectedFilename
         self.title = title
+        self.preferredCSSScope = preferredCSSScope
         self.onSelect = onSelect
         _activeKind = State(initialValue: kind)
     }
@@ -1510,6 +1799,50 @@ struct ThemeAssetLibraryPickerSheet: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.82)
                         }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else if activeKind == .css {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(bucket.items) { asset in
+                    Button {
+                        onSelect(asset)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ZStack(alignment: .topLeading) {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(palette.cardElevated)
+                                Text((asset.cssContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(3)
+                                    .multilineTextAlignment(.leading)
+                                    .padding(7)
+                            }
+                            .frame(height: 62)
+                            HStack(spacing: 4) {
+                                Text(asset.displayLabel(in: bucket.group))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Spacer(minLength: 2)
+                                Text(asset.cssScopeLabel)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(palette.accent.opacity(0.12), in: Capsule())
+                            }
+                        }
+                        .padding(8)
+                        .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -1662,6 +1995,8 @@ struct ThemeAssetLibraryPickerSheet: View {
                     Button("+ 现场导入") {
                         if kind == .svg {
                             showSVGImport = true
+                        } else if kind == .css {
+                            showCSSImport = true
                         } else {
                             showPhotoPicker = true
                         }
@@ -1700,6 +2035,19 @@ struct ThemeAssetLibraryPickerSheet: View {
                 ThemeLibrarySVGImportSheet(palette: palette) { name, rawSVG in
                     do {
                         let created = try themeManager.assetStore.saveLibrarySVG(name: name, rawSVG: rawSVG)
+                        themeManager.bumpAssetLibraryRevision()
+                        onSelect(created)
+                        dismiss()
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }
+            }
+            .sheet(isPresented: $showCSSImport) {
+                ThemeLibraryCSSImportSheet(palette: palette, defaultScope: preferredCSSScope) { name, rawCSS, scope in
+                    do {
+                        let created = try themeManager.assetStore.saveLibraryCSS(name: name, rawCSS: rawCSS, scope: scope)
                         themeManager.bumpAssetLibraryRevision()
                         onSelect(created)
                         dismiss()

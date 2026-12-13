@@ -727,35 +727,80 @@ extension ThemeEditorView {
                 }
             }
 
-            // Direct Call into Theme Asset Library for SVG Vectors
-            Button {
-                assetPickerRequest = AssetPickerRequest(
-                    kind: .svg,
-                    title: "从素材库调用 SVG 装饰",
-                    selectedFilename: nil
-                ) { asset in
-                    let snippet = asset.cssSnippet(for: scope)
-                    if !snippet.isEmpty {
-                        cssBinding.wrappedValue = snippet
-                        feedbackNotice = "已套用素材库 SVG「\(asset.name)」"
+            // Direct Import (.css file) + Theme Asset Library Calls (CSS & SVG)
+            HStack(spacing: 8) {
+                Button {
+                    SystemFilePicker.present(
+                        contentTypes: ThemeLibraryCSSImportSheet.supportedCSSTypes,
+                        allowsMultipleSelection: false
+                    ) { urls in
+                        guard let url = urls.first else { return }
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        guard let data = try? Data(contentsOf: url),
+                              let text = String(data: data, encoding: .utf8) else {
+                            feedbackNotice = "无法读取该 CSS 文件（仅支持 UTF-8 文本）"
+                            return
+                        }
+                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            feedbackNotice = "所选 CSS 文件内容为空"
+                            return
+                        }
+                        cssBinding.wrappedValue = trimmed
+                        feedbackNotice = "已导入「\(url.lastPathComponent)」至\(title)"
                     }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "square.stack.3d.up")
+                } label: {
+                    Label("导入 .css", systemImage: "doc.badge.plus")
                         .font(.caption.weight(.semibold))
-                    Text("从素材库调用 SVG 装饰")
-                        .font(.caption.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(editorChromePalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
-                .foregroundStyle(editorChromePalette.accent)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(editorChromePalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .buttonStyle(.plain)
+
+                Button {
+                    assetPickerRequest = AssetPickerRequest(
+                        kind: .css,
+                        title: "从素材库调用 CSS 样式",
+                        selectedFilename: nil,
+                        preferredCSSScope: scope
+                    ) { asset in
+                        if let css = asset.cssContent, !css.isEmpty {
+                            cssBinding.wrappedValue = css
+                            feedbackNotice = "已套用素材库 CSS「\(asset.name)」"
+                        }
+                    }
+                } label: {
+                    Label("素材库 CSS", systemImage: "chevron.left.forwardslash.chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(editorChromePalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    assetPickerRequest = AssetPickerRequest(
+                        kind: .svg,
+                        title: "从素材库调用 SVG 装饰",
+                        selectedFilename: nil
+                    ) { asset in
+                        let snippet = asset.cssSnippet(for: scope)
+                        if !snippet.isEmpty {
+                            cssBinding.wrappedValue = snippet
+                            feedbackNotice = "已套用素材库 SVG「\(asset.name)」"
+                        }
+                    }
+                } label: {
+                    Label("素材库 SVG", systemImage: "scribble.variable")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             // Monospaced CSS / SVG Code Editor (auto-expands deck on focus!)
             ZStack(alignment: .topLeading) {
@@ -813,6 +858,30 @@ extension ThemeEditorView {
                     }
 
                     if hasCustom {
+                        Button("存入素材库") {
+                            let themeName = session.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let assetName = themeName.isEmpty ? title : "\(themeName) · \(title)"
+                            do {
+                                _ = try themeManager.assetStore.saveLibraryCSS(
+                                    name: assetName,
+                                    rawCSS: currentText,
+                                    scope: scope,
+                                    sourcePackID: session.draft.id,
+                                    groupName: themeName.isEmpty ? nil : themeName
+                                )
+                                themeManager.bumpAssetLibraryRevision()
+                                feedbackNotice = "已将「\(title)」存入 CSS 素材库"
+                            } catch {
+                                feedbackNotice = error.localizedDescription
+                            }
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(editorChromePalette.accent.opacity(0.10), in: Capsule())
+                        .buttonStyle(.plain)
+
                         Button("复制") {
                             UIPasteboard.general.string = currentText
                             feedbackNotice = "已复制「\(title)」CSS"

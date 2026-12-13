@@ -154,9 +154,23 @@ struct SourceSearchView: View {
                                 .foregroundStyle(palette.inkSecondary)
                                 .monospacedDigit()
                                 Spacer()
+                                Button {
+                                    activeSearchTask?.cancel()
+                                    searchGeneration = UUID()
+                                    isSearching = false
+                                } label: {
+                                    Text("停止")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(minWidth: 44, minHeight: 36)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("停止检索")
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
+                            .padding(.leading, 14)
+                            .padding(.trailing, 8)
+                            .padding(.vertical, 6)
                             .studyCard(palette, cornerRadius: 14)
                         }
 
@@ -701,22 +715,38 @@ struct SourceSearchView: View {
         let apiSnapshot = apiConfig.snapshot
         let activeCategory = selectedMediaCategory
 
-        await withTaskGroup(of: (String, BookMediaCategory?, Result<[SearchBookResult], Error>).self) { group in
-            if shouldSearchAPI && !trimmedKey.isEmpty {
-                group.addTask {
-                    do {
-                        let items = try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
-                        return ("自有 API", nil, .success(items))
-                    } catch {
-                        return ("自有 API", nil, .failure(error))
-                    }
-                }
-            }
+        enum SearchJob: Sendable {
+            case customAPI
+            case legado(LegadoBookSource, BookMediaCategory)
+        }
+        var jobs: [SearchJob] = []
+        if shouldSearchAPI && !trimmedKey.isEmpty {
+            jobs.append(.customAPI)
+        }
+        if !trimmedKey.isEmpty {
+            jobs.append(contentsOf: targetLegadoSources.map { .legado($0, SourceSearchMediaFilter.category(for: $0)) })
+        }
 
-            if !trimmedKey.isEmpty {
-                for source in targetLegadoSources {
-                    let sourceCategory = SourceSearchMediaFilter.category(for: source)
-                    group.addTask {
+        let maxConcurrentSources = 8
+        var nextJobIndex = 0
+        var lastAggregateCommitUptime: TimeInterval = 0
+        var hasUnflushedResults = false
+
+        await withTaskGroup(of: (String, BookMediaCategory?, Result<[SearchBookResult], Error>).self) { group in
+            func enqueueNextJob() {
+                guard nextJobIndex < jobs.count else { return }
+                let job = jobs[nextJobIndex]
+                nextJobIndex += 1
+                group.addTask {
+                    switch job {
+                    case .customAPI:
+                        do {
+                            let items = try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
+                            return ("自有 API", nil, .success(items))
+                        } catch {
+                            return ("自有 API", nil, .failure(error))
+                        }
+                    case .legado(let source, let sourceCategory):
                         do {
                             let items = try await LegadoProvider(source: source).search(keyword: trimmedKey)
                             return (source.bookSourceName, sourceCategory, .success(items))
@@ -727,9 +757,17 @@ struct SourceSearchView: View {
                 }
             }
 
+            for _ in 0..<min(maxConcurrentSources, jobs.count) {
+                enqueueNextJob()
+            }
+
             for await (name, sourceCategory, outcome) in group {
-                if Task.isCancelled || searchGeneration != generation { break }
+                if Task.isCancelled || searchGeneration != generation {
+                    group.cancelAll()
+                    break
+                }
                 completedSourceCount += 1
+                enqueueNextJob()
                 switch outcome {
                 case .success(let items):
                     let matching = items.filter {
@@ -738,8 +776,14 @@ struct SourceSearchView: View {
                     }
                     if !matching.isEmpty {
                         collected.append(contentsOf: matching)
-                        rawResults = collected
-                        aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
+                        hasUnflushedResults = true
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if lastAggregateCommitUptime == 0 || (now - lastAggregateCommitUptime) >= 0.18 {
+                            lastAggregateCommitUptime = now
+                            hasUnflushedResults = false
+                            rawResults = collected
+                            aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
+                        }
                     }
                 case .failure(let err):
                     errors.append("\(name)：\(err.localizedDescription)")
@@ -748,6 +792,10 @@ struct SourceSearchView: View {
         }
 
         guard !Task.isCancelled, searchGeneration == generation else { return }
+        if hasUnflushedResults {
+            rawResults = collected
+            aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
+        }
         if aggregatedResults.isEmpty {
             statusMessage = errors.isEmpty ? "没有找到匹配「\(trimmedKey)」的书籍" : errors.prefix(3).joined(separator: "\n")
         }

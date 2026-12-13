@@ -14,6 +14,10 @@ enum LegadoNetwork {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 45
+        configuration.httpMaximumConnectionsPerHost = 6
+        configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
     }()
     static let defaultUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
@@ -214,7 +218,7 @@ enum LegadoNetwork {
         var request = URLRequest(url: targetURL)
         request.httpShouldHandleCookies = false
         request.httpMethod = (option?.method ?? "GET").uppercased()
-        request.timeoutInterval = 45
+        request.timeoutInterval = 20
         request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
 
         if let sourceHeaderJSON,

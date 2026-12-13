@@ -1,4 +1,5 @@
 import SwiftData
+import UIKit
 import XCTest
 @testable import NovelReader
 
@@ -106,5 +107,40 @@ final class ReaderOptimizationTests: XCTestCase {
         let pending = OfflineDownloadTask.chapterTasks(for: book, positions: Array(chapters.indices))
         XCTAssertEqual(pending.compactMap { $0.chapterTarget?.position }, [1, 2])
         XCTAssertEqual(pending.compactMap { $0.chapterTarget?.meta.index }, [10, 99])
+    }
+
+    func testLegadoNetworkSessionFailFastConfiguration() {
+        let config = LegadoNetwork.session.configuration
+        XCTAssertLessThanOrEqual(config.timeoutIntervalForRequest, 20)
+        XCTAssertLessThanOrEqual(config.timeoutIntervalForResource, 45)
+        XCTAssertLessThanOrEqual(config.httpMaximumConnectionsPerHost, 6)
+        XCTAssertFalse(config.waitsForConnectivity)
+    }
+
+    func testLocalCoverImageCacheAsyncLoadAndMemoryTrim() async throws {
+        let bookID = UUID()
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 96))
+        let img = renderer.image { ctx in
+            UIColor.systemBrown.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 96))
+        }
+        let jpeg = try XCTUnwrap(img.jpegData(compressionQuality: 0.8))
+        let relPath = try LocalFileStorage.saveCustomCover(jpeg, for: bookID)
+        defer {
+            LocalCoverImageCache.invalidate(bookID: bookID, relativePath: relPath)
+            try? FileManager.default.removeItem(
+                at: LocalFileStorage.booksRootDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
+            )
+        }
+
+        LocalCoverImageCache.invalidate(bookID: bookID, relativePath: relPath)
+        XCTAssertNil(LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relPath))
+
+        let loaded = await LocalCoverImageCache.loadImage(bookID: bookID, relativePath: relPath)
+        XCTAssertNotNil(loaded)
+        XCTAssertNotNil(LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relPath))
+
+        LocalCoverImageCache.trimMemory()
+        XCTAssertNil(LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relPath))
     }
 }

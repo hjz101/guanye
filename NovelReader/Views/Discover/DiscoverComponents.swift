@@ -106,7 +106,7 @@ struct DiscoverHardcoverThumb: View, Equatable {
     let palette: AppSkinPalette
     var compact: Bool = false
 
-    static func == (lhs: DiscoverHardcoverThumb, rhs: DiscoverHardcoverThumb) -> Bool {
+    nonisolated static func == (lhs: DiscoverHardcoverThumb, rhs: DiscoverHardcoverThumb) -> Bool {
         lhs.title == rhs.title
             && lhs.author == rhs.author
             && lhs.coverURL == rhs.coverURL

@@ -271,10 +271,8 @@ struct ThemeStudioView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(palette.accent)
-                        .frame(width: 32, height: 32)
-                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
                 .accessibilityLabel("新建或导入主题")
             }

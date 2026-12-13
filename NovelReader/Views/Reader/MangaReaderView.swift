@@ -82,6 +82,9 @@ struct MangaReaderView: View {
     var zoomScale: CGFloat { pageZoom.scale }
     @State var scrollResetToken = UUID()
     @State var prefetchTask: Task<Void, Never>?
+    @State var pagePrefetchTask: Task<Void, Never>?
+    @State var progressSaveTask: Task<Void, Never>?
+    @State var pendingProgressSave: (chapterIndex: Int, pageIndex: Int)?
     @State var loads = MediaLoadSession()
     @State var isVisible = false
     @State var privacyRequiresReload = false
@@ -403,6 +406,7 @@ struct MangaReaderView: View {
             if phase != .active {
                 stopAutoScroll()
                 volumeMonitor.stop()
+                flushPendingProgressSave()
             } else {
                 syncMangaVolumeMonitor()
             }
@@ -421,6 +425,7 @@ struct MangaReaderView: View {
             toastTask?.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
             previewAutoAdd.pause()
+            flushPendingProgressSave()
             for interval in mangaReadRecorder.finish(at: .now, minimumSeconds: 5) {
                 modelContext.insert(ReadingSession(
                     bookID: interval.bookID, bookTitle: interval.bookTitle,
@@ -434,6 +439,8 @@ struct MangaReaderView: View {
             resources.clear()
             prefetchTask?.cancel()
             prefetchTask = nil
+            pagePrefetchTask?.cancel()
+            pagePrefetchTask = nil
         }
         .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
             Button("加入书架") {

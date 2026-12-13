@@ -3,12 +3,105 @@ import AVKit
 import Foundation
 import Observation
 
+/// Video quality preference applied via AVFoundation adaptive bitrate & resolution limits.
+enum VideoQualityPreference: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case uhd1080
+    case hd720
+    case sd480
+    case fluent360
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .auto: return "自动"
+        case .uhd1080: return "1080P"
+        case .hd720: return "720P"
+        case .sd480: return "480P"
+        case .fluent360: return "360P"
+        }
+    }
+
+    var displayTitle: String {
+        switch self {
+        case .auto: return "自动（推荐）"
+        case .uhd1080: return "1080P 超清"
+        case .hd720: return "720P 高清"
+        case .sd480: return "480P 标清"
+        case .fluent360: return "360P 流畅"
+        }
+    }
+
+    /// Peak bitrate ceiling in bits per second (`0` = no limit / automatic).
+    var preferredPeakBitRate: Double {
+        switch self {
+        case .auto: return 0
+        case .uhd1080: return 8_000_000
+        case .hd720: return 3_500_000
+        case .sd480: return 1_500_000
+        case .fluent360: return 700_000
+        }
+    }
+
+    /// Maximum resolution ceiling (`.zero` = no limit / automatic).
+    var preferredMaximumResolution: CGSize {
+        switch self {
+        case .auto: return .zero
+        case .uhd1080: return CGSize(width: 1920, height: 1080)
+        case .hd720: return CGSize(width: 1280, height: 720)
+        case .sd480: return CGSize(width: 854, height: 480)
+        case .fluent360: return CGSize(width: 640, height: 360)
+        }
+    }
+}
+
+/// Concrete HLS variant discovered from `AVURLAsset.load(.variants)`.
+struct DiscoveredVideoQuality: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let width: Int
+    let height: Int
+    let peakBitRate: Double
+
+    var resolutionSize: CGSize {
+        guard width > 0, height > 0 else { return .zero }
+        return CGSize(width: width, height: height)
+    }
+
+    var menuTitle: String {
+        if peakBitRate >= 1_000_000 {
+            return String(format: "%@ · %.1f Mbps", label, peakBitRate / 1_000_000)
+        } else if peakBitRate >= 1_000 {
+            return String(format: "%@ · %d kbps", label, Int((peakBitRate / 1_000).rounded()))
+        }
+        return label
+    }
+
+    static func labelForResolution(width: Int, height: Int, peakBitRate: Double) -> String {
+        let shortSide = min(width, height)
+        if shortSide >= 2100 { return "4K" }
+        if shortSide >= 1000 { return "1080P" }
+        if shortSide >= 680 { return "720P" }
+        if shortSide >= 450 { return "480P" }
+        if shortSide > 0 { return "360P" }
+        if peakBitRate >= 5_000_000 { return "超清" }
+        if peakBitRate >= 2_000_000 { return "高清" }
+        if peakBitRate > 0 { return "标清" }
+        return "自动"
+    }
+}
+
 /// Pure native AVFoundation short-drama engine with a 3-slot (`prev / current / next`)
 /// player pool, background first-frame prebuffering, anti-hotlink HTTP headers,
-/// Picture-in-Picture, and audio-session interruption handling.
+/// adaptive quality selection, Picture-in-Picture, and audio-session interruption handling.
 @MainActor
 @Observable
 final class ShortDramaPlayerEngine {
+    static let fastStartActiveBufferDuration: TimeInterval = 2.5
+    static let steadyStateActiveBufferDuration: TimeInterval = 12.0
+    static let preloadedNeighborBufferDuration: TimeInterval = 3.5
+
     enum SlotStatus: Equatable {
         case idle
         case resolving
@@ -51,10 +144,12 @@ final class ShortDramaPlayerEngine {
         var loadEpoch = UUID()
 
         var resolveTask: Task<Void, Never>?
+        var variantInspectTask: Task<Void, Never>?
         var statusObservation: NSKeyValueObservation?
         var timeControlObservation: NSKeyValueObservation?
         var loadedRangesObservation: NSKeyValueObservation?
         var durationObservation: NSKeyValueObservation?
+        var presentationSizeObservation: NSKeyValueObservation?
         var endObserver: NSObjectProtocol?
         var failedToEndObserver: NSObjectProtocol?
         var timeObserver: Any?
@@ -68,12 +163,16 @@ final class ShortDramaPlayerEngine {
         }
 
         func clearItemObservers() {
+            variantInspectTask?.cancel()
+            variantInspectTask = nil
             statusObservation?.invalidate()
             statusObservation = nil
             loadedRangesObservation?.invalidate()
             loadedRangesObservation = nil
             durationObservation?.invalidate()
             durationObservation = nil
+            presentationSizeObservation?.invalidate()
+            presentationSizeObservation = nil
             didTriggerSkipOutro = false
             pendingSeek = nil
             if let endObserver {
@@ -121,8 +220,28 @@ final class ShortDramaPlayerEngine {
     private(set) var bufferedTime: Double = 0
     private(set) var errorMessage: String?
 
+    private(set) var qualityPreference: VideoQualityPreference = .auto
+    private(set) var discoveredQualities: [DiscoveredVideoQuality] = []
+    private(set) var selectedVariantID: String?
+    private(set) var activeResolution: CGSize = .zero
+
+    var activeQualityShortLabel: String {
+        if let selectedVariantID,
+           let matched = discoveredQualities.first(where: { $0.id == selectedVariantID }) {
+            return matched.label
+        }
+        return qualityPreference.shortLabel
+    }
+
     var playbackRate: Float = 1.0 {
-        didSet { applyEffectiveRateToActivePlayer() }
+        didSet {
+            let clamped = min(max(0.5, playbackRate), 3.0)
+            if clamped != playbackRate {
+                playbackRate = clamped
+                return
+            }
+            applyEffectiveRateToActivePlayer()
+        }
     }
     var isBoostSpeedActive = false {
         didSet { applyEffectiveRateToActivePlayer() }
@@ -177,12 +296,14 @@ final class ShortDramaPlayerEngine {
 
     private(set) var slots: [Int: EpisodeSlot] = [:]
     private(set) var resolvedStreams: [Int: LegadoProvider.ResolvedVideoStream] = [:]
+    private(set) var recycledPlayers: [AVPlayer] = []
     private var episodePositions: [Int: Double] = [:]
     private var lookaheadResolveTasks: [Int: Task<Void, Never>] = [:]
     private var sessionEpoch = UUID()
     private var pendingResumeSeconds: Double?
     private var isPrivacyPaused = false
     private var wasPlayingBeforeInterruption = false
+    private var isAudioSessionConfigured = false
 
     // Audio session & PiP observers
     private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
@@ -198,13 +319,13 @@ final class ShortDramaPlayerEngine {
     init(
         makePlayer: @escaping @MainActor () -> AVPlayer = { AVPlayer() },
         makeAsset: @escaping @MainActor (LegadoProvider.ResolvedVideoStream) -> AVURLAsset = { stream in
-            if stream.headers.isEmpty {
-                return AVURLAsset(url: stream.url)
+            var options: [String: Any] = [
+                AVURLAssetPreferPreciseDurationAndTimingKey: false
+            ]
+            if !stream.headers.isEmpty {
+                options["AVURLAssetHTTPHeaderFieldsKey"] = stream.headers
             }
-            return AVURLAsset(
-                url: stream.url,
-                options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
-            )
+            return AVURLAsset(url: stream.url, options: options)
         }
     ) {
         self.makePlayer = makePlayer
@@ -306,8 +427,9 @@ final class ShortDramaPlayerEngine {
         evictOutOfWindowSlots(around: index)
 
         if forceRefetch {
-            slots[index]?.invalidate()
-            slots.removeValue(forKey: index)
+            if let oldSlot = slots.removeValue(forKey: index) {
+                recycleSlot(oldSlot)
+            }
             resolvedStreams.removeValue(forKey: index)
             episodePositions.removeValue(forKey: index)
         }
@@ -319,6 +441,14 @@ final class ShortDramaPlayerEngine {
         // Fast path: slot already preloaded (instant switch!)
         if let existingStream = slot.stream, let existingItem = slot.item, !slot.status.isFailed {
             activeStream = existingStream
+            discoveredQualities = []
+            selectedVariantID = nil
+            activeResolution = existingItem.presentationSize
+            applyQualitySettings(to: existingItem)
+            existingItem.preferredForwardBufferDuration = (existingItem.status == .readyToPlay)
+                ? Self.steadyStateActiveBufferDuration
+                : Self.fastStartActiveBufferDuration
+            inspectVariants(for: slot, asset: existingItem.asset)
             onActiveEpisodeCommitted?(index, existingStream)
 
             if slot.status == .ended {
@@ -375,10 +505,18 @@ final class ShortDramaPlayerEngine {
         if let existing = slots[index] {
             return existing
         }
-        let slot = EpisodeSlot(episodeIndex: index, player: makePlayer())
+        let player = recycledPlayers.popLast() ?? makePlayer()
+        let slot = EpisodeSlot(episodeIndex: index, player: player)
         installPlayerObservers(on: slot)
         slots[index] = slot
         return slot
+    }
+
+    private func recycleSlot(_ slot: EpisodeSlot) {
+        slot.invalidate()
+        if recycledPlayers.count < 3 {
+            recycledPlayers.append(slot.player)
+        }
     }
 
     private func evictOutOfWindowSlots(around center: Int) {
@@ -386,8 +524,9 @@ final class ShortDramaPlayerEngine {
         let maxKeep = min(max(0, episodeCount - 1), center + 1)
         let toRemove = slots.keys.filter { $0 < minKeep || $0 > maxKeep }
         for idx in toRemove {
-            slots[idx]?.invalidate()
-            slots.removeValue(forKey: idx)
+            if let evicted = slots.removeValue(forKey: idx) {
+                recycleSlot(evicted)
+            }
         }
         // Keep lookahead stream cache bounded around current index
         let streamKeepRange = max(0, center - 2)...min(max(0, episodeCount - 1), center + 3)
@@ -476,9 +615,12 @@ final class ShortDramaPlayerEngine {
 
         let asset = makeAsset(stream)
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = isActive ? 10.0 : 6.0
+        item.preferredForwardBufferDuration = isActive
+            ? Self.fastStartActiveBufferDuration
+            : Self.preloadedNeighborBufferDuration
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         item.audioTimePitchAlgorithm = .timeDomain
+        applyQualitySettings(to: item)
         slot.item = item
 
         slot.wantsAutoPlay = isActive && autoPlay
@@ -490,6 +632,10 @@ final class ShortDramaPlayerEngine {
 
         if isActive {
             activeStream = stream
+            discoveredQualities = []
+            selectedVariantID = nil
+            activeResolution = .zero
+            inspectVariants(for: slot, asset: asset)
             onActiveEpisodeCommitted?(slot.episodeIndex, stream)
             syncActiveState(from: slot)
             if autoPlay {
@@ -500,6 +646,92 @@ final class ShortDramaPlayerEngine {
         } else {
             // Keep adjacent slot paused at frame 0 so AVPlayer pre-decodes the first frame silently.
             slot.player.pause()
+        }
+    }
+
+    // MARK: - Video Quality Selection
+
+    func selectQualityPreference(_ preference: VideoQualityPreference) {
+        qualityPreference = preference
+        selectedVariantID = nil
+        applyQualitySettingsToAllSlots()
+    }
+
+    func selectDiscoveredQuality(_ variant: DiscoveredVideoQuality) {
+        selectedVariantID = variant.id
+        applyQualitySettingsToAllSlots()
+    }
+
+    private func applyQualitySettingsToAllSlots() {
+        for slot in slots.values {
+            if let item = slot.item {
+                applyQualitySettings(to: item)
+            }
+        }
+    }
+
+    private func applyQualitySettings(to item: AVPlayerItem) {
+        if let selectedVariantID,
+           let variant = discoveredQualities.first(where: { $0.id == selectedVariantID }) {
+            item.preferredPeakBitRate = variant.peakBitRate > 0 ? variant.peakBitRate * 1.05 : 0
+            item.preferredMaximumResolution = variant.resolutionSize
+        } else {
+            item.preferredPeakBitRate = qualityPreference.preferredPeakBitRate
+            item.preferredMaximumResolution = qualityPreference.preferredMaximumResolution
+        }
+    }
+
+    private func inspectVariants(for slot: EpisodeSlot, asset: AVAsset) {
+        slot.variantInspectTask?.cancel()
+        guard let urlAsset = asset as? AVURLAsset else { return }
+        let currentSession = sessionEpoch
+        let slotEpoch = slot.loadEpoch
+        let targetIndex = slot.episodeIndex
+
+        slot.variantInspectTask = Task.detached(priority: .utility) { [weak self] in
+            guard let rawVariants = try? await urlAsset.load(.variants), !rawVariants.isEmpty else { return }
+            let hasVideo = rawVariants.contains { $0.videoAttributes != nil }
+            let filtered = hasVideo ? rawVariants.filter { $0.videoAttributes != nil } : rawVariants
+
+            var bestByLabel: [String: DiscoveredVideoQuality] = [:]
+            for variant in filtered {
+                let size = variant.videoAttributes?.presentationSize ?? .zero
+                let width = Int(size.width.rounded())
+                let height = Int(size.height.rounded())
+                let bitRate = variant.peakBitRate ?? variant.averageBitRate ?? 0
+                let label = DiscoveredVideoQuality.labelForResolution(width: width, height: height, peakBitRate: bitRate)
+                let candidate = DiscoveredVideoQuality(
+                    id: "\(label)_\(width)x\(height)_\(Int(bitRate.rounded()))",
+                    label: label,
+                    width: width,
+                    height: height,
+                    peakBitRate: bitRate
+                )
+                if let existing = bestByLabel[label] {
+                    if candidate.peakBitRate > existing.peakBitRate {
+                        bestByLabel[label] = candidate
+                    }
+                } else {
+                    bestByLabel[label] = candidate
+                }
+            }
+
+            let sorted = bestByLabel.values.sorted {
+                let lhsShort = min($0.width, $0.height)
+                let rhsShort = min($1.width, $1.height)
+                if lhsShort != rhsShort { return lhsShort > rhsShort }
+                return $0.peakBitRate > $1.peakBitRate
+            }
+
+            await MainActor.run { [weak self] in
+                guard let self,
+                      !Task.isCancelled,
+                      self.sessionEpoch == currentSession,
+                      self.activeIndex == targetIndex,
+                      let liveSlot = self.slots[targetIndex],
+                      liveSlot.loadEpoch == slotEpoch else { return }
+                self.discoveredQualities = sorted
+            }
         }
     }
 
@@ -655,11 +887,16 @@ final class ShortDramaPlayerEngine {
     func teardown() {
         isPrivacyPaused = false
         wasPlayingBeforeInterruption = false
+        isAudioSessionConfigured = false
         pendingResumeSeconds = nil
         episodePositions.removeAll()
         invalidateAllSlots(clearStreams: true)
+        recycledPlayers.removeAll()
         stopPiP()
         activeStream = nil
+        discoveredQualities = []
+        selectedVariantID = nil
+        activeResolution = .zero
         isPlaying = false
         isBuffering = false
         isBoostSpeedActive = false
@@ -739,6 +976,7 @@ final class ShortDramaPlayerEngine {
                 case .playing:
                     liveSlot.status = .playing
                     liveSlot.isFirstFrameReady = true
+                    liveSlot.item?.preferredForwardBufferDuration = ShortDramaPlayerEngine.steadyStateActiveBufferDuration
                 case .waitingToPlayAtSpecifiedRate:
                     if liveSlot.status != .ended && liveSlot.status != .paused {
                         liveSlot.status = .buffering
@@ -811,6 +1049,25 @@ final class ShortDramaPlayerEngine {
                 if engine.activeIndex == slotIndex {
                     engine.bufferedTime = liveSlot.bufferedTime
                 }
+            }
+        }
+    }
+
+    private nonisolated static func observeItemPresentationSize(
+        _ item: AVPlayerItem,
+        slotIndex: Int,
+        epoch: UUID,
+        engine: ShortDramaPlayerEngine
+    ) -> NSKeyValueObservation {
+        item.observe(\.presentationSize, options: [.initial, .new]) { [weak engine] observedItem, _ in
+            let size = observedItem.presentationSize
+            guard size.width > 0, size.height > 0 else { return }
+            Task { @MainActor [weak engine] in
+                guard let engine,
+                      let liveSlot = engine.slots[slotIndex],
+                      liveSlot.loadEpoch == epoch,
+                      engine.activeIndex == slotIndex else { return }
+                engine.activeResolution = size
             }
         }
     }
@@ -917,6 +1174,7 @@ final class ShortDramaPlayerEngine {
         )
         slot.durationObservation = Self.observeItemDuration(item, slotIndex: slotIndex, epoch: epoch, engine: self)
         slot.loadedRangesObservation = Self.observeItemLoadedRanges(item, slotIndex: slotIndex, epoch: epoch, engine: self)
+        slot.presentationSizeObservation = Self.observeItemPresentationSize(item, slotIndex: slotIndex, epoch: epoch, engine: self)
 
         slot.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -978,6 +1236,7 @@ final class ShortDramaPlayerEngine {
                     guard shouldRestore, !self.isPrivacyPaused, let optionsRaw else { return }
                     let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
                     if options.contains(.shouldResume) {
+                        self.isAudioSessionConfigured = false
                         self.play()
                     }
                 @unknown default:
@@ -1003,6 +1262,8 @@ final class ShortDramaPlayerEngine {
     }
 
     private func configurePlaybackAudioSession() {
+        guard !isAudioSessionConfigured else { return }
+        isAudioSessionConfigured = true
         TTSAudioSession.sharedQueue.async {
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])

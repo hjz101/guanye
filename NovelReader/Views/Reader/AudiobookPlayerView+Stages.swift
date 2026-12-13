@@ -75,7 +75,7 @@ extension AudiobookPlayerView {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 14)
+                    TTSWaveformView(isPlaying: player.isPlaying && audiobookTOCSnapshot == nil, color: palette.accent, height: 14)
 
                     Text(
                         player.isLoadingChapter
@@ -183,7 +183,9 @@ extension AudiobookPlayerView {
                                     .font(.caption2)
                                     .foregroundStyle(palette.inkMuted)
                                 Spacer()
-                                Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
+                                let totalParagraphs = max(1, player.paragraphs.count)
+                                let currentPara = min(max(0, player.currentParagraphIndex), totalParagraphs - 1)
+                                Text("第 \(currentPara + 1) / \(totalParagraphs) 段")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(palette.inkMuted)
                             }

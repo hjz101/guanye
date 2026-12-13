@@ -70,6 +70,51 @@ final class ReaderTOCAndCacheTests: XCTestCase {
         XCTAssertFalse(rows[1].isCached(overrideIndices: [9]), "Cache overrides use array positions")
     }
 
+    func testAudiobookTOCSnapshotCapturesCachedPositionsWithoutLivePlayerState() {
+        let chapters = [
+            Chapter(index: 11, title: "第一集"),
+            Chapter(index: 27, title: "第二集"),
+            Chapter(index: 43, title: "第三集")
+        ]
+        let snapshot = AudiobookTOCSnapshot(
+            chapters: chapters,
+            currentChapterIndex: 1,
+            cachedEpisodeIndices: [11, 43],
+            isAudioStreamMode: true,
+            isLocalAudio: false
+        )
+
+        XCTAssertEqual(snapshot.currentChapterIndex, 1)
+        XCTAssertEqual(snapshot.cachedIndicesOverride, [0, 2])
+        XCTAssertTrue(snapshot.isAudioStreamMode)
+        XCTAssertEqual(snapshot.entries, [
+            ReaderTOCView.ChapterEntry(position: 0, title: "第一集", isCached: true),
+            ReaderTOCView.ChapterEntry(position: 1, title: "第二集", isCached: false),
+            ReaderTOCView.ChapterEntry(position: 2, title: "第三集", isCached: true)
+        ])
+
+        // The sheet's snapshot must not change when the player later discovers
+        // another cached episode while playback continues in the background.
+        var laterCachedIndices = snapshot.cachedEpisodeIndices
+        laterCachedIndices.insert(27)
+        XCTAssertFalse(snapshot.cachedIndicesOverride.contains(1))
+        XCTAssertFalse(snapshot.entries[1].isCached)
+
+        // Filtering and reversing pure value entries preserves original positions.
+        let filtered = ReaderTOCView.filteredEntries(snapshot.entries, query: "集", isReversed: true)
+        XCTAssertEqual(filtered.map(\.position), [2, 1, 0])
+
+        // Local audio marks every episode cached without touching chapter text faults.
+        let localSnapshot = AudiobookTOCSnapshot(
+            chapters: chapters,
+            currentChapterIndex: 0,
+            cachedEpisodeIndices: [],
+            isAudioStreamMode: true,
+            isLocalAudio: true
+        )
+        XCTAssertTrue(localSnapshot.entries.allSatisfy(\.isCached))
+    }
+
     func testIntegratedNotesAreBookScopedAndJumpToTheirChapterAndParagraph() async throws {
         let suite = "toc-notes.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -138,4 +138,95 @@ final class ShortDramaPlayerEngineTests: XCTestCase {
         XCTAssertTrue(ShortDramaPlayerEngine.shouldTriggerSkipOutro(currentTime: 75, duration: 90, skipOutroSeconds: 15))
         XCTAssertFalse(ShortDramaPlayerEngine.shouldTriggerSkipOutro(currentTime: 10, duration: 15, skipOutroSeconds: 15))
     }
+
+    func testQualityPreferenceBitrateAndResolutionCeilingsApplyToSlots() async throws {
+        let engine = ShortDramaPlayerEngine(
+            makePlayer: { AVPlayer() },
+            makeAsset: { AVURLAsset(url: $0.url) }
+        )
+
+        engine.configure(episodeCount: 3, initialIndex: 0) { index in
+            self.makeStream(index)
+        }
+
+        engine.selectQualityPreference(.hd720)
+        engine.activateEpisode(at: 0, autoPlay: false)
+        try await Task.sleep(for: .milliseconds(120))
+
+        let activeItem = try XCTUnwrap(engine.slots[0]?.item)
+        let nextItem = try XCTUnwrap(engine.slots[1]?.item)
+        XCTAssertEqual(activeItem.preferredPeakBitRate, VideoQualityPreference.hd720.preferredPeakBitRate, accuracy: 0.1)
+        XCTAssertEqual(activeItem.preferredMaximumResolution, VideoQualityPreference.hd720.preferredMaximumResolution)
+        XCTAssertEqual(nextItem.preferredPeakBitRate, VideoQualityPreference.hd720.preferredPeakBitRate, accuracy: 0.1)
+        XCTAssertEqual(engine.activeQualityShortLabel, "720P")
+
+        engine.selectQualityPreference(.fluent360)
+        XCTAssertEqual(activeItem.preferredPeakBitRate, VideoQualityPreference.fluent360.preferredPeakBitRate, accuracy: 0.1)
+        XCTAssertEqual(activeItem.preferredMaximumResolution, VideoQualityPreference.fluent360.preferredMaximumResolution)
+        XCTAssertEqual(nextItem.preferredMaximumResolution, VideoQualityPreference.fluent360.preferredMaximumResolution)
+        XCTAssertEqual(engine.activeQualityShortLabel, "360P")
+
+        engine.selectQualityPreference(.auto)
+        XCTAssertEqual(activeItem.preferredPeakBitRate, 0, accuracy: 0.1)
+        XCTAssertEqual(activeItem.preferredMaximumResolution, .zero)
+        XCTAssertEqual(engine.activeQualityShortLabel, "自动")
+
+        engine.teardown()
+    }
+
+    func testFastStartBufferDurationAndPlayerRecyclingPool() async throws {
+        var createdPlayers = 0
+        let engine = ShortDramaPlayerEngine(
+            makePlayer: {
+                createdPlayers += 1
+                return AVPlayer()
+            },
+            makeAsset: { AVURLAsset(url: $0.url) }
+        )
+
+        engine.configure(episodeCount: 6, initialIndex: 0) { index in
+            self.makeStream(index)
+        }
+
+        engine.activateEpisode(at: 0, autoPlay: false)
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertEqual(
+            engine.slots[0]?.item?.preferredForwardBufferDuration ?? 0,
+            ShortDramaPlayerEngine.fastStartActiveBufferDuration,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            engine.slots[1]?.item?.preferredForwardBufferDuration ?? 0,
+            ShortDramaPlayerEngine.preloadedNeighborBufferDuration,
+            accuracy: 0.01
+        )
+
+        // Swipe sequentially across 5 episodes; evicted AVPlayers should be recycled so total allocations stay <= 3
+        for idx in 1...4 {
+            engine.activateEpisode(at: idx, autoPlay: false)
+            try await Task.sleep(for: .milliseconds(80))
+        }
+
+        XCTAssertLessThanOrEqual(createdPlayers, 3, "AVPlayer pool should recycle evicted players across swipes")
+
+        engine.teardown()
+        XCTAssertTrue(engine.recycledPlayers.isEmpty)
+    }
+
+    func testExtendedPlaybackRateClamping() {
+        let engine = ShortDramaPlayerEngine()
+
+        engine.playbackRate = 0.2
+        XCTAssertEqual(engine.playbackRate, 0.5, accuracy: 0.001)
+
+        engine.playbackRate = 2.5
+        XCTAssertEqual(engine.playbackRate, 2.5, accuracy: 0.001)
+
+        engine.playbackRate = 3.0
+        XCTAssertEqual(engine.playbackRate, 3.0, accuracy: 0.001)
+
+        engine.playbackRate = 4.0
+        XCTAssertEqual(engine.playbackRate, 3.0, accuracy: 0.001)
+    }
 }

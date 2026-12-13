@@ -241,14 +241,11 @@ struct ThemeAssetLibraryView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 13, weight: .semibold))
                         Text("导入素材")
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 34)
-                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
                 .accessibilityLabel("导入主题素材")
             }

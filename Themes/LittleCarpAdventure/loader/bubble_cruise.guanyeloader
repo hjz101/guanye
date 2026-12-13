@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "name": "泡泡巡游",
+  "author": "观页主题创作",
+  "kind": "htmlBundle",
+  "htmlContent": "<style>html,body{margin:0;width:100%;height:100%;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden}.school{width:80%;height:80%;animation:swim 1.5s ease-in-out infinite}.bubble{transform-origin:center;animation:pop 1.5s ease-out infinite}@keyframes swim{0%,100%{transform:translateX(-3px)}50%{transform:translateX(3px)}}@keyframes pop{0%{opacity:.2;transform:scale(.6)}55%{opacity:.95;transform:scale(1)}100%{opacity:.2;transform:scale(.7)}}</style><svg class='school' viewBox='0 0 64 64' fill='none'><path d='M22 32 8 21q3 11 0 22l14-11Z' fill='var(--accent)' opacity='.62'/><ellipse cx='35' cy='32' rx='21' ry='14' fill='var(--accent)' opacity='.9'/><circle cx='43' cy='29' r='2.4' fill='var(--bg)'/><circle cx='44' cy='29' r='1.2' fill='var(--ink)'/><path d='M25 20q8-9 15 0M25 44q8 8 15 0' stroke='var(--ink)' stroke-width='2' stroke-linecap='round' opacity='.55'/><circle class='bubble' cx='14' cy='12' r='3' stroke='var(--accent)'/><circle class='bubble' cx='52' cy='16' r='2' stroke='var(--accent)' style='animation-delay:.5s'/><circle class='bubble' cx='54' cy='48' r='3' stroke='var(--accent)' style='animation-delay:.9s'/></svg>"
+}

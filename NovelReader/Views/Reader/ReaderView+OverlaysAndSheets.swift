@@ -24,22 +24,18 @@ extension ReaderView {
                     hudOverlay(vm: vm)
                         .transition(.opacity)
                 } else if ttsPlayer.isActive {
-                    VStack {
-                        Spacer()
-                        TTSMiniPlayerBar(
-                            player: ttsPlayer,
-                            onExpand: {
-                                showAudioPlayer = true
-                            },
-                            onClose: {
-                                ttsPlayer.stop()
-                                syncVolumeMonitor(vm: vm)
-                            }
-                        )
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 12)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    TTSFloatingReaderOrb(
+                        player: ttsPlayer,
+                        palette: palette,
+                        onExpandFullPlayer: {
+                            showAudioPlayer = true
+                        },
+                        onClose: {
+                            ttsPlayer.stop()
+                            syncVolumeMonitor(vm: vm)
+                        }
+                    )
+                    .transition(.opacity)
                 } else if isAutoPaging {
                     ReaderAutoPageControlPill(
                         palette: palette,

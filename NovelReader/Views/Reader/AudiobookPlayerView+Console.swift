@@ -1,111 +1,23 @@
 import SwiftUI
 
 extension AudiobookPlayerView {
+    func presentAudioTOC() {
+        guard !player.chapters.isEmpty else { return }
+        audiobookTOCSnapshot = AudiobookTOCSnapshot(
+            chapters: player.chapters,
+            currentChapterIndex: player.currentChapterIndex,
+            cachedEpisodeIndices: player.cachedEpisodeIndices,
+            isAudioStreamMode: player.isAudioStreamMode,
+            isLocalAudio: player.activeBook?.sourceType == .localAudio
+        )
+    }
+
     // MARK: - Bottom Control Console
 
     var bottomConsole: some View {
         VStack(spacing: 16) {
-            // Progress Slider (Real Time Scrubber for Audio Streams vs Paragraph Scrubber for TTS)
-            VStack(spacing: 6) {
-                if let anchor = player.lastSeekAnchor {
-                    HStack {
-                        Spacer()
-                        Button {
-                            player.undoLastSeek()
-                        } label: {
-                            Label(
-                                anchor.isAudioStream
-                                    ? "回到刚才 \(LocalAudioProvider.formatDuration(anchor.seconds))"
-                                    : "回到刚才位置",
-                                systemImage: "arrow.uturn.backward"
-                            )
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(palette.accent.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                if player.isAudioStreamMode {
-                    let maxDur = max(1, player.audioDuration)
-                    Slider(
-                        value: Binding(
-                            get: {
-                                let raw = isScrubbing ? scrubbingValue : player.audioCurrentTime
-                                return raw.isFinite ? min(max(0, raw), maxDur) : 0
-                            },
-                            set: { newVal in
-                                scrubbingValue = newVal
-                            }
-                        ),
-                        in: 0...maxDur,
-                        onEditingChanged: { editing in
-                            if editing {
-                                scrubbingValue = player.audioCurrentTime
-                                isScrubbing = true
-                            } else {
-                                let target = scrubbingValue
-                                isScrubbing = false
-                                player.seekAudio(to: target)
-                            }
-                        }
-                    )
-                    .tint(palette.accent)
-                    .disabled(player.audioDuration <= 0 || player.isLoadingChapter)
-
-                    HStack {
-                        Text(LocalAudioProvider.formatDuration(isScrubbing ? scrubbingValue : player.audioCurrentTime))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.inkMuted)
-                        Spacer()
-                        Text(player.audioDuration > 0 ? player.formattedAudioDuration : "--:--")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                } else {
-                    let maxPara = Double(max(1, paragraphCount - 1))
-                    Slider(
-                        value: Binding(
-                            get: {
-                                let raw = isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
-                                return raw.isFinite ? min(max(0, raw), maxPara) : 0
-                            },
-                            set: { newVal in
-                                scrubbingValue = newVal
-                            }
-                        ),
-                        in: 0...maxPara,
-                        step: 1,
-                        onEditingChanged: { editing in
-                            if editing {
-                                scrubbingValue = Double(player.currentParagraphIndex)
-                                isScrubbing = true
-                            } else {
-                                let target = min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
-                                isScrubbing = false
-                                if target != player.currentParagraphIndex {
-                                    player.jumpToParagraph(target)
-                                }
-                            }
-                        }
-                    )
-                    .tint(palette.accent)
-                    .disabled(player.paragraphs.count <= 1 || player.isLoadingChapter)
-
-                    HStack {
-                        Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.inkMuted)
-                        Spacer()
-                        Text("\(displayedPercent)% · \(player.selectedVoiceDisplayName)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                }
-            }
+            // Isolated 250ms playback scrubber so periodic ticks never invalidate AudiobookPlayerView or its TOC sheet.
+            AudiobookProgressScrubberView(palette: palette)
 
             // 5-Key Primary Transport
             HStack(spacing: 0) {
@@ -297,7 +209,7 @@ extension AudiobookPlayerView {
                     label: player.isAudioStreamMode ? "剧集" : "目录",
                     isHighlighted: false
                 ) {
-                    showTOCSheet = true
+                    presentAudioTOC()
                 }
                 .disabled(player.chapters.isEmpty)
                 .opacity(player.chapters.isEmpty ? 0.45 : 1)
@@ -357,5 +269,135 @@ extension AudiobookPlayerView {
                     lineWidth: palette.cardBorderWidth
                 )
         )
+    }
+}
+
+/// Isolated playback progress scrubber so 250 ms `audioCurrentTime` ticks only
+/// re-render the slider/time labels and never invalidate `AudiobookPlayerView`
+/// or its presented TOC sheet.
+private struct AudiobookProgressScrubberView: View {
+    @Environment(TTSPlayer.self) private var player
+
+    let palette: AppSkinPalette
+
+    @State private var isScrubbing = false
+    @State private var scrubbingValue: Double = 0
+
+    private var paragraphCount: Int {
+        max(1, player.paragraphs.count)
+    }
+
+    private var displayedParagraphIndex: Int {
+        if isScrubbing {
+            return min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
+        }
+        return min(max(0, player.currentParagraphIndex), paragraphCount - 1)
+    }
+
+    private var displayedPercent: Int {
+        Int((Double(displayedParagraphIndex + 1) / Double(paragraphCount) * 100.0).rounded())
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let anchor = player.lastSeekAnchor {
+                HStack {
+                    Spacer()
+                    Button {
+                        player.undoLastSeek()
+                    } label: {
+                        Label(
+                            anchor.isAudioStream
+                                ? "回到刚才 \(LocalAudioProvider.formatDuration(anchor.seconds))"
+                                : "回到刚才位置",
+                            systemImage: "arrow.uturn.backward"
+                        )
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if player.isAudioStreamMode {
+                let maxDur = max(1, player.audioDuration)
+                Slider(
+                    value: Binding(
+                        get: {
+                            let raw = isScrubbing ? scrubbingValue : player.audioCurrentTime
+                            return raw.isFinite ? min(max(0, raw), maxDur) : 0
+                        },
+                        set: { newVal in
+                            scrubbingValue = newVal
+                        }
+                    ),
+                    in: 0...maxDur,
+                    onEditingChanged: { editing in
+                        if editing {
+                            scrubbingValue = player.audioCurrentTime
+                            isScrubbing = true
+                        } else {
+                            let target = scrubbingValue
+                            isScrubbing = false
+                            player.seekAudio(to: target)
+                        }
+                    }
+                )
+                .tint(palette.accent)
+                .disabled(player.audioDuration <= 0 || player.isLoadingChapter)
+
+                HStack {
+                    Text(LocalAudioProvider.formatDuration(isScrubbing ? scrubbingValue : player.audioCurrentTime))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text(player.audioDuration > 0 ? player.formattedAudioDuration : "--:--")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                }
+            } else {
+                let maxPara = Double(max(1, paragraphCount - 1))
+                Slider(
+                    value: Binding(
+                        get: {
+                            let raw = isScrubbing ? scrubbingValue : Double(player.currentParagraphIndex)
+                            return raw.isFinite ? min(max(0, raw), maxPara) : 0
+                        },
+                        set: { newVal in
+                            scrubbingValue = newVal
+                        }
+                    ),
+                    in: 0...maxPara,
+                    step: 1,
+                    onEditingChanged: { editing in
+                        if editing {
+                            scrubbingValue = Double(player.currentParagraphIndex)
+                            isScrubbing = true
+                        } else {
+                            let target = min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
+                            isScrubbing = false
+                            if target != player.currentParagraphIndex {
+                                player.jumpToParagraph(target)
+                            }
+                        }
+                    }
+                )
+                .tint(palette.accent)
+                .disabled(player.paragraphs.count <= 1 || player.isLoadingChapter)
+
+                HStack {
+                    Text("第 \(displayedParagraphIndex + 1) / \(paragraphCount) 段")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text("\(displayedPercent)% · \(player.selectedVoiceDisplayName)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+        }
     }
 }

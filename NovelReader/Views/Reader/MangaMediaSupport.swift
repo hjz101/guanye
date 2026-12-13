@@ -71,6 +71,7 @@ final class MangaImageCache: @unchecked Sendable {
     private var chapterImages: [String: [LegadoProvider.ResolvedMangaImage]] = [:]
     private var ownershipURL: URL { disk.directory.appendingPathComponent(".book-ownership.json") }
     private var chaptersURL: URL { disk.directory.appendingPathComponent(".book-chapters.json") }
+    private var memoryWarningObserver: NSObjectProtocol?
 
     init(directory: URL? = nil, session: URLSession = .shared) {
         self.session = session
@@ -87,6 +88,23 @@ final class MangaImageCache: @unchecked Sendable {
            let saved = try? JSONDecoder().decode([String: Set<String>].self, from: data) { owners = saved }
         if let data = try? Data(contentsOf: chaptersURL),
            let saved = try? JSONDecoder().decode([String: [LegadoProvider.ResolvedMangaImage]].self, from: data) { chapterImages = saved }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.trimMemoryCache()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func trimMemoryCache() {
+        memory.removeAllObjects()
     }
 
     private func request(for item: LegadoProvider.ResolvedMangaImage) -> URLRequest {

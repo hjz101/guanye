@@ -153,3 +153,233 @@ private struct TTSMiniPlayerSubtitleView: View {
         .lineLimit(1)
     }
 }
+
+/// Pure geometry helper for edge-snapping and safe-bounds clamping of the floating reader TTS orb.
+enum TTSFloatingOrbGeometry {
+    static let orbSize: CGFloat = 44
+    static let horizontalInset: CGFloat = 12
+    static let verticalTopMargin: CGFloat = 72
+    static let verticalBottomMargin: CGFloat = 24
+    static let defaultYRatio: CGFloat = 0.82
+
+    static func verticalBounds(in height: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
+        let half = orbSize / 2
+        let minY = min(height / 2, verticalTopMargin + half)
+        let maxY = max(minY, height - verticalBottomMargin - half)
+        return (minY, maxY)
+    }
+
+    static func centerPosition(in size: CGSize, isLeadingEdge: Bool, yRatio: CGFloat) -> CGPoint {
+        let half = orbSize / 2
+        let minX = horizontalInset + half
+        let maxX = max(minX, size.width - horizontalInset - half)
+        let x = isLeadingEdge ? minX : maxX
+        let (minY, maxY) = verticalBounds(in: size.height)
+        let clampedRatio = min(max(yRatio, 0), 1)
+        let y = minY + (maxY - minY) * clampedRatio
+        return CGPoint(x: x, y: y)
+    }
+
+    static func clampedPoint(_ point: CGPoint, in size: CGSize) -> CGPoint {
+        let half = orbSize / 2
+        let minX = horizontalInset + half
+        let maxX = max(minX, size.width - horizontalInset - half)
+        let (minY, maxY) = verticalBounds(in: size.height)
+        return CGPoint(
+            x: min(max(point.x, minX), maxX),
+            y: min(max(point.y, minY), maxY)
+        )
+    }
+
+    static func snappedEdgeAndRatio(for point: CGPoint, in size: CGSize) -> (isLeadingEdge: Bool, yRatio: CGFloat) {
+        let isLeadingEdge = point.x < size.width / 2
+        let (minY, maxY) = verticalBounds(in: size.height)
+        let clampedY = min(max(point.y, minY), maxY)
+        let span = maxY - minY
+        let ratio = span > 0 ? (clampedY - minY) / span : defaultYRatio
+        return (isLeadingEdge, min(max(ratio, 0), 1))
+    }
+}
+
+/// Compact 44×44pt Liquid Glass floating orb for ReaderView that stays out of the way of novel text.
+/// Drag to snap to the left/right edge, single-tap to expand into the full TTSMiniPlayerBar (auto-collapses after 4s),
+/// or long-press to toggle play/pause directly.
+struct TTSFloatingReaderOrb: View {
+    @Bindable var player: TTSPlayer
+    let palette: AppSkinPalette
+    let onExpandFullPlayer: () -> Void
+    let onClose: () -> Void
+
+    @AppStorage("reader.ttsOrb.isLeadingEdge") private var isLeadingEdge: Bool = false
+    @AppStorage("reader.ttsOrb.yRatio") private var yRatio: Double = Double(TTSFloatingOrbGeometry.defaultYRatio)
+
+    @State private var isExpanded: Bool = false
+    @State private var dragTranslation: CGSize = .zero
+    @State private var isDragging: Bool = false
+    @State private var autoCollapseTask: Task<Void, Never>?
+
+    var body: some View {
+        ZStack {
+            if isExpanded {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        collapseToOrb()
+                    }
+
+                VStack {
+                    Spacer()
+                    TTSMiniPlayerBar(
+                        player: player,
+                        onExpand: {
+                            cancelAutoCollapse()
+                            isExpanded = false
+                            onExpandFullPlayer()
+                        },
+                        onClose: {
+                            cancelAutoCollapse()
+                            isExpanded = false
+                            onClose()
+                        }
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                GeometryReader { proxy in
+                    let restPoint = TTSFloatingOrbGeometry.centerPosition(
+                        in: proxy.size,
+                        isLeadingEdge: isLeadingEdge,
+                        yRatio: CGFloat(yRatio)
+                    )
+                    let activePoint = isDragging
+                        ? TTSFloatingOrbGeometry.clampedPoint(
+                            CGPoint(
+                                x: restPoint.x + dragTranslation.width,
+                                y: restPoint.y + dragTranslation.height
+                            ),
+                            in: proxy.size
+                        )
+                        : restPoint
+
+                    orbContent
+                        .position(activePoint)
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { value in
+                                    isDragging = true
+                                    dragTranslation = value.translation
+                                }
+                                .onEnded { value in
+                                    let predicted = CGPoint(
+                                        x: restPoint.x + value.predictedEndTranslation.width * 0.35 + value.translation.width * 0.65,
+                                        y: restPoint.y + value.translation.height
+                                    )
+                                    let snapped = TTSFloatingOrbGeometry.snappedEdgeAndRatio(for: predicted, in: proxy.size)
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                                        isLeadingEdge = snapped.isLeadingEdge
+                                        yRatio = Double(snapped.yRatio)
+                                        dragTranslation = .zero
+                                        isDragging = false
+                                    }
+                                }
+                        )
+                }
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isExpanded)
+        .onChange(of: player.isPlaying) { _, _ in
+            if isExpanded {
+                scheduleAutoCollapse()
+            }
+        }
+        .onChange(of: player.isActive) { _, active in
+            if !active {
+                cancelAutoCollapse()
+                isExpanded = false
+            }
+        }
+        .onDisappear {
+            cancelAutoCollapse()
+        }
+    }
+
+    private var orbContent: some View {
+        ZStack {
+            if player.isLoadingChapter {
+                ProgressView()
+                    .tint(palette.accent)
+                    .scaleEffect(0.75)
+            } else {
+                TTSWaveformView(
+                    isPlaying: player.isPlaying,
+                    color: player.isPlaying ? palette.accent : palette.inkSecondary,
+                    height: 15
+                )
+            }
+        }
+        .frame(width: TTSFloatingOrbGeometry.orbSize, height: TTSFloatingOrbGeometry.orbSize)
+        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+        .overlay(
+            Circle()
+                .strokeBorder(
+                    palette.accent.opacity(player.isPlaying ? 0.35 : 0.14),
+                    lineWidth: 1
+                )
+        )
+        .shadow(
+            color: palette.shelfShadow,
+            radius: isDragging ? 14 : 8,
+            y: isDragging ? 6 : 3
+        )
+        .scaleEffect(isDragging ? 1.08 : 1.0)
+        .contentShape(Circle())
+        .onTapGesture {
+            expandToBar()
+        }
+        .onLongPressGesture(minimumDuration: 0.45) {
+            togglePlayPauseWithHaptic()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(player.isPlaying ? "正在听书，点击展开控制条，长按暂停" : "听书已暂停，点击展开控制条，长按继续播放")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func expandToBar() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            isExpanded = true
+        }
+        scheduleAutoCollapse()
+    }
+
+    private func collapseToOrb() {
+        cancelAutoCollapse()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            isExpanded = false
+        }
+    }
+
+    private func togglePlayPauseWithHaptic() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        player.togglePlayPause()
+    }
+
+    private func scheduleAutoCollapse() {
+        autoCollapseTask?.cancel()
+        autoCollapseTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                isExpanded = false
+            }
+        }
+    }
+
+    private func cancelAutoCollapse() {
+        autoCollapseTask?.cancel()
+        autoCollapseTask = nil
+    }
+}

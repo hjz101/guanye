@@ -8,6 +8,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case texture
     case icon
     case svg
+    case css
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .texture: return "底纹"
         case .icon: return "图标"
         case .svg: return "SVG 装饰"
+        case .css: return "CSS 样式"
         }
     }
 
@@ -26,6 +28,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .texture: return "卡片与纸张底纹"
         case .icon: return "自定义图标"
         case .svg: return "SVG 装饰与角花"
+        case .css: return "CSS 样式片段"
         }
     }
 
@@ -35,6 +38,7 @@ enum ThemeAssetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .texture: return "square.grid.3x3.fill"
         case .icon: return "app.grid"
         case .svg: return "scribble.variable"
+        case .css: return "chevron.left.forwardslash.chevron.right"
         }
     }
 }
@@ -90,6 +94,10 @@ struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
     var filename: String?
     /// Sanitized raw `<svg ...>...</svg>` XML (used by `.svg`).
     var svgContent: String?
+    /// Raw CSS stylesheet text (used by `.css`).
+    var cssContent: String?
+    /// Optional `ReaderCSSScope.rawValue` hint (`.chapter-title` / `.comment-bubble` / `.god-comment`).
+    var cssScopeRaw: String?
     var createdAt: Date
     /// True for read-only built-in starter SVG vectors.
     var isBuiltIn: Bool
@@ -98,12 +106,27 @@ struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
     /// Optional explicit group name (`"__standalone__"` forces standalone even if `name` contains `" · "`).
     var groupName: String?
 
+    var cssScope: ReaderCSSScope? {
+        cssScopeRaw.flatMap(ReaderCSSScope.init(rawValue:))
+    }
+
+    var cssScopeLabel: String {
+        switch cssScope {
+        case .chapterTitle: return "章节标题"
+        case .commentBubble: return "段评气泡"
+        case .godComment: return "神评卡片"
+        case nil: return "通用 CSS"
+        }
+    }
+
     init(
         id: UUID = UUID(),
         kind: ThemeAssetKind,
         name: String,
         filename: String? = nil,
         svgContent: String? = nil,
+        cssContent: String? = nil,
+        cssScopeRaw: String? = nil,
         createdAt: Date = Date(),
         isBuiltIn: Bool = false,
         sourcePackID: String? = nil,
@@ -114,6 +137,8 @@ struct ThemeLibraryAsset: Identifiable, Codable, Hashable, Sendable {
         self.name = name
         self.filename = filename
         self.svgContent = svgContent
+        self.cssContent = cssContent
+        self.cssScopeRaw = cssScopeRaw
         self.createdAt = createdAt
         self.isBuiltIn = isBuiltIn
         self.sourcePackID = sourcePackID
@@ -331,6 +356,9 @@ extension ThemeAssetStore {
             if asset.kind == .svg {
                 return !(asset.svgContent?.isEmpty ?? true)
             }
+            if asset.kind == .css {
+                return !(asset.cssContent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            }
             guard let name = asset.filename else { return false }
             return fileManager.fileExists(atPath: directoryURL.appendingPathComponent(name).path)
         }
@@ -426,6 +454,64 @@ extension ThemeAssetStore {
             kind: .svg,
             name: finalName,
             svgContent: cleaned,
+            sourcePackID: sourcePackID,
+            groupName: groupName
+        )
+        items.insert(asset, at: 0)
+        try saveManifestLocked(items)
+        return asset
+    }
+
+    @discardableResult
+    func saveLibraryCSS(
+        name: String,
+        rawCSS: String,
+        scope: ReaderCSSScope? = nil,
+        sourcePackID: String? = nil,
+        groupName: String? = nil
+    ) throws -> ThemeLibraryAsset {
+        let cleaned = rawCSS.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            throw NSError(
+                domain: "ThemeAssetLibrary",
+                code: 11,
+                userInfo: [NSLocalizedDescriptionKey: "CSS 内容为空，无法入库"]
+            )
+        }
+        guard cleaned.utf8.count <= 65_536 else {
+            throw NSError(
+                domain: "ThemeAssetLibrary",
+                code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "CSS 体积超过 64KB 限制"]
+            )
+        }
+        let parsed = ReaderCSSStyleSheet.parse(cleaned, defaultScope: scope ?? .chapterTitle)
+        guard !parsed.rules.isEmpty else {
+            throw NSError(
+                domain: "ThemeAssetLibrary",
+                code: 13,
+                userInfo: [NSLocalizedDescriptionKey: "未在 CSS 中解析到有效样式规则"]
+            )
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmedName.isEmpty ? defaultAssetName(for: .css) : trimmedName
+
+        libraryLock.lock()
+        defer { libraryLock.unlock() }
+        var items = loadManifestLocked()
+        if let idx = items.firstIndex(where: { $0.kind == .css && $0.cssContent == cleaned }) {
+            if items[idx].groupName == nil, let groupName, !groupName.isEmpty {
+                items[idx].groupName = groupName
+                items[idx].sourcePackID = sourcePackID
+                try? saveManifestLocked(items)
+            }
+            return items[idx]
+        }
+        let asset = ThemeLibraryAsset(
+            kind: .css,
+            name: finalName,
+            cssContent: cleaned,
+            cssScopeRaw: scope?.rawValue,
             sourcePackID: sourcePackID,
             groupName: groupName
         )
@@ -594,6 +680,33 @@ extension ThemeAssetStore {
                 }
             }
         }
+        let cssEntries: [(String?, ReaderCSSScope, String)] = [
+            (pack.chapterTitleCSS, .chapterTitle, "\(pack.name) · 章节标题 CSS"),
+            (pack.commentBubbleCSS, .commentBubble, "\(pack.name) · 段评气泡 CSS"),
+            (pack.godCommentCSS, .godComment, "\(pack.name) · 神评卡片 CSS")
+        ]
+        let existingCSS = Set(libraryAssets(kind: .css, includeBuiltInSVG: false).compactMap(\.cssContent))
+        for (rawCSS, scope, label) in cssEntries {
+            guard let trimmed = rawCSS?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { continue }
+            if !existingCSS.contains(trimmed),
+               (try? saveLibraryCSS(
+                   name: label,
+                   rawCSS: trimmed,
+                   scope: scope,
+                   sourcePackID: pack.id,
+                   groupName: pack.name
+               )) != nil {
+                added += 1
+            } else if existingCSS.contains(trimmed) {
+                _ = try? saveLibraryCSS(
+                    name: label,
+                    rawCSS: trimmed,
+                    scope: scope,
+                    sourcePackID: pack.id,
+                    groupName: pack.name
+                )
+            }
+        }
         return added
     }
 
@@ -606,6 +719,7 @@ extension ThemeAssetStore {
         case .texture: return "底纹 \(stamp)"
         case .icon: return "图标 \(stamp)"
         case .svg: return "SVG 装饰 \(stamp)"
+        case .css: return "CSS 样式 \(stamp)"
         }
     }
 }

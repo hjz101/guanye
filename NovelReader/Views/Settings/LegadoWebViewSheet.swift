@@ -95,8 +95,10 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = request.makeWebConfiguration()
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = LegadoNetwork.defaultUserAgent
+        let parsed = LegadoBrowserRequest.parseURLSpec(request.url)
+        webView.customUserAgent = parsed.customUserAgent ?? LegadoNetwork.defaultUserAgent
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
 
         DispatchQueue.main.async {
             self.webViewRef = webView
@@ -106,9 +108,13 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             await request.seedCookies(in: config.websiteDataStore.httpCookieStore)
             guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
             if let html = request.htmlContent, !html.isEmpty {
-                webView.loadHTMLString(html, baseURL: URL(string: request.url))
-            } else if let url = URL(string: request.url) {
-                webView.load(URLRequest(url: url))
+                webView.loadHTMLString(html, baseURL: parsed.url)
+            } else if let url = parsed.url {
+                var urlRequest = URLRequest(url: url)
+                for (key, value) in parsed.headers {
+                    urlRequest.setValue(value, forHTTPHeaderField: key)
+                }
+                webView.load(urlRequest)
             }
         }
 
@@ -120,9 +126,10 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         uiView.stopLoading()
         uiView.navigationDelegate = nil
+        uiView.uiDelegate = nil
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         @Binding var currentURL: String
         @Binding var isLoading: Bool
 
@@ -143,10 +150,73 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             isLoading = false
         }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? true) {
+                webView.load(navigationAction.request)
+            }
+            return nil
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptAlertPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping () -> Void
+        ) {
+            LegadoUIBridge.shared.showToast(message, long: false)
+            completionHandler()
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptConfirmPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping (Bool) -> Void
+        ) {
+            completionHandler(true)
+        }
     }
 }
 
 extension LegadoBrowserRequest {
+    static func parseURLSpec(_ raw: String) -> (url: URL?, headers: [String: String], customUserAgent: String?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (nil, [:], nil) }
+        var urlPart = trimmed
+        var headers: [String: String] = [:]
+
+        if let commaRange = trimmed.range(of: ",{") {
+            let candidateURL = String(trimmed[..<commaRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let jsonPart = String(trimmed[trimmed.index(after: commaRange.lowerBound)...])
+            if let data = jsonPart.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                urlPart = candidateURL
+                if let rawHeaders = obj["headers"] as? [String: Any] {
+                    for (k, v) in rawHeaders {
+                        headers[k] = String(describing: v)
+                    }
+                } else if let headerStr = obj["headers"] as? String,
+                          let hData = headerStr.data(using: .utf8),
+                          let parsedH = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+                    for (k, v) in parsedH {
+                        headers[k] = String(describing: v)
+                    }
+                }
+            }
+        }
+
+        let customUA = headers.first { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame }?.value
+        let url = URL(string: urlPart)
+            ?? urlPart.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
+        return (url, headers, customUA)
+    }
+
     func persistBrowserCookies(_ cookies: [HTTPCookie]) {
         guard let sourceKey else { return }
         if enabledCookieJar {

@@ -204,12 +204,12 @@ extension DiscoverView {
                 .studyCard(palette, cornerRadius: 16)
                 .padding(.horizontal, 18)
         } else if useCompactColumns {
-            // App Store-style 3-Row Horizontal Paged Rank Columns
+            // App Store-style 3-Row Horizontal Paged Rank Columns (LazyHStack avoids off-screen cover storms)
             let capped = Array(shelf.books.prefix(12))
             let columnCount = Int(ceil(Double(capped.count) / 3.0))
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(0..<columnCount, id: \.self) { col in
                         let start = col * 3
                         let end = min(start + 3, capped.count)
@@ -236,6 +236,7 @@ extension DiscoverView {
                                             palette: palette,
                                             compact: true
                                         )
+                                        .equatable()
                                         .frame(width: 42, height: 58)
 
                                         VStack(alignment: .leading, spacing: 3) {
@@ -275,9 +276,9 @@ extension DiscoverView {
                 .padding(.horizontal, 18)
             }
         } else {
-            // Horizontal 3D Hardcover Gallery Shelf
+            // Horizontal 3D Hardcover Gallery Shelf (LazyHStack avoids upfront materialization of off-screen covers)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 13) {
+                LazyHStack(alignment: .top, spacing: 13) {
                     ForEach(Array(shelf.books.prefix(12).enumerated()), id: \.element.id) { idx, item in
                         NavigationLink {
                             BookDetailView(result: item)
@@ -291,6 +292,7 @@ extension DiscoverView {
                                     badge: idx < 3 ? "TOP \(idx + 1)" : nil,
                                     palette: palette
                                 )
+                                .equatable()
                                 .frame(width: 96, height: 132)
 
                                 Text(item.title)

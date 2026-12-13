@@ -458,30 +458,32 @@ extension DiscoverView {
             loadingPlaceholderCard(text: "正在并发载入多书源热榜...")
                 .padding(.horizontal, 18)
         } else {
-            ForEach(Array(aggregatedShelves.enumerated()), id: \.element.id) { idx, shelf in
-                VStack(alignment: .leading, spacing: 12) {
-                    shelfSectionHeader(
-                        title: shelf.title,
-                        actionTitle: "全部榜单"
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            if shelf.sourceURL == "__custom_api__" {
-                                selection = .customAPI
-                            } else {
-                                selection = .singleSource(shelf.sourceURL)
+            LazyVStack(alignment: .leading, spacing: 20) {
+                ForEach(Array(aggregatedShelves.enumerated()), id: \.element.id) { idx, shelf in
+                    VStack(alignment: .leading, spacing: 12) {
+                        shelfSectionHeader(
+                            title: shelf.title,
+                            actionTitle: "全部榜单"
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                if shelf.sourceURL == "__custom_api__" {
+                                    selection = .customAPI
+                                } else {
+                                    selection = .singleSource(shelf.sourceURL)
+                                }
+                                focusedKind = nil
+                                spotlightIndex = 0
                             }
-                            focusedKind = nil
-                            spotlightIndex = 0
                         }
-                    }
 
-                    shelfBooksDisplay(
-                        shelf: shelf,
-                        useCompactColumns: idx % 2 == 1,
-                        onRetry: {
-                            Task { await reloadSingleAggregatedShelf(shelfID: shelf.id, forceRefresh: true) }
-                        }
-                    )
+                        shelfBooksDisplay(
+                            shelf: shelf,
+                            useCompactColumns: idx % 2 == 1,
+                            onRetry: {
+                                Task { await reloadSingleAggregatedShelf(shelfID: shelf.id, forceRefresh: true) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -550,6 +552,9 @@ extension DiscoverView {
                     }
                     .onAppear {
                         ensureSingleStoreShelfLoaded(shelfID: shelf.id, source: source)
+                    }
+                    .onDisappear {
+                        cancelLazySingleStoreShelfLoad(shelfID: shelf.id)
                     }
                 }
             }

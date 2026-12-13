@@ -71,7 +71,7 @@ final class DiscoverExploreCache {
     }
 }
 
-struct DiscoverShelfState: Identifiable {
+struct DiscoverShelfState: Identifiable, Equatable {
     let id: String
     let sourceURL: String
     let sourceName: String
@@ -81,11 +81,23 @@ struct DiscoverShelfState: Identifiable {
     var isLoading: Bool
     var hasLoaded: Bool = true
     var errorMessage: String?
+
+    static func == (lhs: DiscoverShelfState, rhs: DiscoverShelfState) -> Bool {
+        lhs.id == rhs.id
+            && lhs.sourceURL == rhs.sourceURL
+            && lhs.sourceName == rhs.sourceName
+            && lhs.title == rhs.title
+            && lhs.isLoading == rhs.isLoading
+            && lhs.hasLoaded == rhs.hasLoaded
+            && lhs.errorMessage == rhs.errorMessage
+            && lhs.books.count == rhs.books.count
+            && zip(lhs.books, rhs.books).allSatisfy { $0.id == $1.id && $0.coverURL == $1.coverURL }
+    }
 }
 
 // MARK: - Tactile 3D Hardcover Thumbnail for Discover Books (Layout-Isolated, Zero Overflow)
 
-struct DiscoverHardcoverThumb: View {
+struct DiscoverHardcoverThumb: View, Equatable {
     let title: String
     let author: String
     let coverURL: String?
@@ -94,9 +106,19 @@ struct DiscoverHardcoverThumb: View {
     let palette: AppSkinPalette
     var compact: Bool = false
 
+    static func == (lhs: DiscoverHardcoverThumb, rhs: DiscoverHardcoverThumb) -> Bool {
+        lhs.title == rhs.title
+            && lhs.author == rhs.author
+            && lhs.coverURL == rhs.coverURL
+            && lhs.referer == rhs.referer
+            && lhs.badge == rhs.badge
+            && lhs.compact == rhs.compact
+            && lhs.palette.isDarkAppearance == rhs.palette.isDarkAppearance
+    }
+
     var body: some View {
         ZStack(alignment: .trailing) {
-            // Subtle stacked paper page-edge depth
+            // Subtle stacked paper page-edge depth; shadow lives on this solid shape so CoreAnimation avoids offscreen passes.
             RoundedRectangle(cornerRadius: compact ? 5 : 8, style: .continuous)
                 .fill(
                     LinearGradient(
@@ -110,6 +132,7 @@ struct DiscoverHardcoverThumb: View {
                 )
                 .padding(.vertical, 2)
                 .offset(x: compact ? 2 : 3)
+                .shadow(color: AppSkinPalette.covers.shade.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
 
             // Layout-neutral cover box: Color.clear.overlay guarantees `.scaledToFill()` NEVER expands parent bounds
             Color.clear
@@ -152,7 +175,6 @@ struct DiscoverHardcoverThumb: View {
                 }
         }
         .padding(.trailing, compact ? 2 : 3)
-        .shadow(color: AppSkinPalette.covers.shade.opacity(0.18), radius: compact ? 4 : 7, x: 2, y: compact ? 2 : 4)
     }
 
     @ViewBuilder

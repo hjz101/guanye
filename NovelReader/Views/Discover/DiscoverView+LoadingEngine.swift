@@ -1,6 +1,10 @@
 import SwiftUI
 
 extension DiscoverView {
+    /// Bounds concurrent source fetches during aggregated Discover loads so scrolling stays 120Hz smooth.
+    static let maxConcurrentAggregatedShelves = 4
+    /// Short visibility dwell before fetching off-screen single-source shelves so rapid scroll flings don't spawn request storms.
+    static let lazyShelfDwellMilliseconds = 70
 
     // MARK: - Concurrent Loading Engine
 
@@ -121,17 +125,29 @@ extension DiscoverView {
 
         aggregatedShelves = initialShelves
 
-        // Stream each source concurrently so fast sources render immediately without waiting on slow ones!
+        // Stream sources with bounded concurrency so JS/network bursts never starve scrolling frames.
+        var pendingSources = sources[...]
+        var pendingCustomAPI = includeCustomAPI
         await withTaskGroup(of: Void.self) { group in
-            for src in sources {
-                group.addTask {
-                    await self.fetchAndUpdateAggregatedShelf(for: src, generation: gen, forceRefresh: forceRefresh)
+            func enqueueNext() {
+                if let nextSource = pendingSources.popFirst() {
+                    group.addTask {
+                        await self.fetchAndUpdateAggregatedShelf(for: nextSource, generation: gen, forceRefresh: forceRefresh)
+                    }
+                } else if pendingCustomAPI {
+                    pendingCustomAPI = false
+                    group.addTask {
+                        await self.fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
+                    }
                 }
             }
-            if includeCustomAPI {
-                group.addTask {
-                    await self.fetchAndUpdateCustomAPIAggregatedShelf(generation: gen, forceRefresh: forceRefresh)
-                }
+
+            for _ in 0..<Self.maxConcurrentAggregatedShelves {
+                enqueueNext()
+            }
+            while await group.next() != nil {
+                if Task.isCancelled || loadGeneration != gen { break }
+                enqueueNext()
             }
         }
     }
@@ -260,6 +276,7 @@ extension DiscoverView {
             }
         }
 
+        cancelAllLazySingleStoreShelfLoads()
         let allRankingKinds = Self.rankingKinds(in: loadedKinds)
         guard !allRankingKinds.isEmpty else {
             singleSourceShelves = []
@@ -300,12 +317,27 @@ extension DiscoverView {
         guard let shelf = singleSourceShelves.first(where: { $0.id == shelfID }),
               !shelf.hasLoaded,
               !shelf.isLoading,
+              lazyShelfTasks[shelfID] == nil,
               let kind = shelf.kind else { return }
         let gen = loadGeneration
-        updateSingleStoreShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
-        Task {
+        lazyShelfTasks[shelfID] = Task { @MainActor in
+            defer { lazyShelfTasks.removeValue(forKey: shelfID) }
+            try? await Task.sleep(for: .milliseconds(Self.lazyShelfDwellMilliseconds))
+            guard !Task.isCancelled, loadGeneration == gen else { return }
+            updateSingleStoreShelf(id: shelfID) { $0.isLoading = true; $0.errorMessage = nil }
             await fetchSingleStoreShelf(kind: kind, source: source, generation: gen, forceRefresh: false)
         }
+    }
+
+    func cancelLazySingleStoreShelfLoad(shelfID: String) {
+        lazyShelfTasks.removeValue(forKey: shelfID)?.cancel()
+    }
+
+    func cancelAllLazySingleStoreShelfLoads() {
+        for task in lazyShelfTasks.values {
+            task.cancel()
+        }
+        lazyShelfTasks.removeAll()
     }
 
     private func fetchSingleStoreShelf(

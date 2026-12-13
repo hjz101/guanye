@@ -91,6 +91,7 @@ struct ThemeEditorView: View {
         let kind: ThemeAssetKind
         let title: String
         let selectedFilename: String?
+        var preferredCSSScope: ReaderCSSScope? = nil
         let onSelect: (ThemeLibraryAsset) -> Void
     }
 
@@ -195,6 +196,7 @@ struct ThemeEditorView: View {
                 palette: editorChromePalette,
                 selectedFilename: req.selectedFilename,
                 title: req.title,
+                preferredCSSScope: req.preferredCSSScope,
                 onSelect: req.onSelect
             )
         }

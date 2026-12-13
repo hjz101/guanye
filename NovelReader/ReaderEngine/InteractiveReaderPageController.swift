@@ -74,6 +74,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         var progress: CGFloat
         var shadowLayer: CAGradientLayer?
         var dimView: UIView?
+        var flipShadeView: UIView?
         var curlBackContainer: UIView?
         var curlHighlightLayer: CAGradientLayer?
         var clipContainer: UIView?

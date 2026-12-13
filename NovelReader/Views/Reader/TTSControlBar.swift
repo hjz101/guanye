@@ -53,7 +53,7 @@ struct TTSMiniPlayerBar: View {
                 .frame(width: 36, height: 36)
             }
 
-            // Center: title + live spoken excerpt
+            // Center: title + isolated live subtitle & sleep countdown so 0.5s ticks don't redraw cover or glass bar
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 6) {
                     TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 10)
@@ -61,26 +61,10 @@ struct TTSMiniPlayerBar: View {
                         .font(.appTitle(size: 13.5, weight: .bold, palette: palette))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
-                    if let sleep = player.formattedSleepRemaining {
-                        Text(sleep)
-                            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(palette.accent.opacity(0.12), in: Capsule())
-                    }
+                    TTSMiniPlayerSleepBadge(player: player, palette: palette)
                 }
 
-                Text(
-                    player.isLoadingChapter
-                        ? "正在加载章节..."
-                        : (player.isAudioStreamMode && player.audioDuration > 0
-                            ? "\(player.currentChapterTitle) · \(player.formattedAudioCurrentTime)/\(player.formattedAudioDuration)"
-                            : (player.currentExcerpt.isEmpty ? player.currentChapterTitle : player.currentExcerpt))
-                )
-                .font(.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .lineLimit(1)
+                TTSMiniPlayerSubtitleView(player: player, palette: palette)
             }
 
             Spacer(minLength: 4)
@@ -133,5 +117,39 @@ struct TTSMiniPlayerBar: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture(perform: onExpand)
+    }
+}
+
+private struct TTSMiniPlayerSleepBadge: View {
+    let player: TTSPlayer
+    let palette: AppSkinPalette
+
+    var body: some View {
+        if let sleep = player.formattedSleepRemaining {
+            Text(sleep)
+                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(palette.accent.opacity(0.12), in: Capsule())
+        }
+    }
+}
+
+private struct TTSMiniPlayerSubtitleView: View {
+    let player: TTSPlayer
+    let palette: AppSkinPalette
+
+    var body: some View {
+        Text(
+            player.isLoadingChapter
+                ? "正在加载章节..."
+                : (player.isAudioStreamMode && player.audioDuration > 0
+                    ? "\(player.currentChapterTitle) · \(player.formattedAudioCurrentTime)/\(player.formattedAudioDuration)"
+                    : (player.currentExcerpt.isEmpty ? player.currentChapterTitle : player.currentExcerpt))
+        )
+        .font(.caption)
+        .foregroundStyle(palette.inkSecondary)
+        .lineLimit(1)
     }
 }

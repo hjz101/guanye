@@ -35,6 +35,7 @@ final class CoverImageCache: @unchecked Sendable {
 
     private let flights = SharedMediaFlights<UIImage?>()
     private let disk: MediaDiskStore
+    private var memoryWarningObserver: NSObjectProtocol?
 
     let cacheDirectory: URL
 
@@ -48,6 +49,24 @@ final class CoverImageCache: @unchecked Sendable {
             self.cacheDirectory = base.appendingPathComponent("NovelReader/CoverImages", isDirectory: true)
         }
         disk = MediaDiskStore(directory: cacheDirectory) { $0.pathExtension == "img" }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.trimMemoryCache()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func trimMemoryCache() {
+        memoryCache.removeAllObjects()
+        rawMemoryCache.removeAllObjects()
     }
 
     // MARK: - URL Normalization (handles Legado `,{"headers":{...}}` & `//host/...`)

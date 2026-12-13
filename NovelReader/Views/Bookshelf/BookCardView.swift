@@ -98,11 +98,20 @@ struct HardcoverBookView: View {
 
     @ViewBuilder
     private var coverContent: some View {
-        if let localRel = book.coverLocalPath,
-           let uiImage = loadLocalCover(bookID: book.id, relativePath: localRel) {
-            Image(uiImage: uiImage)
-                .resizable()
-                .scaledToFill()
+        if let localRel = book.coverLocalPath, !localRel.isEmpty {
+            CachedLocalCoverImage(
+                bookID: book.id,
+                relativePath: localRel,
+                isCBZ: book.sourceType == .localCBZ
+            ) {
+                if let remoteStr = book.coverRemoteURL, !remoteStr.isEmpty {
+                    CachedCoverImage(urlString: remoteStr, referer: book.sourceIdentifier) {
+                        clothEditionCover
+                    }
+                } else {
+                    clothEditionCover
+                }
+            }
         } else if let remoteStr = book.coverRemoteURL, !remoteStr.isEmpty {
             CachedCoverImage(urlString: remoteStr, referer: book.sourceIdentifier) {
                 clothEditionCover
@@ -322,13 +331,70 @@ struct BookListRowView: View {
 }
 
 
-/// Downsampled, pre-decoded, memory-cached local covers with zero main-thread `stat()` syscalls on cache hit.
+/// Async local cover view: paints synchronously on memory cache hit and decodes off-thread on miss.
+private struct CachedLocalCoverImage<Placeholder: View>: View {
+    let bookID: UUID
+    let relativePath: String
+    let isCBZ: Bool
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loadedImage: UIImage?
+    @State private var loadedKey: String = ""
+
+    private var requestKey: String {
+        "\(bookID.uuidString)|\(relativePath)|\(isCBZ)"
+    }
+
+    private var activeImage: UIImage? {
+        let key = requestKey
+        if loadedKey == key, let loadedImage {
+            return loadedImage
+        }
+        return LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relativePath)
+    }
+
+    var body: some View {
+        let key = requestKey
+        Group {
+            if let img = activeImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: key) {
+            if let mem = LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relativePath) {
+                loadedImage = mem
+                loadedKey = key
+                return
+            }
+            let img = await LocalCoverImageCache.loadImage(bookID: bookID, relativePath: relativePath, isCBZ: isCBZ)
+            guard !Task.isCancelled else { return }
+            loadedImage = img
+            loadedKey = key
+        }
+    }
+}
+
+/// Downsampled, pre-decoded, memory-cached local covers with async background decoding and memory-warning trimming.
 enum LocalCoverImageCache {
     nonisolated(unsafe) private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 140
+        cache.totalCostLimit = 48 * 1024 * 1024 // 48 MB
+        _ = memoryWarningObserver
         return cache
     }()
+
+    nonisolated(unsafe) private static let memoryWarningObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification,
+        object: nil,
+        queue: nil
+    ) { _ in
+        cache.removeAllObjects()
+    }
 
     static func invalidate(bookID: UUID, relativePath: String? = nil) {
         if let relativePath {
@@ -338,7 +404,29 @@ enum LocalCoverImageCache {
         }
     }
 
+    static func trimMemory() {
+        cache.removeAllObjects()
+    }
+
+    static func memoryImage(bookID: UUID, relativePath: String) -> UIImage? {
+        cache.object(forKey: cacheKey(bookID: bookID, relativePath: relativePath))
+    }
+
+    static func loadImage(bookID: UUID, relativePath: String, isCBZ: Bool = false) async -> UIImage? {
+        let key = cacheKey(bookID: bookID, relativePath: relativePath)
+        if let hit = cache.object(forKey: key) { return hit }
+        return await Task.detached(priority: .userInitiated) {
+            decodeAndStore(bookID: bookID, relativePath: relativePath, isCBZ: isCBZ)
+        }.value
+    }
+
     static func image(bookID: UUID, relativePath: String, isCBZ: Bool = false) -> UIImage? {
+        let key = cacheKey(bookID: bookID, relativePath: relativePath)
+        if let hit = cache.object(forKey: key) { return hit }
+        return decodeAndStore(bookID: bookID, relativePath: relativePath, isCBZ: isCBZ)
+    }
+
+    private static func decodeAndStore(bookID: UUID, relativePath: String, isCBZ: Bool) -> UIImage? {
         let key = cacheKey(bookID: bookID, relativePath: relativePath)
         if let hit = cache.object(forKey: key) { return hit }
         let dir = LocalFileStorage.booksRootDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
@@ -356,7 +444,8 @@ enum LocalCoverImageCache {
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         let image = UIImage(cgImage: cg)
-        cache.setObject(image, forKey: key)
+        let cost = max(1, cg.bytesPerRow * cg.height)
+        cache.setObject(image, forKey: key, cost: cost)
         return image
     }
 

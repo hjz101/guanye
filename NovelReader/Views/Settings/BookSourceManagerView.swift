@@ -44,6 +44,7 @@ struct BookSourceManagerView: View {
     @State var healthTask: Task<Void, Never>?
     @State private var sortByLatency = false
     @State private var showDeleteFailedConfirm = false
+    @State private var showHealthCenter = false
 
     // Remote subscriptions
     @State var subscriptionStore = BookSourceSubscriptionStore.shared
@@ -185,17 +186,31 @@ struct BookSourceManagerView: View {
                                     }
                                 }
                                 Spacer()
-                                Button {
-                                    startBatchHealthCheck()
-                                } label: {
-                                    Label("一键体检", systemImage: "stethoscope")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(palette.primaryButtonFg)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(palette.primaryButtonBg, in: Capsule())
+                                HStack(spacing: 6) {
+                                    Button {
+                                        showHealthCenter = true
+                                    } label: {
+                                        Text("体检中心")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.accent)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 7)
+                                            .background(palette.accent.opacity(0.12), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button {
+                                        startBatchHealthCheck()
+                                    } label: {
+                                        Label("一键体检", systemImage: "stethoscope")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.primaryButtonFg)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(palette.primaryButtonBg, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
 
@@ -597,6 +612,9 @@ struct BookSourceManagerView: View {
             case .success: statusBanner = "书源 JSON 已导出"
             case .failure(let error): statusBanner = "导出失败：\(error.localizedDescription)"
             }
+        }
+        .sheet(isPresented: $showHealthCenter) {
+            BookSourceHealthCenterSheet(sources: sources)
         }
         .sheet(isPresented: $showPasteSheet) {
             PasteBookSourceSheet { rawText in

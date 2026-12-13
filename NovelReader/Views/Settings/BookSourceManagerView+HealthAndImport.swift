@@ -73,6 +73,16 @@ extension BookSourceManagerView {
                 for await (url, state) in group {
                     if Task.isCancelled { break }
                     healthResults[url] = state
+                    switch state {
+                    case .healthy(let ms, let count):
+                        BookSourceHealthStore.shared.recordSuccess(sourceURL: url, latencyMs: ms, resultCount: count)
+                    case .empty:
+                        BookSourceHealthStore.shared.recordFailure(sourceURL: url, reason: "搜索返回空结果")
+                    case .failed(let reason):
+                        BookSourceHealthStore.shared.recordFailure(sourceURL: url, reason: reason)
+                    case .checking:
+                        break
+                    }
                     checkedCount += 1
                     enqueueNext()
                 }

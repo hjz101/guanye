@@ -239,6 +239,14 @@ final class BookshelfUpdateCoordinator {
                     throw BookProviderError.parseError("书源已变化，已忽略旧目录")
                 }
                 let added = book.mergeOnlineDirectory(fetched, in: context, discoveredAt: now())
+                if added > 0 {
+                    UpdateCadenceStore.shared.recordUpdate(
+                        bookID: book.id,
+                        bookTitle: book.title,
+                        addedChapters: added,
+                        at: now()
+                    )
+                }
                 try context.save()
                 if precacheLatestChapter, added > 0, let latest = book.sortedChapters.last,
                    latest.cachedContent?.isEmpty != false {

@@ -41,6 +41,7 @@ struct BookshelfView: View {
     @State var repairingBook: Book?
     @State var completionCardBook: Book?
     @State var crossMediaLinkBook: Book?
+    @State var showUpdateCalendar = false
     @State var groupInputText = ""
     @State var updateBanner: String?
     @State var showRadarPanel = false
@@ -291,6 +292,13 @@ struct BookshelfView: View {
             .sheet(item: $crossMediaLinkBook) { book in
                 CrossMediaLinkSheet(sourceBook: book, allBooks: books) { partner in
                     openBook(partner)
+                }
+            }
+            .sheet(isPresented: $showUpdateCalendar) {
+                UpdateCalendarSheet(books: books) { bookID in
+                    if let target = books.first(where: { $0.id == bookID }) {
+                        openBook(target)
+                    }
                 }
             }
             .sheet(isPresented: $showWebArticleImport) {

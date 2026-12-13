@@ -91,7 +91,8 @@ enum ChapterBodyText {
     static func prepare(_ body: String, rules: [ReplaceRuleSnapshot], bookTitle: String, scriptMode: ChineseScriptMode, searchMatch: InBookSearchMatch? = nil) -> Prepared {
         let source = paragraphs(in: body)
         guard let match = searchMatch, !source.isEmpty else {
-            let cleaned = ReplaceRuleEngine.apply(rules: rules, to: body, bookTitle: bookTitle)
+            let replaced = ReplaceRuleEngine.apply(rules: rules, to: body, bookTitle: bookTitle)
+            let cleaned = WebNovelSmartFormatter.applyIfEnabled(to: replaced)
             return Prepared(cleanedText: cleaned, displayText: scriptMode.convert(cleaned), searchPosition: nil)
         }
         let sourceIndex = min(max(0, match.bodyParagraphIndex), source.count - 1)

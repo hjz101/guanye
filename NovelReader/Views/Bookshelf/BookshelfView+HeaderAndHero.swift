@@ -15,6 +15,16 @@ extension BookshelfView {
                         .font(.bookSerif(size: 18, weight: .semibold))
                 }
                 Spacer(minLength: 8)
+                Button("追更日历") {
+                    showUpdateCalendar = true
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(palette.cardElevated, in: Capsule())
+                .buttonStyle(.plain)
+
                 Button(updateRadar.isRunning ? "取消检查" : "一键检查") {
                     if updateRadar.isRunning { updateRadar.cancel() }
                     else { Task { await checkOnlineBooksForUpdates() } }

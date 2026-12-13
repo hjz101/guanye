@@ -411,6 +411,21 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
+            NavigationLink {
+                WebNovelSmartFormatSettingsView()
+            } label: {
+                SettingsCompactRow(
+                    palette: palette,
+                    systemImage: "text.alignleft",
+                    title: "网文智能排版净化",
+                    badge: WebNovelSmartFormatStore.shared.statusBadgeText,
+                    accentBadge: WebNovelSmartFormatStore.shared.isEnabled
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
         }
     }
 

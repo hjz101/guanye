@@ -424,23 +424,12 @@ struct BookshelfView: View {
 
     @ViewBuilder
     private func bookshelfLayoutContent(displayedBooks: [Book]) -> some View {
-        if settings.shelfLayoutMode == .spine3D && !isBatchEditing {
+        if settings.shelfLayoutMode.isInteractiveShowcase && !isBatchEditing {
             Group {
                 if displayedBooks.isEmpty {
                     emptyFilteredShelfView
                 } else {
-                    Bookshelf3DSpineCarouselView(
-                        books: displayedBooks,
-                        palette: palette,
-                        shelfNamespace: shelfNamespace,
-                        openingBookID: openingBookRequest?.book.id,
-                        onOpenBook: { book in
-                            openBook(book, zoomSourceID: "spine-\(book.id)")
-                        },
-                        contextMenuBuilder: { book in
-                            bookContextMenu(for: book)
-                        }
-                    )
+                    interactiveShowcaseView(for: settings.shelfLayoutMode, books: displayedBooks)
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -458,6 +447,9 @@ struct BookshelfView: View {
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        } else if settings.shelfLayoutMode == .readingTimeline {
+            timelineFilmstripSection(books: displayedBooks)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
         } else {
             Group {
                 if !isBatchEditing, searchText.isEmpty, selectedGroup == "全部", selectedMediaFilter == nil, let heroBook = displayedBooks.first {
@@ -471,6 +463,79 @@ struct BookshelfView: View {
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        }
+    }
+
+    @ViewBuilder
+    private func interactiveShowcaseView(for mode: BookshelfLayoutMode, books displayedBooks: [Book]) -> some View {
+        switch mode {
+        case .spine3D:
+            Bookshelf3DSpineCarouselView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                openingBookID: openingBookRequest?.book.id,
+                onOpenBook: { book in openBook(book, zoomSourceID: "spine-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .vinylCrate:
+            BookshelfVinylCrateView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "crate-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .deskFlatLay:
+            BookshelfDeskFlatLayView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "desk-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .coverFlowArc:
+            BookshelfCoverFlowArcView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "arc-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .indexCardBox:
+            BookshelfIndexCardBoxView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "card-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .foldingScreen:
+            BookshelfFoldingScreenView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "screen-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .rotatingTower:
+            BookshelfRotatingTowerView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "tower-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .orbitalBookshelf:
+            BookshelfOrbitalView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                onOpenBook: { book in openBook(book, zoomSourceID: "orbit-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+        case .readingTimeline, .grid, .list:
+            EmptyView()
         }
     }
 

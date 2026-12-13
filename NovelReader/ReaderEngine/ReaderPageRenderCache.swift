@@ -53,11 +53,12 @@ final class ReaderPageRenderCache {
 
     private let cache = NSCache<NSString, RenderedPageEntry>()
     private var inFlightKeys: Set<String> = []
+    private var prewarmWorkItem: DispatchWorkItem?
     private let renderQueue = DispatchQueue(label: "com.novelreader.page-prerender", qos: .userInitiated)
 
     private init() {
-        cache.countLimit = 9
-        cache.totalCostLimit = 72 * 1024 * 1024
+        cache.countLimit = 14
+        cache.totalCostLimit = 144 * 1024 * 1024
     }
 
     private static func bitmapCost(of image: UIImage) -> Int {
@@ -84,8 +85,7 @@ final class ReaderPageRenderCache {
         ttsSpokenParagraphIndex: Int?
     ) -> String? {
         guard let renderToken,
-              highlightedParagraphIndex == nil,
-              ttsSpokenParagraphIndex == nil else {
+              highlightedParagraphIndex == nil else {
             return nil
         }
         let roleTag: Int
@@ -94,7 +94,8 @@ final class ReaderPageRenderCache {
         case .previousChapter: roleTag = 1
         case .nextChapter: roleTag = 2
         }
-        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h[\(paragraphHighlightsSignature)]"
+        let ttsTag = ttsSpokenParagraphIndex.map(String.init) ?? ""
+        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h[\(paragraphHighlightsSignature)]|t[\(ttsTag)]"
     }
 
     func cachedEntry(forKey key: String) -> RenderedPageEntry? {
@@ -158,14 +159,11 @@ final class ReaderPageRenderCache {
             .filter { slices.indices.contains($0) }
         guard !candidateIndices.isEmpty else { return }
 
-        let backdrop = ReaderPageBackdropCache.shared.backdropImage(
-            for: config,
-            size: size,
-            scale: min(scale, 2.0)
-        )
         let highlightsSnapshot = paragraphHighlights
         let highlightsSignature = Self.paragraphHighlightsSignature(highlightsSnapshot)
 
+        var pendingTargets: [(idx: Int, key: String)] = []
+        pendingTargets.reserveCapacity(candidateIndices.count)
         for idx in candidateIndices {
             guard let key = Self.cacheKey(
                 renderToken: renderToken,
@@ -179,36 +177,57 @@ final class ReaderPageRenderCache {
                 paragraphHighlightsSignature: highlightsSignature,
                 ttsSpokenParagraphIndex: nil
             ) else { continue }
-
             if cache.object(forKey: key as NSString) != nil || inFlightKeys.contains(key) {
                 continue
             }
             guard NSMaxRange(slices[idx].range) <= fullAttributedText.length else { continue }
-            let sliceBox = SendableAttributedText(
-                TextPaginator.pageAttributedSubstring(from: fullAttributedText, range: slices[idx].range)
-            )
-            inFlightKeys.insert(key)
+            pendingTargets.append((idx, key))
+        }
+        guard !pendingTargets.isEmpty else { return }
 
-            renderQueue.async {
-                let entry = Self.renderOpaquePage(
-                    backdropImage: backdrop,
-                    attributedText: sliceBox.value,
-                    config: config,
-                    size: size,
-                    scale: scale,
-                    safeTop: safeTop,
-                    safeBottom: safeBottom,
-                    highlightedParagraphIndex: nil,
-                    paragraphHighlights: highlightsSnapshot,
-                    ttsSpokenParagraphIndex: nil
+        // Defer substring slicing & backdrop lookup past the turn-settling frame and coalesce rapid taps.
+        prewarmWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let backdrop = ReaderPageBackdropCache.shared.backdropImage(
+                for: config,
+                size: size,
+                scale: min(scale, 2.0)
+            )
+            for target in pendingTargets {
+                if self.cache.object(forKey: target.key as NSString) != nil || self.inFlightKeys.contains(target.key) {
+                    continue
+                }
+                guard slices.indices.contains(target.idx),
+                      NSMaxRange(slices[target.idx].range) <= fullAttributedText.length else { continue }
+                let sliceBox = SendableAttributedText(
+                    TextPaginator.pageAttributedSubstring(from: fullAttributedText, range: slices[target.idx].range)
                 )
-                Task { @MainActor in
-                    let store = ReaderPageRenderCache.shared
-                    store.inFlightKeys.remove(key)
-                    store.cache.setObject(entry, forKey: key as NSString, cost: Self.bitmapCost(of: entry.image))
+                self.inFlightKeys.insert(target.key)
+
+                self.renderQueue.async {
+                    let entry = Self.renderOpaquePage(
+                        backdropImage: backdrop,
+                        attributedText: sliceBox.value,
+                        config: config,
+                        size: size,
+                        scale: scale,
+                        safeTop: safeTop,
+                        safeBottom: safeBottom,
+                        highlightedParagraphIndex: nil,
+                        paragraphHighlights: highlightsSnapshot,
+                        ttsSpokenParagraphIndex: nil
+                    )
+                    Task { @MainActor in
+                        let store = ReaderPageRenderCache.shared
+                        store.inFlightKeys.remove(target.key)
+                        store.cache.setObject(entry, forKey: target.key as NSString, cost: Self.bitmapCost(of: entry.image))
+                    }
                 }
             }
         }
+        prewarmWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: work)
     }
 
     /// Pre-rasterizes an adjacent chapter's boundary page (first page of next chapter or last page of previous chapter)

@@ -318,6 +318,27 @@ extension BookshelfView {
         }
     }
 
+    func timelineFilmstripSection(books list: [Book]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            shelfSectionHeader(displayedCount: list.count)
+
+            if list.isEmpty {
+                emptyFilteredShelfView
+            } else {
+                BookshelfReadingTimelineView(
+                    books: list,
+                    palette: palette,
+                    isBatchEditing: isBatchEditing,
+                    selectedBookIDs: selectedBookIDs,
+                    shelfNamespace: shelfNamespace,
+                    onToggleSelection: { book in toggleBatchSelection(for: book) },
+                    onOpenBook: { book in openBook(book, zoomSourceID: "timeline-\(book.id)") },
+                    contextMenuBuilder: { book in bookContextMenu(for: book) }
+                )
+            }
+        }
+    }
+
     func linenListSection(books list: [Book]) -> some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             shelfSectionHeader(displayedCount: list.count)

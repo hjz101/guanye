@@ -5,6 +5,14 @@ import UIKit
 
 enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case spine3D = "spine3d"
+    case vinylCrate = "vinylCrate"
+    case deskFlatLay = "deskFlatLay"
+    case coverFlowArc = "coverFlowArc"
+    case indexCardBox = "indexCardBox"
+    case foldingScreen = "foldingScreen"
+    case rotatingTower = "rotatingTower"
+    case readingTimeline = "readingTimeline"
+    case orbitalBookshelf = "orbitalBookshelf"
     case grid = "grid"
     case list = "list"
 
@@ -13,6 +21,14 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
     var displayName: String {
         switch self {
         case .spine3D: return "立体书脊"
+        case .vinylCrate: return "黑胶唱片箱"
+        case .deskFlatLay: return "俯视书桌"
+        case .coverFlowArc: return "弧形书廊"
+        case .indexCardBox: return "索引卡盒"
+        case .foldingScreen: return "折页屏风"
+        case .rotatingTower: return "旋转书塔"
+        case .readingTimeline: return "时间轴胶片"
+        case .orbitalBookshelf: return "书海星轨"
         case .grid: return "封面网格"
         case .list: return "精简列表"
         }
@@ -21,8 +37,27 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
     var systemImage: String {
         switch self {
         case .spine3D: return "books.vertical"
+        case .vinylCrate: return "tray.full"
+        case .deskFlatLay: return "book.pages"
+        case .coverFlowArc: return "rectangle.stack"
+        case .indexCardBox: return "folder.badge.gearshape"
+        case .foldingScreen: return "rectangle.split.3x1"
+        case .rotatingTower: return "cylinder.split.1x2"
+        case .readingTimeline: return "film.stack"
+        case .orbitalBookshelf: return "sparkles"
         case .grid: return "square.grid.2x2"
         case .list: return "list.bullet"
+        }
+    }
+
+    /// True when the layout displays a top interactive showcase stage paired with the Archive Index grid below.
+    var isInteractiveShowcase: Bool {
+        switch self {
+        case .spine3D, .vinylCrate, .deskFlatLay, .coverFlowArc,
+             .indexCardBox, .foldingScreen, .rotatingTower, .orbitalBookshelf:
+            return true
+        case .readingTimeline, .grid, .list:
+            return false
         }
     }
 }

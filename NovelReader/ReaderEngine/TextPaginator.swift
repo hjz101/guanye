@@ -385,7 +385,7 @@ enum TextPaginator {
         }
 
         if !cleanTitle.isEmpty {
-            let split = titleStyle.splitChapterNumber
+            let split = (titleStyle.splitChapterNumber || titleCSS.prefersSplitHeading)
                 ? ChapterTitleThemeConfig.splitHeading(cleanTitle)
                 : (kicker: nil as String?, mainTitle: cleanTitle)
 

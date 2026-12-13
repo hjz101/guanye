@@ -15,7 +15,7 @@ struct ReaderTOCView: View {
     var preloadTargetCount: Int? = nil
     var onQuickCacheChapters: ((Int) -> Void)? = nil
     var isAudioBook: Bool = false
-    var lightweightChapterRows: Bool = false
+    var lightweightChapterRows: Bool = true
     var bookmarks: [Bookmark]? = nil
     var notes: [LocalReaderNote]? = nil
     var onSelectBookmark: ((Bookmark) -> Void)? = nil
@@ -27,7 +27,9 @@ struct ReaderTOCView: View {
     @State private var isReversed = false
     @State private var searchText = ""
     @State private var section = RecordSection.chapters
+    @State private var baseEntries: [ChapterEntry]
     @State private var displayedEntries: [ChapterEntry]
+    @State private var searchDebounceTask: Task<Void, Never>? = nil
 
     init(
         chapters: [Chapter],
@@ -39,7 +41,7 @@ struct ReaderTOCView: View {
         preloadTargetCount: Int? = nil,
         onQuickCacheChapters: ((Int) -> Void)? = nil,
         isAudioBook: Bool = false,
-        lightweightChapterRows: Bool = false,
+        lightweightChapterRows: Bool = true,
         bookmarks: [Bookmark]? = nil,
         notes: [LocalReaderNote]? = nil,
         onSelectBookmark: ((Bookmark) -> Void)? = nil,
@@ -67,6 +69,7 @@ struct ReaderTOCView: View {
         self.onDeleteNote = onDeleteNote
         self.onSelectChapter = onSelectChapter
         let initial = Self.makeEntries(chapters: chapters, overrideIndices: cachedIndicesOverride)
+        _baseEntries = State(initialValue: initial)
         _displayedEntries = State(initialValue: initial)
     }
 
@@ -83,6 +86,7 @@ struct ReaderTOCView: View {
         self.isAudioBook = isAudioBook
         self.lightweightChapterRows = lightweightChapterRows
         self.onSelectChapter = onSelectChapter
+        _baseEntries = State(initialValue: entries)
         _displayedEntries = State(initialValue: entries)
     }
 
@@ -135,6 +139,25 @@ struct ReaderTOCView: View {
         return (contiguous, remaining)
     }
 
+    static func upcomingCachedSummary(
+        entries: [ChapterEntry],
+        currentIndex: Int
+    ) -> (contiguousAhead: Int, remainingCount: Int) {
+        guard currentIndex >= 0, currentIndex < entries.count else { return (0, 0) }
+        let remaining = max(0, entries.count - currentIndex - 1)
+        var contiguous = 0
+        if remaining > 0 {
+            for pos in (currentIndex + 1)..<entries.count {
+                if entries[pos].isCached {
+                    contiguous += 1
+                } else {
+                    break
+                }
+            }
+        }
+        return (contiguous, remaining)
+    }
+
     static func chapterRows(chapters: [Chapter], query: String, isReversed: Bool) -> [ChapterRow] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = chapters.enumerated().compactMap { position, chapter in
@@ -175,9 +198,28 @@ struct ReaderTOCView: View {
         prebuiltEntries?.count ?? chapters.count
     }
 
+    private func rebuildBaseEntries() {
+        let fresh = prebuiltEntries ?? Self.makeEntries(chapters: chapters, overrideIndices: cachedIndicesOverride)
+        baseEntries = fresh
+        displayedEntries = Self.filteredEntries(fresh, query: searchText, isReversed: isReversed)
+    }
+
     private func recomputeDisplayedEntries() {
-        let base = prebuiltEntries ?? Self.makeEntries(chapters: chapters, overrideIndices: cachedIndicesOverride)
-        displayedEntries = Self.filteredEntries(base, query: searchText, isReversed: isReversed)
+        displayedEntries = Self.filteredEntries(baseEntries, query: searchText, isReversed: isReversed)
+    }
+
+    private func scheduleSearchFilter() {
+        searchDebounceTask?.cancel()
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            recomputeDisplayedEntries()
+            return
+        }
+        searchDebounceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            recomputeDisplayedEntries()
+        }
     }
 
     var body: some View {
@@ -201,11 +243,10 @@ struct ReaderTOCView: View {
                         .padding(.vertical, 12)
                     }
                     if section == .chapters {
-                        if let preloadTargetCount, !chapters.isEmpty {
+                        if let preloadTargetCount, !baseEntries.isEmpty {
                             let summary = Self.upcomingCachedSummary(
-                                chapters: chapters,
-                                currentIndex: currentChapterIndex,
-                                overrideIndices: cachedIndicesOverride
+                                entries: baseEntries,
+                                currentIndex: currentChapterIndex
                             )
                             HStack(spacing: 8) {
                                 Image(systemName: "arrow.down.circle.fill")
@@ -282,6 +323,7 @@ struct ReaderTOCView: View {
                                         inkPrimary: currentPalette.inkPrimary,
                                         inkMuted: currentPalette.inkMuted
                                     )
+                                    .equatable()
                                 }
                                 .studyListRow(
                                     currentPalette,
@@ -313,22 +355,25 @@ struct ReaderTOCView: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: section == .chapters ? (isAudioBook ? "筛选剧集" : "筛选章节") : "搜索记录")
             .onChange(of: searchText) { _, _ in
-                recomputeDisplayedEntries()
+                scheduleSearchFilter()
             }
             .onChange(of: isReversed) { _, _ in
                 recomputeDisplayedEntries()
             }
             .onChange(of: chapters.count) { _, _ in
                 guard prebuiltEntries == nil else { return }
-                recomputeDisplayedEntries()
+                rebuildBaseEntries()
             }
             .onChange(of: cachedIndicesOverride) { _, _ in
                 guard prebuiltEntries == nil else { return }
-                recomputeDisplayedEntries()
+                rebuildBaseEntries()
             }
             .onChange(of: isRefreshing) { _, refreshing in
                 guard !refreshing, prebuiltEntries == nil else { return }
-                recomputeDisplayedEntries()
+                rebuildBaseEntries()
+            }
+            .onDisappear {
+                searchDebounceTask?.cancel()
             }
             .onChange(of: appPrivacyLocked) { _, locked in
                 if locked { searchText = "" }

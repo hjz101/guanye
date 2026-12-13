@@ -5,7 +5,7 @@ extension ReaderView {
     // MARK: - Vertical Continuous Scroll Mode
 
     func verticalScrollReader(vm: ReaderViewModel) -> some View {
-        let cfg = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
+        let cfg = vm.activeTypographyConfig
         let titleStyle = cfg.chapterTitleStyle
         let cStyle = cfg.commentStyle
         let css = cfg.resolvedCSS
@@ -24,8 +24,6 @@ extension ReaderView {
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
         let renderToken = vm.renderToken
         let scrollAnchor = vm.scrollAnchor
-
-        let useLazyStack = vm.verticalStyling.paragraphs.count > 48
         @ViewBuilder
         func chapterStackContent() -> some View {
             Color.clear.frame(height: 1).id("vertical-chapter-top")
@@ -51,6 +49,8 @@ extension ReaderView {
                     paragraph: paragraph,
                     vm: vm,
                     cfg: cfg,
+                    css: css,
+                    baseUIFont: baseUIFont,
                     bodyFont: bodyFont,
                     accentColor: accentColor,
                     ttsAccent: ttsAccent,
@@ -129,10 +129,9 @@ extension ReaderView {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                (useLazyStack
-                    ? AnyView(LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() })
-                    : AnyView(VStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() })
-                )
+                LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+                    chapterStackContent()
+                }
                 .padding(.leading, CGFloat(settings.leftMargin))
                 .padding(.trailing, CGFloat(settings.rightMargin))
                 .padding(.top, CGFloat(settings.topMargin))
@@ -146,7 +145,7 @@ extension ReaderView {
                     containerHeight: geo.containerSize.height
                 )
             } action: { _, newMetrics in
-                verticalScrollMetrics = newMetrics
+                verticalScrollMetricsBox.value = newMetrics
             }
             .onScrollPhaseChange { _, newPhase in
                 guard teleprompter.isActive else { return }
@@ -164,8 +163,9 @@ extension ReaderView {
                 vm.ensureVerticalStylingCurrent()
                 scrollVerticalToAnchor(proxy, vm: vm, anchor: vm.prepareVerticalScrollAnchor())
                 teleprompter.onTick = { dy in
-                    let maxY = verticalScrollMetrics.maxScrollableY
-                    let targetY = verticalScrollMetrics.contentOffsetY + dy
+                    let metrics = verticalScrollMetricsBox.value
+                    let maxY = metrics.maxScrollableY
+                    let targetY = metrics.contentOffsetY + dy
                     if maxY > 20 && targetY >= maxY {
                         if teleprompter.autoNextChapter && vm.hasNextChapter && !teleprompterAdvanceInFlight {
                             teleprompterAdvanceInFlight = true
@@ -249,6 +249,8 @@ extension ReaderView {
         paragraph: ReaderParagraphStyler.Paragraph,
         vm: ReaderViewModel,
         cfg: ReaderTypographyConfig,
+        css: ReaderCSSStyleSheet,
+        baseUIFont: UIFont,
         bodyFont: Font,
         accentColor: Color,
         ttsAccent: Color,
@@ -375,14 +377,13 @@ extension ReaderView {
                     }
 
                 if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                    let css = cfg.resolvedCSS
                     Button {
                         activeCommentSelection = vm.commentSelection(for: anchor)
                     } label: {
                         ReaderCSSCommentBubbleView(
                             count: anchor.count,
                             block: css.commentBubble,
-                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            baseFont: baseUIFont,
                             accent: cfg.resolvedAccentUIColor,
                             ink: cfg.resolvedTextUIColor,
                             secondaryInk: cfg.resolvedSecondaryUIColor,
@@ -394,7 +395,6 @@ extension ReaderView {
             }
 
             if !gods.isEmpty {
-                let css = cfg.resolvedCSS
                 ForEach(gods) { god in
                     Button {
                         activeCommentSelection = vm.commentSelection(for: god)
@@ -404,7 +404,7 @@ extension ReaderView {
                             containerBlock: css.godComment,
                             tagBlock: css.godCommentTag,
                             textBlock: css.godCommentText,
-                            baseFont: cfg.resolvedUIFont(size: cfg.fontSize, weight: .regular),
+                            baseFont: baseUIFont,
                             accent: cfg.resolvedAccentUIColor,
                             ink: cfg.resolvedTextUIColor,
                             secondaryInk: cfg.resolvedSecondaryUIColor,

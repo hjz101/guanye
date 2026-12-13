@@ -939,6 +939,14 @@ extension ReaderSettingsSheet {
 
         return ScrollView {
             VStack(spacing: 12) {
+                PageTurnModePreviewStage(
+                    mode: settings.pageTurnMode,
+                    palette: palette,
+                    paperColor: settings.effectiveBackgroundColor,
+                    inkColor: settings.effectiveTextColor,
+                    isDark: settings.effectiveIsDark
+                )
+
                 LazyVGrid(columns: twoColumns, spacing: 10) {
                     ForEach(PageTurnMode.allCases) { mode in
                         let selected = (settings.pageTurnMode == mode)

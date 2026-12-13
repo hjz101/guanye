@@ -431,19 +431,13 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     if frontVC.boundaryRole == .nextChapter {
                         guard !parent.slices.isEmpty else { return nil }
                         let lastFront = makePageVC(at: max(0, parent.slices.count - 1))
-                        lastFront.view.frame = pageViewController.view.bounds
-                        lastFront.view.layoutIfNeeded()
                         return makeBackVC(for: lastFront, boundaryRole: .nextChapter)
                     }
                     guard frontVC.boundaryRole == .current else { return nil }
                     if frontVC.pageIndex > 0 {
                         let prevFront = makePageVC(at: frontVC.pageIndex - 1)
-                        prevFront.view.frame = pageViewController.view.bounds
-                        prevFront.view.layoutIfNeeded()
                         return makeBackVC(for: prevFront, boundaryRole: .current)
                     } else if let prevChapterVC = makeAdjacentBoundaryVC(role: .previousChapter) {
-                        prevChapterVC.view.frame = pageViewController.view.bounds
-                        prevChapterVC.view.layoutIfNeeded()
                         return makeBackVC(for: prevChapterVC, boundaryRole: .previousChapter)
                     }
                 }

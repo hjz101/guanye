@@ -6,6 +6,7 @@ struct ReaderTOCView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     let chapters: [Chapter]
+    let prebuiltEntries: [ChapterEntry]?
     let currentChapterIndex: Int
     var isRefreshing: Bool = false
     var refreshMessage: String? = nil
@@ -14,6 +15,7 @@ struct ReaderTOCView: View {
     var preloadTargetCount: Int? = nil
     var onQuickCacheChapters: ((Int) -> Void)? = nil
     var isAudioBook: Bool = false
+    var lightweightChapterRows: Bool = false
     var bookmarks: [Bookmark]? = nil
     var notes: [LocalReaderNote]? = nil
     var onSelectBookmark: ((Bookmark) -> Void)? = nil
@@ -25,6 +27,64 @@ struct ReaderTOCView: View {
     @State private var isReversed = false
     @State private var searchText = ""
     @State private var section = RecordSection.chapters
+    @State private var displayedEntries: [ChapterEntry]
+
+    init(
+        chapters: [Chapter],
+        currentChapterIndex: Int,
+        isRefreshing: Bool = false,
+        refreshMessage: String? = nil,
+        onRefreshTOC: (() -> Void)? = nil,
+        cachedIndicesOverride: Set<Int>? = nil,
+        preloadTargetCount: Int? = nil,
+        onQuickCacheChapters: ((Int) -> Void)? = nil,
+        isAudioBook: Bool = false,
+        lightweightChapterRows: Bool = false,
+        bookmarks: [Bookmark]? = nil,
+        notes: [LocalReaderNote]? = nil,
+        onSelectBookmark: ((Bookmark) -> Void)? = nil,
+        onDeleteBookmark: ((Bookmark) -> Void)? = nil,
+        onSelectNote: ((LocalReaderNote) -> Void)? = nil,
+        onDeleteNote: ((LocalReaderNote) -> Void)? = nil,
+        onSelectChapter: @escaping (Int) -> Void
+    ) {
+        self.chapters = chapters
+        self.prebuiltEntries = nil
+        self.currentChapterIndex = currentChapterIndex
+        self.isRefreshing = isRefreshing
+        self.refreshMessage = refreshMessage
+        self.onRefreshTOC = onRefreshTOC
+        self.cachedIndicesOverride = cachedIndicesOverride
+        self.preloadTargetCount = preloadTargetCount
+        self.onQuickCacheChapters = onQuickCacheChapters
+        self.isAudioBook = isAudioBook
+        self.lightweightChapterRows = lightweightChapterRows
+        self.bookmarks = bookmarks
+        self.notes = notes
+        self.onSelectBookmark = onSelectBookmark
+        self.onDeleteBookmark = onDeleteBookmark
+        self.onSelectNote = onSelectNote
+        self.onDeleteNote = onDeleteNote
+        self.onSelectChapter = onSelectChapter
+        let initial = Self.makeEntries(chapters: chapters, overrideIndices: cachedIndicesOverride)
+        _displayedEntries = State(initialValue: initial)
+    }
+
+    init(
+        entries: [ChapterEntry],
+        currentChapterIndex: Int,
+        isAudioBook: Bool = false,
+        lightweightChapterRows: Bool = true,
+        onSelectChapter: @escaping (Int) -> Void
+    ) {
+        self.chapters = []
+        self.prebuiltEntries = entries
+        self.currentChapterIndex = currentChapterIndex
+        self.isAudioBook = isAudioBook
+        self.lightweightChapterRows = lightweightChapterRows
+        self.onSelectChapter = onSelectChapter
+        _displayedEntries = State(initialValue: entries)
+    }
 
     private enum RecordSection: String, CaseIterable, Identifiable {
         case chapters = "目录"
@@ -33,13 +93,24 @@ struct ReaderTOCView: View {
         var id: Self { self }
     }
 
+    /// Pure value-type chapter row snapshot to prevent SwiftData `@Model` faulting during scrolling.
+    struct ChapterEntry: Identifiable, Equatable, Sendable {
+        let position: Int
+        let title: String
+        let isCached: Bool
+        var id: Int { position }
+    }
+
     struct ChapterRow: Identifiable {
         let position: Int
         let chapter: Chapter
         var id: Int { position }
 
         func isCached(overrideIndices: Set<Int>?) -> Bool {
-            chapter.isCached || overrideIndices?.contains(position) == true
+            if let overrideIndices, overrideIndices.contains(position) {
+                return true
+            }
+            return chapter.isCached
         }
     }
 
@@ -53,7 +124,7 @@ struct ReaderTOCView: View {
         var contiguous = 0
         if remaining > 0 {
             for pos in (currentIndex + 1)..<chapters.count {
-                let cached = chapters[pos].isCached || overrideIndices?.contains(pos) == true
+                let cached = overrideIndices?.contains(pos) == true || chapters[pos].isCached
                 if cached {
                     contiguous += 1
                 } else {
@@ -73,27 +144,59 @@ struct ReaderTOCView: View {
         return isReversed ? Array(rows.reversed()) : rows
     }
 
+    static func makeEntries(chapters: [Chapter], overrideIndices: Set<Int>?) -> [ChapterEntry] {
+        var entries: [ChapterEntry] = []
+        entries.reserveCapacity(chapters.count)
+        for (position, chapter) in chapters.enumerated() {
+            let cached = overrideIndices?.contains(position) == true || chapter.isCached
+            entries.append(ChapterEntry(position: position, title: chapter.title, isCached: cached))
+        }
+        return entries
+    }
+
+    static func filteredEntries(
+        _ entries: [ChapterEntry],
+        query: String,
+        isReversed: Bool
+    ) -> [ChapterEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return isReversed ? Array(entries.reversed()) : entries
+        }
+        let filtered = entries.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+        return isReversed ? Array(filtered.reversed()) : filtered
+    }
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private var displayedChapters: [ChapterRow] {
-        Self.chapterRows(chapters: chapters, query: searchText, isReversed: isReversed)
+    private var totalChapterCount: Int {
+        prebuiltEntries?.count ?? chapters.count
+    }
+
+    private func recomputeDisplayedEntries() {
+        let base = prebuiltEntries ?? Self.makeEntries(chapters: chapters, overrideIndices: cachedIndicesOverride)
+        displayedEntries = Self.filteredEntries(base, query: searchText, isReversed: isReversed)
     }
 
     var body: some View {
+        let currentPalette = palette
+        let regularTitleFont = Font.bookSerif(size: 15.5, weight: .regular)
+        let currentTitleFont = Font.bookSerif(size: 15.5, weight: .bold)
+
         NavigationStack {
             VStack(spacing: 0) {
                 if appPrivacyLocked {
                     ContentUnavailableView("阅读已锁定", systemImage: "lock")
-                        .foregroundStyle(palette.inkSecondary)
+                        .foregroundStyle(currentPalette.inkSecondary)
                 } else {
                     if bookmarks != nil || notes != nil {
                         Picker("阅读记录", selection: $section) {
                             ForEach(RecordSection.allCases) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.segmented)
-                        .tint(palette.accent)
+                        .tint(currentPalette.accent)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 12)
                     }
@@ -107,7 +210,7 @@ struct ReaderTOCView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "arrow.down.circle.fill")
                                     .font(.caption)
-                                    .foregroundStyle(palette.accent)
+                                    .foregroundStyle(currentPalette.accent)
                                 Group {
                                     if summary.remainingCount == 0 {
                                         Text("已到最新章")
@@ -120,7 +223,7 @@ struct ReaderTOCView: View {
                                     }
                                 }
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(palette.inkSecondary)
+                                .foregroundStyle(currentPalette.inkSecondary)
                                 .lineLimit(1)
                                 Spacer(minLength: 6)
                                 if let onQuickCacheChapters, summary.contiguousAhead < summary.remainingCount {
@@ -131,17 +234,17 @@ struct ReaderTOCView: View {
                                     } label: {
                                         Text("补缓存")
                                             .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(palette.accent)
+                                            .foregroundStyle(currentPalette.accent)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
-                                            .background(palette.accent.opacity(0.12), in: Capsule())
+                                            .background(currentPalette.accent.opacity(0.12), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
-                            .background(palette.cardSurface.opacity(0.75))
+                            .background(currentPalette.cardSurface.opacity(0.75))
                             .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
@@ -149,48 +252,43 @@ struct ReaderTOCView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: msg.contains("失败") ? "exclamationmark.circle" : "checkmark.circle")
                                     .font(.caption2)
-                                    .foregroundStyle(palette.accent)
+                                    .foregroundStyle(currentPalette.accent)
                                 Text(msg)
                                     .font(.caption)
-                                    .foregroundStyle(palette.inkSecondary)
+                                    .foregroundStyle(currentPalette.inkSecondary)
                                     .lineLimit(1)
                                 Spacer()
                             }
                             .padding(.horizontal, 18)
                             .padding(.vertical, 7)
-                            .background(palette.cardElevated.opacity(0.6))
+                            .background(currentPalette.cardElevated.opacity(0.6))
                             .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
                         ScrollViewReader { proxy in
-                            List(displayedChapters) { row in
-                                let isCurrent = row.position == currentChapterIndex
+                            List(displayedEntries) { entry in
+                                let isCurrent = entry.position == currentChapterIndex
                                 Button {
-                                    onSelectChapter(row.position)
+                                    onSelectChapter(entry.position)
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        Text(String(format: "%02d", row.position + 1))
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
-                                            .frame(minWidth: 26, alignment: .leading)
-
-                                        Text(row.chapter.title)
-                                            .font(.bookSerif(size: 15.5, weight: isCurrent ? .bold : .regular))
-                                            .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
-                                            .lineLimit(1)
-
-                                        Spacer()
-
-                                        if row.isCached(overrideIndices: cachedIndicesOverride) {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .font(.caption)
-                                                .foregroundStyle(isAudioBook ? palette.accent : palette.inkMuted)
-                                        }
-                                    }
-                                    .padding(.vertical, 3)
+                                    TOCChapterRowLabel(
+                                        position: entry.position,
+                                        title: entry.title,
+                                        isCurrent: isCurrent,
+                                        isCached: entry.isCached,
+                                        isAudioBook: isAudioBook,
+                                        titleFont: isCurrent ? currentTitleFont : regularTitleFont,
+                                        accent: currentPalette.accent,
+                                        inkPrimary: currentPalette.inkPrimary,
+                                        inkMuted: currentPalette.inkMuted
+                                    )
                                 }
-                                .studyListRow(palette, highlighted: isCurrent)
-                                .id(row.position)
+                                .studyListRow(
+                                    currentPalette,
+                                    highlighted: isCurrent,
+                                    lightweight: lightweightChapterRows
+                                )
+                                .id(entry.position)
                             }
                             .listStyle(.plain)
                             .scrollContentBackground(.hidden)
@@ -209,12 +307,29 @@ struct ReaderTOCView: View {
                 }
             }
             .animation(AppMotion.snappy, value: section)
-            .animation(AppMotion.snappy, value: isReversed)
             .animation(AppMotion.gentle, value: refreshMessage)
-            .studyCanvas(palette)
+            .studyCanvas(currentPalette)
             .navigationTitle(isAudioBook ? "剧集" : "目录")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: section == .chapters ? (isAudioBook ? "筛选剧集" : "筛选章节") : "搜索记录")
+            .onChange(of: searchText) { _, _ in
+                recomputeDisplayedEntries()
+            }
+            .onChange(of: isReversed) { _, _ in
+                recomputeDisplayedEntries()
+            }
+            .onChange(of: chapters.count) { _, _ in
+                guard prebuiltEntries == nil else { return }
+                recomputeDisplayedEntries()
+            }
+            .onChange(of: cachedIndicesOverride) { _, _ in
+                guard prebuiltEntries == nil else { return }
+                recomputeDisplayedEntries()
+            }
+            .onChange(of: isRefreshing) { _, refreshing in
+                guard !refreshing, prebuiltEntries == nil else { return }
+                recomputeDisplayedEntries()
+            }
             .onChange(of: appPrivacyLocked) { _, locked in
                 if locked { searchText = "" }
             }
@@ -225,21 +340,20 @@ struct ReaderTOCView: View {
                             .font(.bookSerif(size: 17, weight: .semibold))
                         Text("\(appPrivacyLocked ? 0 : recordCount)")
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(palette.inkSecondary)
+                            .foregroundStyle(currentPalette.inkSecondary)
                     }
-                    .foregroundStyle(palette.inkPrimary)
+                    .foregroundStyle(currentPalette.inkPrimary)
                 }
                 if section == .chapters {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            withAnimation(AppMotion.snappy) {
-                                isReversed.toggle()
-                            }
+                            isReversed.toggle()
                         } label: {
                             Image(systemName: "arrow.up.arrow.down")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
+                                .foregroundStyle(isReversed ? currentPalette.accent : currentPalette.inkPrimary)
                                 .rotationEffect(.degrees(isReversed ? 180 : 0))
+                                .animation(AppMotion.snappy, value: isReversed)
                         }
                         .accessibilityLabel(isReversed ? "切换正序" : "切换倒序")
                     }
@@ -249,12 +363,12 @@ struct ReaderTOCView: View {
                             Button(action: onRefreshTOC) {
                                 if isRefreshing {
                                     ProgressView()
-                                        .tint(palette.accent)
+                                        .tint(currentPalette.accent)
                                         .scaleEffect(0.8)
                                 } else {
                                     Image(systemName: "arrow.clockwise")
                                         .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(palette.inkPrimary)
+                                        .foregroundStyle(currentPalette.inkPrimary)
                                 }
                             }
                             .disabled(isRefreshing || appPrivacyLocked)
@@ -268,7 +382,7 @@ struct ReaderTOCView: View {
 
     private var recordCount: Int {
         switch section {
-        case .chapters: chapters.count
+        case .chapters: totalChapterCount
         case .bookmarks: bookmarks?.count ?? 0
         case .notes: notes?.count ?? 0
         }
@@ -349,5 +463,41 @@ struct ReaderTOCView: View {
         ContentUnavailableView(searchText.isEmpty ? title : "没有匹配记录", systemImage: systemImage)
             .foregroundStyle(palette.inkSecondary)
             .studyListRow(palette)
+    }
+}
+
+private struct TOCChapterRowLabel: View, Equatable {
+    let position: Int
+    let title: String
+    let isCurrent: Bool
+    let isCached: Bool
+    let isAudioBook: Bool
+    let titleFont: Font
+    let accent: Color
+    let inkPrimary: Color
+    let inkMuted: Color
+
+    var body: some View {
+        let num = position + 1
+        HStack(spacing: 10) {
+            Text(num < 10 ? "0\(num)" : "\(num)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(isCurrent ? accent : inkMuted)
+                .frame(minWidth: 26, alignment: .leading)
+
+            Text(title)
+                .font(titleFont)
+                .foregroundStyle(isCurrent ? accent : inkPrimary)
+                .lineLimit(1)
+
+            Spacer()
+
+            if isCached {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(isAudioBook ? accent : inkMuted)
+            }
+        }
+        .padding(.vertical, 3)
     }
 }

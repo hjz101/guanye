@@ -2,6 +2,54 @@ import AVKit
 import SwiftData
 import SwiftUI
 
+/// Immutable value snapshot captured when the audiobook directory is opened.
+///
+/// Playback time changes every 250 ms and `Chapter` is a SwiftData `@Model`.
+/// Flattening chapters into pure value `ChapterEntry` items avoids both live
+/// player invalidations and per-row SwiftData faulting while scrolling.
+struct AudiobookTOCSnapshot: Identifiable {
+    let id = UUID()
+    let entries: [ReaderTOCView.ChapterEntry]
+    let currentChapterIndex: Int
+    let isAudioStreamMode: Bool
+    let cachedEpisodeIndices: Set<Int>
+    let cachedIndicesOverride: Set<Int>
+
+    init(
+        chapters: [Chapter],
+        currentChapterIndex: Int,
+        cachedEpisodeIndices: Set<Int>,
+        isAudioStreamMode: Bool = true,
+        isLocalAudio: Bool = false
+    ) {
+        self.currentChapterIndex = currentChapterIndex
+        self.isAudioStreamMode = isAudioStreamMode
+        self.cachedEpisodeIndices = cachedEpisodeIndices
+        var overrides = Set<Int>()
+        var builtEntries: [ReaderTOCView.ChapterEntry] = []
+        builtEntries.reserveCapacity(chapters.count)
+        for (position, chapter) in chapters.enumerated() {
+            let isCached: Bool
+            if isAudioStreamMode {
+                let cachedByEpisode = cachedEpisodeIndices.contains(chapter.index)
+                if cachedByEpisode { overrides.insert(position) }
+                isCached = isLocalAudio || cachedByEpisode
+            } else {
+                isCached = chapter.isCached
+            }
+            builtEntries.append(
+                ReaderTOCView.ChapterEntry(
+                    position: position,
+                    title: chapter.title,
+                    isCached: isCached
+                )
+            )
+        }
+        self.cachedIndicesOverride = overrides
+        self.entries = builtEntries
+    }
+}
+
 /// Full-screen fused audiobook player combining:
 /// - Default Cover Studio mode (Style 1): 3D Hardcover showcase + ambient study glow + live spoken excerpt
 /// - Switchable Literary Desk mode (Style 2): synced scrolling chapter transcript with tap-any-paragraph jump
@@ -29,11 +77,9 @@ struct AudiobookPlayerView: View {
 
     @State var stageMode: StageMode = .cover
     @State var audioPage: AudioStreamPage = .cover
-    @State var isScrubbing = false
-    @State var scrubbingValue: Double = 0
     @State var showSpeedSheet = false
     @State var showVoiceSheet = false
-    @State var showTOCSheet = false
+    @State var audiobookTOCSnapshot: AudiobookTOCSnapshot?
     @State var showAudioEnhancementsSheet = false
     @State var showAudioNotesSheet = false
     @State var showAmbientSheet = false
@@ -53,21 +99,6 @@ struct AudiobookPlayerView: View {
 
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
-    }
-
-    var paragraphCount: Int {
-        max(1, player.paragraphs.count)
-    }
-
-    var displayedParagraphIndex: Int {
-        if isScrubbing {
-            return min(max(0, Int(scrubbingValue.rounded())), paragraphCount - 1)
-        }
-        return min(max(0, player.currentParagraphIndex), paragraphCount - 1)
-    }
-
-    var displayedPercent: Int {
-        Int((Double(displayedParagraphIndex + 1) / Double(paragraphCount) * 100.0).rounded())
     }
 
     var body: some View {
@@ -90,24 +121,19 @@ struct AudiobookPlayerView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
         }
-        .sheet(isPresented: $showTOCSheet) {
-            if !player.chapters.isEmpty {
-                ReaderTOCView(
-                    chapters: player.chapters,
-                    currentChapterIndex: player.currentChapterIndex,
-                    cachedIndicesOverride: player.isAudioStreamMode
-                        ? Set(player.chapters.enumerated().compactMap { position, chapter in
-                            player.cachedEpisodeIndices.contains(chapter.index) ? position : nil
-                        }) : nil,
-                    isAudioBook: player.isAudioStreamMode
-                ) { targetIndex in
-                    showTOCSheet = false
-                    player.jumpToChapter(at: targetIndex)
-                }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
+        .sheet(item: $audiobookTOCSnapshot) { snapshot in
+            ReaderTOCView(
+                entries: snapshot.entries,
+                currentChapterIndex: snapshot.currentChapterIndex,
+                isAudioBook: snapshot.isAudioStreamMode,
+                lightweightChapterRows: true
+            ) { targetIndex in
+                audiobookTOCSnapshot = nil
+                player.jumpToChapter(at: targetIndex)
             }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showAudioEnhancementsSheet) {
             audioEnhancementsSheet

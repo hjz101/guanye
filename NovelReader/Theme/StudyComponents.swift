@@ -78,20 +78,45 @@ struct StudyCanvasBackgroundView: View {
 
 extension View {
     /// Clean native grouped list card inside a List; row selection, toggles, and swipe actions stay native.
-    func studyListRow(_ palette: AppSkinPalette, highlighted: Bool = false) -> some View {
-        padding(.horizontal, 14)
-            .padding(.vertical, palette.listDensity.rowVerticalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if highlighted {
-                    RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                        .fill(palette.accent.opacity(0.08))
+    @ViewBuilder
+    func studyListRow(
+        _ palette: AppSkinPalette,
+        highlighted: Bool = false,
+        lightweight: Bool = false
+    ) -> some View {
+        if lightweight {
+            let shape = RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+            self
+                .padding(.horizontal, 14)
+                .padding(.vertical, palette.listDensity.rowVerticalPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    shape.fill(highlighted ? palette.accent.opacity(0.08) : palette.cardSurface)
                 }
-            }
-            .studyCard(palette)
-            .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+                .overlay {
+                    if palette.cardBorderWidth > 0 {
+                        shape.strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        } else {
+            self
+                .padding(.horizontal, 14)
+                .padding(.vertical, palette.listDensity.rowVerticalPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    if highlighted {
+                        RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                            .fill(palette.accent.opacity(0.08))
+                    }
+                }
+                .studyCard(palette)
+                .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 
     /// Applies the unified spotless canvas (or custom theme wallpaper).

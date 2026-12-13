@@ -105,6 +105,8 @@ enum CSSBackgroundSize: Equatable, Hashable, Sendable {
 struct CSSBackgroundPosition: Equatable, Hashable, Sendable {
     var horizontalFraction: CGFloat = 0.5 // 0 = left, 0.5 = center, 1 = right
     var verticalFraction: CGFloat = 0.5   // 0 = top, 0.5 = center, 1 = bottom
+    var offsetX: CGFloat? = nil           // explicit pixel/point X offset (e.g. `31px 0`)
+    var offsetY: CGFloat? = nil           // explicit pixel/point Y offset (e.g. `31px 0`)
 
     static let center = CSSBackgroundPosition(horizontalFraction: 0.5, verticalFraction: 0.5)
     static let bottomCenter = CSSBackgroundPosition(horizontalFraction: 0.5, verticalFraction: 1.0)
@@ -139,6 +141,8 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
     var backgroundColor: CSSColorToken? = nil
     var backgroundGradient: CSSGradient? = nil
     var backgroundSVGXML: String? = nil
+    var backgroundImageData: Data? = nil
+    var clearsBackgroundImage: Bool = false
     var backgroundSize: CSSBackgroundSize = .stretch
     var backgroundPosition: CSSBackgroundPosition = .center
     var backgroundRepeat: CSSBackgroundRepeat = .noRepeat
@@ -159,13 +163,15 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
     var textOffsetX: CGFloat = 0
     /// Vertical shift of the label inside the bubble (pt, positive = down).
     var textOffsetY: CGFloat = 0
+    /// True when the CSS splits chapter number (`::before`) and title (`::after`) inside the title box.
+    var prefersSplitHeading: Bool = false
 
     var contentOverride: String? = nil
     var before = CSSPseudoContent()
     var after = CSSPseudoContent()
 
     var hasBoxDecoration: Bool {
-        backgroundColor != nil || backgroundGradient != nil || backgroundSVGXML != nil || borders.hasAny || shadow != nil
+        backgroundColor != nil || backgroundGradient != nil || backgroundSVGXML != nil || backgroundImageData != nil || borders.hasAny || shadow != nil
     }
 
     var hasExplicitBubbleGeometry: Bool {
@@ -298,12 +304,31 @@ struct CSSStyleBlock: Equatable, Hashable, Sendable {
         if let v = other.baselineOffset { baselineOffset = v }
 
         if let v = other.backgroundColor { backgroundColor = v }
-        if let v = other.backgroundGradient { backgroundGradient = v }
-        if let v = other.backgroundSVGXML { backgroundSVGXML = v }
+        if other.clearsBackgroundImage {
+            backgroundSVGXML = nil
+            backgroundImageData = nil
+            backgroundGradient = nil
+            clearsBackgroundImage = true
+        }
+        if let v = other.backgroundGradient {
+            backgroundGradient = v
+            clearsBackgroundImage = false
+        }
+        if let v = other.backgroundSVGXML {
+            backgroundSVGXML = v
+            backgroundImageData = nil
+            clearsBackgroundImage = false
+        }
+        if let v = other.backgroundImageData {
+            backgroundImageData = v
+            backgroundSVGXML = nil
+            clearsBackgroundImage = false
+        }
         if other.backgroundSize != .stretch { backgroundSize = other.backgroundSize }
         if other.backgroundPosition != .center { backgroundPosition = other.backgroundPosition }
         if other.backgroundRepeat != .noRepeat { backgroundRepeat = other.backgroundRepeat }
         if let v = other.svgCapInsets { svgCapInsets = v }
+        if other.prefersSplitHeading { prefersSplitHeading = true }
 
         if other.borders.top.style != .none || other.borders.top.width > 0 { borders.top = other.borders.top }
         if other.borders.right.style != .none || other.borders.right.width > 0 { borders.right = other.borders.right }
@@ -428,14 +453,22 @@ enum ReaderCSSStyleSheet {
                         severity: .warning,
                         message: "未支持的属性「\(decl.property)」将被忽略"
                     ))
-                } else if (decl.property == "background-image" || decl.property == "background"),
-                          decl.value.lowercased().contains("svg"),
-                          ReaderSVGRenderer.extractSVGXML(from: decl.value) == nil {
-                    diagnostics.append(ReaderCSSDiagnostic(
-                        line: decl.line,
-                        severity: .error,
-                        message: "SVG 语法无效或包含受限标签（不支持 script/外链）"
-                    ))
+                } else if decl.property == "background-image" || decl.property == "background" {
+                    if isSVGBackgroundValue(decl.value),
+                       ReaderSVGRenderer.extractSVGXML(from: decl.value) == nil {
+                        diagnostics.append(ReaderCSSDiagnostic(
+                            line: decl.line,
+                            severity: .error,
+                            message: "SVG 语法无效或包含受限标签（不支持 script/外链）"
+                        ))
+                    } else if isRasterImageBackgroundValue(decl.value),
+                              extractRasterImageData(from: decl.value) == nil {
+                        diagnostics.append(ReaderCSSDiagnostic(
+                            line: decl.line,
+                            severity: .error,
+                            message: "内嵌图片 Base64 数据无效或体积超限（上限 512KB）"
+                        ))
+                    }
                 }
             }
         }
@@ -525,6 +558,19 @@ enum ReaderCSSStyleSheet {
         primary: inout CSSStyleBlock,
         secondaryMap: [String: (CSSStyleBlock) -> Void]
     ) {
+        // Detect `.styles`-converted chapter-title pattern where `.text { display: none; }` and
+        // `::before` / `::after` use `content: js(...)` to split chapter number & title.
+        let usesJSTitleSplit: Bool = (primarySelector == ".chapter-title") && parsed.rules.contains { rule in
+            let sel = rule.selector.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard sel.hasSuffix("::before") || sel.hasSuffix(":before") || sel.hasSuffix("::after") || sel.hasSuffix(":after") else {
+                return false
+            }
+            return rule.declarations.contains { $0.property == "content" && isJSContentExpression($0.value) }
+        }
+        if usesJSTitleSplit {
+            primary.prefersSplitHeading = true
+        }
+
         // Apply light/base rules first, then dark-mode rules so dark overrides cleanly.
         for passDark in [false, true] {
             if passDark && !isDark { continue }
@@ -539,16 +585,48 @@ enum ReaderCSSStyleSheet {
                     .replacingOccurrences(of: ":after", with: "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
 
+                let matchesPrimary = baseSelector.isEmpty
+                    || baseSelector == primarySelector
+                    || baseSelector == "&"
+                    || baseSelector == ":root"
+                    || (primarySelector == ".chapter-title" && (baseSelector == "h1" || baseSelector == "h2"))
+
                 var block = CSSStyleBlock()
                 if isBefore {
+                    if usesJSTitleSplit && matchesPrimary {
+                        for d in rule.declarations where d.property != "content" {
+                            applyDeclaration(property: d.property, value: d.value, to: &block)
+                        }
+                        if let kickerHandler = secondaryMap[".chapter-kicker"] {
+                            kickerHandler(block)
+                        }
+                        continue
+                    }
                     for d in rule.declarations {
-                        if d.property == "content" { block.before.text = parseQuotedString(d.value) }
-                        else if d.property == "color" { block.before.color = parseColor(d.value) }
+                        if d.property == "content" {
+                            if !isJSContentExpression(d.value) {
+                                block.before.text = parseQuotedString(d.value)
+                            }
+                        } else if d.property == "color" {
+                            block.before.color = parseColor(d.value)
+                        }
                     }
                 } else if isAfter {
+                    if usesJSTitleSplit && matchesPrimary {
+                        for d in rule.declarations where d.property != "content" {
+                            applyDeclaration(property: d.property, value: d.value, to: &block)
+                        }
+                        primary.merge(from: block)
+                        continue
+                    }
                     for d in rule.declarations {
-                        if d.property == "content" { block.after.text = parseQuotedString(d.value) }
-                        else if d.property == "color" { block.after.color = parseColor(d.value) }
+                        if d.property == "content" {
+                            if !isJSContentExpression(d.value) {
+                                block.after.text = parseQuotedString(d.value)
+                            }
+                        } else if d.property == "color" {
+                            block.after.color = parseColor(d.value)
+                        }
                     }
                 } else {
                     for d in rule.declarations {
@@ -556,7 +634,7 @@ enum ReaderCSSStyleSheet {
                     }
                 }
 
-                if baseSelector.isEmpty || baseSelector == primarySelector || baseSelector == "&" || baseSelector == ":root" {
+                if matchesPrimary {
                     primary.merge(from: block)
                 } else if let handler = secondaryMap[baseSelector] {
                     handler(block)
@@ -705,6 +783,8 @@ enum ReaderCSSStyleSheet {
                     if isMediaDark || !lowerHeader.contains("light") {
                         parseChunk(body, baseLine: bodyStartLine, defaultScope: defaultScope, inheritedDark: inheritedDark || isMediaDark, rules: &rules, diagnostics: &diagnostics)
                     }
+                } else if lowerHeader == "@dark" || lowerHeader.hasPrefix("@dark ") {
+                    parseChunk(body, baseLine: bodyStartLine, defaultScope: defaultScope, inheritedDark: true, rules: &rules, diagnostics: &diagnostics)
                 } else {
                     for rawSel in header.split(separator: ",") {
                         var sel = rawSel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -799,6 +879,7 @@ enum ReaderCSSStyleSheet {
         switch prop {
         case "color", "font-size", "font-weight", "font-style", "font-family",
              "letter-spacing", "line-height", "text-align", "opacity", "vertical-align",
+             "display",
              "background", "background-color", "background-image", "background-size",
              "background-position", "background-repeat", "svg-cap-insets", "border-image-slice",
              "border", "border-top", "border-right", "border-bottom", "border-left",
@@ -812,6 +893,58 @@ enum ReaderCSSStyleSheet {
         default:
             return false
         }
+    }
+
+    private static func isJSContentExpression(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasPrefix("js(") && lower.hasSuffix(")")
+    }
+
+    private static func isSVGBackgroundValue(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        return lower.contains("data:image/svg") || lower.contains("<svg")
+    }
+
+    private static func isRasterImageBackgroundValue(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        return lower.contains("data:image/png")
+            || lower.contains("data:image/jpeg")
+            || lower.contains("data:image/jpg")
+            || lower.contains("data:image/webp")
+            || lower.contains("data:image/gif")
+    }
+
+    static func extractRasterImageData(from rawValue: String) -> Data? {
+        var trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.lowercased().hasPrefix("url("), trimmed.hasSuffix(")") {
+            trimmed = String(trimmed.dropFirst(4).dropLast(1))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if (trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"")) ||
+           (trimmed.hasPrefix("'") && trimmed.hasSuffix("'")) {
+            trimmed = String(trimmed.dropFirst().dropLast())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let lower = trimmed.lowercased()
+        guard lower.hasPrefix("data:image/png")
+                || lower.hasPrefix("data:image/jpeg")
+                || lower.hasPrefix("data:image/jpg")
+                || lower.hasPrefix("data:image/webp")
+                || lower.hasPrefix("data:image/gif"),
+              let commaIdx = trimmed.firstIndex(of: ",") else {
+            return nil
+        }
+        let meta = trimmed[..<commaIdx].lowercased()
+        guard meta.contains(";base64") else { return nil }
+        let payload = String(trimmed[trimmed.index(after: commaIdx)...])
+        guard payload.utf8.count <= 700_000,
+              let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+              data.count <= 524_288,
+              !data.isEmpty else {
+            return nil
+        }
+        return data
     }
 
     // MARK: - Declaration Application
@@ -859,23 +992,48 @@ enum ReaderCSSStyleSheet {
         case "background-color":
             block.backgroundColor = parseColor(value)
         case "background":
-            if value.lowercased().contains("linear-gradient(") {
+            let lower = value.lowercased()
+            if lower == "none" {
+                block.backgroundSVGXML = nil
+                block.backgroundImageData = nil
+                block.backgroundGradient = nil
+                block.clearsBackgroundImage = true
+            } else if lower.contains("linear-gradient(") {
                 block.backgroundGradient = parseLinearGradient(value)
-            } else if value.lowercased().contains("url(") || value.lowercased().contains("<svg") {
+                block.clearsBackgroundImage = false
+            } else if isSVGBackgroundValue(value) {
                 if let xml = ReaderSVGRenderer.extractSVGXML(from: value) {
                     block.backgroundSVGXML = xml
+                    block.backgroundImageData = nil
+                    block.clearsBackgroundImage = false
+                }
+            } else if isRasterImageBackgroundValue(value) {
+                if let data = extractRasterImageData(from: value) {
+                    block.backgroundImageData = data
+                    block.backgroundSVGXML = nil
+                    block.clearsBackgroundImage = false
                 }
             } else {
                 block.backgroundColor = parseColor(value)
             }
         case "background-image":
-            if value.lowercased().contains("linear-gradient(") {
-                block.backgroundGradient = parseLinearGradient(value)
-            } else if let xml = ReaderSVGRenderer.extractSVGXML(from: value) {
-                block.backgroundSVGXML = xml
-            } else if value.lowercased() == "none" {
+            let lower = value.lowercased()
+            if lower == "none" {
                 block.backgroundSVGXML = nil
+                block.backgroundImageData = nil
                 block.backgroundGradient = nil
+                block.clearsBackgroundImage = true
+            } else if lower.contains("linear-gradient(") {
+                block.backgroundGradient = parseLinearGradient(value)
+                block.clearsBackgroundImage = false
+            } else if isSVGBackgroundValue(value), let xml = ReaderSVGRenderer.extractSVGXML(from: value) {
+                block.backgroundSVGXML = xml
+                block.backgroundImageData = nil
+                block.clearsBackgroundImage = false
+            } else if isRasterImageBackgroundValue(value), let data = extractRasterImageData(from: value) {
+                block.backgroundImageData = data
+                block.backgroundSVGXML = nil
+                block.clearsBackgroundImage = false
             }
         case "background-size":
             block.backgroundSize = parseBackgroundSize(value)
@@ -1160,14 +1318,44 @@ enum ReaderCSSStyleSheet {
     private static func parseBackgroundPosition(_ raw: String) -> CSSBackgroundPosition {
         let parts = raw.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         var pos = CSSBackgroundPosition.center
+        var numericAxisIndex = 0
         for p in parts {
             switch p {
-            case "left": pos.horizontalFraction = 0
-            case "right": pos.horizontalFraction = 1
-            case "top": pos.verticalFraction = 0
-            case "bottom": pos.verticalFraction = 1
-            case "center": break
-            default: break
+            case "left":
+                pos.horizontalFraction = 0
+                pos.offsetX = nil
+                numericAxisIndex = max(numericAxisIndex, 1)
+            case "right":
+                pos.horizontalFraction = 1
+                pos.offsetX = nil
+                numericAxisIndex = max(numericAxisIndex, 1)
+            case "top":
+                pos.verticalFraction = 0
+                pos.offsetY = nil
+            case "bottom":
+                pos.verticalFraction = 1
+                pos.offsetY = nil
+            case "center":
+                numericAxisIndex += 1
+            default:
+                if p.hasSuffix("%"), let pct = Double(p.dropLast()), pct.isFinite {
+                    let frac = CGFloat(min(max(pct / 100.0, 0), 1))
+                    if numericAxisIndex == 0 {
+                        pos.horizontalFraction = frac
+                        pos.offsetX = nil
+                    } else {
+                        pos.verticalFraction = frac
+                        pos.offsetY = nil
+                    }
+                    numericAxisIndex += 1
+                } else if let pts = parseNumericPoints(p) {
+                    if numericAxisIndex == 0 {
+                        pos.offsetX = pts
+                    } else {
+                        pos.offsetY = pts
+                    }
+                    numericAxisIndex += 1
+                }
             }
         }
         return pos

@@ -253,8 +253,8 @@ final class ReaderSVGRenderer: @unchecked Sendable {
             drawSize = CGSize(width: max(1, resolvedW), height: max(1, resolvedH))
         }
 
-        let x = boxRect.minX + (boxRect.width - drawSize.width) * position.horizontalFraction
-        let y = boxRect.minY + (boxRect.height - drawSize.height) * position.verticalFraction
+        let x = boxRect.minX + (position.offsetX ?? ((boxRect.width - drawSize.width) * position.horizontalFraction))
+        let y = boxRect.minY + (position.offsetY ?? ((boxRect.height - drawSize.height) * position.verticalFraction))
         return CGRect(origin: CGPoint(x: x, y: y), size: drawSize)
     }
 

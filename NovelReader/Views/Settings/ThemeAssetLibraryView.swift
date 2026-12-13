@@ -1590,6 +1590,8 @@ struct ThemeLibraryCSSImportSheet: View {
                     }
 
                     if let parsed {
+                        let byteCount = trimmed.utf8.count
+                        let hasEmbeddedImage = trimmed.lowercased().contains("data:image/")
                         HStack(spacing: 6) {
                             Image(systemName: parsed.diagnostics.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                 .font(.caption2)
@@ -1598,6 +1600,12 @@ struct ThemeLibraryCSSImportSheet: View {
                                 Text("已解析 \(parsed.rules.count) 组规则 · 第 \(firstDiag.line) 行：\(firstDiag.message)")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                            } else if hasEmbeddedImage {
+                                let kb = max(1, (byteCount + 512) / 1024)
+                                Text("语法正常 · 已解析 \(parsed.rules.count) 组规则 · 含内嵌图片（约 \(kb) KB）")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(palette.inkMuted)
                                     .lineLimit(2)
                             } else {
                                 Text("语法正常 · 已解析 \(parsed.rules.count) 组样式规则")

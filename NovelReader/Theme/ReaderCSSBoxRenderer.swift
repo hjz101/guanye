@@ -69,7 +69,7 @@ enum ReaderCSSBoxRenderer {
             ctx.setShadow(offset: .zero, blur: 0, color: nil)
         }
 
-        // 3. Optional SVG background (`url("data:image/svg+xml,...")`)
+        // 3. Optional SVG or embedded raster image background (`data:image/svg+xml` / `data:image/png;base64,...`)
         if let svgXML = block.backgroundSVGXML {
             let currentUIColor = block.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? accent
             let tokens = ReaderSVGRenderer.ColorTokens(
@@ -95,6 +95,29 @@ enum ReaderCSSBoxRenderer {
                 capInsets: block.svgCapInsets
             )
             ctx.restoreGState()
+        } else if let imageData = block.backgroundImageData,
+                  let image = ReaderCSSRasterImageCache.shared.image(for: imageData),
+                  let cgImage = image.cgImage {
+            let targetRect = ReaderSVGRenderer.shared.computePlacementRect(
+                svgSize: image.size,
+                in: rect,
+                sizeMode: block.backgroundSize,
+                position: block.backgroundPosition
+            )
+            if targetRect.width > 0.5 && targetRect.height > 0.5 {
+                ctx.saveGState()
+                ctx.addPath(boxPath)
+                ctx.clip()
+                let localTop = targetRect.minY - rect.minY
+                let cgRect = CGRect(
+                    x: targetRect.minX,
+                    y: rect.maxY - localTop - targetRect.height,
+                    width: targetRect.width,
+                    height: targetRect.height
+                )
+                ctx.draw(cgImage, in: cgRect, byTiling: block.backgroundRepeat != .noRepeat)
+                ctx.restoreGState()
+            }
         }
 
         // 4. Borders (uniform rounded OR individual four-sided edges)
@@ -236,6 +259,12 @@ struct ReaderCSSBoxModifier: ViewModifier {
                             position: block.backgroundPosition,
                             capInsets: block.svgCapInsets
                         )
+                    } else if let imageData = block.backgroundImageData {
+                        ReaderCSSRasterBackgroundView(
+                            data: imageData,
+                            sizeMode: block.backgroundSize,
+                            position: block.backgroundPosition
+                        )
                     }
                 }
                 .clipShape(shape)
@@ -366,14 +395,15 @@ struct ReaderCSSChapterTitleView: View {
     }
 
     var body: some View {
-        let split = splitChapterNumber
+        let shouldSplit = splitChapterNumber || titleBlock.prefersSplitHeading
+        let split = shouldSplit
             ? ChapterTitleThemeConfig.splitHeading(rawTitle)
             : (kicker: nil as String?, mainTitle: rawTitle)
         let resolvedTitleUI = titleBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? ink
         let titleColor = Color(uiColor: resolvedTitleUI.withAlphaComponent(titleBlock.opacity ?? 1.0))
         let kickerColor = Color(uiColor: (
             kickerBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? resolvedTitleUI
-        ).withAlphaComponent(kickerBlock.opacity ?? 0.66))
+        ).withAlphaComponent(kickerBlock.opacity ?? (titleBlock.prefersSplitHeading ? 1.0 : 0.66)))
         let kickerFrameAlignment: Alignment = {
             switch kickerBlock.textAlignment ?? titleBlock.textAlignment ?? .left {
             case .center: return .center
@@ -389,42 +419,60 @@ struct ReaderCSSChapterTitleView: View {
         )
         let scaledTitleFont = titleFont.withSize(max(11, titleFont.pointSize * scale))
         let kickerSize = max(9, kickerBlock.resolvedFontSize(baseFontSize: baseFont.pointSize, fallback: max(11, baseFont.pointSize * 0.76)) * scale)
+        let kickerSwiftUIFont: Font = (kickerBlock.fontFamilyName != nil || kickerBlock.fontWeight != nil)
+            ? Font(kickerBlock.resolvedFont(baseFont: baseFont, fallbackSize: kickerSize, fallbackWeight: kickerBlock.fontWeight ?? .medium).withSize(kickerSize))
+            : .system(size: kickerSize, weight: .medium, design: .monospaced)
 
-        VStack(alignment: alignment, spacing: compact ? 2 : 5) {
-            if let kicker = split.kicker {
-                Text((kickerBlock.before.text ?? "") + kicker + (kickerBlock.after.text ?? ""))
-                    .font(.system(size: kickerSize, weight: .medium, design: .monospaced))
-                    .tracking(kickerBlock.letterSpacing ?? 0)
-                    .foregroundStyle(kickerColor)
-                    .frame(maxWidth: .infinity, alignment: kickerFrameAlignment)
-            }
-
-            HStack(spacing: 0) {
-                if let before = titleBlock.before.text, !before.isEmpty {
-                    let bc = titleBlock.before.color.map {
-                        Color(uiColor: $0.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper))
-                    } ?? titleColor
-                    Text(before)
-                        .font(Font(scaledTitleFont))
-                        .foregroundStyle(bc)
-                }
-                Text(split.mainTitle)
+        let mainTitleRow = HStack(spacing: 0) {
+            if let before = titleBlock.before.text, !before.isEmpty {
+                let bc = titleBlock.before.color.map {
+                    Color(uiColor: $0.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper))
+                } ?? titleColor
+                Text(before)
                     .font(Font(scaledTitleFont))
-                    .tracking(titleBlock.letterSpacing ?? 0)
-                    .foregroundStyle(titleColor)
-                    .multilineTextAlignment(textAlignment)
-                    .lineLimit(compact ? 1 : nil)
-                if let after = titleBlock.after.text, !after.isEmpty {
-                    let ac = titleBlock.after.color.map {
-                        Color(uiColor: $0.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper))
-                    } ?? titleColor
-                    Text(after)
-                        .font(Font(scaledTitleFont))
-                        .foregroundStyle(ac)
-                }
+                    .foregroundStyle(bc)
             }
-            .frame(maxWidth: .infinity, alignment: frameAlignment)
+            Text(split.mainTitle)
+                .font(Font(scaledTitleFont))
+                .tracking(titleBlock.letterSpacing ?? 0)
+                .foregroundStyle(titleColor)
+                .multilineTextAlignment(textAlignment)
+                .lineLimit(compact ? 1 : nil)
+            if let after = titleBlock.after.text, !after.isEmpty {
+                let ac = titleBlock.after.color.map {
+                    Color(uiColor: $0.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper))
+                } ?? titleColor
+                Text(after)
+                    .font(Font(scaledTitleFont))
+                    .foregroundStyle(ac)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: frameAlignment)
+
+        if titleBlock.prefersSplitHeading {
+            VStack(alignment: alignment, spacing: compact ? 2 : 5) {
+                if let kicker = split.kicker {
+                    Text((kickerBlock.before.text ?? "") + kicker + (kickerBlock.after.text ?? ""))
+                        .font(kickerSwiftUIFont)
+                        .tracking(kickerBlock.letterSpacing ?? 0)
+                        .foregroundStyle(kickerColor)
+                        .frame(maxWidth: .infinity, alignment: kickerFrameAlignment)
+                }
+                mainTitleRow
+            }
             .readerCSSBox(titleBlock, accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper)
+        } else {
+            VStack(alignment: alignment, spacing: compact ? 2 : 5) {
+                if let kicker = split.kicker {
+                    Text((kickerBlock.before.text ?? "") + kicker + (kickerBlock.after.text ?? ""))
+                        .font(kickerSwiftUIFont)
+                        .tracking(kickerBlock.letterSpacing ?? 0)
+                        .foregroundStyle(kickerColor)
+                        .frame(maxWidth: .infinity, alignment: kickerFrameAlignment)
+                }
+                mainTitleRow
+                    .readerCSSBox(titleBlock, accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper)
+            }
         }
     }
 }
@@ -531,5 +579,53 @@ struct ReaderCSSGodCommentCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .readerCSSBox(containerBlock, accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper)
+    }
+}
+
+// MARK: - Embedded Raster Data-URI Background Cache & View
+
+final class ReaderCSSRasterImageCache: @unchecked Sendable {
+    static let shared = ReaderCSSRasterImageCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    nonisolated func image(for data: Data) -> UIImage? {
+        let key = "\(data.hashValue)|\(data.count)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let decoded = UIImage(data: data) else { return nil }
+        cache.setObject(decoded, forKey: key)
+        return decoded
+    }
+}
+
+struct ReaderCSSRasterBackgroundView: View {
+    let data: Data
+    let sizeMode: CSSBackgroundSize
+    let position: CSSBackgroundPosition
+
+    var body: some View {
+        GeometryReader { geo in
+            if geo.size.width > 1, geo.size.height > 1,
+               let image = ReaderCSSRasterImageCache.shared.image(for: data) {
+                let placement = ReaderSVGRenderer.shared.computePlacementRect(
+                    svgSize: image.size,
+                    in: CGRect(origin: .zero, size: geo.size),
+                    sizeMode: sizeMode,
+                    position: position
+                )
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: placement.width, height: placement.height)
+                    .position(x: placement.midX, y: placement.midY)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
     }
 }

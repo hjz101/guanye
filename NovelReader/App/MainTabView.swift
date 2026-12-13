@@ -377,6 +377,7 @@ struct MainTabView: View {
         .animation(AppMotion.gentle, value: themeManager.activePackID)
         .onAppear {
             themeManager.refreshScheduleTick()
+            SceneAutomationStore.shared.applyIfNeeded(themeManager: themeManager, settings: settings)
             configurePrivacy(authenticate: true)
             triggerLaunchAnimationIfNeeded(isWarmResume: false)
             OfflineDownloadManager.shared.configureProduction(modelContext: modelContext, apiSnapshot: { apiConfig.snapshot })
@@ -424,6 +425,7 @@ struct MainTabView: View {
                 WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "切入后台")
             } else if newPhase == .active {
                 themeManager.refreshScheduleTick()
+                SceneAutomationStore.shared.applyIfNeeded(themeManager: themeManager, settings: settings)
                 configurePrivacy(authenticate: true)
                 triggerLaunchAnimationIfNeeded(isWarmResume: true)
                 if CloudKitSyncService.shared.isEnabled {

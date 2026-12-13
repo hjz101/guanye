@@ -63,6 +63,12 @@ struct MangaReaderView: View {
     @State private var toastMessage: String? = nil
     @State private var toastTask: Task<Void, Never>?
     @State private var cachedTOCIndices: Set<Int> = []
+    @State private var isGuidedViewEnabled = false
+    @State private var guidedImage: UIImage? = nil
+    @State private var guidedPanels: [CGRect] = []
+    @State private var guidedPanelIndex: Int = 0
+    @State private var isDetectingGuidedPanels = false
+    @State private var guidedLoadTask: Task<Void, Never>? = nil
     struct PageTarget: Hashable {
         let sectionID: UUID
         let pageIndex: Int
@@ -139,6 +145,8 @@ struct MangaReaderView: View {
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
+            } else if isGuidedViewEnabled {
+                guidedMangaContent
             } else if settings.mangaReadingMode.isPaged {
                 pagedMangaContent
             } else {
@@ -698,6 +706,27 @@ struct MangaReaderView: View {
             }
 
             Button {
+                withAnimation(AppMotion.snappy) {
+                    isGuidedViewEnabled.toggle()
+                }
+                if isGuidedViewEnabled {
+                    loadGuidedPanelsForCurrentPage()
+                    showMangaToast("已开启智能分镜阅读（点左右边缘切换分镜）")
+                } else {
+                    guidedLoadTask?.cancel()
+                    showMangaToast("已退出智能分镜阅读")
+                }
+            } label: {
+                Image(systemName: isGuidedViewEnabled ? "rectangle.split.2x2.fill" : "rectangle.split.2x2")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isGuidedViewEnabled ? palette.accent : palette.inkPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(isGuidedViewEnabled ? palette.accent.opacity(0.14) : Color.clear, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isGuidedViewEnabled ? "关闭智能分镜" : "开启智能分镜")
+
+            Button {
                 showOfflineCache = true
             } label: {
                 Image(systemName: "arrow.down.circle")
@@ -942,6 +971,148 @@ struct MangaReaderView: View {
             try? await Task.sleep(for: .seconds(1.8))
             if !Task.isCancelled {
                 withAnimation(.easeInOut(duration: 0.2)) { toastMessage = nil }
+            }
+        }
+    }
+
+    // MARK: - Guided View (Smart Panel-by-Panel Zoom)
+
+    private var guidedMangaContent: some View {
+        GeometryReader { geo in
+            ZStack {
+                palette.canvasBottom.ignoresSafeArea()
+
+                if let image = guidedImage {
+                    let activePanel: CGRect = guidedPanels.indices.contains(guidedPanelIndex)
+                        ? guidedPanels[guidedPanelIndex]
+                        : CGRect(x: 0, y: 0, width: 1, height: 1)
+                    let imgAspect = max(0.2, image.size.width / max(1, image.size.height))
+                    let viewAspect = max(0.2, geo.size.width / max(1, geo.size.height))
+                    let fittedSize: CGSize = imgAspect > viewAspect
+                        ? CGSize(width: geo.size.width, height: geo.size.width / imgAspect)
+                        : CGSize(width: geo.size.height * imgAspect, height: geo.size.height)
+
+                    let panelW = max(0.18, activePanel.width) * fittedSize.width
+                    let panelH = max(0.14, activePanel.height) * fittedSize.height
+                    let zoom = min(3.4, max(1.0, min((geo.size.width * 0.92) / panelW, (geo.size.height * 0.84) / panelH)))
+                    let dx = (0.5 - activePanel.midX) * fittedSize.width * zoom
+                    let dy = (0.5 - activePanel.midY) * fittedSize.height * zoom
+
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: fittedSize.width, height: fittedSize.height)
+                        .scaleEffect(zoom)
+                        .offset(x: dx, y: dy)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: guidedPanelIndex)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: guidedImage)
+                } else if isDetectingGuidedPanels {
+                    AppLoadingIndicator(text: "正在智能识别本页分镜…")
+                } else {
+                    Text("当前页暂无可识别图片")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
+                HStack(spacing: 0) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { stepGuidedPanel(by: settings.mangaReadingMode == .rightToLeft ? 1 : -1) }
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(AppMotion.snappy) { showHUD.toggle() } }
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { stepGuidedPanel(by: settings.mangaReadingMode == .rightToLeft ? -1 : 1) }
+                }
+
+                if !showHUD && !guidedPanels.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 12) {
+                            Button {
+                                stepGuidedPanel(by: -1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .frame(width: 36, height: 36)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text("分镜 \(guidedPanelIndex + 1)/\(guidedPanels.count) · 第\(visiblePageIndex + 1)页")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+
+                            Button {
+                                stepGuidedPanel(by: 1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 36, height: 36)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .liquidGlassSurface(palette, in: Capsule())
+                        .padding(.bottom, 20)
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .onAppear { loadGuidedPanelsForCurrentPage() }
+        .onChange(of: visiblePageIndex) { _, _ in
+            if isGuidedViewEnabled { loadGuidedPanelsForCurrentPage() }
+        }
+        .onChange(of: currentChapterIndex) { _, _ in
+            if isGuidedViewEnabled { loadGuidedPanelsForCurrentPage() }
+        }
+    }
+
+    private func loadGuidedPanelsForCurrentPage() {
+        guidedLoadTask?.cancel()
+        guard let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) ?? loadedSections.first,
+              !section.images.isEmpty else {
+            guidedImage = nil
+            guidedPanels = []
+            return
+        }
+        let clampedPage = min(max(0, visiblePageIndex), section.images.count - 1)
+        let item = section.images[clampedPage]
+        let isRTL = (settings.mangaReadingMode == .rightToLeft)
+        isDetectingGuidedPanels = true
+        guidedLoadTask = Task {
+            defer { isDetectingGuidedPanels = false }
+            guard let img = try? await MangaImageCache.shared.fetchImage(item), !Task.isCancelled else { return }
+            let panels = await Task.detached(priority: .userInitiated) {
+                MangaGuidedViewDetector.detectPanels(in: img, rightToLeft: isRTL)
+            }.value
+            guard !Task.isCancelled else { return }
+            guidedImage = img
+            guidedPanels = panels
+            guidedPanelIndex = 0
+        }
+    }
+
+    private func stepGuidedPanel(by delta: Int) {
+        let nextPanel = guidedPanelIndex + delta
+        if guidedPanels.indices.contains(nextPanel) {
+            guidedPanelIndex = nextPanel
+        } else if delta > 0 {
+            if visiblePageIndex + 1 < visibleChapterTotalPages {
+                jumpToPage(Double(visiblePageIndex + 1))
+            } else if currentChapterIndex + 1 < chapters.count {
+                Task { await jumpToChapter(currentChapterIndex + 1) }
+            } else {
+                showMangaToast("已浏览至最后一格分镜")
+            }
+        } else if delta < 0 {
+            if visiblePageIndex > 0 {
+                jumpToPage(Double(visiblePageIndex - 1))
+            } else if currentChapterIndex > 0 {
+                Task { await jumpToChapter(currentChapterIndex - 1) }
             }
         }
     }

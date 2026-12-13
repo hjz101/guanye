@@ -308,6 +308,21 @@ struct SettingsView: View {
             Divider().opacity(0.28).padding(.leading, 44)
 
             NavigationLink {
+                SceneAutomationSettingsView()
+            } label: {
+                SettingsCompactRow(
+                    palette: palette,
+                    systemImage: "sun.and.horizon.fill",
+                    title: "昼夜自动换肤与布局",
+                    badge: SceneAutomationStore.shared.statusBadgeText,
+                    accentBadge: SceneAutomationStore.shared.isEnabled
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
+            NavigationLink {
                 LaunchAnimationSettingsView()
             } label: {
                 SettingsCompactRow(

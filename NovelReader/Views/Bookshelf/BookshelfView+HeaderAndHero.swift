@@ -473,6 +473,29 @@ extension BookshelfView {
             Label(book.shelfGroup.isEmpty ? "加入分组" : "修改分组（\(book.shelfGroup)）", systemImage: "folder")
         }
 
+        if !book.isMangaBook && !book.isVideoBook {
+            if let info = CrossMediaLinkStore.shared.partnerInfo(for: book.id),
+               let partner = books.first(where: { $0.id == info.partnerID }) {
+                Button {
+                    CrossMediaLinkStore.shared.syncProgress(from: book, to: partner, in: modelContext)
+                    openBook(partner)
+                } label: {
+                    Label(
+                        info.isPartnerAudio ? "无缝接力去听书（《\(partner.title)》）" : "无缝接力看文字（《\(partner.title)》）",
+                        systemImage: info.isPartnerAudio ? "headphones" : "book.pages.fill"
+                    )
+                }
+            }
+            Button {
+                crossMediaLinkBook = book
+            } label: {
+                Label(
+                    CrossMediaLinkStore.shared.link(for: book.id) != nil ? "管理看听接力绑定" : "绑定看听无缝接力",
+                    systemImage: "arrow.triangle.2.circlepath"
+                )
+            }
+        }
+
         if book.resolvedMediaCategory == .novel {
             let boundPackName = themeManager.boundThemePackName(for: book.id)
             Menu {

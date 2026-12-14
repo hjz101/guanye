@@ -75,7 +75,7 @@ struct ThemeAssetLibraryView: View {
     @State private var searchQuery: String = ""
     @State private var sortOrder: SortOrder = .grouped
     @State private var isMultiSelectMode: Bool = false
-    @State private var selectedAssetIDs: Set<String> = []
+    @State private var selectedAssetIDs: Set<UUID> = []
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var activePhotoImportKind: ThemeAssetKind = .wallpaper
     @State private var showPhotoPicker = false
@@ -159,99 +159,25 @@ struct ThemeAssetLibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if let statusMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                        Text(statusMessage)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.inkPrimary)
-                        Spacer()
-                        Button {
+                    ThemeAssetStatusBanner(
+                        message: statusMessage,
+                        palette: palette,
+                        onDismiss: {
                             withAnimation(AppMotion.snappy) {
                                 self.statusMessage = nil
                             }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption2)
-                                .foregroundStyle(palette.inkMuted)
                         }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(12)
-                    .studyCard(palette, cornerRadius: 14)
+                    )
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Segmented Filter Capsule (horizontally scrollable for compact screens)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(FilterTab.allCases) { tab in
-                            let selected = (selectedFilter == tab)
-                            Button {
-                                withAnimation(AppMotion.snappy) {
-                                    selectedFilter = tab
-                                }
-                            } label: {
-                                Text(tab.rawValue)
-                                    .font(.caption.weight(selected ? .semibold : .medium))
-                                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 36)
-                                    .contentShape(Capsule())
-                                    .background(selected ? palette.cardSurface : .clear, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(4)
-                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-                }
+                ThemeAssetFilterBar(palette: palette, selectedFilter: $selectedFilter)
 
-                // Search Bar + Sort Mode Toggle
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkMuted)
-                        TextField("搜索素材名称或所属主题…", text: $searchQuery)
-                            .font(.caption)
-                            .foregroundStyle(palette.inkPrimary)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled(true)
-                        if !searchQuery.isEmpty {
-                            Button {
-                                searchQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkMuted)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-                    .studyCard(palette, cornerRadius: 12)
-
-                    Button {
-                        withAnimation(AppMotion.snappy) {
-                            sortOrder = (sortOrder == .grouped) ? .sizeDesc : .grouped
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: sortOrder == .sizeDesc ? "arrow.down.wide.short" : "folder")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(sortOrder == .sizeDesc ? "按体积" : "按分组")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .foregroundStyle(sortOrder == .sizeDesc ? palette.accent : palette.inkSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 36)
-                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                }
+                ThemeAssetSearchBar(
+                    palette: palette,
+                    searchQuery: $searchQuery,
+                    sortOrder: $sortOrder
+                )
 
                 if sortOrder == .sizeDesc && selectedFilter != .launchAnimation {
                     AnyView(sizeSortedAssetsSection)
@@ -321,71 +247,18 @@ struct ThemeAssetLibraryView: View {
                 .foregroundStyle(isMultiSelectMode ? palette.accent : palette.inkPrimary)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        presentPhotoPicker(for: .wallpaper)
-                    } label: {
-                        Label("导入壁纸（相册多选）", systemImage: "photo.on.rectangle.angled")
-                    }
-                    Button {
-                        presentPhotoPicker(for: .texture)
-                    } label: {
-                        Label("导入底纹（卡片 / 纸纹）", systemImage: "square.grid.3x3.fill")
-                    }
-                    Button {
-                        presentPhotoPicker(for: .icon)
-                    } label: {
-                        Label("导入图标（透明 PNG）", systemImage: "app.grid")
-                    }
-                    Button {
-                        showSVGImportSheet = true
-                    } label: {
-                        Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
-                    }
-                    Button {
-                        showCSSImportSheet = true
-                    } label: {
-                        Label("导入 CSS / .styles 样式", systemImage: "chevron.left.forwardslash.chevron.right")
-                    }
-                    Button {
-                        SystemFilePicker.present(contentTypes: ExternalStylesImporter.supportedStyleTypes, allowsMultipleSelection: false) { urls in
-                            guard let url = urls.first else { return }
-                            do {
-                                let saved = try ExternalStylesImporter.importIntoLibrary(from: url, assetStore: themeManager.assetStore)
-                                themeManager.bumpAssetLibraryRevision()
-                                storageBytes = themeManager.assetStore.totalStorageBytes()
-                                statusMessage = "已从「\(url.lastPathComponent)」导入 \(saved.count) 组样式至素材库"
-                            } catch {
-                                statusMessage = error.localizedDescription
-                            }
-                        }
-                    } label: {
-                        Label("一键解析导入 .styles 样式包", systemImage: "doc.badge.gearshape")
-                    }
-                    Button {
-                        presentLaunchFilePicker()
-                    } label: {
-                        Label("导入启动动画（视频 / GIF / .guanyesplash）", systemImage: "sparkles.tv")
-                    }
-                    Button {
-                        presentLoaderFilePicker()
-                    } label: {
-                        Label("导入加载动画（GIF / 贴纸 / .guanyeloader）", systemImage: "rays")
-                    }
-                    Divider()
-                    Button(action: collectFromCustomThemes) {
-                        Label("从现有主题一键收录", systemImage: "tray.and.arrow.down.fill")
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("导入素材")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(palette.accent)
-                }
-                .accessibilityLabel("导入主题素材")
+                ThemeAssetImportMenu(
+                    accent: palette.accent,
+                    onImportWallpaper: { presentPhotoPicker(for: .wallpaper) },
+                    onImportTexture: { presentPhotoPicker(for: .texture) },
+                    onImportIcon: { presentPhotoPicker(for: .icon) },
+                    onImportSVG: { showSVGImportSheet = true },
+                    onImportCSS: { showCSSImportSheet = true },
+                    onImportStylesPackage: presentStylesPackageImporter,
+                    onImportLaunchAnimation: presentLaunchFilePicker,
+                    onImportLoaderAnimation: presentLoaderFilePicker,
+                    onCollectFromThemes: collectFromCustomThemes
+                )
             }
         }
         .photosPicker(
@@ -1584,6 +1457,20 @@ struct ThemeAssetLibraryView: View {
         }
     }
 
+    private func presentStylesPackageImporter() {
+        SystemFilePicker.present(contentTypes: ExternalStylesImporter.supportedStyleTypes, allowsMultipleSelection: false) { urls in
+            guard let url = urls.first else { return }
+            do {
+                let saved = try ExternalStylesImporter.importIntoLibrary(from: url, assetStore: themeManager.assetStore)
+                themeManager.bumpAssetLibraryRevision()
+                storageBytes = themeManager.assetStore.totalStorageBytes()
+                statusMessage = "已从「\(url.lastPathComponent)」导入 \(saved.count) 组样式至素材库"
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func collectFromCustomThemes() {
         var totalAdded = 0
         for pack in themeManager.customPacks {
@@ -1645,6 +1532,174 @@ struct ThemeAssetLibraryView: View {
             guard let first = urls.first else { return }
             handleLoadingAnimationImport(.success([first]))
         }
+    }
+}
+
+// MARK: - Header Controls (split out to keep ThemeAssetLibraryView.Body small)
+
+struct ThemeAssetStatusBanner: View {
+    let message: String
+    let palette: AppSkinPalette
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+            Text(message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkPrimary)
+            Spacer()
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .studyCard(palette, cornerRadius: 14)
+    }
+}
+
+struct ThemeAssetFilterBar: View {
+    let palette: AppSkinPalette
+    @Binding var selectedFilter: ThemeAssetLibraryView.FilterTab
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(ThemeAssetLibraryView.FilterTab.allCases) { tab in
+                    let selected = (selectedFilter == tab)
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            selectedFilter = tab
+                        }
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .contentShape(Capsule())
+                            .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(4)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        }
+    }
+}
+
+struct ThemeAssetSearchBar: View {
+    let palette: AppSkinPalette
+    @Binding var searchQuery: String
+    @Binding var sortOrder: ThemeAssetLibraryView.SortOrder
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                TextField("搜索素材名称或所属主题…", text: $searchQuery)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkPrimary)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .studyCard(palette, cornerRadius: 12)
+
+            Button {
+                withAnimation(AppMotion.snappy) {
+                    sortOrder = (sortOrder == .grouped) ? .sizeDesc : .grouped
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: sortOrder == .sizeDesc ? "arrow.down.wide.short" : "folder")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(sortOrder == .sizeDesc ? "按体积" : "按分组")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(sortOrder == .sizeDesc ? palette.accent : palette.inkSecondary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 36)
+                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+// MARK: - Import Menu (split out to keep ThemeAssetLibraryView.Body small)
+
+struct ThemeAssetImportMenu: View {
+    let accent: Color
+    let onImportWallpaper: () -> Void
+    let onImportTexture: () -> Void
+    let onImportIcon: () -> Void
+    let onImportSVG: () -> Void
+    let onImportCSS: () -> Void
+    let onImportStylesPackage: () -> Void
+    let onImportLaunchAnimation: () -> Void
+    let onImportLoaderAnimation: () -> Void
+    let onCollectFromThemes: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(action: onImportWallpaper) {
+                Label("导入壁纸（相册多选）", systemImage: "photo.on.rectangle.angled")
+            }
+            Button(action: onImportTexture) {
+                Label("导入底纹（卡片 / 纸纹）", systemImage: "square.grid.3x3.fill")
+            }
+            Button(action: onImportIcon) {
+                Label("导入图标（透明 PNG）", systemImage: "app.grid")
+            }
+            Button(action: onImportSVG) {
+                Label("导入 SVG 装饰（文件 / 代码）", systemImage: "scribble.variable")
+            }
+            Button(action: onImportCSS) {
+                Label("导入 CSS / .styles 样式", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            Button(action: onImportStylesPackage) {
+                Label("一键解析导入 .styles 样式包", systemImage: "doc.badge.gearshape")
+            }
+            Button(action: onImportLaunchAnimation) {
+                Label("导入启动动画（视频 / GIF / .guanyesplash）", systemImage: "sparkles.tv")
+            }
+            Button(action: onImportLoaderAnimation) {
+                Label("导入加载动画（GIF / 贴纸 / .guanyeloader）", systemImage: "rays")
+            }
+            Divider()
+            Button(action: onCollectFromThemes) {
+                Label("从现有主题一键收录", systemImage: "tray.and.arrow.down.fill")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("导入素材")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(accent)
+        }
+        .accessibilityLabel("导入主题素材")
     }
 }
 

@@ -299,7 +299,7 @@ struct WallpaperThemeWizardSheet: View {
             paper.backgroundBlur = 10
             paper.backgroundOverlayOpacity = 0.78
         case .warmPaper:
-            baseSkin = .parchmentStudy
+            baseSkin = .mistCeladon
             chrome.glassStyle = .frosted
             chrome.backgroundBlur = 10
             chrome.backgroundOverlayOpacity = 0.70

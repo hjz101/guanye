@@ -123,15 +123,15 @@ enum ThemeCollectionArchiveService {
         }
 
         return manifest.packs.map { raw in
-            var copy = raw
-            copy.id = UUID().uuidString
-            copy.version = ThemePack.schemaVersion
-            copy.isBuiltIn = false
-            copy.chrome.backgroundImageFilename = importAsset(raw.chrome.backgroundImageFilename, isIcon: false)
-            copy.chrome.darkBackgroundImageFilename = importAsset(raw.chrome.darkBackgroundImageFilename, isIcon: false)
-            copy.chrome.settingsCard.backgroundImageFilename = importAsset(raw.chrome.settingsCard.backgroundImageFilename, isIcon: false)
-            copy.readerPaper.backgroundImageFilename = importAsset(raw.readerPaper.backgroundImageFilename, isIcon: false)
-            copy.readerPaper.darkBackgroundImageFilename = importAsset(raw.readerPaper.darkBackgroundImageFilename, isIcon: false)
+            var chrome = raw.chrome
+            chrome.backgroundImageFilename = importAsset(raw.chrome.backgroundImageFilename, isIcon: false)
+            chrome.darkBackgroundImageFilename = importAsset(raw.chrome.darkBackgroundImageFilename, isIcon: false)
+            chrome.settingsCard.backgroundImageFilename = importAsset(raw.chrome.settingsCard.backgroundImageFilename, isIcon: false)
+
+            var readerPaper = raw.readerPaper
+            readerPaper.backgroundImageFilename = importAsset(raw.readerPaper.backgroundImageFilename, isIcon: false)
+            readerPaper.darkBackgroundImageFilename = importAsset(raw.readerPaper.darkBackgroundImageFilename, isIcon: false)
+
             var remappedIcons: [String: ThemeIconOverride] = [:]
             for (k, ov) in raw.iconOverrides {
                 var ovCopy = ov
@@ -140,8 +140,25 @@ enum ThemeCollectionArchiveService {
                     remappedIcons[k] = ovCopy
                 }
             }
-            copy.iconOverrides = remappedIcons
-            return copy
+
+            return ThemePack(
+                id: UUID().uuidString,
+                version: ThemePack.schemaVersion,
+                name: raw.name,
+                tagline: raw.tagline,
+                isBuiltIn: false,
+                baseSkin: raw.baseSkin,
+                chrome: chrome,
+                readerPaper: readerPaper,
+                chapterTitle: raw.chapterTitle,
+                commentStyle: raw.commentStyle,
+                headerFooter: raw.headerFooter,
+                typographyPreset: raw.typographyPreset,
+                iconOverrides: remappedIcons,
+                chapterTitleCSS: raw.chapterTitleCSS,
+                commentBubbleCSS: raw.commentBubbleCSS,
+                godCommentCSS: raw.godCommentCSS
+            )
         }
     }
 }

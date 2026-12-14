@@ -1,14 +1,13 @@
 import CoreImage
-import CryptoKit
 import Foundation
 import ImageIO
 import UIKit
 
-// MARK: - Downsampled Image Asset Cache (120Hz Safe + SHA-256 Deduplication)
+// MARK: - Downsampled Image Asset Cache (120Hz Safe)
 
 /// Manages downsampled theme background images & custom icons on disk with a byte-capped NSCache
-/// and SHA-256 content deduplication so CoreText `draw(_:)` and SwiftUI views never decode
-/// full-resolution photos during scrolling/curling and duplicate themes never bloat storage.
+/// so CoreText `draw(_:)` and SwiftUI views never decode full-resolution photos during
+/// scrolling/curling.
 final class ThemeAssetStore: @unchecked Sendable {
     static let shared = ThemeAssetStore()
 
@@ -63,13 +62,8 @@ final class ThemeAssetStore: @unchecked Sendable {
         return max(1, w * h * 4)
     }
 
-    private static func shortContentHash(for data: Data) -> String {
-        let digest = SHA256.hash(data: data)
-        return digest.prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-
     /// Downsamples raw image data to at most `maxDimension` px on the longest side and saves as JPEG.
-    /// Identical encoded payloads deduplicate to a single content-addressed filename on disk.
+    /// Each import owns a unique file so edit sessions can delete exactly what they created.
     func saveImage(from rawData: Data, maxDimension: CGFloat = 1600) throws -> String {
         guard let original = UIImage(data: rawData) else {
             throw NSError(domain: "ThemeAssetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析所选图片"])
@@ -78,17 +72,14 @@ final class ThemeAssetStore: @unchecked Sendable {
         guard let jpegData = resized.jpegData(compressionQuality: 0.82) else {
             throw NSError(domain: "ThemeAssetStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图片压缩失败"])
         }
-        let filename = "bg_\(Self.shortContentHash(for: jpegData)).jpg"
+        let filename = "bg_\(UUID().uuidString).jpg"
         let dest = directoryURL.appendingPathComponent(filename)
-        if !fileManager.fileExists(atPath: dest.path) {
-            try jpegData.write(to: dest, options: .atomic)
-        }
+        try jpegData.write(to: dest, options: .atomic)
         cache.setObject(resized, forKey: filename as NSString, cost: Self.imageByteCost(resized))
         return filename
     }
 
     /// Downsamples a custom icon image to at most `maxDimension` px and saves as PNG to preserve alpha transparency.
-    /// Identical icons deduplicate to a single content-addressed filename on disk.
     func saveIconImage(from rawData: Data, maxDimension: CGFloat = 192) throws -> String {
         guard let original = UIImage(data: rawData) else {
             throw NSError(domain: "ThemeAssetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析所选图标图片"])
@@ -97,11 +88,9 @@ final class ThemeAssetStore: @unchecked Sendable {
         guard let pngData = resized.pngData() else {
             throw NSError(domain: "ThemeAssetStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图标编码失败"])
         }
-        let filename = "icon_\(Self.shortContentHash(for: pngData)).png"
+        let filename = "icon_\(UUID().uuidString).png"
         let dest = directoryURL.appendingPathComponent(filename)
-        if !fileManager.fileExists(atPath: dest.path) {
-            try pngData.write(to: dest, options: .atomic)
-        }
+        try pngData.write(to: dest, options: .atomic)
         cache.setObject(resized, forKey: filename as NSString, cost: Self.imageByteCost(resized))
         return filename
     }
@@ -114,12 +103,10 @@ final class ThemeAssetStore: @unchecked Sendable {
             filename = exact
         } else {
             let prefix = ext == "png" ? "icon_" : "bg_"
-            filename = "\(prefix)\(Self.shortContentHash(for: data)).\(ext)"
+            filename = "\(prefix)\(UUID().uuidString).\(ext)"
         }
         let dest = directoryURL.appendingPathComponent(filename)
-        if !fileManager.fileExists(atPath: dest.path) {
-            try data.write(to: dest, options: .atomic)
-        }
+        try data.write(to: dest, options: .atomic)
         if let img = UIImage(data: data) {
             cache.setObject(img, forKey: filename as NSString, cost: Self.imageByteCost(img))
         }
@@ -281,8 +268,8 @@ final class ThemeAssetStore: @unchecked Sendable {
         libraryLock.unlock()
     }
 
-    /// Returns a content-deduplicated asset filename for duplicated themes (shares immutable file safely
-    /// under reference-counted GC in `ThemeManager.pruneUnreferencedAssets`).
+    /// Copies an asset to a brand-new filename for duplicated themes so deleting either
+    /// pack never damages the other one's file.
     func duplicateImage(named filename: String?) -> String? {
         guard let filename, !filename.isEmpty,
               let sourceURL = fileURL(for: filename),

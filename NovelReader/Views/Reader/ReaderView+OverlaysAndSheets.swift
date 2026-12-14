@@ -374,7 +374,7 @@ extension ReaderView {
         }
         .sheet(isPresented: $showVocabularySheet) {
             VocabularySheet(
-                initialWord: vocabularySeedTerm,
+                initialText: vocabularySeedTerm,
                 contextSentence: vocabularySeedContext,
                 bookTitle: book.title
             )

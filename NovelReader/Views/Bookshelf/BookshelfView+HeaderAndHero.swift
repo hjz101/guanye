@@ -522,7 +522,7 @@ extension BookshelfView {
                let partner = books.first(where: { $0.id == info.partnerID }) {
                 Button {
                     CrossMediaLinkStore.shared.syncProgress(from: book, to: partner, in: modelContext)
-                    openBook(partner)
+                    openBook(partner, zoomSourceID: "crossmedia-\(partner.id)")
                 } label: {
                     Label(
                         info.isPartnerAudio ? "无缝接力去听书（《\(partner.title)》）" : "无缝接力看文字（《\(partner.title)》）",

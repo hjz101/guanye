@@ -73,8 +73,8 @@ final class SceneAutomationStore {
         self.nightThemePackID = defaults.string(forKey: Keys.nightThemePackID) ?? ""
         self.dayReaderTheme = defaults.string(forKey: Keys.dayReaderTheme).flatMap(ReaderTheme.init(rawValue:)) ?? .paper
         self.nightReaderTheme = defaults.string(forKey: Keys.nightReaderTheme).flatMap(ReaderTheme.init(rawValue:)) ?? .dark
-        self.dayShelfLayout = defaults.string(forKey: Keys.dayShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .spineCarousel
-        self.nightShelfLayout = defaults.string(forKey: Keys.nightShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .midnightDeskLamp
+        self.dayShelfLayout = defaults.string(forKey: Keys.dayShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .spine3D
+        self.nightShelfLayout = defaults.string(forKey: Keys.nightShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .deskFlatLay
         self.dayShelfFullscreen = defaults.object(forKey: Keys.dayShelfFullscreen) as? Bool ?? false
         self.nightShelfFullscreen = defaults.object(forKey: Keys.nightShelfFullscreen) as? Bool ?? true
     }
@@ -108,7 +108,7 @@ final class SceneAutomationStore {
         case .day:
             themeManager.appearanceMode = .light
             if !dayThemePackID.isEmpty, themeManager.allPacks.contains(where: { $0.id == dayThemePackID }) {
-                themeManager.selectPack(id: dayThemePackID)
+                themeManager.selectPack(dayThemePackID)
             }
             settings.theme = dayReaderTheme
             settings.shelfLayoutMode = dayShelfLayout
@@ -116,7 +116,7 @@ final class SceneAutomationStore {
         case .night:
             themeManager.appearanceMode = .dark
             if !nightThemePackID.isEmpty, themeManager.allPacks.contains(where: { $0.id == nightThemePackID }) {
-                themeManager.selectPack(id: nightThemePackID)
+                themeManager.selectPack(nightThemePackID)
             }
             settings.theme = nightReaderTheme
             settings.shelfLayoutMode = nightShelfLayout

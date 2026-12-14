@@ -335,7 +335,7 @@ struct ReadingStatsView: View {
             }
         }
         .sheet(isPresented: $showVocabularyBook) {
-            VocabularySheet(initialWord: "", contextSentence: "", bookTitle: "")
+            VocabularySheet(initialText: "", contextSentence: "", bookTitle: "")
         }
         .sheet(isPresented: $showSealWall) {
             StudySealWallView(sessions: snapshots, books: books, notesCount: notes.count)

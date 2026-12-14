@@ -38,12 +38,15 @@ final class GuanyeLiveActivityManager {
         )
 
         if let existing = activeActivities[kind] {
+            // ActivityKit's Activity is not Sendable; the manager is MainActor-bound and
+            // only hands the reference to a MainActor task, so this crossing is safe.
+            nonisolated(unsafe) let activity = existing
             let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(600))
-            Task {
-                await existing.update(content)
+            Task { @MainActor in
+                await activity.update(content)
                 if isCompleted {
                     try? await Task.sleep(for: .seconds(4))
-                    await existing.end(content, dismissalPolicy: .default)
+                    await activity.end(content, dismissalPolicy: .default)
                 }
             }
             if isCompleted {
@@ -64,6 +67,7 @@ final class GuanyeLiveActivityManager {
 
     func end(kind: GuanyeTaskActivityAttributes.TaskKind, finalSubtitle: String? = nil) {
         guard let existing = activeActivities.removeValue(forKey: kind) else { return }
+        nonisolated(unsafe) let activity = existing
         let finalState = GuanyeTaskActivityAttributes.ContentState(
             subtitle: finalSubtitle ?? "已完成",
             progress: 1.0,
@@ -71,8 +75,8 @@ final class GuanyeLiveActivityManager {
             isCompleted: true
         )
         let content = ActivityContent(state: finalState, staleDate: nil)
-        Task {
-            await existing.end(content, dismissalPolicy: .immediate)
+        Task { @MainActor in
+            await activity.end(content, dismissalPolicy: .immediate)
         }
     }
 }

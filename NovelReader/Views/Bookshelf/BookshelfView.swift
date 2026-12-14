@@ -112,6 +112,10 @@ struct BookshelfView: View {
         return result
     }
 
+    private func book(withID id: UUID) -> Book? {
+        books.first { $0.id == id }
+    }
+
     private func sortedBooks(_ source: [Book]) -> [Book] {
         source.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
@@ -298,13 +302,13 @@ struct BookshelfView: View {
             }
             .sheet(item: $crossMediaLinkBook) { book in
                 CrossMediaLinkSheet(sourceBook: book, allBooks: books) { partner in
-                    openBook(partner)
+                    openBook(partner, zoomSourceID: "crossmedia-\(partner.id)")
                 }
             }
             .sheet(isPresented: $showUpdateCalendar) {
                 UpdateCalendarSheet(books: books) { bookID in
-                    if let target = books.first(where: { $0.id == bookID }) {
-                        openBook(target)
+                    if let target = book(withID: bookID) {
+                        openBook(target, zoomSourceID: "calendar-\(bookID)")
                     }
                 }
             }
@@ -313,7 +317,7 @@ struct BookshelfView: View {
             }
             .sheet(isPresented: $showBlindBox) {
                 ReadingBlindBoxSheet(books: books) { book in
-                    openBook(book)
+                    openBook(book, zoomSourceID: "blindbox-\(book.id)")
                 }
             }
             .sheet(isPresented: $showFattenGoalManager) {

@@ -116,7 +116,7 @@ final class UpdateCadenceStore {
                     return "暂无规律"
                 }()
 
-                let lastDate = bookEvents.first?.discoveredAt ?? book.lastUpdateCheckedAt
+                let lastDate = bookEvents.first?.discoveredAt ?? book.lastUpdateCheckAt
                 let daysSince = lastDate.map { max(0, Int(now.timeIntervalSince($0) / 86400)) }
 
                 return BookCadencePrediction(

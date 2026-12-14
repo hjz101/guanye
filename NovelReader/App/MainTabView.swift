@@ -289,7 +289,7 @@ struct MainTabView: View {
                 }
             }
             .sheet(isPresented: $showDeepLinkVocabulary) {
-                VocabularySheet(initialWord: "", contextSentence: "", bookTitle: "")
+                VocabularySheet(initialText: "", contextSentence: "", bookTitle: "")
             }
             .onOpenURL { url in
                 handleIncomingURL(url)

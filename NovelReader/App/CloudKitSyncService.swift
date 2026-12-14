@@ -95,6 +95,7 @@ final class CloudKitSyncService {
         await refreshAccountStatus()
         guard isAccountAvailable else {
             lastMessage = accountStatusText
+            AppDiagnosticLog.shared.warn(.sync, "iCloud 同步跳过：\(accountStatusText)")
             return
         }
 
@@ -174,6 +175,7 @@ final class CloudKitSyncService {
                 }
             } catch {
                 lastMessage = "上传同步失败：\(error.localizedDescription)"
+                AppDiagnosticLog.shared.error(.sync, "iCloud \(lastMessage)")
                 return
             }
         }
@@ -184,6 +186,7 @@ final class CloudKitSyncService {
         defaults.set(now.timeIntervalSince1970, forKey: Keys.lastSyncAt)
         defaults.set(localBooks.count, forKey: Keys.lastSyncedCount)
         lastMessage = "同步完成：拉取更新 \(pulledCount) 本，上传 \(pushedCount) 本"
+        AppDiagnosticLog.shared.info(.sync, "iCloud \(lastMessage)（共检查 \(localBooks.count) 本）")
     }
 
     private func populate(record: CKRecord, from book: Book) {

@@ -107,4 +107,42 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertFalse(cleaned.contains("secret123"))
         XCTAssertTrue(cleaned.contains("https://example.test/page?<redacted>"))
     }
+
+    func testStructuredEntryParsingCountsStandaloneKeyRedactionAndJSONExport() throws {
+        let suite = "DiagnosticStructured.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DiagStruct-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let log = AppDiagnosticLog(directory: dir, defaults: defaults)
+        log.isDetailedLoggingEnabled = true
+        log.info(.theme, "CSS 已入库")
+        log.warn(.storage, "剩余空间偏低")
+        log.error(.crash, "API 密钥 sk-proj-1234567890abcdef123456 泄露测试")
+        log.writeManualMarker(note: "复现起点")
+
+        let entries = log.readStoredEntries()
+        let counts = AppDiagnosticLog.summarizeCounts(entries)
+        XCTAssertEqual(counts.error, 1)
+        XCTAssertEqual(counts.warn, 1)
+        XCTAssertGreaterThanOrEqual(counts.info, 2)
+        XCTAssertTrue(entries.contains { $0.category == .theme && $0.message.contains("CSS 已入库") })
+        XCTAssertTrue(entries.contains { $0.message.contains("🔖 手动诊断标记：复现起点") })
+
+        let crashEntry = try XCTUnwrap(entries.first { $0.category == .crash })
+        XCTAssertFalse(crashEntry.message.contains("sk-proj-1234567890abcdef123456"))
+        XCTAssertTrue(crashEntry.message.contains("[REDACTED_KEY]"))
+
+        let json = log.buildJSONExport(
+            sourceCount: 4,
+            enabledSourceCount: 2,
+            bookCount: 10,
+            downloadTaskCount: 0,
+            webDAVSummary: "未配置"
+        )
+        XCTAssertTrue(json.contains("\"enabledSourceCount\" : 2"))
+        XCTAssertTrue(json.contains("\"entries\""))
+    }
 }

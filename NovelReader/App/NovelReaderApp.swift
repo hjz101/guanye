@@ -218,6 +218,7 @@ struct NovelReaderApp: App {
            !readerThemeFont.isEmpty {
             priorityFonts.insert(readerThemeFont)
         }
+        AppDiagnosticLog.shared.installRuntimeMonitors()
         CustomFontManager.registerStoredFontsForLaunch(priorityPostScriptNames: priorityFonts)
         BackgroundUpdateNotifier.shared.registerHandler(modelContainer: sharedModelContainer)
         #if DEBUG
@@ -280,6 +281,17 @@ struct NovelReaderApp: App {
         .modelContainer(sharedModelContainer)
         .onChange(of: scenePhase, initial: true) { _, phase in
             themeManager.setApplicationActive(phase == .active)
+            let phaseLabel: String = switch phase {
+            case .active: "active"
+            case .inactive: "inactive"
+            case .background: "background"
+            @unknown default: "unknown"
+            }
+            AppDiagnosticLog.shared.recordScenePhase(
+                phaseLabel,
+                isActive: phase == .active,
+                isBackground: phase == .background
+            )
             if phase == .background {
                 BackgroundUpdateNotifier.shared.scheduleNextRefresh()
             }

@@ -487,10 +487,17 @@ extension ThemeAssetStore {
         }
         let parsed = ReaderCSSStyleSheet.parse(cleaned, defaultScope: scope ?? .chapterTitle)
         guard !parsed.rules.isEmpty else {
+            AppDiagnosticLog.shared.warn(.theme, "CSS 入库失败（\(name)）：未解析到有效样式规则")
             throw NSError(
                 domain: "ThemeAssetLibrary",
                 code: 13,
                 userInfo: [NSLocalizedDescriptionKey: "未在 CSS 中解析到有效样式规则"]
+            )
+        }
+        if !parsed.warnings.isEmpty {
+            AppDiagnosticLog.shared.warn(
+                .theme,
+                "CSS「\(name)」解析含 \(parsed.warnings.count) 条提示：\(parsed.warnings.prefix(2).joined(separator: "；"))"
             )
         }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -517,6 +524,7 @@ extension ThemeAssetStore {
         )
         items.insert(asset, at: 0)
         try saveManifestLocked(items)
+        AppDiagnosticLog.shared.info(.theme, "CSS「\(finalName)」已入库（\(parsed.rules.count) 组规则，\(cleaned.utf8.count) 字节）")
         return asset
     }
 

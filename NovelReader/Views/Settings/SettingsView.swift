@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var coverCacheBytes: Int64 = 0
     @State private var cacheSizeRefreshToken = 0
     @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
+    @State private var hasDiagnosticAlert = AppDiagnosticLog.shared.hasUnresolvedCrashOrAbnormalExit
     @State private var cachedJournalStrip: JournalStripSummary?
 
     private var palette: AppSkinPalette {
@@ -108,6 +109,7 @@ struct SettingsView: View {
                 }
                 .onAppear {
                     detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
+                    hasDiagnosticAlert = AppDiagnosticLog.shared.hasUnresolvedCrashOrAbnormalExit
                 }
         }
     }
@@ -561,8 +563,8 @@ struct SettingsView: View {
                     palette: palette,
                     slot: .settingsLogs,
                     title: "诊断与运行日志",
-                    badge: detailedLoggingEnabled ? "详细" : "标准",
-                    accentBadge: detailedLoggingEnabled
+                    badge: hasDiagnosticAlert ? "有异常" : (detailedLoggingEnabled ? "详细" : "标准"),
+                    accentBadge: hasDiagnosticAlert || detailedLoggingEnabled
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))

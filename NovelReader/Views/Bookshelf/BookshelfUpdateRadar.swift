@@ -246,6 +246,7 @@ final class BookshelfUpdateCoordinator {
                         addedChapters: added,
                         at: now()
                     )
+                    FattenGoalAlertManager.shared.evaluateAfterUpdate(book: book)
                 }
                 try context.save()
                 if precacheLatestChapter, added > 0, let latest = book.sortedChapters.last,

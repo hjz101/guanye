@@ -381,6 +381,24 @@ extension ReaderView {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showForeshadowingSheet) {
+            if let vm = viewModel {
+                ForeshadowingTrackerSheet(
+                    bookID: book.id,
+                    bookTitle: book.title,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterTitle: vm.currentChapterTitle,
+                    seedExcerpt: foreshadowingSeedExcerpt
+                ) { targetChapterIdx in
+                    showHUD = false
+                    Task {
+                        _ = await vm.loadChapter(at: targetChapterIdx, targetCharOffset: 0, jumpToLastPage: false)
+                    }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
         .sheet(isPresented: $showHighlightRules, onDismiss: {
             viewModel?.applyTypographyChange()
         }) {

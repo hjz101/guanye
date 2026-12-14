@@ -25,6 +25,16 @@ extension BookshelfView {
                 .background(palette.cardElevated, in: Capsule())
                 .buttonStyle(.plain)
 
+                Button("养肥提醒") {
+                    showFattenGoalManager = true
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(palette.cardElevated, in: Capsule())
+                .buttonStyle(.plain)
+
                 Button(updateRadar.isRunning ? "取消检查" : "一键检查") {
                     if updateRadar.isRunning { updateRadar.cancel() }
                     else { Task { await checkOnlineBooksForUpdates() } }
@@ -301,6 +311,12 @@ extension BookshelfView {
                         showShelfHealthCheck = true
                     } label: {
                         Label("书架一键体检（去重与分组）", systemImage: "wand.and.stars")
+                    }
+
+                    Button {
+                        showFattenGoalManager = true
+                    } label: {
+                        Label("养肥开宰阈值提醒", systemImage: "hourglass.badge.plus")
                     }
 
                     Button {

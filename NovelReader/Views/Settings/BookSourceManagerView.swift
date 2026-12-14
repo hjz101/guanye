@@ -45,6 +45,7 @@ struct BookSourceManagerView: View {
     @State private var sortByLatency = false
     @State private var showDeleteFailedConfirm = false
     @State private var showHealthCenter = false
+    @State private var debuggingSource: BookSourceRecord? = nil
 
     // Remote subscriptions
     @State var subscriptionStore = BookSourceSubscriptionStore.shared
@@ -500,6 +501,9 @@ struct BookSourceManagerView: View {
                         }
                         .studyListRow(palette)
                         .contextMenu {
+                            Button { debuggingSource = record } label: {
+                                Label("分步规则调试", systemImage: "ladybug")
+                            }
                             Button { prepareJSONExport([record]) } label: {
                                 Label("导出此书源 JSON", systemImage: "square.and.arrow.up")
                             }
@@ -615,6 +619,9 @@ struct BookSourceManagerView: View {
         }
         .sheet(isPresented: $showHealthCenter) {
             BookSourceHealthCenterSheet(sources: sources)
+        }
+        .sheet(item: $debuggingSource) { record in
+            BookSourceRuleDebuggerSheet(record: record)
         }
         .sheet(isPresented: $showPasteSheet) {
             PasteBookSourceSheet { rawText in

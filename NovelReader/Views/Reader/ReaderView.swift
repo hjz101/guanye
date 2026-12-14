@@ -57,6 +57,8 @@ struct ReaderView: View {
     @State var showVocabularySheet = false
     @State var vocabularySeedTerm: String = ""
     @State var vocabularySeedContext: String = ""
+    @State var showForeshadowingSheet = false
+    @State var foreshadowingSeedExcerpt: String = ""
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
     @State var showHighlightRules = false

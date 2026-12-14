@@ -39,6 +39,11 @@ extension ReaderView {
                 showHUD = false
                 showVocabularySheet = true
             },
+            onOpenForeshadowing: {
+                foreshadowingSeedExcerpt = ""
+                showHUD = false
+                showForeshadowingSheet = true
+            },
             onOpenSourceSwitch: { showSourceSwitch = true },
             onOpenInBookSearch: {
                 showHUD = false
@@ -211,6 +216,12 @@ extension ReaderView {
                         activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))
                     }
 
+                    paragraphActionPill(title: "记伏笔", icon: "sparkle.magnifyingglass") {
+                        foreshadowingSeedExcerpt = para.text
+                        selectedParagraph = nil
+                        showForeshadowingSheet = true
+                    }
+
                     paragraphActionPill(title: "复制", icon: "doc.on.doc") {
                         UIPasteboard.general.string = para.text
                         selectedParagraph = nil
@@ -354,6 +365,7 @@ private struct ReaderHUDOverlayView: View {
     let onToggleBookmark: () -> Void
     let onOpenAICompanion: () -> Void
     let onOpenVocabulary: () -> Void
+    let onOpenForeshadowing: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -381,6 +393,7 @@ private struct ReaderHUDOverlayView: View {
                 onToggleBookmark: onToggleBookmark,
                 onOpenAICompanion: onOpenAICompanion,
                 onOpenVocabulary: onOpenVocabulary,
+                onOpenForeshadowing: onOpenForeshadowing,
                 onOpenSourceSwitch: onOpenSourceSwitch,
                 onOpenInBookSearch: onOpenInBookSearch,
                 onOpenHighlightRules: onOpenHighlightRules,
@@ -427,6 +440,7 @@ private struct ReaderHUDTopBarView: View {
     let onToggleBookmark: () -> Void
     let onOpenAICompanion: () -> Void
     let onOpenVocabulary: () -> Void
+    let onOpenForeshadowing: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -469,6 +483,7 @@ private struct ReaderHUDTopBarView: View {
                     onToggleBookmark: onToggleBookmark,
                     onOpenAICompanion: onOpenAICompanion,
                     onOpenVocabulary: onOpenVocabulary,
+                    onOpenForeshadowing: onOpenForeshadowing,
                     onOpenSourceSwitch: onOpenSourceSwitch,
                     onOpenInBookSearch: onOpenInBookSearch,
                     onOpenHighlightRules: onOpenHighlightRules,
@@ -523,6 +538,7 @@ private struct ReaderHUDMoreMenuView: View {
     let onToggleBookmark: () -> Void
     let onOpenAICompanion: () -> Void
     let onOpenVocabulary: () -> Void
+    let onOpenForeshadowing: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -545,6 +561,10 @@ private struct ReaderHUDMoreMenuView: View {
 
             Button(action: onOpenVocabulary) {
                 Label("翻译与生词本", systemImage: "character.book.closed")
+            }
+
+            Button(action: onOpenForeshadowing) {
+                Label("伏笔与线索本", systemImage: "sparkle.magnifyingglass")
             }
 
             Button(action: onOpenSourceSwitch) {

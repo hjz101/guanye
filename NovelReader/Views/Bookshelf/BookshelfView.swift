@@ -44,6 +44,7 @@ struct BookshelfView: View {
     @State var showUpdateCalendar = false
     @State var showShelfHealthCheck = false
     @State var showBlindBox = false
+    @State var showFattenGoalManager = false
     @State var groupInputText = ""
     @State var updateBanner: String?
     @State var showRadarPanel = false
@@ -309,6 +310,11 @@ struct BookshelfView: View {
             .sheet(isPresented: $showBlindBox) {
                 ReadingBlindBoxSheet(books: books) { book in
                     openBook(book)
+                }
+            }
+            .sheet(isPresented: $showFattenGoalManager) {
+                FattenGoalManagerSheet(books: books) { book in
+                    openBook(book, zoomSourceID: "hero-\(book.id)")
                 }
             }
             .sheet(isPresented: $showWebArticleImport) {

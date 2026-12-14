@@ -130,18 +130,11 @@ struct ContextualTypesettingView: View {
                             .foregroundStyle(inkColor)
                     }
                 } else {
+                    // Non-bubble styles (currently only `.textColor`) render as plain tinted prose.
                     Text("“此事关乎大局，还望三思。”")
                         .font(.bookSerif(size: 13))
                         .foregroundStyle(
-                            effectiveDialogueStyle == .textColor
-                                ? (effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent)
-                                : inkColor
-                        )
-                        .padding(.horizontal, effectiveDialogueStyle == .softBackground ? 6 : 0)
-                        .padding(.vertical, effectiveDialogueStyle == .softBackground ? 2 : 0)
-                        .background(
-                            effectiveDialogueStyle == .softBackground ? palette.accent.opacity(0.14) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent
                         )
                 }
 

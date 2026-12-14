@@ -46,6 +46,7 @@ struct ReaderSettingsSheet: View {
         case fineTypography
         case pageTurn
         case ergonomics
+        case eyeCare
         case ambientSound
 
         var title: String {
@@ -56,6 +57,7 @@ struct ReaderSettingsSheet: View {
             case .fineTypography: return "字体与排版"
             case .pageTurn: return "翻页方式"
             case .ergonomics: return "阅读偏好"
+            case .eyeCare: return "护眼模式"
             case .ambientSound: return "伴读白噪音"
             }
         }
@@ -212,11 +214,19 @@ struct ReaderSettingsSheet: View {
                 OfflineDownloadCenterView()
             }
         }
+        .onChange(of: eyeCare.eInkEnabled) { _, _ in
+            onTypographyChanged()
+        }
+        .onChange(of: eyeCare.eInkHighContrastPaper) { _, _ in
+            if eyeCare.isEnabled && eyeCare.eInkEnabled {
+                onTypographyChanged()
+            }
+        }
     }
 
     // MARK: - Subpage Top Bar
 
-    /// Type-erases each subpage so SwiftUI does not fuse all 6 subpages (~1,600 lines)
+    /// Type-erases each subpage so SwiftUI does not fuse all 7 subpages
     /// into one giant `_ConditionalContent` generic `Body` type on iOS's 1MB main-thread stack.
     private var activeSubpageView: AnyView {
         switch subpage {
@@ -232,6 +242,8 @@ struct ReaderSettingsSheet: View {
             return AnyView(pageTurnSubpage)
         case .ergonomics:
             return AnyView(ergonomicsSubpage)
+        case .eyeCare:
+            return AnyView(EyeCareSettingsView())
         case .ambientSound:
             let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
             return AnyView(AmbientSoundSubpageView(palette: palette, activeThemePackID: activePackID))

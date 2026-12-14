@@ -92,7 +92,7 @@ struct SettingsView: View {
                 }
                 .sheet(isPresented: $showTypographySheet) {
                     ReaderSettingsSheet(showHeaderPreview: true) {}
-                        .presentationDetents([.height(540), .large])
+                        .presentationDetents([.height(580), .large])
                         .presentationDragIndicator(.visible)
                         .presentationCornerRadius(28)
                 }

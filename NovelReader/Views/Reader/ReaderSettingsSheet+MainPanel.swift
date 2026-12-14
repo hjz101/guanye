@@ -9,31 +9,33 @@ extension ReaderSettingsSheet {
             GridItem(.flexible(), spacing: 10)
         ]
 
-        return VStack(spacing: 10) {
-            if let bookID {
-                ReaderBookProfileScopeStrip(
-                    bookID: bookID,
-                    palette: palette,
-                    onProfileChanged: onTypographyChanged
-                )
-            }
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: 10) {
+                if let bookID {
+                    ReaderBookProfileScopeStrip(
+                        bookID: bookID,
+                        palette: palette,
+                        onProfileChanged: onTypographyChanged
+                    )
+                }
 
-            if !showHeaderPreview {
-                brightnessStrip
-            }
+                if !showHeaderPreview {
+                    brightnessStrip
+                }
 
-            eyeCareQuickStrip
-
-            LazyVGrid(columns: twoColumns, spacing: 10) {
-                typographyBentoTile
-                appearanceBentoTile
-                pageTurnBentoTile
-                preferencesBentoTile
+                LazyVGrid(columns: twoColumns, spacing: 10) {
+                    typographyBentoTile
+                    appearanceBentoTile
+                    pageTurnBentoTile
+                    preferencesBentoTile
+                    eyeCareBentoTile
+                    contextualTypesettingBentoTile
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, showHeaderPreview ? 6 : 20)
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, showHeaderPreview ? 6 : 20)
-        .padding(.bottom, 16)
     }
 
     // MARK: - Brightness Strip
@@ -63,74 +65,6 @@ extension ReaderSettingsSheet {
                 .frame(width: 34, alignment: .trailing)
         }
         .padding(.horizontal, 14)
-        .frame(height: 44)
-        .liquidGlassSurface(palette, in: Capsule())
-    }
-
-    // MARK: - In-Reader Quick Eye Care & E-Ink Strip
-
-    private var eyeCareQuickStrip: some View {
-        @Bindable var eyeCare = eyeCare
-
-        return HStack(spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    eyeCare.isEnabled.toggle()
-                    if !eyeCare.isEnabled && eyeCare.eInkEnabled {
-                        onTypographyChanged()
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: eyeCare.isEnabled ? "eye.fill" : "eye")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text("护眼")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(eyeCare.isEnabled ? palette.primaryButtonFg : palette.inkPrimary)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 30)
-                .background(
-                    eyeCare.isEnabled ? palette.accent : palette.cardElevated.opacity(0.8),
-                    in: Capsule()
-                )
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    eyeCare.eInkEnabled.toggle()
-                    onTypographyChanged()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "book.pages.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("墨水屏")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(eyeCare.isEnabled && eyeCare.eInkEnabled ? palette.primaryButtonFg : palette.inkPrimary)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 30)
-                .background(
-                    eyeCare.isEnabled && eyeCare.eInkEnabled ? palette.accent : palette.cardElevated.opacity(0.8),
-                    in: Capsule()
-                )
-            }
-            .buttonStyle(.plain)
-
-            Slider(value: $eyeCare.colorTemperature, in: -1.0...1.0, step: 0.04)
-                .tint(palette.accent)
-                .onChange(of: eyeCare.colorTemperature) { _, _ in
-                    if !eyeCare.isEnabled { eyeCare.isEnabled = true }
-                }
-
-            Text("\(eyeCare.resolvedKelvin)K")
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(palette.inkMuted)
-                .frame(width: 40, alignment: .trailing)
-        }
-        .padding(.horizontal, 12)
         .frame(height: 44)
         .liquidGlassSurface(palette, in: Capsule())
     }
@@ -382,6 +316,145 @@ extension ReaderSettingsSheet {
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                     Text(activeHighlightCount > 0 ? "已启用 \(activeHighlightCount) 条正文高亮" : "九宫格热区与辅助开关")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Tile 5: Eye Care & E-Ink
+
+    private var eyeCareBentoTile: some View {
+        let eInkActive = eyeCare.isEnabled && eyeCare.eInkEnabled
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                subpage = .eyeCare
+            } label: {
+                bentoTileHeader("护眼模式")
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        eyeCare.isEnabled.toggle()
+                        if !eyeCare.isEnabled && eyeCare.eInkEnabled {
+                            onTypographyChanged()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: eyeCare.isEnabled ? "eye.fill" : "eye")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("护眼")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(eyeCare.isEnabled ? palette.primaryButtonFg : palette.inkSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 26)
+                    .background(
+                        eyeCare.isEnabled ? palette.accent : palette.cardElevated,
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("快捷切换护眼模式")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        eyeCare.eInkEnabled.toggle()
+                        onTypographyChanged()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "book.pages.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("墨水屏")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(eInkActive ? palette.primaryButtonFg : palette.inkSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 26)
+                    .background(
+                        eInkActive ? palette.accent : palette.cardElevated,
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("快捷切换墨水屏模式")
+            }
+            .padding(.top, 1)
+
+            Spacer(minLength: 0)
+
+            Button {
+                subpage = .eyeCare
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(eyeCare.isEnabled ? "\(eyeCare.resolvedKelvin)K · \(eyeCare.temperatureToneLabel)" : "色温 · 墨水屏")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(eyeCare.isEnabled ? (eInkActive ? "墨水屏高对比已开启" : "护眼色温滤镜已开启") : "点击调节色温与滤镜")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    // MARK: - Tile 6: Contextual Typesetting
+
+    private var contextualTypesettingBentoTile: some View {
+        let readerPaper = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).readerPaper
+        let dialogueStyle = contextualTypesettingStore.resolvedDialogueStyle(themePaper: readerPaper)
+        let fx = contextualTypesettingStore.resolvedImmersiveEffects(themePaper: readerPaper)
+        let bubbleOn = dialogueStyle == .liquidGlassBubbles
+        let fxCount = [
+            fx.thoughtBubblesEnabled,
+            fx.systemAndLetterCardsEnabled,
+            fx.poetryCardsEnabled,
+            fx.sceneTransitionDividersEnabled,
+            fx.hotParagraphGlowBarEnabled
+        ].filter { $0 }.count
+        let totalActive = contextualTypesettingStore.enabledFeatureCount(themePaper: readerPaper)
+
+        return Button {
+            showContextualTypesetting = true
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                bentoTileHeader("语境排版")
+
+                HStack(spacing: 6) {
+                    bentoStatusChip(bubbleOn ? "气泡开" : "气泡关", highlighted: bubbleOn)
+                    bentoStatusChip(fxCount > 0 ? "卡片 \(fxCount)项" : "卡片关", highlighted: fxCount > 0)
+                }
+                .padding(.top, 2)
+
+                Spacer(minLength: 0)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("对话 · 独白 · 诗笺")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(totalActive > 0 ? "\(contextualTypesettingStore.statusBadgeText(themePaper: readerPaper)) · 液态玻璃" : "气泡、信笺与场景分隔")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)

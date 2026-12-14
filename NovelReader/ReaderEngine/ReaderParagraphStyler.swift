@@ -52,15 +52,26 @@ final class ReaderParagraphStyler {
         }
     }
 
+    struct StyledSegment: Identifiable {
+        let id: Int
+        let styledText: AttributedString
+        let isDialogueBubble: Bool
+    }
+
     struct Paragraph: Identifiable {
         let id: Int
         let rawText: String
         let styledText: AttributedString
         let immersiveBlock: ReaderImmersiveBlockKind?
+        let styledSegments: [StyledSegment]
 
         var dialogueBubbleSide: DialogueBubbleSide? {
-            if case .dialogueBubble(let side, _) = immersiveBlock { return side }
-            return nil
+            switch immersiveBlock {
+            case .dialogueBubble(let side, _), .mixedDialogue(let side, _):
+                return side
+            default:
+                return nil
+            }
         }
     }
 
@@ -90,17 +101,10 @@ final class ReaderParagraphStyler {
             stripDialogueQuotes: config.dialogueBubbleStripQuotes,
             effects: config.immersiveEffects
         )
-        paragraphs = sourceParagraphs.enumerated().map { index, source in
-            let block = classifications[index]
-            let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled && block == nil
-            let display: String
-            if let block {
-                display = block.displayText
-            } else {
-                display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
-            }
+
+        func makeStyledString(_ display: String, applyDialogueColor: Bool, applyDropCap: Bool) -> AttributedString {
             var attr = AttributedString(display)
-            if block == nil, let dialogueColor {
+            if applyDialogueColor, let dialogueColor {
                 for range in TextPaginator.dialogueRanges(in: display) {
                     if let start = AttributedString.Index(range.lowerBound, within: attr),
                        let end = AttributedString.Index(range.upperBound, within: attr) {
@@ -127,7 +131,7 @@ final class ReaderParagraphStyler {
                     }
                 }
             }
-            if dropCap, let first = display.first,
+            if applyDropCap, let first = display.first,
                let scalar = first.unicodeScalars.first, !CharacterSet.punctuationCharacters.contains(scalar),
                let second = display.index(display.startIndex, offsetBy: 1, limitedBy: display.endIndex),
                let start = AttributedString.Index(display.startIndex, within: attr),
@@ -138,7 +142,45 @@ final class ReaderParagraphStyler {
                 attr[start..<end].foregroundColor = config.chapterTitleStyle.colorHex
                     .flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
             }
-            return Paragraph(id: index, rawText: source.text, styledText: attr, immersiveBlock: block)
+            return attr
+        }
+
+        paragraphs = sourceParagraphs.enumerated().map { index, source in
+            let block = classifications[index]
+            if case .mixedDialogue(_, let segments) = block {
+                let styledSegs: [StyledSegment] = segments.enumerated().map { segIdx, seg in
+                    let segDisplay: String
+                    if seg.isDialogueBubble {
+                        segDisplay = seg.text
+                    } else {
+                        segDisplay = (config.firstLineIndentEnabled ? "　　" : "") + seg.text
+                    }
+                    let styled = makeStyledString(
+                        segDisplay,
+                        applyDialogueColor: false,
+                        applyDropCap: false
+                    )
+                    return StyledSegment(id: segIdx, styledText: styled, isDialogueBubble: seg.isDialogueBubble)
+                }
+                let fallback = makeStyledString(source.text, applyDialogueColor: false, applyDropCap: false)
+                return Paragraph(
+                    id: index,
+                    rawText: source.text,
+                    styledText: fallback,
+                    immersiveBlock: block,
+                    styledSegments: styledSegs
+                )
+            }
+
+            let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled && block == nil
+            let display: String
+            if let block {
+                display = block.displayText
+            } else {
+                display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
+            }
+            let attr = makeStyledString(display, applyDialogueColor: block == nil, applyDropCap: dropCap)
+            return Paragraph(id: index, rawText: source.text, styledText: attr, immersiveBlock: block, styledSegments: [])
         }
     }
 }

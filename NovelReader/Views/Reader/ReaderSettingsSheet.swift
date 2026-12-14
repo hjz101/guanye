@@ -155,6 +155,7 @@ struct ReaderSettingsSheet: View {
         VStack(spacing: 0) {
             if subpage != .main {
                 subpageHeader
+                    .zIndex(10)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
 
@@ -166,6 +167,7 @@ struct ReaderSettingsSheet: View {
             }
 
             activeSubpageView
+                .clipped()
                 .transition(.opacity)
         }
         .animation(AppMotion.snappy, value: subpage)
@@ -243,7 +245,7 @@ struct ReaderSettingsSheet: View {
         case .ergonomics:
             return AnyView(ergonomicsSubpage)
         case .eyeCare:
-            return AnyView(EyeCareSettingsView())
+            return AnyView(EyeCareSettingsView(isEmbeddedInSheet: true))
         case .ambientSound:
             let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
             return AnyView(AmbientSoundSubpageView(palette: palette, activeThemePackID: activePackID))

@@ -417,6 +417,60 @@ extension ReaderView {
                             verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                     }
+                case .mixedDialogue(let bubbleSide, _):
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(paragraph.styledSegments) { seg in
+                            let isLastSeg = (seg.id == paragraph.styledSegments.last?.id)
+                            let segText = Text(seg.styledText)
+                                .font(bodyFont)
+                                .lineSpacing(seg.isDialogueBubble ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+                                .foregroundStyle(settings.effectiveTextColor)
+                            if seg.isDialogueBubble {
+                                HStack(alignment: .bottom, spacing: 6) {
+                                    if isLastSeg, bubbleSide == .right, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                                        verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                                    }
+                                    ReaderDialogueGlassBubbleView(
+                                        side: bubbleSide,
+                                        tintHex: cfg.dialogueColorHex,
+                                        isDark: settings.effectiveIsDark
+                                    ) {
+                                        segText
+                                    }
+                                    if isLastSeg, bubbleSide == .left, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                                        verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                                    }
+                                }
+                            } else {
+                                HStack(alignment: .bottom, spacing: 6) {
+                                    segText
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if isLastSeg, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                                        verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .onScrollVisibilityChange(threshold: 1) { visible in
+                        if visible, vm.renderToken == renderToken, !vm.isPrivacyLocked {
+                            vm.markAIParagraphVisible(idx, text: para)
+                        }
+                    }
+                    .onScrollVisibilityChange(threshold: 0.01) { visible in
+                        guard !vm.isPrivacyLocked,
+                              let firstVisible = verticalParagraphVisibility.update(
+                                paragraphIndex: idx, isVisible: visible,
+                                renderToken: renderToken, currentRenderToken: vm.renderToken
+                              ), vm.pendingVerticalScrollAnchor == nil else { return }
+                        vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                    }
+                    .onDisappear {
+                        _ = verticalParagraphVisibility.update(
+                            paragraphIndex: idx, isVisible: false,
+                            renderToken: renderToken, currentRenderToken: vm.renderToken
+                        )
+                    }
                 case .thoughtBubble:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderThoughtGlassBubbleView(isDark: settings.effectiveIsDark, accent: palette.accent) {

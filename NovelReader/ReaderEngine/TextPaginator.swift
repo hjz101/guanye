@@ -214,6 +214,8 @@ extension NSAttributedString.Key {
     static let novelRuleHighlightBackgroundColor = NSAttributedString.Key("novelRuleHighlightBackgroundColor")
     /// Marks WeChat-style Liquid Glass dialogue bubble alignment (`DialogueBubbleSide.rawValue`).
     static let novelDialogueBubbleSide = NSAttributedString.Key("novelDialogueBubbleSide")
+    /// Distinguishes multiple dialogue bubbles emitted from a single mixed narration+dialogue paragraph.
+    static let novelDialogueBubbleSegmentID = NSAttributedString.Key("novelDialogueBubbleSegmentID")
     /// Marks Liquid Glass contextual block kind (`"thought"`, `"system"`, `"letter"`, `"poetry"`, `"transition"`).
     static let novelImmersiveBlockKind = NSAttributedString.Key("novelImmersiveBlockKind")
     /// Marks custom HighlightRule Liquid Glass capsule tint color (`UIColor`).
@@ -519,6 +521,11 @@ enum TextPaginator {
                     style.tailIndent = -oppositeInset
                     style.alignment = .left
                 }
+            case .mixedDialogue:
+                style.lineSpacing = config.lineSpacing
+                style.paragraphSpacing = baseSpacing
+                style.firstLineHeadIndent = config.firstLineIndentEnabled ? config.fontSize * 2 : 0
+                style.alignment = config.textAlignment.nsTextAlignment
             case .thoughtBubble:
                 style.lineSpacing = max(2, config.lineSpacing * 0.85)
                 style.paragraphSpacingBefore = max(7, config.paragraphSpacing * 0.55)
@@ -565,7 +572,9 @@ enum TextPaginator {
             index: Int,
             style: NSMutableParagraphStyle,
             immersiveBlock: ReaderImmersiveBlockKind? = nil,
-            hotIntensity: CGFloat? = nil
+            hotIntensity: CGFloat? = nil,
+            bubbleSegmentID: Int? = nil,
+            applyInlineDialogueColor: Bool = true
         ) -> NSAttributedString {
             let useDropCap = (index == 0 && titleStyle.dropCapEnabled && immersiveBlock == nil && !text.isEmpty)
             let effectiveStyle: NSMutableParagraphStyle
@@ -590,7 +599,7 @@ enum TextPaginator {
             case .sceneTransition:
                 blockFont = UIFont.systemFont(ofSize: max(11.5, config.fontSize * 0.74), weight: .semibold)
                 blockInk = config.resolvedTextUIColor.withAlphaComponent(0.72)
-            case .dialogueBubble, .letterCard, nil:
+            case .dialogueBubble, .mixedDialogue, .letterCard, nil:
                 blockFont = config.resolvedUIFont(size: config.fontSize, weight: .regular)
                 blockInk = config.resolvedTextUIColor
             }
@@ -603,6 +612,9 @@ enum TextPaginator {
             if let immersiveBlock {
                 if case .dialogueBubble(let side, _) = immersiveBlock {
                     attrs[.novelDialogueBubbleSide] = side.rawValue
+                    if let bubbleSegmentID {
+                        attrs[.novelDialogueBubbleSegmentID] = bubbleSegmentID
+                    }
                 } else {
                     attrs[.novelImmersiveBlockKind] = immersiveBlock.coreTextTag
                 }
@@ -614,7 +626,7 @@ enum TextPaginator {
                 attrs[.kern] = config.letterSpacing
             }
             let attributed = NSMutableAttributedString(string: text, attributes: attrs)
-            if immersiveBlock == nil, let dialogueColor {
+            if applyInlineDialogueColor, immersiveBlock == nil, let dialogueColor {
                 applyDialogueHighlight(to: attributed, text: text, color: dialogueColor)
             }
             if !compiledHighlightRules.isEmpty {
@@ -629,6 +641,77 @@ enum TextPaginator {
                 ], range: NSRange(location: 0, length: firstLen))
             }
             return attributed
+        }
+
+        /// Appends a `.mixedDialogue` paragraph as sequential narration / Liquid Glass bubble segments,
+        /// returning the paragraph style & trailing newline attributes of the final segment so
+        /// comment badges attach cleanly to the end of the paragraph.
+        func appendMixedDialogueSegments(
+            side: DialogueBubbleSide,
+            segments: [DialogueParagraphSegment],
+            index: Int,
+            baseSpacing: CGFloat,
+            hotIntensity: CGFloat?,
+            appendTrailingNewline: Bool
+        ) -> (lastStyle: NSMutableParagraphStyle, lastNewlineAttrs: [NSAttributedString.Key: Any]) {
+            var lastStyle = bodyParagraph
+            var lastAttrs: [NSAttributedString.Key: Any] = [
+                .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+                .foregroundColor: config.resolvedTextUIColor,
+                .paragraphStyle: bodyParagraph,
+                .novelParagraphIndex: index
+            ]
+
+            for (segIdx, seg) in segments.enumerated() {
+                let isLastSeg = (segIdx == segments.count - 1)
+                let nextIsBubble = !isLastSeg && segments[segIdx + 1].isDialogueBubble
+                let segText = (isLastSeg && !appendTrailingNewline) ? seg.text : (seg.text + "\n")
+
+                if seg.isDialogueBubble {
+                    let bubbleBlock = ReaderImmersiveBlockKind.dialogueBubble(side: side, displayText: seg.text)
+                    let segSpacing = isLastSeg ? baseSpacing : max(4, config.paragraphSpacing * 0.45)
+                    let bStyle = makeImmersiveBlockParagraphStyle(for: bubbleBlock, baseSpacing: segSpacing)
+                    result.append(makeStyledBodyParagraph(
+                        segText,
+                        index: index,
+                        style: bStyle,
+                        immersiveBlock: bubbleBlock,
+                        hotIntensity: hotIntensity,
+                        bubbleSegmentID: segIdx,
+                        applyInlineDialogueColor: false
+                    ))
+                    lastStyle = bStyle
+                    lastAttrs = [
+                        .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+                        .foregroundColor: config.resolvedTextUIColor,
+                        .paragraphStyle: bStyle,
+                        .novelParagraphIndex: index,
+                        .novelDialogueBubbleSide: side.rawValue,
+                        .novelDialogueBubbleSegmentID: segIdx
+                    ]
+                } else {
+                    let nStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                    nStyle.paragraphSpacing = isLastSeg
+                        ? baseSpacing
+                        : (nextIsBubble ? max(4, config.paragraphSpacing * 0.35) : max(6, config.paragraphSpacing * 0.55))
+                    result.append(makeStyledBodyParagraph(
+                        segText,
+                        index: index,
+                        style: nStyle,
+                        immersiveBlock: nil,
+                        hotIntensity: hotIntensity,
+                        applyInlineDialogueColor: false
+                    ))
+                    lastStyle = nStyle
+                    lastAttrs = [
+                        .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+                        .foregroundColor: config.resolvedTextUIColor,
+                        .paragraphStyle: nStyle,
+                        .novelParagraphIndex: index
+                    ]
+                }
+            }
+            return (lastStyle, lastAttrs)
         }
 
         let paragraphs = ChapterBodyText.paragraphs(in: content).map(\.text)
@@ -651,12 +734,22 @@ enum TextPaginator {
 
         if paraAnchors.isEmpty && godAnchors.isEmpty && chapterAnchor == nil {
             for (idx, para) in paragraphs.enumerated() {
-                if let block = classifications[idx] {
-                    let line = idx == paragraphs.count - 1 ? block.displayText : (block.displayText + "\n")
+                let isLast = (idx == paragraphs.count - 1)
+                if case .mixedDialogue(let side, let segments) = classifications[idx] {
+                    _ = appendMixedDialogueSegments(
+                        side: side,
+                        segments: segments,
+                        index: idx,
+                        baseSpacing: config.paragraphSpacing,
+                        hotIntensity: nil,
+                        appendTrailingNewline: !isLast
+                    )
+                } else if let block = classifications[idx] {
+                    let line = isLast ? block.displayText : (block.displayText + "\n")
                     let bStyle = makeImmersiveBlockParagraphStyle(for: block, baseSpacing: config.paragraphSpacing)
                     result.append(makeStyledBodyParagraph(line, index: idx, style: bStyle, immersiveBlock: block))
                 } else {
-                    let line = idx == paragraphs.count - 1 ? para : (para + "\n")
+                    let line = isLast ? para : (para + "\n")
                     result.append(makeStyledBodyParagraph(line, index: idx, style: bodyParagraph))
                 }
             }
@@ -729,36 +822,59 @@ enum TextPaginator {
             }()
 
             let paraStyle: NSMutableParagraphStyle
-            if let block {
+            let paraAttrs: [NSAttributedString.Key: Any]
+            if case .mixedDialogue(let side, let segments) = block {
                 let baseSpacing = hasGodBelow ? max(4, config.paragraphSpacing * 0.35) : config.paragraphSpacing
-                paraStyle = makeImmersiveBlockParagraphStyle(for: block, baseSpacing: baseSpacing)
-            } else if hasGodBelow {
-                paraStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-                paraStyle.paragraphSpacing = max(4, config.paragraphSpacing * 0.35)
-            } else {
-                paraStyle = bodyParagraph
-            }
-
-            var paraAttrs: [NSAttributedString.Key: Any] = [
-                .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
-                .foregroundColor: config.resolvedTextUIColor,
-                .paragraphStyle: paraStyle,
-                .novelParagraphIndex: idx
-            ]
-            if let block {
-                if case .dialogueBubble(let side, _) = block {
-                    paraAttrs[.novelDialogueBubbleSide] = side.rawValue
-                } else {
-                    paraAttrs[.novelImmersiveBlockKind] = block.coreTextTag
+                let appended = appendMixedDialogueSegments(
+                    side: side,
+                    segments: segments,
+                    index: idx,
+                    baseSpacing: baseSpacing,
+                    hotIntensity: hotIntensity,
+                    appendTrailingNewline: false
+                )
+                paraStyle = appended.lastStyle
+                var attrs = appended.lastNewlineAttrs
+                if let hotIntensity {
+                    attrs[.novelHotCommentIntensity] = hotIntensity
                 }
+                if abs(config.letterSpacing) > 0.01 {
+                    attrs[.kern] = config.letterSpacing
+                }
+                paraAttrs = attrs
+            } else {
+                if let block {
+                    let baseSpacing = hasGodBelow ? max(4, config.paragraphSpacing * 0.35) : config.paragraphSpacing
+                    paraStyle = makeImmersiveBlockParagraphStyle(for: block, baseSpacing: baseSpacing)
+                } else if hasGodBelow {
+                    paraStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                    paraStyle.paragraphSpacing = max(4, config.paragraphSpacing * 0.35)
+                } else {
+                    paraStyle = bodyParagraph
+                }
+
+                var attrs: [NSAttributedString.Key: Any] = [
+                    .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
+                    .foregroundColor: config.resolvedTextUIColor,
+                    .paragraphStyle: paraStyle,
+                    .novelParagraphIndex: idx
+                ]
+                if let block {
+                    if case .dialogueBubble(let side, _) = block {
+                        attrs[.novelDialogueBubbleSide] = side.rawValue
+                    } else {
+                        attrs[.novelImmersiveBlockKind] = block.coreTextTag
+                    }
+                }
+                if let hotIntensity {
+                    attrs[.novelHotCommentIntensity] = hotIntensity
+                }
+                if abs(config.letterSpacing) > 0.01 {
+                    attrs[.kern] = config.letterSpacing
+                }
+                paraAttrs = attrs
+                result.append(makeStyledBodyParagraph(displayPara, index: idx, style: paraStyle, immersiveBlock: block, hotIntensity: hotIntensity))
             }
-            if let hotIntensity {
-                paraAttrs[.novelHotCommentIntensity] = hotIntensity
-            }
-            if abs(config.letterSpacing) > 0.01 {
-                paraAttrs[.kern] = config.letterSpacing
-            }
-            result.append(makeStyledBodyParagraph(displayPara, index: idx, style: paraStyle, immersiveBlock: block, hotIntensity: hotIntensity))
 
             if let anchor = paraAnchors[idx], anchor.count >= minHot {
                 let rawInner = (bubbleCSS.before.text ?? "") + "\(anchor.count)" + (bubbleCSS.after.text ?? "")

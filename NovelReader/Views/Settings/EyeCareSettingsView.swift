@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct EyeCareSettingsView: View {
+    var isEmbeddedInSheet: Bool = false
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
     @State private var eyeCare = EyeCareSettingsStore.shared
@@ -232,10 +234,7 @@ struct EyeCareSettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, 32)
         }
-        .groupedStudyCanvas(palette)
-        .navigationTitle("护眼模式")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesMainDock()
+        .modifier(EyeCareStandaloneChromeModifier(palette: palette, isEmbeddedInSheet: isEmbeddedInSheet))
     }
 
     // MARK: - Subviews
@@ -330,6 +329,23 @@ struct EyeCareSettingsView: View {
                 }
             }
             .padding(.vertical, 2)
+        }
+    }
+}
+
+private struct EyeCareStandaloneChromeModifier: ViewModifier {
+    let palette: AppSkinPalette
+    let isEmbeddedInSheet: Bool
+
+    func body(content: Content) -> some View {
+        if isEmbeddedInSheet {
+            content
+        } else {
+            content
+                .groupedStudyCanvas(palette)
+                .navigationTitle("护眼模式")
+                .navigationBarTitleDisplayMode(.inline)
+                .hidesMainDock()
         }
     }
 }

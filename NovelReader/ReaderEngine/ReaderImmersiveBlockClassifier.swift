@@ -1,10 +1,18 @@
 import Foundation
 
+/// A single visual sub-segment produced when a paragraph mixes narration and spoken dialogue.
+struct DialogueParagraphSegment: Equatable, Sendable {
+    let text: String
+    let isDialogueBubble: Bool
+}
+
 /// Semantic presentation block assigned to a chapter paragraph when Liquid Glass
 /// immersive contextual typesetting is active.
 enum ReaderImmersiveBlockKind: Equatable, Sendable {
-    /// WeChat-style alternating Liquid Glass dialogue bubble.
+    /// WeChat-style alternating Liquid Glass dialogue bubble (pure dialogue paragraph).
     case dialogueBubble(side: DialogueBubbleSide, displayText: String)
+    /// Mixed narration + WeChat-style Liquid Glass dialogue bubble segments within one paragraph.
+    case mixedDialogue(side: DialogueBubbleSide, segments: [DialogueParagraphSegment])
     /// Frosted dashed-rim inner monologue / telepathy bubble (`（…）`, `‘…’`, `〈…〉`).
     case thoughtBubble(displayText: String)
     /// System prompt / HUD status card (`【…】`, `[…]`).
@@ -18,7 +26,7 @@ enum ReaderImmersiveBlockKind: Equatable, Sendable {
 
     var coreTextTag: String {
         switch self {
-        case .dialogueBubble: return "dialogue"
+        case .dialogueBubble, .mixedDialogue: return "dialogue"
         case .thoughtBubble: return "thought"
         case .systemHUDCard: return "system"
         case .letterCard: return "letter"
@@ -35,6 +43,8 @@ enum ReaderImmersiveBlockKind: Equatable, Sendable {
              .letterCard(let text),
              .poetryCard(let text):
             return text
+        case .mixedDialogue(_, let segments):
+            return segments.map(\.text).joined(separator: "\n")
         case .sceneTransition(let label):
             return label ?? "✦"
         }
@@ -101,13 +111,24 @@ enum ReaderImmersiveBlockClassifier {
                 continue
             }
 
-            // 2. WeChat-style Alternating Liquid Glass Dialogue Bubble
-            if useDialogue,
-               let dialogue = TextPaginator.standaloneDialogueText(from: trimmed, stripQuotes: stripDialogueQuotes) {
-                let side: DialogueBubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
-                dialogueTurnIndex += 1
-                result.append(.dialogueBubble(side: side, displayText: dialogue))
-                continue
+            // 2. WeChat-style Alternating Liquid Glass Dialogue Bubble (standalone or mixed narration+dialogue)
+            if useDialogue {
+                if let dialogue = TextPaginator.standaloneDialogueText(from: trimmed, stripQuotes: stripDialogueQuotes) {
+                    let side: DialogueBubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
+                    dialogueTurnIndex += 1
+                    result.append(.dialogueBubble(side: side, displayText: dialogue))
+                    continue
+                }
+                if let segments = extractMixedDialogueSegments(from: trimmed, stripQuotes: stripDialogueQuotes) {
+                    let side: DialogueBubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
+                    dialogueTurnIndex += 1
+                    if segments.count == 1, segments[0].isDialogueBubble {
+                        result.append(.dialogueBubble(side: side, displayText: segments[0].text))
+                    } else {
+                        result.append(.mixedDialogue(side: side, segments: segments))
+                    }
+                    continue
+                }
             }
 
             // 3. Soft Frosted Thought / Telepathy Bubble
@@ -231,5 +252,144 @@ enum ReaderImmersiveBlockClassifier {
             return true
         }
         return clauses.count >= 3 && Double(classicCount) / Double(clauses.count) >= 0.75
+    }
+
+    // MARK: - Mixed Narration + Dialogue Splitter
+
+    private static let quotePairs: [(Character, Character)] = [
+        ("“", "”"), ("「", "」"), ("『", "』"), ("\"", "\"")
+    ]
+
+    private static let speechPunctuationSet = CharacterSet(
+        charactersIn: "。！？…，；—.!?,~～"
+    )
+
+    private static let nonSpeechSuffixes = [
+        "二字", "三字", "四字", "几个字", "两个字", "三个字", "四个字",
+        "之名", "之称", "这", "的", "是", "为"
+    ]
+
+    /// Splits a paragraph that mixes narration and spoken quotes (e.g.
+    /// `“想外放吗？”赵玖终于抬头。“你若外放……”` or `马伸冷笑一声：“我自然知道……”`)
+    /// into ordered narration and dialogue-bubble segments while keeping inline scare-quotes
+    /// (like `所谓“天子仁念”四个字`) intact inside prose.
+    static func extractMixedDialogueSegments(
+        from trimmed: String,
+        stripQuotes: Bool
+    ) -> [DialogueParagraphSegment]? {
+        guard trimmed.count >= 4 else { return nil }
+
+        // Multi-paragraph speech continuation: starts with an opening quote (`“`, `「`, `『`)
+        // and has no matching closing quote anywhere in this paragraph.
+        if let first = trimmed.first,
+           let pair = quotePairs.first(where: { $0.0 == first && $0.0 != "\"" }),
+           !trimmed.dropFirst().contains(pair.1) {
+            let body = stripQuotes
+                ? String(trimmed.dropFirst()).trimmingCharacters(in: trimSet)
+                : trimmed
+            if !body.isEmpty {
+                return [DialogueParagraphSegment(text: body, isDialogueBubble: true)]
+            }
+        }
+
+        struct QuoteSpan {
+            let fullRange: Range<String.Index>
+            let innerRange: Range<String.Index>
+        }
+
+        var spans: [QuoteSpan] = []
+        var cursor = trimmed.startIndex
+        while cursor < trimmed.endIndex {
+            let ch = trimmed[cursor]
+            if let pair = quotePairs.first(where: { $0.0 == ch }) {
+                let openIdx = cursor
+                let searchStart = trimmed.index(after: openIdx)
+                if searchStart < trimmed.endIndex,
+                   let closeIdx = trimmed[searchStart...].firstIndex(of: pair.1) {
+                    let afterClose = trimmed.index(after: closeIdx)
+                    spans.append(QuoteSpan(
+                        fullRange: openIdx..<afterClose,
+                        innerRange: searchStart..<closeIdx
+                    ))
+                    cursor = afterClose
+                    continue
+                }
+            }
+            cursor = trimmed.index(after: cursor)
+        }
+
+        guard !spans.isEmpty else { return nil }
+
+        var qualifying: [QuoteSpan] = []
+        for span in spans {
+            let inner = String(trimmed[span.innerRange]).trimmingCharacters(in: trimSet)
+            guard !inner.isEmpty else { continue }
+            let preceding = String(trimmed[trimmed.startIndex..<span.fullRange.lowerBound])
+                .trimmingCharacters(in: trimSet)
+            let following = String(trimmed[span.fullRange.upperBound..<trimmed.endIndex])
+                .trimmingCharacters(in: trimSet)
+            if isSpokenDialogueSpan(inner: inner, preceding: preceding, following: following) {
+                qualifying.append(span)
+            }
+        }
+
+        guard !qualifying.isEmpty else { return nil }
+
+        var segments: [DialogueParagraphSegment] = []
+        var segmentCursor = trimmed.startIndex
+        for span in qualifying {
+            if segmentCursor < span.fullRange.lowerBound {
+                let narration = String(trimmed[segmentCursor..<span.fullRange.lowerBound])
+                    .trimmingCharacters(in: trimSet)
+                if !narration.isEmpty {
+                    segments.append(DialogueParagraphSegment(text: narration, isDialogueBubble: false))
+                }
+            }
+            let bubbleText: String = {
+                if stripQuotes {
+                    return String(trimmed[span.innerRange]).trimmingCharacters(in: trimSet)
+                }
+                return String(trimmed[span.fullRange]).trimmingCharacters(in: trimSet)
+            }()
+            if !bubbleText.isEmpty {
+                segments.append(DialogueParagraphSegment(text: bubbleText, isDialogueBubble: true))
+            }
+            segmentCursor = span.fullRange.upperBound
+        }
+
+        if segmentCursor < trimmed.endIndex {
+            let tail = String(trimmed[segmentCursor..<trimmed.endIndex]).trimmingCharacters(in: trimSet)
+            if !tail.isEmpty {
+                segments.append(DialogueParagraphSegment(text: tail, isDialogueBubble: false))
+            }
+        }
+
+        guard segments.contains(where: \.isDialogueBubble) else { return nil }
+        return segments
+    }
+
+    private static func isSpokenDialogueSpan(
+        inner: String,
+        preceding: String,
+        following: String
+    ) -> Bool {
+        if let lastPre = preceding.last, lastPre == "：" || lastPre == ":" {
+            return true
+        }
+        if inner.rangeOfCharacter(from: speechPunctuationSet) != nil {
+            return true
+        }
+        if nonSpeechSuffixes.contains(where: { following.hasPrefix($0) }) {
+            return false
+        }
+        if inner.count >= 6 {
+            if preceding.isEmpty || following.isEmpty {
+                return true
+            }
+            if let lastPre = preceding.last, "。！？…；".contains(lastPre) {
+                return true
+            }
+        }
+        return false
     }
 }

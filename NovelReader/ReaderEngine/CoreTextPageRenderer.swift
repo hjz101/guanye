@@ -146,12 +146,14 @@ enum CoreTextPageRenderer {
 
             if let bubbleSide = lineDialogueBubbleSide(line) {
                 let targetParaIdx = lineParagraphIndexStatic(line)
+                let targetSegID = lineDialogueBubbleSegmentID(line)
                 let startIdx = idx
                 var endIdx = idx
                 while endIdx + 1 < lineCount {
                     let nextLine = lines[endIdx + 1] as! CTLine
                     guard lineDialogueBubbleSide(nextLine) == bubbleSide,
-                          lineParagraphIndexStatic(nextLine) == targetParaIdx else { break }
+                          lineParagraphIndexStatic(nextLine) == targetParaIdx,
+                          lineDialogueBubbleSegmentID(nextLine) == targetSegID else { break }
                     endIdx += 1
                 }
                 var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
@@ -678,6 +680,17 @@ enum CoreTextPageRenderer {
             if let raw = attrs[NSAttributedString.Key.novelDialogueBubbleSide] as? Int,
                let side = DialogueBubbleSide(rawValue: raw) {
                 return side
+            }
+        }
+        return nil
+    }
+
+    private static func lineDialogueBubbleSegmentID(_ line: CTLine) -> Int? {
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        for run in runs {
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let segID = attrs[NSAttributedString.Key.novelDialogueBubbleSegmentID] as? Int {
+                return segID
             }
         }
         return nil

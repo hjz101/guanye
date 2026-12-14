@@ -72,6 +72,7 @@ final class MangaImageCache: @unchecked Sendable {
     private var ownershipURL: URL { disk.directory.appendingPathComponent(".book-ownership.json") }
     private var chaptersURL: URL { disk.directory.appendingPathComponent(".book-chapters.json") }
     private var memoryWarningObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
 
     init(directory: URL? = nil, session: URLSession = .shared) {
         self.session = session
@@ -95,11 +96,21 @@ final class MangaImageCache: @unchecked Sendable {
         ) { [weak self] _ in
             self?.trimMemoryCache()
         }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.trimMemoryCache()
+        }
     }
 
     deinit {
         if let memoryWarningObserver {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
         }
     }
 

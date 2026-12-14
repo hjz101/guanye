@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension AudiobookPlayerView {
     func presentAudioTOC() {
@@ -39,6 +40,7 @@ extension AudiobookPlayerView {
                 Spacer()
 
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     if player.isAudioStreamMode {
                         player.skipAudio(by: -Double(player.audioSkipStepSeconds))
                     } else {
@@ -52,8 +54,8 @@ extension AudiobookPlayerView {
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 56, height: 48)
-                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(width: 58, height: 48)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .disabled(player.isLoadingChapter)
@@ -61,6 +63,7 @@ extension AudiobookPlayerView {
                 Spacer()
 
                 Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.7)
                     player.togglePlayPause()
                 } label: {
                     Group {
@@ -76,7 +79,17 @@ extension AudiobookPlayerView {
                     }
                     .frame(width: 66, height: 66)
                     .background(palette.accent, in: Circle())
-                    .shadow(color: palette.accent.opacity(0.32), radius: 14, y: 6)
+                    .overlay(
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.42), .white.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.9
+                        )
+                    )
+                    .shadow(color: palette.accent.opacity(0.36), radius: 14, y: 6)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(player.isPlaying ? "暂停播放" : "开始播放")
@@ -84,6 +97,7 @@ extension AudiobookPlayerView {
                 Spacer()
 
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     if player.isAudioStreamMode {
                         player.skipAudio(by: Double(player.audioSkipStepSeconds))
                     } else {
@@ -97,8 +111,8 @@ extension AudiobookPlayerView {
                             .font(.system(size: 9.5, weight: .medium))
                     }
                     .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 56, height: 48)
-                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(width: 58, height: 48)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .disabled(player.isLoadingChapter)
@@ -258,15 +272,17 @@ extension AudiobookPlayerView {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 52)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isHighlighted ? palette.accent.opacity(0.11) : palette.cardSurface)
+        .liquidGlassSurface(
+            palette,
+            in: RoundedRectangle(cornerRadius: 15, style: .continuous),
+            interactive: true,
+            tintOverride: isHighlighted ? palette.accent.opacity(0.14) : nil
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(
-                    isHighlighted ? palette.accent.opacity(0.35) : palette.cardBorder,
-                    lineWidth: palette.cardBorderWidth
+                    isHighlighted ? palette.accent.opacity(0.38) : .clear,
+                    lineWidth: 0.9
                 )
         )
     }

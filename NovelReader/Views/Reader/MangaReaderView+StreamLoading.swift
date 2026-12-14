@@ -317,10 +317,7 @@ extension MangaReaderView {
         prefetchTask?.cancel()
         guard !items.isEmpty, canCommit(epoch: epoch) else { return }
         prefetchTask = Task(priority: .utility) {
-            for item in items {
-                guard canCommit(epoch: epoch) else { return }
-                _ = try? await MangaImageCache.shared.fetchImage(item)
-            }
+            await Self.fetchImagesConcurrently(items, maxConcurrency: 3)
         }
     }
 
@@ -332,9 +329,35 @@ extension MangaReaderView {
         guard !targets.isEmpty else { return }
         pagePrefetchTask?.cancel()
         pagePrefetchTask = Task(priority: .utility) {
-            for item in targets {
-                guard !Task.isCancelled, canCommit(epoch: epoch) else { return }
-                _ = try? await MangaImageCache.shared.fetchImage(item)
+            await Self.fetchImagesConcurrently(targets, maxConcurrency: 3)
+        }
+    }
+
+    private nonisolated static func fetchImagesConcurrently(
+        _ items: [LegadoProvider.ResolvedMangaImage],
+        maxConcurrency: Int
+    ) async {
+        guard !items.isEmpty else { return }
+        var cursor = 0
+        await withTaskGroup(of: Void.self) { group in
+            func enqueueNext() {
+                guard cursor < items.count else { return }
+                let item = items[cursor]
+                cursor += 1
+                group.addTask {
+                    guard !Task.isCancelled else { return }
+                    _ = try? await MangaImageCache.shared.fetchImage(item)
+                }
+            }
+            for _ in 0..<min(maxConcurrency, items.count) {
+                enqueueNext()
+            }
+            while await group.next() != nil {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                enqueueNext()
             }
         }
     }

@@ -289,7 +289,7 @@ struct SourceSearchView: View {
                 .autocorrectionDisabled()
                 .onSubmit {
                     isSearchFieldFocused = false
-                    triggerSearch(keyword: searchText)
+                    triggerSearch(keyword: searchText, forceRefresh: !aggregatedResults.isEmpty)
                 }
                 .accessibilityIdentifier("source-search-input")
 
@@ -315,7 +315,7 @@ struct SourceSearchView: View {
 
             Button {
                 isSearchFieldFocused = false
-                triggerSearch(keyword: searchText)
+                triggerSearch(keyword: searchText, forceRefresh: !aggregatedResults.isEmpty)
             } label: {
                 Text("搜索")
                     .font(.caption.weight(.semibold))
@@ -635,7 +635,16 @@ struct SourceSearchView: View {
 
     // MARK: - Streaming Search Execution & History
 
-    private func triggerSearch(keyword: String) {
+    private var scopeCacheKey: String {
+        switch scope {
+        case .all: return "all"
+        case .customAPI: return "api"
+        case .legadoSource(let url): return "src:\(url)"
+        case .localLibrary: return "local"
+        }
+    }
+
+    private func triggerSearch(keyword: String, forceRefresh: Bool = false) {
         activeSearchTask?.cancel()
         localService.cancel()
         localHits = []
@@ -658,14 +667,26 @@ struct SourceSearchView: View {
             return
         }
         activeSearchTask = Task {
-            await performSearch(keyword: keyword, generation: gen)
+            await performSearch(keyword: keyword, generation: gen, forceRefresh: forceRefresh)
         }
     }
 
-    private func performSearch(keyword: String, generation: UUID) async {
+    private func performSearch(keyword: String, generation: UUID, forceRefresh: Bool = false) async {
         let trimmedKey = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
             recordQuery(trimmedKey)
+        }
+
+        let cacheKey = "\(trimmedKey.lowercased())|\(scopeCacheKey)|\(sourceFilterSignature)|\(customAPIMatchesCategory ? 1 : 0)"
+        if !forceRefresh, !trimmedKey.isEmpty,
+           let cached = SourceSearchResultCache.shared.lookup(key: cacheKey) {
+            isSearching = false
+            statusMessage = nil
+            completedSourceCount = cached.sourceCount
+            totalSourceCount = cached.sourceCount
+            rawResults = cached.rawResults
+            aggregatedResults = cached.aggregatedResults
+            return
         }
 
         let shouldSearchAPI: Bool = {
@@ -728,6 +749,7 @@ struct SourceSearchView: View {
         }
 
         let maxConcurrentSources = 8
+        let perSourceTimeoutSeconds: Double = 12
         var nextJobIndex = 0
         var lastAggregateCommitUptime: TimeInterval = 0
         var hasUnflushedResults = false
@@ -741,14 +763,18 @@ struct SourceSearchView: View {
                     switch job {
                     case .customAPI:
                         do {
-                            let items = try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
+                            let items = try await Self.runWithSourceTimeout(seconds: perSourceTimeoutSeconds) {
+                                try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
+                            }
                             return ("自有 API", nil, .success(items))
                         } catch {
                             return ("自有 API", nil, .failure(error))
                         }
                     case .legado(let source, let sourceCategory):
                         do {
-                            let items = try await LegadoProvider(source: source).search(keyword: trimmedKey)
+                            let items = try await Self.runWithSourceTimeout(seconds: perSourceTimeoutSeconds) {
+                                try await LegadoProvider(source: source).search(keyword: trimmedKey)
+                            }
                             return (source.bookSourceName, sourceCategory, .success(items))
                         } catch {
                             return (source.bookSourceName, sourceCategory, .failure(error))
@@ -796,8 +822,36 @@ struct SourceSearchView: View {
             rawResults = collected
             aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
         }
+        if !aggregatedResults.isEmpty {
+            SourceSearchResultCache.shared.store(
+                key: cacheKey,
+                rawResults: rawResults,
+                aggregatedResults: aggregatedResults,
+                sourceCount: taskTotal
+            )
+        }
         if aggregatedResults.isEmpty {
             statusMessage = errors.isEmpty ? "没有找到匹配「\(trimmedKey)」的书籍" : errors.prefix(3).joined(separator: "\n")
+        }
+    }
+
+    private nonisolated static func runWithSourceTimeout<T: Sendable>(
+        seconds: Double,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw BookProviderError.networkError("单源检索超时（\(Int(seconds))s）")
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw CancellationError()
+            }
+            return first
         }
     }
 
@@ -813,5 +867,60 @@ struct SourceSearchView: View {
         }
         recentQueries = updated
         UserDefaults.standard.set(updated, forKey: HistoryKey.recentQueries)
+    }
+}
+
+/// Short-lived in-memory LRU cache (24 entries, 5-minute TTL) for aggregated search queries so
+/// toggling media filters or revisiting recent searches renders instantaneously at 0ms.
+@MainActor
+private final class SourceSearchResultCache {
+    static let shared = SourceSearchResultCache()
+
+    struct Entry {
+        let rawResults: [SearchBookResult]
+        let aggregatedResults: [AggregatedSearchBook]
+        let sourceCount: Int
+        let storedAtUptime: TimeInterval
+    }
+
+    private let maxEntries = 24
+    private let ttlSeconds: TimeInterval = 300
+    private var storage: [String: Entry] = [:]
+    private var accessOrder: [String] = []
+
+    func lookup(key: String) -> Entry? {
+        guard let entry = storage[key] else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard (now - entry.storedAtUptime) <= ttlSeconds else {
+            storage.removeValue(forKey: key)
+            accessOrder.removeAll { $0 == key }
+            return nil
+        }
+        touch(key)
+        return entry
+    }
+
+    func store(
+        key: String,
+        rawResults: [SearchBookResult],
+        aggregatedResults: [AggregatedSearchBook],
+        sourceCount: Int
+    ) {
+        storage[key] = Entry(
+            rawResults: rawResults,
+            aggregatedResults: aggregatedResults,
+            sourceCount: sourceCount,
+            storedAtUptime: ProcessInfo.processInfo.systemUptime
+        )
+        touch(key)
+        while accessOrder.count > maxEntries {
+            let evicted = accessOrder.removeFirst()
+            storage.removeValue(forKey: evicted)
+        }
+    }
+
+    private func touch(_ key: String) {
+        accessOrder.removeAll { $0 == key }
+        accessOrder.append(key)
     }
 }

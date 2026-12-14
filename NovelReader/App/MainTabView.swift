@@ -2,7 +2,6 @@ import CoreSpotlight
 import Observation
 import SwiftData
 import SwiftUI
-import UIKit
 
 /// Tracks whether any pushed secondary detail page is currently visible and manages
 /// scroll- & gesture-driven collapse/expand morphing for the floating 3+1 / 4+1 Liquid Glass dock.
@@ -136,27 +135,6 @@ struct MainTabView: View {
             }
         }
 
-        func displayTitle(for mode: AppWorkspaceMode) -> String {
-            guard mode == .cinema else { return title }
-            switch self {
-            case .bookshelf: return "影院"
-            case .discover: return "排行"
-            case .journal: return "手账"
-            case .settings: return "设置"
-            case .search: return "搜片"
-            }
-        }
-
-        var cinemaSymbol: String {
-            switch self {
-            case .bookshelf: return "film.stack"
-            case .discover: return "flame"
-            case .journal: return "clock.badge.checkmark"
-            case .settings: return "gearshape"
-            case .search: return "magnifyingglass"
-            }
-        }
-
         var iconSlot: ThemeIconSlot {
             switch self {
             case .bookshelf: return .tabBookshelf
@@ -192,7 +170,6 @@ struct MainTabView: View {
     @State private var lockManager = AppLockManager()
     @State private var ingress = AppIngressCoordinator<PreparedExternalImport>()
     @State private var pendingAudioReaderBook: Book?
-    @State private var workspaceStore = AppWorkspaceStore.shared
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
     @State private var lastPrimaryTab: RootTab = .bookshelf
@@ -200,11 +177,6 @@ struct MainTabView: View {
     @State private var searchQuery = ""
     @State private var searchSubmitToken = UUID()
     @State private var searchFocusToken = UUID()
-    @State private var cinemaSelectedTab: RootTab = .bookshelf
-    @State private var cinemaLastPrimaryTab: RootTab = .bookshelf
-    @State private var cinemaVisitedTabs: Set<RootTab> = [.bookshelf]
-    @State private var cinemaSearchQuery = ""
-    @State private var cinemaSearchFocusToken = UUID()
     @Namespace private var dockNamespace
     @State private var showAudioPlayer = false
     @State private var audioReaderBook: Book?
@@ -526,33 +498,44 @@ struct MainTabView: View {
     }
 
     private var mountedTabsStage: some View {
-        let isCinema = workspaceStore.mode == .cinema
         let primaryTabs = RootTab.primaryTabs(fourPlusOne: settings.tabBarFourPlusOneEnabled)
-        let currentTab = isCinema ? cinemaSelectedTab : selectedTab
-        let currentLastPrimary = isCinema ? cinemaLastPrimaryTab : lastPrimaryTab
-        let activeDockTab = (currentTab == .search) ? currentLastPrimary : currentTab
-        let activeTabBinding = Binding<RootTab>(
-            get: { isCinema ? cinemaSelectedTab : selectedTab },
-            set: { newVal in
-                if isCinema { cinemaSelectedTab = newVal }
-                else { selectedTab = newVal }
-            }
-        )
+        let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
 
         return ZStack {
-            if isCinema {
-                cinemaTabsStage
-                    .transition(.opacity)
-            } else {
-                readingTabsStage
-                    .transition(.opacity)
+            tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
+                BookshelfView()
+            }
+            tabRootPage(for: .discover, active: selectedTab == .discover) {
+                DiscoverView()
+            }
+            if settings.tabBarFourPlusOneEnabled {
+                tabRootPage(for: .journal, active: selectedTab == .journal) {
+                    NavigationStack {
+                        ReadingStatsView(isRootTab: true)
+                    }
+                }
+            }
+            tabRootPage(for: .settings, active: selectedTab == .settings) {
+                SettingsView()
+            }
+            tabRootPage(for: .search, active: selectedTab == .search) {
+                SourceSearchView(
+                    searchText: $searchQuery,
+                    submitToken: searchSubmitToken,
+                    focusToken: searchFocusToken,
+                    onSubmitSearch: submitSearch,
+                    onOpenLocalBook: { book, readingTarget in
+                        selectedTab = .bookshelf
+                        if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                        else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                    }
+                )
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.16) : AppMotion.gentle, value: workspaceStore.mode)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !dockVisibility.isHidden(for: currentTab) {
+            if !dockVisibility.isHidden(for: selectedTab) {
                 VStack(spacing: 8) {
-                    if !isCinema && ttsPlayer.isActive && selectedTab != .search {
+                    if ttsPlayer.isActive && selectedTab != .search {
                         TTSMiniPlayerBar(
                             player: ttsPlayer,
                             onExpand: { showAudioPlayer = true },
@@ -570,32 +553,25 @@ struct MainTabView: View {
                         .allowsHitTesting(false)
                 }
                 .animation(AppMotion.snappy, value: ttsPlayer.isActive)
-                .animation(AppMotion.snappy, value: currentTab)
+                .animation(AppMotion.snappy, value: selectedTab)
             }
         }
         .overlay(alignment: .bottom) {
-            let dockHidden = dockVisibility.isHidden(for: currentTab)
+            let dockHidden = dockVisibility.isHidden(for: selectedTab)
             Group {
                 if !dockHidden {
                     FloatingMorphTabDock(
                         dockVisibility: dockVisibility,
-                        workspaceMode: workspaceStore.mode,
                         primaryTabs: primaryTabs,
                         activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
-                        selectedTab: activeTabBinding,
+                        selectedTab: $selectedTab,
                         palette: palette,
                         onSelectSearch: {
                             withAnimation(AppMotion.snappy) {
-                                if isCinema {
-                                    cinemaSelectedTab = .search
-                                    cinemaSearchFocusToken = UUID()
-                                } else {
-                                    selectedTab = .search
-                                    searchFocusToken = UUID()
-                                }
+                                selectedTab = .search
                             }
-                        },
-                        onToggleWorkspaceMode: toggleWorkspaceMode
+                            searchFocusToken = UUID()
+                        }
                     )
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -613,90 +589,14 @@ struct MainTabView: View {
             visitedTabs.insert(newValue)
             dockVisibility.resetScroll()
         }
-        .onChange(of: cinemaSelectedTab) { _, newValue in
-            if newValue != .search {
-                cinemaLastPrimaryTab = newValue
-            }
-            cinemaVisitedTabs.insert(newValue)
-            dockVisibility.resetScroll()
-        }
         .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
-            if !enabled && selectedTab == .journal { selectedTab = .bookshelf }
-            if !enabled && lastPrimaryTab == .journal { lastPrimaryTab = .bookshelf }
-            if !enabled && cinemaSelectedTab == .journal { cinemaSelectedTab = .bookshelf }
-            if !enabled && cinemaLastPrimaryTab == .journal { cinemaLastPrimaryTab = .bookshelf }
-        }
-    }
-
-    private var readingTabsStage: some View {
-        ZStack {
-            tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf, visited: visitedTabs) {
-                BookshelfView()
+            if !enabled && selectedTab == .journal {
+                selectedTab = .bookshelf
             }
-            tabRootPage(for: .discover, active: selectedTab == .discover, visited: visitedTabs) {
-                DiscoverView()
-            }
-            if settings.tabBarFourPlusOneEnabled {
-                tabRootPage(for: .journal, active: selectedTab == .journal, visited: visitedTabs) {
-                    NavigationStack {
-                        ReadingStatsView(isRootTab: true)
-                    }
-                }
-            }
-            tabRootPage(for: .settings, active: selectedTab == .settings, visited: visitedTabs) {
-                SettingsView()
-            }
-            tabRootPage(for: .search, active: selectedTab == .search, visited: visitedTabs) {
-                SourceSearchView(
-                    searchText: $searchQuery,
-                    submitToken: searchSubmitToken,
-                    focusToken: searchFocusToken,
-                    onSubmitSearch: submitSearch,
-                    onOpenLocalBook: { book, readingTarget in
-                        selectedTab = .bookshelf
-                        if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                        else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                    }
-                )
+            if !enabled && lastPrimaryTab == .journal {
+                lastPrimaryTab = .bookshelf
             }
         }
-    }
-
-    private var cinemaTabsStage: some View {
-        ZStack {
-            tabRootPage(for: .bookshelf, active: cinemaSelectedTab == .bookshelf, visited: cinemaVisitedTabs) {
-                CinemaShelfView()
-            }
-            tabRootPage(for: .discover, active: cinemaSelectedTab == .discover, visited: cinemaVisitedTabs) {
-                CinemaDiscoverView()
-            }
-            if settings.tabBarFourPlusOneEnabled {
-                tabRootPage(for: .journal, active: cinemaSelectedTab == .journal, visited: cinemaVisitedTabs) {
-                    CinemaJournalView()
-                }
-            }
-            tabRootPage(for: .settings, active: cinemaSelectedTab == .settings, visited: cinemaVisitedTabs) {
-                CinemaSettingsView()
-            }
-            tabRootPage(for: .search, active: cinemaSelectedTab == .search, visited: cinemaVisitedTabs) {
-                CinemaSearchView(
-                    searchText: $cinemaSearchQuery,
-                    focusToken: cinemaSearchFocusToken
-                )
-            }
-        }
-    }
-
-    private func toggleWorkspaceMode() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        dockVisibility.resetScroll()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-            workspaceStore.toggleMode()
-        }
-        let msg = workspaceStore.mode == .cinema
-            ? "已切换至影院模式 · 长按影院可切回书架"
-            : "已切回阅读模式 · 长按书架可进入影院"
-        uiBridge.showToast(msg)
     }
 
     private func triggerLaunchAnimationIfNeeded(isWarmResume: Bool) {
@@ -888,10 +788,9 @@ struct MainTabView: View {
     private func tabRootPage<Content: View>(
         for tab: RootTab,
         active: Bool,
-        visited: Set<RootTab>,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        if active || visited.contains(tab) {
+        if active || visitedTabs.contains(tab) {
             content()
                 .environment(\.dockOwnerTab, tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -914,35 +813,12 @@ struct MainTabView: View {
 /// Isolated subview so scroll-driven `isDockCollapsed` updates only re-render the dock, not the 5 root tabs.
 private struct FloatingMorphTabDock: View {
     let dockVisibility: DockVisibilityStore
-    let workspaceMode: AppWorkspaceMode
     let primaryTabs: [MainTabView.RootTab]
     let activeDockTab: MainTabView.RootTab
     @Binding var selectedTab: MainTabView.RootTab
     let palette: AppSkinPalette
     let onSelectSearch: () -> Void
-    let onToggleWorkspaceMode: () -> Void
     @Namespace private var dockNamespace
-    @State private var didTriggerLongPress = false
-
-    @ViewBuilder
-    private func dockIcon(
-        for tab: MainTabView.RootTab,
-        size: CGFloat,
-        weight: Font.Weight,
-        customImageSize: CGFloat
-    ) -> some View {
-        if workspaceMode == .cinema {
-            Image(systemName: tab.cinemaSymbol)
-                .font(.system(size: size, weight: weight))
-        } else {
-            ThemeSlotIconView(
-                slot: tab.iconSlot,
-                size: size,
-                weight: weight,
-                customImageSize: customImageSize
-            )
-        }
-    }
 
     var body: some View {
         let collapsed = dockVisibility.isDockCollapsed
@@ -954,14 +830,7 @@ private struct FloatingMorphTabDock: View {
                 HStack(spacing: 0) {
                     ForEach(displayedTabs) { tab in
                         let isSelected = (selectedTab == tab)
-                        let labelTitle = tab.displayTitle(for: workspaceMode)
-                        let supportsWorkspaceSwitch = (tab == .bookshelf) || collapsed
-
                         Button {
-                            if didTriggerLongPress {
-                                didTriggerLongPress = false
-                                return
-                            }
                             if collapsed {
                                 dockVisibility.setCollapsed(false)
                             }
@@ -970,8 +839,13 @@ private struct FloatingMorphTabDock: View {
                             Group {
                                 if collapsed {
                                     HStack(spacing: 7) {
-                                        dockIcon(for: tab, size: 20, weight: .semibold, customImageSize: 26)
-                                        Text(labelTitle)
+                                        ThemeSlotIconView(
+                                            slot: tab.iconSlot,
+                                            size: 20,
+                                            weight: .semibold,
+                                            customImageSize: 26
+                                        )
+                                        Text(tab.title)
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
                                     }
@@ -979,14 +853,14 @@ private struct FloatingMorphTabDock: View {
                                     .frame(height: 50)
                                 } else {
                                     VStack(spacing: 2) {
-                                        dockIcon(
-                                            for: tab,
+                                        ThemeSlotIconView(
+                                            slot: tab.iconSlot,
                                             size: isFourPlusOne ? 20 : 21,
                                             weight: isSelected ? .semibold : .medium,
                                             customImageSize: isFourPlusOne ? 27 : 28
                                         )
                                         .frame(height: 26)
-                                        Text(labelTitle)
+                                        Text(tab.title)
                                             .font(.system(size: isFourPlusOne ? 10 : 10.5, weight: isSelected ? .semibold : .medium))
                                             .lineLimit(1)
                                     }
@@ -1004,16 +878,7 @@ private struct FloatingMorphTabDock: View {
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .simultaneousGesture(
-                            LongPressGesture(minimumDuration: 0.45)
-                                .onEnded { _ in
-                                    guard supportsWorkspaceSwitch else { return }
-                                    didTriggerLongPress = true
-                                    onToggleWorkspaceMode()
-                                }
-                        )
-                        .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(labelTitle)" : labelTitle)
-                        .accessibilityHint(supportsWorkspaceSwitch ? "长按可切换阅读与影院模式" : "")
+                        .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
                     }
                 }
                 .padding(.horizontal, 4)
@@ -1030,7 +895,12 @@ private struct FloatingMorphTabDock: View {
                     }
                     onSelectSearch()
                 } label: {
-                    dockIcon(for: .search, size: 22, weight: .semibold, customImageSize: 30)
+                    ThemeSlotIconView(
+                        slot: .tabSearch,
+                        size: 22,
+                        weight: .semibold,
+                        customImageSize: 30
+                    )
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
                         .frame(width: 56, height: 56)
                         .background {
@@ -1043,7 +913,7 @@ private struct FloatingMorphTabDock: View {
                 }
                 .buttonStyle(.plain)
                 .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                .accessibilityLabel(workspaceMode == .cinema ? "搜片" : "搜索")
+                .accessibilityLabel("搜索")
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)

@@ -94,7 +94,8 @@ struct CinemaSearchView: View {
                 CinemaDetailView(item: item)
             }
             .onChange(of: focusToken) { _, _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(150))
                     isInputFocused = true
                 }
             }

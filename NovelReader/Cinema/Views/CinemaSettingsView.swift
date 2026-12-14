@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Cinema Workspace Tab 4: 「影院设置」 (mirrors SettingsView).
 /// Surfaces JS video plugin management, TMDB & Douban ranking settings, playback preferences,

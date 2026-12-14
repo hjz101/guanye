@@ -369,7 +369,7 @@ struct CinemaDiscoverView: View {
             guard let plugin = activePlugin, let mod = activePluginModule else {
                 return []
             }
-            var params: [String: Any] = ["page": page]
+            var params: [String: String] = [:]
             for p in mod.params {
                 if !p.options.isEmpty && !selectedPluginParamValue.isEmpty {
                     params[p.name] = selectedPluginParamValue
@@ -380,7 +380,8 @@ struct CinemaDiscoverView: View {
             return try await ForwardWidgetRuntime.shared.loadList(
                 plugin: plugin,
                 functionName: mod.functionName,
-                params: params
+                params: params,
+                page: page
             )
         }
     }

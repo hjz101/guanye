@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import SwiftUI
+import UIKit
 
 /// Native AVPlayerLayer host for CinemaPlayerView supporting aspect fit/fill and PiP.
 private struct CinemaAVPlayerSurface: UIViewRepresentable {
@@ -39,7 +40,7 @@ struct CinemaPlayerView: View {
     @Environment(TTSPlayer.self) private var ttsPlayer
 
     let request: CinemaPlaybackRequest
-    var onResolveEpisodeStreams: ((CinemaEpisode) async -> [CinemaStreamOption])? = nil
+    var onResolveEpisodeStreams: (@MainActor (CinemaEpisode) async -> [CinemaStreamOption])? = nil
 
     @State private var store = CinemaStore.shared
     @State private var player = AVPlayer()
@@ -100,14 +101,14 @@ struct CinemaPlayerView: View {
                     }
                     scheduleHUDHide()
                 }
-                .onLongPressGesture(minimumDuration: 0.35, pressing: { pressing in
+                .onLongPressGesture(minimumDuration: 0.35, perform: {}, onPressingChanged: { pressing in
                     if pressing && isPlaying {
                         player.rate = max(2.0, playbackRate)
                         showToast("2.0× 倍速播放中")
                     } else if !pressing && isPlaying {
                         player.rate = playbackRate
                     }
-                }, perform: {})
+                })
 
             if let errorMessage {
                 errorOverlay(message: errorMessage)
@@ -513,11 +514,13 @@ struct CinemaPlayerView: View {
         let playerItem = AVPlayerItem(asset: asset)
 
         statusObservation = playerItem.observe(\.status, options: [.new]) { item, _ in
+            let status = item.status
+            let dur = item.duration.seconds
+            let errDesc = item.error?.localizedDescription
             Task { @MainActor in
-                switch item.status {
+                switch status {
                 case .readyToPlay:
                     isBuffering = false
-                    let dur = item.duration.seconds
                     if dur.isFinite && dur > 0 { duration = dur }
                     let targetSeek = explicitTime ?? (!didApplyInitialSeek ? request.startPositionSeconds : 0)
                     didApplyInitialSeek = true
@@ -532,7 +535,7 @@ struct CinemaPlayerView: View {
                 case .failed:
                     isBuffering = false
                     isPlaying = false
-                    errorMessage = item.error?.localizedDescription ?? "视频流播放失败，请尝试切换其他线路"
+                    errorMessage = errDesc ?? "视频流播放失败，请尝试切换其他线路"
                     UIApplication.shared.isIdleTimerDisabled = false
                 default:
                     break
@@ -561,8 +564,8 @@ struct CinemaPlayerView: View {
         player.replaceCurrentItem(with: playerItem)
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            let sec = time.seconds
             Task { @MainActor in
-                let sec = time.seconds
                 if sec.isFinite && sec >= 0 {
                     currentTime = sec
                 }

@@ -40,6 +40,63 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unche
     }
 }
 
+/// Wraps a `JSValue` so it can be transported back onto its owning serial JS queue under Swift 6 strict concurrency.
+private struct UncheckedJSValue: @unchecked Sendable {
+    let value: JSValue
+}
+
+/// Thread-safe state box for a single async JS invocation (avoids capturing mutable locals in `@Sendable` closures).
+private final class JSInvocationState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var retainedVM: JSVirtualMachine?
+    private var retainedContext: JSContext?
+
+    init(continuation: CheckedContinuation<Data, Error>) {
+        self.continuation = continuation
+    }
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
+    func retainRuntime(vm: JSVirtualMachine, context: JSContext) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !finished {
+            retainedVM = vm
+            retainedContext = context
+        }
+    }
+
+    func finish(_ result: Result<Data, Error>, releaseOn queue: DispatchQueue) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+
+        queue.async { [weak self] in
+            self?.releaseRuntime()
+        }
+        cont?.resume(with: result)
+    }
+
+    private func releaseRuntime() {
+        lock.lock()
+        retainedContext = nil
+        retainedVM = nil
+        lock.unlock()
+    }
+}
+
 /// Thread-safe, sandboxed `JavaScriptCore` runtime for ForwardWidget / Rex JS video plugins.
 /// Exposes ONLY `Widget.http.{get,post}`, `Widget.storage.{get,set,remove}`, `console`, `atob`/`btoa`, and `setTimeout`.
 final class ForwardWidgetRuntime: @unchecked Sendable {
@@ -86,7 +143,7 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
         ctx.exceptionHandler = { _, exception in
             caughtError = exception?.toString()
         }
-        installMinimalPrelude(in: ctx, pluginID: "metadata-probe")
+        installMinimalPrelude(in: ctx)
         ctx.evaluateScript(script)
         if let err = caughtError {
             throw ForwardWidgetError.invalidScript(err)
@@ -188,21 +245,26 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
         )
     }
 
-    // MARK: - High-Level Plugin Invocations
+    // MARK: - High-Level Plugin Invocations (All Sendable Parameters & Return Types)
 
     func loadList(
         plugin: CinemaPluginRecord,
         functionName: String,
-        params: [String: Any]
+        params: [String: String],
+        page: Int = 1
     ) async throws -> [CinemaItem] {
-        let raw = try await invokeAsyncFunction(
+        var payload: [String: Any] = ["page": page]
+        for (k, v) in params { payload[k] = v }
+        let jsonArg = encodeJSONArgument(payload)
+        let data = try await invokeAsyncFunction(
             script: plugin.scriptContent,
             pluginID: plugin.id,
             functionName: functionName,
-            argument: params,
+            argumentJSON: jsonArg,
             timeout: 25
         )
-        return parseItems(from: raw, plugin: plugin)
+        let parsed = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) ?? []
+        return parseItems(from: parsed, plugin: plugin)
     }
 
     func searchVideos(
@@ -210,19 +272,21 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
         keyword: String,
         page: Int = 1
     ) async throws -> [CinemaItem] {
-        let params: [String: Any] = [
+        let payload: [String: Any] = [
             "keyword": keyword,
             "query": keyword,
             "page": page
         ]
-        let raw = try await invokeAsyncFunction(
+        let jsonArg = encodeJSONArgument(payload)
+        let data = try await invokeAsyncFunction(
             script: plugin.scriptContent,
             pluginID: plugin.id,
             functionName: "searchVideos",
-            argument: params,
+            argumentJSON: jsonArg,
             timeout: 25
         )
-        return parseItems(from: raw, plugin: plugin)
+        let parsed = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) ?? []
+        return parseItems(from: parsed, plugin: plugin)
     }
 
     func loadDetail(
@@ -230,14 +294,15 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
         link: String,
         fallback: CinemaItem
     ) async throws -> CinemaItem {
-        let raw = try await invokeAsyncFunction(
+        let jsonArg = encodeJSONStringArgument(link)
+        let data = try await invokeAsyncFunction(
             script: plugin.scriptContent,
             pluginID: plugin.id,
             functionName: "loadDetail",
-            argument: link,
+            argumentJSON: jsonArg,
             timeout: 25
         )
-        guard let dict = raw as? [String: Any] else {
+        guard let dict = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any] else {
             return fallback
         }
         var updated = fallback
@@ -312,108 +377,91 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
             }
         }
 
-        let raw = try await invokeAsyncFunction(
+        let jsonArg = encodeJSONArgument(params)
+        let data = try await invokeAsyncFunction(
             script: plugin.scriptContent,
             pluginID: plugin.id,
             functionName: "loadResource",
-            argument: params,
+            argumentJSON: jsonArg,
             timeout: 30
         )
-        return parseStreamOptions(from: raw, plugin: plugin)
+        let parsed = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) ?? []
+        return parseStreamOptions(from: parsed, plugin: plugin)
     }
 
     // MARK: - Core Async JS Execution Engine
+
+    private func encodeJSONArgument(_ dict: [String: Any]) -> String {
+        guard JSONSerialization.isValidJSONObject(dict),
+              let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    private func encodeJSONStringArgument(_ value: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [value]),
+              let arrStr = String(data: data, encoding: .utf8),
+              arrStr.count >= 2 else {
+            return "\"\""
+        }
+        return String(arrStr.dropFirst().dropLast())
+    }
 
     private func invokeAsyncFunction(
         script: String,
         pluginID: String,
         functionName: String,
-        argument: Any,
+        argumentJSON: String,
         timeout: TimeInterval
-    ) async throws -> Any {
+    ) async throws -> Data {
         if Self.looksLikeCloudflareWorker(script) {
             throw ForwardWidgetError.cloudflareWorkerScript
         }
 
-        let argJSON: String
-        if let str = argument as? String {
-            let encoded = try JSONSerialization.data(withJSONObject: [str])
-            let arrStr = String(data: encoded, encoding: .utf8) ?? "[\"\"]"
-            argJSON = String(arrStr.dropFirst().dropLast())
-        } else if JSONSerialization.isValidJSONObject(argument) {
-            let encoded = try JSONSerialization.data(withJSONObject: argument)
-            argJSON = String(data: encoded, encoding: .utf8) ?? "{}"
-        } else {
-            argJSON = "{}"
-        }
-
         return try await withCheckedThrowingContinuation { continuation in
             let queue = DispatchQueue(label: "com.novelreader.cinema.js.\(UUID().uuidString)")
-            let lock = NSLock()
-            var finished = false
-            var retainedContext: JSContext?
-            var retainedVM: JSVirtualMachine?
-
-            func finish(_ result: Result<Any, Error>) {
-                lock.lock()
-                if finished {
-                    lock.unlock()
-                    return
-                }
-                finished = true
-                lock.unlock()
-                // Release JS objects on the worker queue after completion
-                queue.async {
-                    retainedContext = nil
-                    retainedVM = nil
-                }
-                continuation.resume(with: result)
-            }
+            let state = JSInvocationState(continuation: continuation)
 
             let timeoutItem = DispatchWorkItem {
-                finish(.failure(ForwardWidgetError.timeout))
+                state.finish(.failure(ForwardWidgetError.timeout), releaseOn: queue)
             }
             queue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
 
             queue.async {
                 guard let vm = JSVirtualMachine(), let ctx = JSContext(virtualMachine: vm) else {
                     timeoutItem.cancel()
-                    finish(.failure(ForwardWidgetError.invalidScript("无法创建 JS 运行环境")))
+                    state.finish(.failure(ForwardWidgetError.invalidScript("无法创建 JS 运行环境")), releaseOn: queue)
                     return
                 }
-                retainedVM = vm
-                retainedContext = ctx
+                state.retainRuntime(vm: vm, context: ctx)
 
                 ctx.exceptionHandler = { _, exception in
                     let msg = exception?.toString() ?? "未知 JS 异常"
                     timeoutItem.cancel()
-                    finish(.failure(ForwardWidgetError.executionFailed(msg)))
+                    state.finish(.failure(ForwardWidgetError.executionFailed(msg)), releaseOn: queue)
                 }
 
                 self.installFullBridge(
                     in: ctx,
                     queue: queue,
                     pluginID: pluginID,
-                    isCancelled: {
-                        lock.lock()
-                        defer { lock.unlock() }
-                        return finished
-                    }
+                    isCancelled: { state.isFinished }
                 )
 
-                // Host completion callbacks
                 let resolveBlock: @convention(block) (String) -> Void = { jsonPayload in
                     timeoutItem.cancel()
-                    guard let data = jsonPayload.data(using: .utf8),
-                          let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-                        finish(.success(jsonPayload))
-                        return
-                    }
-                    finish(.success(parsed))
+                    state.finish(.success(Data(jsonPayload.utf8)), releaseOn: queue)
                 }
                 let rejectBlock: @convention(block) (String) -> Void = { errMsg in
                     timeoutItem.cancel()
-                    finish(.failure(ForwardWidgetError.executionFailed(errMsg)))
+                    if errMsg.hasPrefix("__MISSING_FN__:") {
+                        let missingName = String(errMsg.dropFirst("__MISSING_FN__:".count))
+                        state.finish(.failure(ForwardWidgetError.functionNotFound(missingName)), releaseOn: queue)
+                    } else {
+                        state.finish(.failure(ForwardWidgetError.executionFailed(errMsg)), releaseOn: queue)
+                    }
                 }
                 ctx.setObject(resolveBlock, forKeyedSubscript: "__hostResolve" as NSString)
                 ctx.setObject(rejectBlock, forKeyedSubscript: "__hostReject" as NSString)
@@ -428,7 +476,7 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
                             __hostReject("__MISSING_FN__:\(functionName)");
                             return;
                         }
-                        var arg = \(argJSON);
+                        var arg = \(argumentJSON);
                         Promise.resolve(fn(arg)).then(function(res) {
                             try {
                                 __hostResolve(JSON.stringify(res === undefined ? null : res));
@@ -450,7 +498,7 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
 
     // MARK: - JS Bridge Installation
 
-    private func installMinimalPrelude(in ctx: JSContext, pluginID: String) {
+    private func installMinimalPrelude(in ctx: JSContext) {
         let prelude = """
         var console = { log: function(){}, warn: function(){}, error: function(){}, info: function(){} };
         var Widget = {
@@ -476,7 +524,6 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
     ) {
         let storagePrefix = "cinema.widgetStorage.\(pluginID)."
 
-        // 1. Storage host bindings
         let storageGet: @convention(block) (String) -> Any = { key in
             UserDefaults.standard.string(forKey: storagePrefix + key) ?? NSNull()
         }
@@ -496,7 +543,6 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
         ctx.setObject(storageSet, forKeyedSubscript: "__hostStorageSet" as NSString)
         ctx.setObject(storageRemove, forKeyedSubscript: "__hostStorageRemove" as NSString)
 
-        // 2. Base64 helpers (atob / btoa)
         let btoaBlock: @convention(block) (String) -> String = { input in
             Data(input.utf8).base64EncodedString()
         }
@@ -507,27 +553,29 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
         ctx.setObject(btoaBlock, forKeyedSubscript: "btoa" as NSString)
         ctx.setObject(atobBlock, forKeyedSubscript: "atob" as NSString)
 
-        // 3. setTimeout support on the JS worker queue
         let setTimeoutBlock: @convention(block) (JSValue, Double) -> Int = { callback, delayMs in
             let safeDelay = max(0, min(delayMs, 20_000)) / 1000.0
             let token = Int.random(in: 1...Int.max)
+            let wrappedCallback = UncheckedJSValue(value: callback)
             queue.asyncAfter(deadline: .now() + safeDelay) {
                 guard !isCancelled() else { return }
-                _ = callback.call(withArguments: [])
+                _ = wrappedCallback.value.call(withArguments: [])
             }
             return token
         }
         ctx.setObject(setTimeoutBlock, forKeyedSubscript: "setTimeout" as NSString)
         ctx.evaluateScript("function clearTimeout() {}")
 
-        // 4. Async HTTP host binding
         let httpRequestBlock: @convention(block) (String, String, JSValue, JSValue, JSValue, JSValue) -> Void = {
             [weak self] method, urlString, bodyVal, optionsVal, resolveFn, rejectFn in
             guard let self else { return }
+            let wrappedResolve = UncheckedJSValue(value: resolveFn)
+            let wrappedReject = UncheckedJSValue(value: rejectFn)
+
             guard let url = URL(string: urlString) else {
                 queue.async {
                     guard !isCancelled() else { return }
-                    _ = rejectFn.call(withArguments: ["Invalid URL: \(urlString)"])
+                    _ = wrappedReject.value.call(withArguments: ["Invalid URL: \(urlString)"])
                 }
                 return
             }
@@ -568,41 +616,42 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
 
             let session = allowRedirects ? self.defaultSession : self.noRedirectSession
             let task = session.dataTask(with: req) { data, response, error in
+                let errDesc = error?.localizedDescription
+                let httpResp = response as? HTTPURLResponse
+                let statusCode = httpResp?.statusCode ?? 200
+                var respHeaders: [String: String] = [:]
+                if let allHeaders = httpResp?.allHeaderFields {
+                    for (k, v) in allHeaders {
+                        let ks = "\(k)"
+                        let vs = "\(v)"
+                        respHeaders[ks] = vs
+                        respHeaders[ks.lowercased()] = vs
+                    }
+                }
+                let payloadData = data ?? Data()
+                let bodyString: String = {
+                    if base64Data {
+                        return payloadData.base64EncodedString()
+                    }
+                    return String(data: payloadData, encoding: .utf8)
+                        ?? String(data: payloadData, encoding: .isoLatin1)
+                        ?? ""
+                }()
+                let frozenHeaders = respHeaders
+
                 queue.async {
                     guard !isCancelled() else { return }
-                    if let error {
-                        _ = rejectFn.call(withArguments: [error.localizedDescription])
+                    if let errDesc {
+                        _ = wrappedReject.value.call(withArguments: [errDesc])
                         return
                     }
-                    let httpResp = response as? HTTPURLResponse
-                    let statusCode = httpResp?.statusCode ?? 200
-                    var respHeaders: [String: String] = [:]
-                    if let allHeaders = httpResp?.allHeaderFields {
-                        for (k, v) in allHeaders {
-                            let ks = "\(k)"
-                            let vs = "\(v)"
-                            respHeaders[ks] = vs
-                            respHeaders[ks.lowercased()] = vs
-                        }
-                    }
-
-                    let payloadData = data ?? Data()
-                    let bodyString: String
-                    if base64Data {
-                        bodyString = payloadData.base64EncodedString()
-                    } else {
-                        bodyString = String(data: payloadData, encoding: .utf8)
-                            ?? String(data: payloadData, encoding: .isoLatin1)
-                            ?? ""
-                    }
-
                     let resultDict: [String: Any] = [
                         "statusCode": statusCode,
                         "status": statusCode,
-                        "headers": respHeaders,
+                        "headers": frozenHeaders,
                         "data": bodyString
                     ]
-                    _ = resolveFn.call(withArguments: [resultDict])
+                    _ = wrappedResolve.value.call(withArguments: [resultDict])
                 }
             }
             task.resume()

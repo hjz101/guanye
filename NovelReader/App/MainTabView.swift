@@ -2,6 +2,7 @@ import CoreSpotlight
 import Observation
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// Tracks whether any pushed secondary detail page is currently visible and manages
 /// scroll- & gesture-driven collapse/expand morphing for the floating 3+1 / 4+1 Liquid Glass dock.

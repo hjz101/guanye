@@ -17,6 +17,7 @@ final class ReaderParagraphStyler {
         let dialogueColor: String?
         let dialogueHighlightStyle: DialogueHighlightStyle
         let dialogueBubbleStripQuotes: Bool
+        let immersiveEffects: ImmersiveReadingEffectsConfig
         let rules: [HighlightRule]
         let isDark: Bool
         let accent: Color
@@ -32,6 +33,7 @@ final class ReaderParagraphStyler {
             dialogueColor = config.dialogueColorHex
             dialogueHighlightStyle = config.dialogueHighlightStyle
             dialogueBubbleStripQuotes = config.dialogueBubbleStripQuotes
+            immersiveEffects = config.immersiveEffects
             rules = config.highlightRules
             isDark = config.resolvedIsDark
             self.accent = accent
@@ -44,6 +46,7 @@ final class ReaderParagraphStyler {
                 && lhs.capColor == rhs.capColor && lhs.dialogueColor == rhs.dialogueColor
                 && lhs.dialogueHighlightStyle == rhs.dialogueHighlightStyle
                 && lhs.dialogueBubbleStripQuotes == rhs.dialogueBubbleStripQuotes
+                && lhs.immersiveEffects == rhs.immersiveEffects
                 && lhs.isDark == rhs.isDark && lhs.accent == rhs.accent
                 && lhs.rules.elementsEqual(rhs.rules) { $0 == $1 && $0.pattern.utf16.elementsEqual($1.pattern.utf16) }
         }
@@ -53,7 +56,12 @@ final class ReaderParagraphStyler {
         let id: Int
         let rawText: String
         let styledText: AttributedString
-        let dialogueBubbleSide: DialogueBubbleSide?
+        let immersiveBlock: ReaderImmersiveBlockKind?
+
+        var dialogueBubbleSide: DialogueBubbleSide? {
+            if case .dialogueBubble(let side, _) = immersiveBlock { return side }
+            return nil
+        }
     }
 
     private(set) var paragraphs: [Paragraph] = []
@@ -75,28 +83,24 @@ final class ReaderParagraphStyler {
             return (rule, color, expression)
         }
         let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
-        let useGlassBubbles = (config.dialogueHighlightStyle == .liquidGlassBubbles)
-        var dialogueTurnIndex = 0
-        paragraphs = ChapterBodyText.paragraphs(in: text).enumerated().map { index, source in
-            let bubbleText: String? = useGlassBubbles
-                ? TextPaginator.standaloneDialogueText(from: source.text, stripQuotes: config.dialogueBubbleStripQuotes)
-                : nil
-            let bubbleSide: DialogueBubbleSide?
-            if bubbleText != nil {
-                bubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
-                dialogueTurnIndex += 1
-            } else {
-                bubbleSide = nil
-            }
-            let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled && bubbleSide == nil
+        let sourceParagraphs = ChapterBodyText.paragraphs(in: text)
+        let classifications = ReaderImmersiveBlockClassifier.classify(
+            paragraphs: sourceParagraphs.map(\.text),
+            dialogueStyle: config.dialogueHighlightStyle,
+            stripDialogueQuotes: config.dialogueBubbleStripQuotes,
+            effects: config.immersiveEffects
+        )
+        paragraphs = sourceParagraphs.enumerated().map { index, source in
+            let block = classifications[index]
+            let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled && block == nil
             let display: String
-            if let bubbleText {
-                display = bubbleText
+            if let block {
+                display = block.displayText
             } else {
                 display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
             }
             var attr = AttributedString(display)
-            if bubbleSide == nil, let dialogueColor {
+            if block == nil, let dialogueColor {
                 for range in TextPaginator.dialogueRanges(in: display) {
                     if let start = AttributedString.Index(range.lowerBound, within: attr),
                        let end = AttributedString.Index(range.upperBound, within: attr) {
@@ -117,6 +121,9 @@ final class ReaderParagraphStyler {
                     case .underline:
                         attr[start..<end].underlineStyle = .single
                         attr[start..<end].underlineColor = color
+                    case .liquidGlassPill:
+                        attr[start..<end].backgroundColor = Color(uiColor: color).opacity(config.resolvedIsDark ? 0.24 : 0.16)
+                        attr[start..<end].foregroundColor = Color(uiColor: color)
                     }
                 }
             }
@@ -131,7 +138,7 @@ final class ReaderParagraphStyler {
                 attr[start..<end].foregroundColor = config.chapterTitleStyle.colorHex
                     .flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
             }
-            return Paragraph(id: index, rawText: source.text, styledText: attr, dialogueBubbleSide: bubbleSide)
+            return Paragraph(id: index, rawText: source.text, styledText: attr, immersiveBlock: block)
         }
     }
 }

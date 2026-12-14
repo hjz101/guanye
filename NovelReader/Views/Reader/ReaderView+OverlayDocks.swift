@@ -223,6 +223,10 @@ extension ReaderView {
                         activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))
                     }
 
+                    paragraphActionPill(title: "人物", icon: "person.text.rectangle") {
+                        openCharacterQuickLookup(for: para.text, vm: vm)
+                    }
+
                     paragraphActionPill(title: "记伏笔", icon: "sparkle.magnifyingglass") {
                         foreshadowingSeedExcerpt = para.text
                         selectedParagraph = nil
@@ -252,7 +256,33 @@ extension ReaderView {
 
     /// Action bar for a double-tapped word/phrase. Reuses the frosted study-card dock style so it
     /// never introduces a new visual language into the reading area.
-    func textSelectionDock(selection: SelectedText) -> some View {
+    func openCharacterQuickLookup(for text: String, vm: ReaderViewModel) {
+        let allEntries = BookCharacterStore.entries(
+            bookID: book.id,
+            throughChapterIndex: vm.currentChapterIndex,
+            in: modelContext
+        )
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched = allEntries.filter { entry in
+            if trimmed.contains(entry.name) || entry.name.contains(trimmed) { return true }
+            return entry.aliasList.contains { alias in
+                alias.count >= 2 && (trimmed.contains(alias) || alias.contains(trimmed))
+            }
+        }
+        let fallback: String? = (trimmed.count <= 10 && !trimmed.isEmpty) ? trimmed : nil
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            showHUD = false
+            showSettings = false
+            selectedParagraph = nil
+            selectedText = nil
+            characterLookupRequest = CharacterLookupRequest(
+                entries: matched.isEmpty ? Array(allEntries.prefix(6)) : matched,
+                fallbackQuery: fallback
+            )
+        }
+    }
+
+    func textSelectionDock(selection: SelectedText, vm: ReaderViewModel) -> some View {
         VStack(spacing: 0) {
             Spacer()
             VStack(alignment: .leading, spacing: 12) {
@@ -277,16 +307,16 @@ extension ReaderView {
                 Divider().opacity(0.32)
 
                 HStack(spacing: 6) {
-                    paragraphActionPill(title: "译/生词", icon: "character.book.closed", accent: true) {
+                    paragraphActionPill(title: "人物", icon: "person.text.rectangle", accent: true) {
+                        openCharacterQuickLookup(for: selection.text, vm: vm)
+                    }
+                    paragraphActionPill(title: "译/生词", icon: "character.book.closed") {
                         vocabularySeedTerm = selection.text
                         vocabularySeedContext = ReaderTextSelectionResolver.context(
                             in: selection.pageText, around: selection.range
                         )
                         selectedText = nil
                         showVocabularySheet = true
-                    }
-                    paragraphActionPill(title: "词典", icon: "book") {
-                        dictionaryTerm = selection.text
                     }
                     paragraphActionPill(title: "溯源", icon: "clock.arrow.circlepath") {
                         let term = selection.text

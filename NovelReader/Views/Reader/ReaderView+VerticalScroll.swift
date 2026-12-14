@@ -22,6 +22,7 @@ extension ReaderView {
             .opacity(bubbleAlpha)
         let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
         let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
+        let maxChapterParaComments = paraAnchors.values.map(\.count).max() ?? 0
         let renderToken = vm.renderToken
         let scrollAnchor = vm.scrollAnchor
         let useLazyStack = vm.verticalStyling.paragraphs.count > 48
@@ -59,6 +60,7 @@ extension ReaderView {
                     bubbleBorder: bubbleBorder,
                     cStyle: cStyle,
                     anchor: paraAnchors[paragraph.id],
+                    maxChapterParaComments: maxChapterParaComments,
                     gods: godAnchors[paragraph.id] ?? []
                 )
                 .id("para-\(paragraph.id)")
@@ -259,6 +261,7 @@ extension ReaderView {
         bubbleBorder: Color,
         cStyle: CommentStyleThemeConfig,
         anchor: CommentAnchor?,
+        maxChapterParaComments: Int,
         gods: [CommentAnchor]
     ) -> some View {
         let idx = paragraph.id
@@ -280,6 +283,14 @@ extension ReaderView {
                 return userHiColor.opacity(settings.effectiveIsDark ? 0.22 : 0.14)
             }
             return .clear
+        }()
+        let hotGlowIntensity: Double = {
+            guard cfg.immersiveEffects.hotParagraphGlowBarEnabled,
+                  let anchor,
+                  anchor.count >= max(3, cStyle.minHotCommentCount) else {
+                return 0
+            }
+            return min(1.0, max(0.32, Double(anchor.count) / Double(max(5, maxChapterParaComments))))
         }()
 
         let paragraphText = Text(paragraph.styledText)
@@ -303,7 +314,7 @@ extension ReaderView {
                 )
             }
             .font(bodyFont)
-            .lineSpacing(paragraph.dialogueBubbleSide != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+            .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
             .foregroundStyle(settings.effectiveTextColor)
             .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
             .padding(.trailing, hasTint ? 6 : 0)
@@ -342,6 +353,11 @@ extension ReaderView {
                     showAudioPlayer = true
                 } label: {
                     Label("打开听书播放器", systemImage: "headphones")
+                }
+                Button {
+                    openCharacterQuickLookup(for: para, vm: vm)
+                } label: {
+                    Label("速查本段人物", systemImage: "person.text.rectangle")
                 }
                 Menu("多色划线高亮") {
                     ForEach(HighlightInkColor.allCases) { ink in
@@ -383,72 +399,72 @@ extension ReaderView {
             }
 
         VStack(alignment: .leading, spacing: 6) {
-            if let bubbleSide = paragraph.dialogueBubbleSide {
-                HStack(alignment: .bottom, spacing: 6) {
-                    if bubbleSide == .right, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                        Button {
-                            activeCommentSelection = vm.commentSelection(for: anchor)
-                        } label: {
-                            ReaderCSSCommentBubbleView(
-                                count: anchor.count,
-                                block: css.commentBubble,
-                                baseFont: baseUIFont,
-                                accent: cfg.resolvedAccentUIColor,
-                                ink: cfg.resolvedTextUIColor,
-                                secondaryInk: cfg.resolvedSecondaryUIColor,
-                                paper: cfg.resolvedBackgroundUIColor
-                            )
+            Group {
+                switch paragraph.immersiveBlock {
+                case .dialogueBubble(let bubbleSide, _):
+                    HStack(alignment: .bottom, spacing: 6) {
+                        if bubbleSide == .right, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
-                        .buttonStyle(.plain)
+                        ReaderDialogueGlassBubbleView(
+                            side: bubbleSide,
+                            tintHex: cfg.dialogueColorHex,
+                            isDark: settings.effectiveIsDark
+                        ) {
+                            paragraphText
+                        }
+                        if bubbleSide == .left, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        }
                     }
-
-                    ReaderDialogueGlassBubbleView(
-                        side: bubbleSide,
-                        tintHex: cfg.dialogueColorHex,
-                        isDark: settings.effectiveIsDark
-                    ) {
+                case .thoughtBubble:
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ReaderThoughtGlassBubbleView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                            paragraphText
+                        }
+                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        }
+                    }
+                case .systemHUDCard:
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ReaderSystemHUDGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                            paragraphText
+                        }
+                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        }
+                    }
+                case .letterCard:
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ReaderLetterGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                            paragraphText
+                        }
+                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        }
+                    }
+                case .poetryCard:
+                    ReaderPoetryGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
                         paragraphText
                     }
-
-                    if bubbleSide == .left, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                        Button {
-                            activeCommentSelection = vm.commentSelection(for: anchor)
-                        } label: {
-                            ReaderCSSCommentBubbleView(
-                                count: anchor.count,
-                                block: css.commentBubble,
-                                baseFont: baseUIFont,
-                                accent: cfg.resolvedAccentUIColor,
-                                ink: cfg.resolvedTextUIColor,
-                                secondaryInk: cfg.resolvedSecondaryUIColor,
-                                paper: cfg.resolvedBackgroundUIColor
-                            )
+                case .sceneTransition(let label):
+                    ReaderSceneTransitionPillView(
+                        label: label,
+                        isDark: settings.effectiveIsDark,
+                        accent: palette.accent,
+                        inkColor: settings.effectiveTextColor
+                    )
+                case nil:
+                    HStack(alignment: .bottom, spacing: 6) {
+                        paragraphText
+                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-            } else {
-                HStack(alignment: .bottom, spacing: 6) {
-                    paragraphText
-
-                    if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                        Button {
-                            activeCommentSelection = vm.commentSelection(for: anchor)
-                        } label: {
-                            ReaderCSSCommentBubbleView(
-                                count: anchor.count,
-                                block: css.commentBubble,
-                                baseFont: baseUIFont,
-                                accent: cfg.resolvedAccentUIColor,
-                                ink: cfg.resolvedTextUIColor,
-                                secondaryInk: cfg.resolvedSecondaryUIColor,
-                                paper: cfg.resolvedBackgroundUIColor
-                            )
-                        }
-                        .buttonStyle(.plain)
                     }
                 }
             }
+            .modifier(ReaderHotParagraphGlowBarModifier(intensity: hotGlowIntensity, accent: palette.accent, isDark: settings.effectiveIsDark))
 
             if !gods.isEmpty {
                 ForEach(gods) { god in
@@ -471,5 +487,28 @@ extension ReaderView {
                 }
             }
         }
+    }
+
+    private func verticalCommentBubbleButton(
+        anchor: CommentAnchor,
+        vm: ReaderViewModel,
+        css: ResolvedReaderCSS,
+        baseUIFont: UIFont,
+        cfg: ReaderTypographyConfig
+    ) -> some View {
+        Button {
+            activeCommentSelection = vm.commentSelection(for: anchor)
+        } label: {
+            ReaderCSSCommentBubbleView(
+                count: anchor.count,
+                block: css.commentBubble,
+                baseFont: baseUIFont,
+                accent: cfg.resolvedAccentUIColor,
+                ink: cfg.resolvedTextUIColor,
+                secondaryInk: cfg.resolvedSecondaryUIColor,
+                paper: cfg.resolvedBackgroundUIColor
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

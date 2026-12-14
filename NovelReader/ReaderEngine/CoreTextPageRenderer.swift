@@ -197,7 +197,78 @@ enum CoreTextPageRenderer {
                 idx = endIdx + 1
                 continue
             }
+
+            if let blockKind = lineAttributeString(line, key: .novelImmersiveBlockKind), blockKind != "dialogue" {
+                let targetParaIdx = lineParagraphIndexStatic(line)
+                let startIdx = idx
+                var endIdx = idx
+                while endIdx + 1 < lineCount {
+                    let nextLine = lines[endIdx + 1] as! CTLine
+                    guard lineAttributeString(nextLine, key: .novelImmersiveBlockKind) == blockKind,
+                          lineParagraphIndexStatic(nextLine) == targetParaIdx else { break }
+                    endIdx += 1
+                }
+                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+
+                var minLineX = drawWidth
+                var maxLineRight: CGFloat = 0
+                for k in startIdx...endIdx {
+                    let kLine = lines[k] as! CTLine
+                    let kWidth = CGFloat(CTLineGetTypographicBounds(kLine, nil, nil, nil))
+                    minLineX = min(minLineX, origins[k].x)
+                    maxLineRight = max(maxLineRight, origins[k].x + kWidth)
+                }
+
+                let textMinY = origins[endIdx].y - botDescent
+                let textMaxY = origins[startIdx].y + topAscent
+                drawImmersiveGlassBlock(
+                    in: ctx,
+                    kind: blockKind,
+                    textMinY: textMinY,
+                    textMaxY: textMaxY,
+                    minLineX: minLineX,
+                    maxLineRight: maxLineRight,
+                    drawWidth: drawWidth,
+                    config: config
+                )
+                idx = endIdx + 1
+                continue
+            }
             idx += 1
+        }
+
+        // Pre-pass 2: Leading Liquid Glass luminous heat bar for high-comment paragraphs
+        if config.immersiveEffects.hotParagraphGlowBarEnabled {
+            var hIdx = 0
+            while hIdx < lineCount {
+                let line = lines[hIdx] as! CTLine
+                guard let intensity = lineHotCommentIntensity(line), intensity > 0.01 else {
+                    hIdx += 1
+                    continue
+                }
+                let targetParaIdx = lineParagraphIndexStatic(line)
+                let startIdx = hIdx
+                var endIdx = hIdx
+                while endIdx + 1 < lineCount {
+                    let nextLine = lines[endIdx + 1] as! CTLine
+                    guard lineParagraphIndexStatic(nextLine) == targetParaIdx,
+                          (lineHotCommentIntensity(nextLine) ?? 0) > 0.01 else { break }
+                    endIdx += 1
+                }
+                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+
+                let barMinY = origins[endIdx].y - botDescent - 1
+                let barMaxY = origins[startIdx].y + topAscent + 1
+                let barRect = CGRect(x: -8.5, y: barMinY, width: 3.0, height: max(12, barMaxY - barMinY))
+                drawHotParagraphGlowBar(in: ctx, rect: barRect, intensity: intensity, config: config)
+                hIdx = endIdx + 1
+            }
         }
 
         func lineParagraphIndex(_ line: CTLine) -> Int? {
@@ -284,15 +355,15 @@ enum CoreTextPageRenderer {
                 ctx.fillPath()
             }
 
-            // 1. Custom HighlightRule soft rounded background tint runs
+            // 1. Custom HighlightRule soft rounded tint & Liquid Glass micro-pill runs
             if !config.highlightRules.isEmpty {
                 let runs = CTLineGetGlyphRuns(line) as NSArray
                 for r in 0..<runs.count {
                     let run = runs[r] as! CTRun
                     let attrs = CTRunGetAttributes(run) as NSDictionary
-                    guard let hiColor = attrs[NSAttributedString.Key.novelRuleHighlightBackgroundColor] as? UIColor else {
-                        continue
-                    }
+                    let bgColor = attrs[NSAttributedString.Key.novelRuleHighlightBackgroundColor] as? UIColor
+                    let glassPillColor = attrs[NSAttributedString.Key.novelRuleHighlightGlassPillColor] as? UIColor
+                    guard bgColor != nil || glassPillColor != nil else { continue }
                     let runRange = CTRunGetStringRange(run)
                     guard runRange.length > 0 else { continue }
                     let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
@@ -301,15 +372,55 @@ enum CoreTextPageRenderer {
                     var rDescent: CGFloat = 0
                     var rLeading: CGFloat = 0
                     _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &rAscent, &rDescent, &rLeading)
-                    let pill = CGRect(
-                        x: startX - 1.5,
-                        y: origin.y - rDescent - 1.0,
-                        width: max(4, (endX - startX) + 3.0),
-                        height: rAscent + rDescent + 2.5
-                    )
-                    ctx.setFillColor(hiColor.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.20).cgColor)
-                    ctx.addPath(UIBezierPath(roundedRect: pill, cornerRadius: 4).cgPath)
-                    ctx.fillPath()
+                    if let glassColor = glassPillColor {
+                        let pill = CGRect(
+                            x: startX - 3.0,
+                            y: origin.y - rDescent - 1.5,
+                            width: max(8, (endX - startX) + 6.0),
+                            height: rAscent + rDescent + 3.2
+                        )
+                        let radius = min(pill.height * 0.48, 10)
+                        let pillPath = UIBezierPath(roundedRect: pill, cornerRadius: radius).cgPath
+                        ctx.saveGState()
+                        ctx.addPath(pillPath)
+                        ctx.setFillColor(glassColor.withAlphaComponent(config.resolvedIsDark ? 0.24 : 0.16).cgColor)
+                        ctx.fillPath()
+
+                        ctx.saveGState()
+                        ctx.addPath(pillPath)
+                        ctx.clip()
+                        let topSheen = UIColor.white.withAlphaComponent(config.resolvedIsDark ? 0.16 : 0.46).cgColor
+                        let clearCol = UIColor.clear.cgColor
+                        if let grad = CGGradient(
+                            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                            colors: [topSheen, clearCol] as CFArray,
+                            locations: [0.0, 0.55]
+                        ) {
+                            ctx.drawLinearGradient(
+                                grad,
+                                start: CGPoint(x: pill.midX, y: pill.maxY),
+                                end: CGPoint(x: pill.midX, y: pill.minY),
+                                options: []
+                            )
+                        }
+                        ctx.restoreGState()
+
+                        ctx.setStrokeColor(glassColor.withAlphaComponent(config.resolvedIsDark ? 0.52 : 0.38).cgColor)
+                        ctx.setLineWidth(0.75)
+                        ctx.addPath(pillPath)
+                        ctx.strokePath()
+                        ctx.restoreGState()
+                    } else if let hiColor = bgColor {
+                        let pill = CGRect(
+                            x: startX - 1.5,
+                            y: origin.y - rDescent - 1.0,
+                            width: max(4, (endX - startX) + 3.0),
+                            height: rAscent + rDescent + 2.5
+                        )
+                        ctx.setFillColor(hiColor.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.20).cgColor)
+                        ctx.addPath(UIBezierPath(roundedRect: pill, cornerRadius: 4).cgPath)
+                        ctx.fillPath()
+                    }
                 }
             }
 
@@ -847,5 +958,233 @@ enum CoreTextPageRenderer {
         }
 
         ctx.restoreGState()
+    }
+
+    private static func lineHotCommentIntensity(_ line: CTLine) -> Double? {
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        for run in runs {
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let num = attrs[NSAttributedString.Key.novelHotCommentIntensity] as? NSNumber {
+                return num.doubleValue
+            }
+        }
+        return nil
+    }
+
+    private static func drawHotParagraphGlowBar(
+        in ctx: CGContext,
+        rect: CGRect,
+        intensity: Double,
+        config: ReaderTypographyConfig
+    ) {
+        let clamped = CGFloat(min(max(intensity, 0.2), 1.0))
+        let accent = config.resolvedAccentUIColor
+        let warmGold = UIColor(red: 0.98, green: 0.62, blue: 0.20, alpha: 1)
+        let barPath = UIBezierPath(roundedRect: rect, cornerRadius: 1.5).cgPath
+
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: .zero,
+            blur: 5 + 5 * clamped,
+            color: warmGold.withAlphaComponent((config.resolvedIsDark ? 0.55 : 0.34) * clamped).cgColor
+        )
+        ctx.addPath(barPath)
+        ctx.clip()
+        if let grad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [
+                warmGold.withAlphaComponent(0.45 + 0.50 * clamped).cgColor,
+                accent.withAlphaComponent(0.40 + 0.48 * clamped).cgColor
+            ] as CFArray,
+            locations: [0.0, 1.0]
+        ) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: rect.midX, y: rect.maxY),
+                end: CGPoint(x: rect.midX, y: rect.minY),
+                options: []
+            )
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawImmersiveGlassBlock(
+        in ctx: CGContext,
+        kind: String,
+        textMinY: CGFloat,
+        textMaxY: CGFloat,
+        minLineX: CGFloat,
+        maxLineRight: CGFloat,
+        drawWidth: CGFloat,
+        config: ReaderTypographyConfig
+    ) {
+        let isDark = config.resolvedIsDark
+        let accent = config.resolvedAccentUIColor
+        let ink = config.resolvedTextUIColor
+
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+
+        switch kind {
+        case "thought":
+            let padV: CGFloat = 8.0
+            let rect = CGRect(x: 4, y: textMinY - padV, width: max(36, drawWidth - 8), height: max(26, (textMaxY - textMinY) + padV * 2))
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 14).cgPath
+            let fill = isDark ? UIColor(white: 0.17, alpha: 0.52) : UIColor.white.withAlphaComponent(0.66)
+            ctx.addPath(path)
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillPath()
+
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            if let grad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [
+                    UIColor.white.withAlphaComponent(isDark ? 0.12 : 0.42).cgColor,
+                    accent.withAlphaComponent(isDark ? 0.04 : 0.025).cgColor,
+                    UIColor.clear.cgColor
+                ] as CFArray,
+                locations: [0.0, 0.45, 1.0]
+            ) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: rect.midX, y: rect.maxY), end: CGPoint(x: rect.midX, y: rect.minY), options: [])
+            }
+            ctx.restoreGState()
+
+            ctx.setStrokeColor((isDark ? UIColor.white.withAlphaComponent(0.24) : accent.withAlphaComponent(0.30)).cgColor)
+            ctx.setLineWidth(0.9)
+            ctx.setLineDash(phase: 0, lengths: [4.5, 3.5])
+            ctx.addPath(path)
+            ctx.strokePath()
+
+        case "system":
+            let padV: CGFloat = 9.0
+            let rect = CGRect(x: 0, y: textMinY - padV, width: drawWidth, height: max(28, (textMaxY - textMinY) + padV * 2))
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 12).cgPath
+            let baseFrost = isDark ? UIColor(white: 0.16, alpha: 0.64) : UIColor.white.withAlphaComponent(0.72)
+            ctx.addPath(path)
+            ctx.setFillColor(baseFrost.cgColor)
+            ctx.fillPath()
+
+            ctx.addPath(path)
+            ctx.setFillColor(accent.withAlphaComponent(isDark ? 0.16 : 0.09).cgColor)
+            ctx.fillPath()
+
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            if let grad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [
+                    UIColor.white.withAlphaComponent(isDark ? 0.14 : 0.46).cgColor,
+                    UIColor.clear.cgColor
+                ] as CFArray,
+                locations: [0.0, 0.55]
+            ) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: rect.midX, y: rect.maxY), end: CGPoint(x: rect.midX, y: rect.minY), options: [])
+            }
+            ctx.restoreGState()
+
+            let barRect = CGRect(x: rect.minX + 5, y: rect.minY + 6, width: 3.2, height: max(8, rect.height - 12))
+            ctx.addPath(UIBezierPath(roundedRect: barRect, cornerRadius: 1.6).cgPath)
+            ctx.setFillColor(accent.withAlphaComponent(0.88).cgColor)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(accent.withAlphaComponent(isDark ? 0.42 : 0.32).cgColor)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(path)
+            ctx.strokePath()
+
+        case "letter":
+            let padV: CGFloat = 9.0
+            let rect = CGRect(x: 0, y: textMinY - padV, width: drawWidth, height: max(28, (textMaxY - textMinY) + padV * 2))
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 10).cgPath
+            let parchment = isDark
+                ? UIColor(red: 0.46, green: 0.36, blue: 0.24, alpha: 0.24)
+                : UIColor(red: 0.90, green: 0.82, blue: 0.66, alpha: 0.34)
+            ctx.addPath(path)
+            ctx.setFillColor(parchment.cgColor)
+            ctx.fillPath()
+
+            let ruleRect = CGRect(x: rect.minX + 6, y: rect.minY + 8, width: 2.2, height: max(8, rect.height - 16))
+            ctx.setFillColor(accent.withAlphaComponent(isDark ? 0.62 : 0.48).cgColor)
+            ctx.fill(ruleRect)
+
+            let borderCol = isDark
+                ? UIColor(red: 0.82, green: 0.72, blue: 0.55, alpha: 0.24)
+                : UIColor(red: 0.62, green: 0.48, blue: 0.30, alpha: 0.26)
+            ctx.setStrokeColor(borderCol.cgColor)
+            ctx.setLineWidth(0.8)
+            ctx.addPath(path)
+            ctx.strokePath()
+
+        case "poetry":
+            let padV: CGFloat = 11.0
+            let rect = CGRect(x: 8, y: textMinY - padV, width: max(48, drawWidth - 16), height: max(32, (textMaxY - textMinY) + padV * 2))
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 12).cgPath
+            let fill = isDark ? UIColor.white.withAlphaComponent(0.05) : UIColor.white.withAlphaComponent(0.52)
+            ctx.addPath(path)
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillPath()
+
+            ctx.setStrokeColor((isDark ? UIColor.white.withAlphaComponent(0.16) : accent.withAlphaComponent(0.22)).cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.addPath(path)
+            ctx.strokePath()
+
+            // Subtle centered top and bottom hairline ornaments
+            let ruleInset: CGFloat = min(36, rect.width * 0.18)
+            let ruleColor = accent.withAlphaComponent(isDark ? 0.44 : 0.32).cgColor
+            ctx.setStrokeColor(ruleColor)
+            ctx.setLineWidth(0.7)
+            for y in [rect.maxY - 5, rect.minY + 5] {
+                ctx.move(to: CGPoint(x: rect.minX + ruleInset, y: y))
+                ctx.addLine(to: CGPoint(x: rect.maxX - ruleInset, y: y))
+                ctx.strokePath()
+            }
+
+        case "transition":
+            let midY = (textMinY + textMaxY) * 0.5
+            let textW = max(18, maxLineRight - minLineX)
+            let pillW = min(drawWidth - 40, textW + 24)
+            let pillH = max(22, (textMaxY - textMinY) + 9)
+            let pillRect = CGRect(x: (drawWidth - pillW) * 0.5, y: midY - pillH * 0.5, width: pillW, height: pillH)
+
+            // Left & right fading horizontal hairlines
+            let lineColor = accent.withAlphaComponent(isDark ? 0.40 : 0.28).cgColor
+            let clearColor = UIColor.clear.cgColor
+            if pillRect.minX > 14, let leftGrad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [clearColor, lineColor] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: 0, y: midY - 0.5, width: pillRect.minX - 8, height: 1.0))
+                ctx.drawLinearGradient(leftGrad, start: CGPoint(x: 0, y: midY), end: CGPoint(x: pillRect.minX - 8, y: midY), options: [])
+                ctx.restoreGState()
+            }
+            if drawWidth - pillRect.maxX > 14, let rightGrad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [lineColor, clearColor] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: pillRect.maxX + 8, y: midY - 0.5, width: drawWidth - pillRect.maxX - 8, height: 1.0))
+                ctx.drawLinearGradient(rightGrad, start: CGPoint(x: pillRect.maxX + 8, y: midY), end: CGPoint(x: drawWidth, y: midY), options: [])
+                ctx.restoreGState()
+            }
+
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height * 0.5).cgPath
+            ctx.addPath(pillPath)
+            ctx.setFillColor((isDark ? UIColor(white: 0.18, alpha: 0.68) : UIColor.white.withAlphaComponent(0.76)).cgColor)
+            ctx.fillPath()
+            ctx.setStrokeColor((isDark ? UIColor.white.withAlphaComponent(0.22) : ink.withAlphaComponent(0.14)).cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.addPath(pillPath)
+            ctx.strokePath()
+
+        default:
+            break
+        }
     }
 }

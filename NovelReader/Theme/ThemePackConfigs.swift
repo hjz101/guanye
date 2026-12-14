@@ -174,6 +174,57 @@ enum DialogueHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendab
     }
 }
 
+/// Optional Liquid Glass contextual typesetting enhancements for immersive novel reading.
+struct ImmersiveReadingEffectsConfig: Codable, Hashable, Sendable {
+    var thoughtBubblesEnabled: Bool
+    var systemAndLetterCardsEnabled: Bool
+    var poetryCardsEnabled: Bool
+    var sceneTransitionDividersEnabled: Bool
+    var hotParagraphGlowBarEnabled: Bool
+
+    init(
+        thoughtBubblesEnabled: Bool = false,
+        systemAndLetterCardsEnabled: Bool = false,
+        poetryCardsEnabled: Bool = false,
+        sceneTransitionDividersEnabled: Bool = false,
+        hotParagraphGlowBarEnabled: Bool = false
+    ) {
+        self.thoughtBubblesEnabled = thoughtBubblesEnabled
+        self.systemAndLetterCardsEnabled = systemAndLetterCardsEnabled
+        self.poetryCardsEnabled = poetryCardsEnabled
+        self.sceneTransitionDividersEnabled = sceneTransitionDividersEnabled
+        self.hotParagraphGlowBarEnabled = hotParagraphGlowBarEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thoughtBubblesEnabled = try c.decodeIfPresent(Bool.self, forKey: .thoughtBubblesEnabled) ?? false
+        systemAndLetterCardsEnabled = try c.decodeIfPresent(Bool.self, forKey: .systemAndLetterCardsEnabled) ?? false
+        poetryCardsEnabled = try c.decodeIfPresent(Bool.self, forKey: .poetryCardsEnabled) ?? false
+        sceneTransitionDividersEnabled = try c.decodeIfPresent(Bool.self, forKey: .sceneTransitionDividersEnabled) ?? false
+        hotParagraphGlowBarEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotParagraphGlowBarEnabled) ?? false
+    }
+
+    var anyEnabled: Bool {
+        thoughtBubblesEnabled || systemAndLetterCardsEnabled || poetryCardsEnabled
+            || sceneTransitionDividersEnabled || hotParagraphGlowBarEnabled
+    }
+
+    var allEnabled: Bool {
+        thoughtBubblesEnabled && systemAndLetterCardsEnabled && poetryCardsEnabled
+            && sceneTransitionDividersEnabled && hotParagraphGlowBarEnabled
+    }
+
+    static let `default` = ImmersiveReadingEffectsConfig()
+    static let allOn = ImmersiveReadingEffectsConfig(
+        thoughtBubblesEnabled: true,
+        systemAndLetterCardsEnabled: true,
+        poetryCardsEnabled: true,
+        sceneTransitionDividersEnabled: true,
+        hotParagraphGlowBarEnabled: true
+    )
+}
+
 enum LiquidGlassMaterialStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case clear
     case regular
@@ -831,6 +882,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var dialogueColorHex: String?
     var dialogueHighlightStyle: DialogueHighlightStyle
     var dialogueBubbleStripQuotes: Bool
+    var immersiveEffects: ImmersiveReadingEffectsConfig
     var ttsHighlightStyle: TTSHighlightStyle
     var ttsHighlightHex: String?
 
@@ -850,6 +902,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         dialogueColorHex: String? = nil,
         dialogueHighlightStyle: DialogueHighlightStyle = .textColor,
         dialogueBubbleStripQuotes: Bool = true,
+        immersiveEffects: ImmersiveReadingEffectsConfig = .default,
         ttsHighlightStyle: TTSHighlightStyle = .tintPill,
         ttsHighlightHex: String? = nil
     ) {
@@ -868,6 +921,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         self.dialogueColorHex = dialogueColorHex
         self.dialogueHighlightStyle = dialogueHighlightStyle
         self.dialogueBubbleStripQuotes = dialogueBubbleStripQuotes
+        self.immersiveEffects = immersiveEffects
         self.ttsHighlightStyle = ttsHighlightStyle
         self.ttsHighlightHex = ttsHighlightHex
     }
@@ -889,6 +943,7 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         dialogueColorHex = try c.decodeIfPresent(String.self, forKey: .dialogueColorHex)
         dialogueHighlightStyle = decodeLenientEnum(DialogueHighlightStyle.self, c, key: .dialogueHighlightStyle, fallback: .textColor)
         dialogueBubbleStripQuotes = try c.decodeIfPresent(Bool.self, forKey: .dialogueBubbleStripQuotes) ?? true
+        immersiveEffects = (try? c.decodeIfPresent(ImmersiveReadingEffectsConfig.self, forKey: .immersiveEffects)) ?? .default
         ttsHighlightStyle = decodeLenientEnum(TTSHighlightStyle.self, c, key: .ttsHighlightStyle, fallback: .tintPill)
         ttsHighlightHex = try c.decodeIfPresent(String.self, forKey: .ttsHighlightHex)
     }

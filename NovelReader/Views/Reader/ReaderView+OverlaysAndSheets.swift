@@ -5,17 +5,40 @@ extension ReaderView {
     func readerOverlayStack(vm: ReaderViewModel) -> some View {
         ZStack {
 
-                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil {
+                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil || characterLookupRequest != nil {
                     Color.clear
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
                         .onTapGesture {
+                            characterLookupRequest = nil
                             dismissAllReaderOverlays()
                         }
                 }
 
-                if let selected = selectedText {
-                    textSelectionDock(selection: selected)
+                if let lookup = characterLookupRequest {
+                    ReaderCharacterQuickLookupCard(
+                        bookTitle: book.title,
+                        currentChapterIndex: vm.currentChapterIndex,
+                        entries: lookup.entries,
+                        fallbackQuery: lookup.fallbackQuery,
+                        palette: palette,
+                        onOpenFullGraph: {
+                            characterLookupRequest = nil
+                            showCharacterGraph = true
+                        },
+                        onOpenSpoilerFreeRecall: { query in
+                            characterLookupRequest = nil
+                            spoilerFreeRecallTerm = query
+                        },
+                        onDismiss: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                characterLookupRequest = nil
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let selected = selectedText {
+                    textSelectionDock(selection: selected, vm: vm)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if let para = selectedParagraph {
                     paragraphActionDock(para: para, vm: vm)
@@ -410,6 +433,16 @@ extension ReaderView {
             BookCompletionCardSheet(book: book)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCharacterGraph) {
+            if let vm = viewModel {
+                CharacterRelationGraphSheet(
+                    book: book,
+                    currentChapterIndex: vm.currentChapterIndex
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
         }
         .sheet(isPresented: Binding(
             get: { spoilerFreeRecallTerm != nil },

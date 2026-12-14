@@ -714,9 +714,71 @@ extension ThemeEditorView {
                 hex: $session.draft.readerPaper.ttsHighlightHex,
                 fallbackColor: editorChromePalette.accent
             )
+
+            Divider().opacity(0.35)
+
+            immersiveReadingEffectsSection
         }
         .padding(12)
         .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var immersiveReadingEffectsSection: some View {
+        let allOn = session.draft.readerPaper.immersiveEffects.allEnabled
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("沉浸语境液态玻璃排版")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Text("自动识别独白、系统提示、诗词、转场与名场面热评")
+                        .font(.caption2)
+                        .foregroundStyle(editorChromePalette.inkMuted)
+                }
+                Spacer(minLength: 6)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        session.draft.readerPaper.immersiveEffects = allOn ? .default : .allOn
+                    }
+                } label: {
+                    Text(allOn ? "全部关闭" : "一键全开")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(allOn ? editorChromePalette.inkSecondary : editorChromePalette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            allOn ? editorChromePalette.cardElevated : editorChromePalette.accent.opacity(0.12),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Toggle("心理独白 / 传音柔雾轻气泡", isOn: $session.draft.readerPaper.immersiveEffects.thoughtBubblesEnabled)
+                .font(.caption)
+                .foregroundStyle(editorChromePalette.inkPrimary)
+                .tint(editorChromePalette.accent)
+
+            Toggle("系统提示 / 书信圣旨玻璃卡片", isOn: $session.draft.readerPaper.immersiveEffects.systemAndLetterCardsEnabled)
+                .font(.caption)
+                .foregroundStyle(editorChromePalette.inkPrimary)
+                .tint(editorChromePalette.accent)
+
+            Toggle("诗词 / 碑文居中雅笺卡", isOn: $session.draft.readerPaper.immersiveEffects.poetryCardsEnabled)
+                .font(.caption)
+                .foregroundStyle(editorChromePalette.inkPrimary)
+                .tint(editorChromePalette.accent)
+
+            Toggle("场景与时间转场分隔胶囊", isOn: $session.draft.readerPaper.immersiveEffects.sceneTransitionDividersEnabled)
+                .font(.caption)
+                .foregroundStyle(editorChromePalette.inkPrimary)
+                .tint(editorChromePalette.accent)
+
+            Toggle("名场面热评段落侧边流光条", isOn: $session.draft.readerPaper.immersiveEffects.hotParagraphGlowBarEnabled)
+                .font(.caption)
+                .foregroundStyle(editorChromePalette.inkPrimary)
+                .tint(editorChromePalette.accent)
+        }
     }
 
     // MARK: - Settings & Subpage Cards Theme Editor

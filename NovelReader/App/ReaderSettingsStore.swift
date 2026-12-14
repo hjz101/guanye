@@ -885,6 +885,7 @@ final class ReaderSettingsStore {
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
             dialogueHighlightStyle: pack.readerPaper.dialogueHighlightStyle,
             dialogueBubbleStripQuotes: pack.readerPaper.dialogueBubbleStripQuotes,
+            immersiveEffects: pack.readerPaper.immersiveEffects,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
             highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),

@@ -5,6 +5,7 @@ enum HighlightRuleStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case textColor
     case backgroundTint
     case underline
+    case liquidGlassPill
 
     var id: String { rawValue }
 
@@ -13,6 +14,7 @@ enum HighlightRuleStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .textColor: return "改变字色"
         case .backgroundTint: return "柔光底块"
         case .underline: return "彩色下划线"
+        case .liquidGlassPill: return "液态微胶囊"
         }
     }
 
@@ -21,6 +23,7 @@ enum HighlightRuleStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .textColor: return "textformat"
         case .backgroundTint: return "highlighter"
         case .underline: return "underline"
+        case .liquidGlassPill: return "capsule.inset.filled"
         }
     }
 }
@@ -119,6 +122,14 @@ struct HighlightRule: Identifiable, Codable, Hashable, Sendable {
             isRegex: true,
             colorHex: HighlightInkColor.indigo.hex,
             style: .textColor,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "群像人名微光胶囊",
+            pattern: "岳飞、张浚、马伸",
+            isRegex: false,
+            colorHex: HighlightInkColor.indigo.hex,
+            style: .liquidGlassPill,
             isEnabled: true
         ),
         HighlightRule(

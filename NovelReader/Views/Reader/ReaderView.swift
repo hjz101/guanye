@@ -73,7 +73,19 @@ struct ReaderView: View {
     @State var selectedText: SelectedText? = nil
     @State var dictionaryTerm: String? = nil
     @State var spoilerFreeRecallTerm: String? = nil
+    @State var characterLookupRequest: CharacterLookupRequest? = nil
+    @State var showCharacterGraph = false
     @State var quoteCardParagraph: SelectedParagraph? = nil
+
+    struct CharacterLookupRequest: Equatable, Identifiable {
+        let id = UUID()
+        let entries: [BookCharacterEntry]
+        let fallbackQuery: String?
+
+        static func == (lhs: CharacterLookupRequest, rhs: CharacterLookupRequest) -> Bool {
+            lhs.id == rhs.id
+        }
+    }
     @State var quickToast: String? = nil
     @State var toastTask: Task<Void, Never>? = nil
 

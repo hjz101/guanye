@@ -399,7 +399,7 @@ private struct HighlightRuleEditorSheet: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
 
-            HStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(HighlightRuleStyle.allCases) { style in
                     let selected = (draft.style == style)
                     Button {
@@ -503,6 +503,9 @@ private struct HighlightRuleEditorSheet: View {
                 case .underline:
                     attr[s..<e].underlineStyle = .single
                     attr[s..<e].underlineColor = UIColor(swatchColor)
+                case .liquidGlassPill:
+                    attr[s..<e].backgroundColor = swatchColor.opacity(0.18)
+                    attr[s..<e].foregroundColor = swatchColor
                 }
             }
         }

@@ -197,9 +197,10 @@ enum ThemeArchiveService {
         return destURL
     }
 
-    /// Removes a `.qtheme` produced by exportArchive after its share session ends.
+    /// Removes a `.qtheme` or `.qthemeset` produced by export after its share session ends.
     static func cleanupExportedArchive(at url: URL) {
-        guard url.pathExtension.lowercased() == "qtheme" else { return }
+        let ext = url.pathExtension.lowercased()
+        guard ext == "qtheme" || ext == "qthemeset" else { return }
         let tempRoot = LocalArchiveSafety.canonicalPath(for: FileManager.default.temporaryDirectory)
         let resolved = LocalArchiveSafety.canonicalPath(for: url)
         guard resolved.hasPrefix(tempRoot + "/") else { return }

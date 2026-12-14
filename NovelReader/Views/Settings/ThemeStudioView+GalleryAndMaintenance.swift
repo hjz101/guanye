@@ -454,6 +454,12 @@ extension ThemeStudioView {
             Label("全屏预览", systemImage: "eye")
         }
 
+        Button {
+            openABCompare(withLeft: pack)
+        } label: {
+            Label("与另一主题 A/B 对比", systemImage: "square.split.2x1")
+        }
+
         Divider()
 
         Button {
@@ -643,6 +649,24 @@ extension ThemeStudioView {
         }
     }
 
+    func openABCompare(withLeft left: ThemePack) {
+        let right = themeManager.allPacks.first(where: { $0.id != left.id }) ?? left
+        abComparePair = ABComparePair(leftID: left.id, rightID: right.id)
+    }
+
+    func exportAllCustomThemesCollection() {
+        do {
+            let url = try ThemeCollectionArchiveService.exportCollection(
+                packs: themeManager.customPacks,
+                assetStore: themeManager.assetStore
+            )
+            exportItem = ShareableURL(url: url)
+            statusBanner = "已打包导出 \(themeManager.customPacks.count) 套自定义主题合集（已去重共享素材）"
+        } catch {
+            statusBanner = "合集导出失败：\(error.localizedDescription)"
+        }
+    }
+
     func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let error):
@@ -652,7 +676,21 @@ extension ThemeStudioView {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
-                if url.pathExtension.lowercased() == "json" {
+                let ext = url.pathExtension.lowercased()
+                if ext == "qthemeset" {
+                    let importedPacks = try ThemeCollectionArchiveService.importCollection(from: url, assetStore: themeManager.assetStore)
+                    var added = 0
+                    for pack in importedPacks.reversed() {
+                        if themeManager.updatePack(pack, pruneOrphans: false) {
+                            added += 1
+                        }
+                    }
+                    if let first = importedPacks.first {
+                        centeredPackID = first.id
+                    }
+                    storageBytes = themeManager.assetStorageBytes()
+                    statusBanner = added > 0 ? "已批量导入 \(added) 套主题合集" : "合集包内未发现可导入的主题"
+                } else if ext == "json" {
                     let data = try Data(contentsOf: url)
                     stagedImport = try themeManager.stageImportPackJSON(data)
                 } else {

@@ -29,7 +29,14 @@ struct ThemeStudioView: View {
     @State var displayMode: StudioDisplayMode = .carousel
     @State var searchQuery: String = ""
     @State var showSearchField: Bool = false
+    struct ABComparePair: Identifiable, Equatable {
+        let id = UUID()
+        let leftID: String
+        let rightID: String
+    }
+
     @State var showWallpaperWizard: Bool = false
+    @State var abComparePair: ABComparePair?
     @State var stagedImport: ThemeManager.StagedThemeImport?
     @State var centeredPackID: String?
     @State var expandedCardPackID: String?
@@ -361,6 +368,27 @@ struct ThemeStudioView: View {
                         Label("基于当前主题新建", systemImage: "plus.circle")
                     }
 
+                    Button {
+                        openABCompare(withLeft: currentCarouselPack)
+                    } label: {
+                        Label("双主题并排 A/B 对比", systemImage: "square.split.2x1")
+                    }
+
+                    Divider()
+
+                    Button {
+                        UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
+                        statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
+                    } label: {
+                        Label("复制 AI 主题创作提示词", systemImage: "sparkles.rectangle.stack")
+                    }
+
+                    Button {
+                        importFromClipboardCode()
+                    } label: {
+                        Label("粘贴主题口令 / AI JSON", systemImage: "doc.on.clipboard")
+                    }
+
                     Divider()
 
                     Button {
@@ -368,13 +396,15 @@ struct ThemeStudioView: View {
                             handleImport(.success(urls))
                         }
                     } label: {
-                        Label("导入 .qtheme / JSON 文件", systemImage: "square.and.arrow.down")
+                        Label("导入 .qtheme / .qthemeset / JSON", systemImage: "square.and.arrow.down")
                     }
 
-                    Button {
-                        importFromClipboardCode()
-                    } label: {
-                        Label("粘贴主题口令 / JSON", systemImage: "doc.on.clipboard")
+                    if !themeManager.customPacks.isEmpty {
+                        Button {
+                            exportAllCustomThemesCollection()
+                        } label: {
+                            Label("导出全部自定义主题合集 (.qthemeset)", systemImage: "shippingbox.fill")
+                        }
                     }
                 } label: {
                     Image(systemName: "plus")
@@ -439,6 +469,15 @@ struct ThemeStudioView: View {
                 centeredPackID = created.id
                 storageBytes = themeManager.assetStorageBytes()
                 statusBanner = "已根据壁纸生成并启用主题「\(created.name)」"
+            }
+        }
+        .sheet(item: $abComparePair) { pair in
+            ThemeABCompareSheet(
+                initialLeftID: pair.leftID,
+                initialRightID: pair.rightID
+            ) { chosen in
+                activatePack(chosen, for: selectedScope)
+                centeredPackID = chosen.id
             }
         }
         .sheet(item: $stagedImport) { staged in

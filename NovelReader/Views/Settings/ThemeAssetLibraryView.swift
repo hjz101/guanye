@@ -67,9 +67,15 @@ struct ThemeAssetLibraryView: View {
         }
     }
 
+    enum SortOrder: String, CaseIterable, Identifiable { case grouped = "默认分组"; case sizeDesc = "按体积排序"; var id: String { rawValue } }
+
     @State private var launchStore = LaunchAnimationStore.shared
     @State private var loaderStore = LoadingAnimationStore.shared
     @State private var selectedFilter: FilterTab = .all
+    @State private var searchQuery: String = ""
+    @State private var sortOrder: SortOrder = .grouped
+    @State private var isMultiSelectMode: Bool = false
+    @State private var selectedAssetIDs: Set<String> = []
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var activePhotoImportKind: ThemeAssetKind = .wallpaper
     @State private var showPhotoPicker = false
@@ -93,7 +99,40 @@ struct ThemeAssetLibraryView: View {
 
     private var allAssets: [ThemeLibraryAsset] {
         _ = themeManager.assetLibraryRevision
-        return themeManager.assetStore.libraryAssets(kind: nil, includeBuiltInSVG: true)
+        let base = themeManager.assetStore.libraryAssets(kind: nil, includeBuiltInSVG: true)
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return base }
+        return base.filter {
+            $0.name.localizedCaseInsensitiveContains(q)
+                || ($0.groupName?.localizedCaseInsensitiveContains(q) == true)
+        }
+    }
+
+    private var filteredVisibleAssets: [ThemeLibraryAsset] {
+        if let kind = selectedFilter.assetKind {
+            return allAssets.filter { $0.kind == kind }
+        }
+        return selectedFilter == .launchAnimation ? [] : allAssets
+    }
+
+    private func byteSize(of asset: ThemeLibraryAsset) -> Int64 {
+        if let filename = asset.filename, !filename.isEmpty,
+           let url = themeManager.assetStore.fileURL(for: filename),
+           let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) {
+            return Int64(size)
+        }
+        if let svg = asset.svgContent { return Int64(svg.utf8.count) }
+        if let css = asset.cssContent { return Int64(css.utf8.count) }
+        return 0
+    }
+
+    private func toggleAssetSelection(_ asset: ThemeLibraryAsset) {
+        guard !asset.isBuiltIn else { return }
+        if selectedAssetIDs.contains(asset.id) {
+            selectedAssetIDs.remove(asset.id)
+        } else {
+            selectedAssetIDs.insert(asset.id)
+        }
     }
 
     private var wallpapers: [ThemeLibraryAsset] {
@@ -169,51 +208,118 @@ struct ThemeAssetLibraryView: View {
                     .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                 }
 
-                if selectedFilter == .all || selectedFilter == .wallpaper {
-                    AnyView(wallpaperSection)
-                        .transition(.opacity)
+                // Search Bar + Sort Mode Toggle
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkMuted)
+                        TextField("搜索素材名称或所属主题…", text: $searchQuery)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkPrimary)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        if !searchQuery.isEmpty {
+                            Button {
+                                searchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .studyCard(palette, cornerRadius: 12)
+
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            sortOrder = (sortOrder == .grouped) ? .sizeDesc : .grouped
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: sortOrder == .sizeDesc ? "arrow.down.wide.short" : "folder")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(sortOrder == .sizeDesc ? "按体积" : "按分组")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(sortOrder == .sizeDesc ? palette.accent : palette.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 36)
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
                 }
 
-                if selectedFilter == .all || selectedFilter == .texture {
-                    AnyView(textureSection)
+                if sortOrder == .sizeDesc && selectedFilter != .launchAnimation {
+                    AnyView(sizeSortedAssetsSection)
                         .transition(.opacity)
-                }
+                } else {
+                    if selectedFilter == .all || selectedFilter == .wallpaper {
+                        AnyView(wallpaperSection)
+                            .transition(.opacity)
+                    }
 
-                if selectedFilter == .all || selectedFilter == .icon {
-                    AnyView(iconSection)
-                        .transition(.opacity)
-                }
+                    if selectedFilter == .all || selectedFilter == .texture {
+                        AnyView(textureSection)
+                            .transition(.opacity)
+                    }
 
-                if selectedFilter == .all || selectedFilter == .svg {
-                    AnyView(svgSection)
-                        .transition(.opacity)
-                }
+                    if selectedFilter == .all || selectedFilter == .icon {
+                        AnyView(iconSection)
+                            .transition(.opacity)
+                    }
 
-                if selectedFilter == .all || selectedFilter == .css {
-                    AnyView(cssSection)
-                        .transition(.opacity)
-                }
+                    if selectedFilter == .all || selectedFilter == .svg {
+                        AnyView(svgSection)
+                            .transition(.opacity)
+                    }
 
-                if selectedFilter == .all || selectedFilter == .launchAnimation {
-                    AnyView(launchAnimationSection)
-                        .transition(.opacity)
-                    AnyView(loadingAnimationSection)
-                        .transition(.opacity)
+                    if selectedFilter == .all || selectedFilter == .css {
+                        AnyView(cssSection)
+                            .transition(.opacity)
+                    }
+
+                    if selectedFilter == .all || selectedFilter == .launchAnimation {
+                        AnyView(launchAnimationSection)
+                            .transition(.opacity)
+                        AnyView(loadingAnimationSection)
+                            .transition(.opacity)
+                    }
                 }
 
                 AnyView(storageSummaryBar)
             }
             .animation(AppMotion.snappy, value: selectedFilter)
+            .animation(AppMotion.snappy, value: sortOrder)
             .animation(AppMotion.gentle, value: statusMessage)
             .padding(.horizontal, 16)
             .padding(.top, 10)
-            .padding(.bottom, 32)
+            .padding(.bottom, isMultiSelectMode ? 88 : 32)
         }
         .groupedStudyCanvas(palette)
+        .safeAreaInset(edge: .bottom) {
+            if isMultiSelectMode {
+                batchActionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .navigationTitle("主题素材库")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(isMultiSelectMode ? "完成" : "多选") {
+                    withAnimation(AppMotion.snappy) {
+                        isMultiSelectMode.toggle()
+                        if !isMultiSelectMode { selectedAssetIDs.removeAll() }
+                    }
+                }
+                .font(.subheadline.weight(isMultiSelectMode ? .semibold : .regular))
+                .foregroundStyle(isMultiSelectMode ? palette.accent : palette.inkPrimary)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
@@ -648,20 +754,30 @@ struct ThemeAssetLibraryView: View {
 
     private func wallpaperCard(_ asset: ThemeLibraryAsset, in group: ThemeAssetOriginGroup) -> some View {
         let refs = themeManager.referenceCount(for: asset)
+        let isSelected = selectedAssetIDs.contains(asset.id)
         return VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                palette.cardElevated
-                if let img = themeManager.assetStore.image(named: asset.filename) {
-                    GeometryReader { geo in
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    palette.cardElevated
+                    if let img = themeManager.assetStore.image(named: asset.filename) {
+                        GeometryReader { geo in
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                        }
+                    } else {
+                        Image(systemName: "photo")
+                            .foregroundStyle(palette.inkMuted)
                     }
-                } else {
-                    Image(systemName: "photo")
-                        .foregroundStyle(palette.inkMuted)
+                }
+                if isMultiSelectMode && !asset.isBuiltIn {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isSelected ? palette.accent : .white.opacity(0.9))
+                        .shadow(radius: 2)
+                        .padding(6)
                 }
             }
             .frame(height: 102)
@@ -683,8 +799,12 @@ struct ThemeAssetLibraryView: View {
         .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2 : 0.6)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            if isMultiSelectMode { toggleAssetSelection(asset) }
+        }
         .contextMenu {
             assetContextMenu(for: asset, in: group)
         }
@@ -885,6 +1005,160 @@ struct ThemeAssetLibraryView: View {
                 }
             }
         }
+    }
+
+    private var sizeSortedAssetsSection: some View {
+        let sorted = filteredVisibleAssets
+            .map { (asset: $0, bytes: byteSize(of: $0)) }
+            .sorted { $0.bytes > $1.bytes }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("按占用体积从大到小（共 \(sorted.count) 项）")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+                .padding(.horizontal, 2)
+
+            if sorted.isEmpty {
+                emptyPlaceholder(icon: "magnifyingglass", text: "未找到符合条件的素材")
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(sorted, id: \.asset.id) { entry in
+                        let asset = entry.asset
+                        let isSelected = selectedAssetIDs.contains(asset.id)
+                        HStack(spacing: 10) {
+                            if isMultiSelectMode && !asset.isBuiltIn {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                            }
+                            assetMiniThumb(asset)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(asset.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                HStack(spacing: 6) {
+                                    Text(asset.kind.displayName)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(palette.accent)
+                                    if let g = asset.groupName, !g.isEmpty, g != ThemeLibraryAsset.standaloneExplicitMarker {
+                                        Text(g)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Text(ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(entry.bytes > 500_000 ? .orange : palette.inkSecondary)
+                        }
+                        .padding(10)
+                        .studyCard(palette, cornerRadius: 14)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(isSelected ? palette.accent : .clear, lineWidth: 1.6)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .onTapGesture {
+                            if isMultiSelectMode { toggleAssetSelection(asset) }
+                        }
+                        .contextMenu {
+                            assetContextMenu(for: asset, in: .standalone)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var batchActionBar: some View {
+        let selectableIDs = Set(filteredVisibleAssets.filter { !$0.isBuiltIn }.map(\.id))
+        let allSelected = !selectableIDs.isEmpty && selectableIDs.isSubset(of: selectedAssetIDs)
+
+        return HStack(spacing: 10) {
+            Button(allSelected ? "取消全选" : "全选") {
+                if allSelected {
+                    selectedAssetIDs.subtract(selectableIDs)
+                } else {
+                    selectedAssetIDs.formUnion(selectableIDs)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.accent)
+            .buttonStyle(.plain)
+
+            Text("已选 \(selectedAssetIDs.count)")
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+
+            Spacer(minLength: 4)
+
+            Menu {
+                Button {
+                    batchMoveSelected(groupName: ThemeLibraryAsset.standaloneExplicitMarker, sourcePackID: nil, label: "单独导入")
+                } label: {
+                    Label("归入「单独导入」", systemImage: "tray.and.arrow.down.fill")
+                }
+                ForEach(themeManager.customPacks) { pack in
+                    Button {
+                        batchMoveSelected(groupName: pack.name, sourcePackID: pack.id, label: pack.name)
+                    } label: {
+                        Label("归入「\(pack.name)」", systemImage: "paintpalette")
+                    }
+                }
+            } label: {
+                Label("移动分组", systemImage: "folder")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 34)
+                    .background(palette.cardElevated, in: Capsule())
+            }
+            .disabled(selectedAssetIDs.isEmpty)
+
+            Button {
+                let removed = (try? themeManager.assetStore.deleteLibraryAssets(
+                    ids: selectedAssetIDs,
+                    referencedByPacks: themeManager.allReferencedAssetFilenames
+                )) ?? 0
+                selectedAssetIDs.removeAll()
+                isMultiSelectMode = false
+                themeManager.bumpAssetLibraryRevision()
+                storageBytes = themeManager.assetStore.totalStorageBytes()
+                statusMessage = "已批量移除 \(removed) 项素材"
+            } label: {
+                Label("删除", systemImage: "trash")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .background(selectedAssetIDs.isEmpty ? Color.gray.opacity(0.4) : palette.destructiveInk, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedAssetIDs.isEmpty)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    private func batchMoveSelected(groupName: String, sourcePackID: String?, label: String) {
+        let ids = selectedAssetIDs
+        guard !ids.isEmpty else { return }
+        var moved = 0
+        for id in ids {
+            if (try? themeManager.assetStore.setLibraryAssetGroup(id: id, groupName: groupName, sourcePackID: sourcePackID)) != nil {
+                moved += 1
+            }
+        }
+        selectedAssetIDs.removeAll()
+        isMultiSelectMode = false
+        themeManager.bumpAssetLibraryRevision()
+        statusMessage = "已将 \(moved) 项素材移入「\(label)」"
     }
 
     private var storageSummaryBar: some View {

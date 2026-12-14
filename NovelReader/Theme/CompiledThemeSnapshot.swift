@@ -3,7 +3,11 @@ import UIKit
 
 /// Precomputed card-surface visual properties compiled once when an `AppSkinPalette` or `CompiledThemeSnapshot` is built,
 /// eliminating per-frame CSS parsing and hex color resolution inside `.studyCard(palette)`.
-struct CompiledCardSurfaceStyle: Sendable {
+///
+/// Reference type on purpose: `AppSkinPalette` is captured by nearly every screen body in the app,
+/// so the compiled style is stored behind a single 8-byte pointer instead of inflating every
+/// `Body` type past iOS's 8 KB stack budget.
+final class CompiledCardSurfaceStyle: @unchecked Sendable {
     let cssBorderRadius: CGFloat?
     let customTintColor: Color?
     let resolvedBorderColor: Color
@@ -14,6 +18,37 @@ struct CompiledCardSurfaceStyle: Sendable {
     let decorationPosition: SettingsCardDecorationPosition
     let backgroundImageFilename: String?
     let backgroundImageOpacity: Double
+    /// Schema v5 specular rim tokens; stored here so `AppSkinPalette` stays pointer-sized.
+    let specularHighlightEnabled: Bool
+    let specularRimIntensity: Double
+
+    init(
+        cssBorderRadius: CGFloat?,
+        customTintColor: Color?,
+        resolvedBorderColor: Color,
+        resolvedBorderWidth: CGFloat,
+        effectiveOpacity: Double,
+        hasVisualCustomization: Bool,
+        decorationSVG: String?,
+        decorationPosition: SettingsCardDecorationPosition,
+        backgroundImageFilename: String?,
+        backgroundImageOpacity: Double,
+        specularHighlightEnabled: Bool = true,
+        specularRimIntensity: Double = 0.28
+    ) {
+        self.cssBorderRadius = cssBorderRadius
+        self.customTintColor = customTintColor
+        self.resolvedBorderColor = resolvedBorderColor
+        self.resolvedBorderWidth = resolvedBorderWidth
+        self.effectiveOpacity = effectiveOpacity
+        self.hasVisualCustomization = hasVisualCustomization
+        self.decorationSVG = decorationSVG
+        self.decorationPosition = decorationPosition
+        self.backgroundImageFilename = backgroundImageFilename
+        self.backgroundImageOpacity = backgroundImageOpacity
+        self.specularHighlightEnabled = specularHighlightEnabled
+        self.specularRimIntensity = specularRimIntensity
+    }
 
     static func compile(
         settingsCard sc: SettingsCardThemeConfig,
@@ -24,7 +59,9 @@ struct CompiledCardSurfaceStyle: Sendable {
         cardSurface: Color,
         cardBorder: Color,
         cardBorderWidth: CGFloat,
-        cardOpacity: Double
+        cardOpacity: Double,
+        specularHighlightEnabled: Bool = true,
+        specularRimIntensity: Double = 0.28
     ) -> CompiledCardSurfaceStyle {
         let cssBlock = ReaderCSSStyleSheet.resolveCardBox(css: sc.customCSS, isDark: isDarkAppearance)
         let cssBorderRadius = cssBlock?.borderRadius.map { CGFloat(min(max($0, 4), 32)) }
@@ -87,7 +124,9 @@ struct CompiledCardSurfaceStyle: Sendable {
             decorationSVG: cleanedSVG,
             decorationPosition: sc.decorationPosition,
             backgroundImageFilename: sc.backgroundImageFilename,
-            backgroundImageOpacity: sc.backgroundImageOpacity
+            backgroundImageOpacity: sc.backgroundImageOpacity,
+            specularHighlightEnabled: specularHighlightEnabled,
+            specularRimIntensity: specularRimIntensity
         )
     }
 

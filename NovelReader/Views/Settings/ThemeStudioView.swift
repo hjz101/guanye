@@ -92,111 +92,39 @@ struct ThemeStudioView: View {
         AnyView(
             VStack(spacing: 12) {
                 // 1. Compact Sub-Header: Scope (Global | Reader) + Appearance Mode Menu
-            HStack(spacing: 10) {
-                HStack(spacing: 3) {
-                    ForEach(ThemeTargetScope.allCases) { scope in
-                        let selected = (selectedScope == scope)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                selectedScope = scope
-                                expandedCardPackID = nil
-                                centeredPackID = (scope == .global ? activeGlobalPack.id : activeReaderPack.id)
-                            }
-                        } label: {
-                            Text(scope.rawValue)
-                                .font(.caption.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 34)
-                                .contentShape(Capsule())
-                                .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                ThemeStudioSubHeader(
+                    palette: palette,
+                    selectedScope: selectedScope,
+                    readerPackIsPinned: themeManager.readerPackID != nil,
+                    showSearchField: showSearchField,
+                    displayMode: displayMode,
+                    onSelectScope: { scope in
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedScope = scope
+                            expandedCardPackID = nil
+                            centeredPackID = (scope == .global ? activeGlobalPack.id : activeReaderPack.id)
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-
-                if selectedScope == .reader && themeManager.readerPackID != nil {
-                    Button {
+                    },
+                    onFollowGlobal: {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             themeManager.selectReaderPack(nil)
                             centeredPackID = activeGlobalPack.id
                             statusBanner = "阅读主题已恢复跟随全局"
                         }
-                    } label: {
-                        Text("跟随全局")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 34)
-                            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    withAnimation(AppMotion.snappy) {
-                        showSearchField.toggle()
-                        if !showSearchField { searchQuery = "" }
-                    }
-                } label: {
-                    Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(showSearchField ? palette.accent : palette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("搜索主题")
-
-                Button {
-                    withAnimation(AppMotion.snappy) {
-                        displayMode = (displayMode == .carousel) ? .grid : .carousel
-                        expandedCardPackID = nil
-                    }
-                } label: {
-                    Image(systemName: displayMode == .carousel ? "square.grid.2x2" : "rectangle.stack")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(displayMode == .grid ? palette.accent : palette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换卡片/网格视图")
-
-                Menu {
-                    ForEach(AppAppearanceMode.allCases) { mode in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                themeManager.appearanceMode = mode
-                            }
-                        } label: {
-                            if themeManager.appearanceMode == mode {
-                                Label(mode.shortName, systemImage: "checkmark")
-                            } else {
-                                Text(mode.shortName)
-                            }
+                    },
+                    onToggleSearch: {
+                        withAnimation(AppMotion.snappy) {
+                            showSearchField.toggle()
+                            if !showSearchField { searchQuery = "" }
+                        }
+                    },
+                    onToggleDisplayMode: {
+                        withAnimation(AppMotion.snappy) {
+                            displayMode = (displayMode == .carousel) ? .grid : .carousel
+                            expandedCardPackID = nil
                         }
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: appearanceModeIcon)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(themeManager.appearanceMode.shortName)
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 34)
-                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
-                }
-                .accessibilityLabel("外观模式切换")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
+                )
 
             if showSearchField {
                 HStack(spacing: 8) {
@@ -354,65 +282,24 @@ struct ThemeStudioView: View {
         .navigationTitle("外观与自定义主题")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        showWallpaperWizard = true
-                    } label: {
-                        Label("以图生主题向导", systemImage: "wand.and.stars")
+            ThemeStudioToolbar(
+                accent: palette.accent,
+                hasCustomPacks: !themeManager.customPacks.isEmpty,
+                onWallpaperWizard: { showWallpaperWizard = true },
+                onCreateFromFocused: { createCustomPackFromFocused() },
+                onOpenABCompare: { openABCompare(withLeft: currentCarouselPack) },
+                onCopyAIPrompt: {
+                    UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
+                    statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
+                },
+                onImportFromClipboard: { importFromClipboardCode() },
+                onImportFiles: {
+                    SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                        handleImport(.success(urls))
                     }
-
-                    Button {
-                        createCustomPackFromFocused()
-                    } label: {
-                        Label("基于当前主题新建", systemImage: "plus.circle")
-                    }
-
-                    Button {
-                        openABCompare(withLeft: currentCarouselPack)
-                    } label: {
-                        Label("双主题并排 A/B 对比", systemImage: "square.split.2x1")
-                    }
-
-                    Divider()
-
-                    Button {
-                        UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
-                        statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
-                    } label: {
-                        Label("复制 AI 主题创作提示词", systemImage: "sparkles.rectangle.stack")
-                    }
-
-                    Button {
-                        importFromClipboardCode()
-                    } label: {
-                        Label("粘贴主题口令 / AI JSON", systemImage: "doc.on.clipboard")
-                    }
-
-                    Divider()
-
-                    Button {
-                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
-                            handleImport(.success(urls))
-                        }
-                    } label: {
-                        Label("导入 .qtheme / .qthemeset / JSON", systemImage: "square.and.arrow.down")
-                    }
-
-                    if !themeManager.customPacks.isEmpty {
-                        Button {
-                            exportAllCustomThemesCollection()
-                        } label: {
-                            Label("导出全部自定义主题合集 (.qthemeset)", systemImage: "shippingbox.fill")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                }
-                .accessibilityLabel("新建或导入主题")
-            }
+                },
+                onExportCollection: { exportAllCustomThemesCollection() }
+            )
         }
         .hidesMainDock()
         .onAppear {
@@ -603,5 +490,172 @@ struct ShareActivitySheet: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: Coordinator) {
         coordinator.finish(updatePresentation: false)
+    }
+}
+
+/// Top sub-header for Theme Studio (scope switcher, search, layout toggle, appearance menu).
+/// Split into its own `View` so `ThemeStudioView.Body` stays under the iOS 8 KB stack budget.
+struct ThemeStudioSubHeader: View {
+    @Environment(ThemeManager.self) private var themeManager
+
+    let palette: AppSkinPalette
+    let selectedScope: ThemeStudioView.ThemeTargetScope
+    let readerPackIsPinned: Bool
+    let showSearchField: Bool
+    let displayMode: ThemeStudioView.StudioDisplayMode
+    let onSelectScope: (ThemeStudioView.ThemeTargetScope) -> Void
+    let onFollowGlobal: () -> Void
+    let onToggleSearch: () -> Void
+    let onToggleDisplayMode: () -> Void
+
+    private var appearanceModeIcon: String {
+        switch themeManager.appearanceMode {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.stars.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 3) {
+                ForEach(ThemeStudioView.ThemeTargetScope.allCases) { scope in
+                    let selected = (selectedScope == scope)
+                    Button {
+                        onSelectScope(scope)
+                    } label: {
+                        Text(scope.rawValue)
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .contentShape(Capsule())
+                            .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+
+            if selectedScope == .reader && readerPackIsPinned {
+                Button(action: onFollowGlobal) {
+                    Text("跟随全局")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer(minLength: 4)
+
+            Button(action: onToggleSearch) {
+                Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(showSearchField ? palette.accent : palette.inkPrimary)
+                    .frame(width: 34, height: 34)
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜索主题")
+
+            Button(action: onToggleDisplayMode) {
+                Image(systemName: displayMode == .carousel ? "square.grid.2x2" : "rectangle.stack")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(displayMode == .grid ? palette.accent : palette.inkPrimary)
+                    .frame(width: 34, height: 34)
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("切换卡片/网格视图")
+
+            appearanceMenu
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
+
+    private var appearanceMenu: some View {
+        Menu {
+            ForEach(AppAppearanceMode.allCases) { mode in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        themeManager.appearanceMode = mode
+                    }
+                } label: {
+                    if themeManager.appearanceMode == mode {
+                        Label(mode.shortName, systemImage: "checkmark")
+                    } else {
+                        Text(mode.shortName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: appearanceModeIcon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(themeManager.appearanceMode.shortName)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(palette.inkPrimary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        }
+        .accessibilityLabel("外观模式切换")
+    }
+}
+
+/// Theme Studio top-bar menu; a standalone `ToolbarContent` so `ThemeStudioView.Body`
+/// does not capture the whole menu tree and stays under the iOS 8 KB stack budget.
+struct ThemeStudioToolbar: ToolbarContent {
+    let accent: Color
+    let hasCustomPacks: Bool
+    let onWallpaperWizard: () -> Void
+    let onCreateFromFocused: () -> Void
+    let onOpenABCompare: () -> Void
+    let onCopyAIPrompt: () -> Void
+    let onImportFromClipboard: () -> Void
+    let onImportFiles: () -> Void
+    let onExportCollection: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button(action: onWallpaperWizard) {
+                    Label("以图生主题向导", systemImage: "wand.and.stars")
+                }
+                Button(action: onCreateFromFocused) {
+                    Label("基于当前主题新建", systemImage: "plus.circle")
+                }
+                Button(action: onOpenABCompare) {
+                    Label("双主题并排 A/B 对比", systemImage: "square.split.2x1")
+                }
+                Divider()
+                Button(action: onCopyAIPrompt) {
+                    Label("复制 AI 主题创作提示词", systemImage: "sparkles.rectangle.stack")
+                }
+                Button(action: onImportFromClipboard) {
+                    Label("粘贴主题口令 / AI JSON", systemImage: "doc.on.clipboard")
+                }
+                Divider()
+                Button(action: onImportFiles) {
+                    Label("导入 .qtheme / .qthemeset / JSON", systemImage: "square.and.arrow.down")
+                }
+                if hasCustomPacks {
+                    Button(action: onExportCollection) {
+                        Label("导出全部自定义主题合集 (.qthemeset)", systemImage: "shippingbox.fill")
+                    }
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            .accessibilityLabel("新建或导入主题")
+        }
     }
 }

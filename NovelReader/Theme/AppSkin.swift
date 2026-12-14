@@ -141,8 +141,11 @@ struct AppSkinPalette {
     var skinKind: AppSkinKind = .pureGlass
     var settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
     var compiledCardStyle: CompiledCardSurfaceStyle? = nil
-    var specularHighlightEnabled: Bool = true
-    var specularRimIntensity: Double = 0.28
+
+    /// Specular rim tokens live inside `compiledCardStyle` so this palette stays cheap to copy
+    /// into every screen body (iOS 8 KB main-thread stack budget).
+    var specularHighlightEnabled: Bool { compiledCardStyle?.specularHighlightEnabled ?? true }
+    var specularRimIntensity: Double { compiledCardStyle?.specularRimIntensity ?? 0.28 }
 
     var settingsTitleColor: Color {
         if let hex = settingsCard.titleColorHex, let ui = UIColor(hexString: hex) {
@@ -313,6 +316,7 @@ struct AppSkinPalette {
             return hasWallpaper && isDark ? Color.white.opacity(0.70) : base.inkMuted
         }()
 
+        let surfaceTokens = pack.resolvedSurfaceTokens
         let finalAccent = resolvedAccent ?? base.accent
         let finalCardOpacity = min(max(pack.chrome.cardOpacity, 0.55), 1.0)
         let compiledCard = CompiledCardSurfaceStyle.compile(
@@ -324,9 +328,10 @@ struct AppSkinPalette {
             cardSurface: resolvedCardSurface,
             cardBorder: resolvedCardBorder,
             cardBorderWidth: base.cardBorderWidth,
-            cardOpacity: finalCardOpacity
+            cardOpacity: finalCardOpacity,
+            specularHighlightEnabled: surfaceTokens.specularHighlightEnabled,
+            specularRimIntensity: surfaceTokens.specularRimIntensity
         )
-        let surfaceTokens = pack.resolvedSurfaceTokens
         return AppSkinPalette(
             canvasTop: resolvedCanvasTop ?? base.canvasTop,
             canvasBottom: resolvedCanvasBottom ?? base.canvasBottom,
@@ -357,9 +362,7 @@ struct AppSkinPalette {
             isDarkAppearance: isDark,
             skinKind: pack.baseSkin,
             settingsCard: pack.chrome.settingsCard,
-            compiledCardStyle: compiledCard,
-            specularHighlightEnabled: surfaceTokens.specularHighlightEnabled,
-            specularRimIntensity: surfaceTokens.specularRimIntensity
+            compiledCardStyle: compiledCard
         )
     }
 

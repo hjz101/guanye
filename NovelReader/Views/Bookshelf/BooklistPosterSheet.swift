@@ -104,82 +104,12 @@ struct BooklistPosterSheet: View {
                     .studyCard(palette, cornerRadius: 16)
 
                     // 2. Book Picker (2-9 books)
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("挑选书单书籍（已选 \(selectedBookIDs.count)/9）")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.inkSecondary)
-                            Spacer()
-                            if selectedBookIDs.count > 0 {
-                                Button("清空") {
-                                    selectedBookIDs.removeAll()
-                                }
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(palette.inkMuted)
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(books.prefix(30)) { book in
-                                    let isPicked = selectedBookIDs.contains(book.id)
-                                    Button {
-                                        toggleSelection(book.id)
-                                    } label: {
-                                        VStack(spacing: 4) {
-                                            ZStack(alignment: .topTrailing) {
-                                                HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: false)
-                                                    .frame(width: 52, height: 72)
-                                                if isPicked {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .font(.caption)
-                                                        .foregroundStyle(palette.accent)
-                                                        .background(Circle().fill(palette.canvasTop))
-                                                        .offset(x: 4, y: -4)
-                                                }
-                                            }
-                                            Text(book.title)
-                                                .font(.system(size: 10, weight: isPicked ? .semibold : .regular))
-                                                .foregroundStyle(isPicked ? palette.accent : palette.inkPrimary)
-                                                .lineLimit(1)
-                                                .frame(width: 58)
-                                        }
-                                        .padding(6)
-                                        .background(
-                                            isPicked ? palette.accent.opacity(0.12) : palette.cardElevated,
-                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-
-                        if !selectedBooks.isEmpty {
-                            Divider().opacity(0.3)
-                            ForEach(selectedBooks) { book in
-                                HStack(spacing: 8) {
-                                    Text("《\(book.title)》")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(palette.inkPrimary)
-                                        .lineLimit(1)
-                                        .frame(width: 96, alignment: .leading)
-                                    TextField("一句话短评（可选）", text: Binding(
-                                        get: { blurbsByBookID[book.id] ?? "" },
-                                        set: { blurbsByBookID[book.id] = $0 }
-                                    ))
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                }
-                            }
-                        }
-                    }
-                    .padding(14)
-                    .studyCard(palette, cornerRadius: 16)
+                    BooklistPickerSection(
+                        books: books,
+                        selectedBookIDs: $selectedBookIDs,
+                        blurbsByBookID: $blurbsByBookID,
+                        palette: palette
+                    )
 
                     // 3. Live Poster Preview
                     if !selectedBooks.isEmpty {
@@ -337,5 +267,114 @@ struct BooklistPosterSheet: View {
         let renderer = ImageRenderer(content: posterCanvas(style: selectedStyle).frame(width: 390))
         renderer.scale = 3.0
         return renderer.uiImage
+    }
+}
+
+/// Book picker block for the poster workshop; split out so `BooklistPosterSheet.Body`
+/// stays inside the iOS 8 KB main-thread stack budget.
+private struct BooklistPickerSection: View {
+    let books: [Book]
+    @Binding var selectedBookIDs: [UUID]
+    @Binding var blurbsByBookID: [UUID: String]
+    let palette: AppSkinPalette
+
+    private var selectedBooks: [Book] {
+        let lookup = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        return selectedBookIDs.compactMap { lookup[$0] }
+    }
+
+    private func toggleSelection(_ id: UUID) {
+        if let idx = selectedBookIDs.firstIndex(of: id) {
+            selectedBookIDs.remove(at: idx)
+        } else if selectedBookIDs.count < 9 {
+            selectedBookIDs.append(id)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("挑选书单书籍（已选 \(selectedBookIDs.count)/9）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                if selectedBookIDs.count > 0 {
+                    Button("清空") {
+                        selectedBookIDs.removeAll()
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(palette.inkMuted)
+                    .buttonStyle(.plain)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(books.prefix(30)) { book in
+                        bookChip(book)
+                    }
+                }
+            }
+
+            if !selectedBooks.isEmpty {
+                Divider().opacity(0.3)
+                ForEach(selectedBooks) { book in
+                    blurbRow(book)
+                }
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 16)
+    }
+
+    private func bookChip(_ book: Book) -> some View {
+        let isPicked = selectedBookIDs.contains(book.id)
+        return Button {
+            toggleSelection(book.id)
+        } label: {
+            VStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: false)
+                        .frame(width: 52, height: 72)
+                    if isPicked {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                            .background(Circle().fill(palette.canvasTop))
+                            .offset(x: 4, y: -4)
+                    }
+                }
+                Text(book.title)
+                    .font(.system(size: 10, weight: isPicked ? .semibold : .regular))
+                    .foregroundStyle(isPicked ? palette.accent : palette.inkPrimary)
+                    .lineLimit(1)
+                    .frame(width: 58)
+            }
+            .padding(6)
+            .background(
+                isPicked ? palette.accent.opacity(0.12) : palette.cardElevated,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func blurbRow(_ book: Book) -> some View {
+        HStack(spacing: 8) {
+            Text("《\(book.title)》")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(1)
+                .frame(width: 96, alignment: .leading)
+            TextField("一句话短评（可选）", text: Binding(
+                get: { blurbsByBookID[book.id] ?? "" },
+                set: { blurbsByBookID[book.id] = $0 }
+            ))
+            .font(.caption2)
+            .foregroundStyle(palette.inkSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
     }
 }

@@ -7,7 +7,7 @@ extension ThemeEditorView {
     func directTapReaderCanvas(compact: Bool) -> some View {
         let typo = liveTypographyPreset
         let titleStyle = session.draft.chapterTitle
-        let css = session.draft.resolvedReaderCSS(isDark: previewIsDark)
+        let css = compiledDraftSnapshot.appearance(for: previewIsDark ? .dark : .light).readerCSS
         let paperBgUI: UIColor = {
             if let linked = session.draft.readerPaper.resolvedPaperHexPair(isDark: previewIsDark),
                let ui = UIColor(hexString: linked.backgroundHex) {
@@ -66,20 +66,22 @@ extension ThemeEditorView {
             // 1. Tappable Paper + Wallpaper + Procedural Texture Background
             ZStack {
                 paperBgColor
-                if let img = themeManager.assetStore.blurredImage(named: resolvedBgFilename, radius: session.draft.readerPaper.backgroundBlur) {
-                    GeometryReader { geo in
-                        if session.draft.readerPaper.backgroundTileMode {
-                            Image(uiImage: img)
-                                .resizable(resizingMode: .tile)
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
-                        } else {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
+                if let resolvedBgFilename, !resolvedBgFilename.isEmpty {
+                    if session.draft.readerPaper.backgroundTileMode {
+                        if let img = themeManager.assetStore.blurredImage(named: resolvedBgFilename, radius: session.draft.readerPaper.backgroundBlur) {
+                            GeometryReader { geo in
+                                Image(uiImage: img)
+                                    .resizable(resizingMode: .tile)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                            }
                         }
+                    } else {
+                        ThemeBlurredBackdropView(
+                            filename: resolvedBgFilename,
+                            blurRadius: session.draft.readerPaper.backgroundBlur,
+                            assetStore: themeManager.assetStore
+                        )
                     }
                     paperBgColor.opacity(min(max(session.draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
                 }
@@ -378,14 +380,12 @@ extension ThemeEditorView {
         return ZStack(alignment: .topTrailing) {
             ZStack {
                 LinearGradient(colors: [p.canvasTop, p.canvasBottom], startPoint: .top, endPoint: .bottom)
-                if let bgImg = themeManager.assetStore.blurredImage(named: bgFilename, radius: session.draft.chrome.backgroundBlur) {
-                    GeometryReader { geo in
-                        Image(uiImage: bgImg)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    }
+                if let bgFilename, !bgFilename.isEmpty {
+                    ThemeBlurredBackdropView(
+                        filename: bgFilename,
+                        blurRadius: session.draft.chrome.backgroundBlur,
+                        assetStore: themeManager.assetStore
+                    )
                     p.canvasTop.opacity(min(max(session.draft.chrome.backgroundOverlayOpacity, 0.15), 0.90))
                 }
             }
@@ -580,14 +580,12 @@ extension ThemeEditorView {
         return ZStack(alignment: .topTrailing) {
             ZStack {
                 LinearGradient(colors: [p.canvasTop, p.canvasBottom], startPoint: .top, endPoint: .bottom)
-                if let bgImg = themeManager.assetStore.blurredImage(named: bgFilename, radius: session.draft.chrome.backgroundBlur) {
-                    GeometryReader { geo in
-                        Image(uiImage: bgImg)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    }
+                if let bgFilename, !bgFilename.isEmpty {
+                    ThemeBlurredBackdropView(
+                        filename: bgFilename,
+                        blurRadius: session.draft.chrome.backgroundBlur,
+                        assetStore: themeManager.assetStore
+                    )
                     p.canvasTop.opacity(min(max(session.draft.chrome.backgroundOverlayOpacity, 0.15), 0.90))
                 }
             }

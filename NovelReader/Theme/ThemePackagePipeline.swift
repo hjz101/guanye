@@ -266,7 +266,8 @@ enum ThemePackagePipeline {
             iconOverrides: stripped.iconOverrides,
             chapterTitleCSS: stripped.chapterTitleCSS,
             commentBubbleCSS: stripped.commentBubbleCSS,
-            godCommentCSS: stripped.godCommentCSS
+            godCommentCSS: stripped.godCommentCSS,
+            surfaceTokens: stripped.surfaceTokens
         )
     }
 }

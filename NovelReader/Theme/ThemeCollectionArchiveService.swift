@@ -131,7 +131,8 @@ enum ThemeCollectionArchiveService {
                 iconOverrides: remapped.iconOverrides,
                 chapterTitleCSS: remapped.chapterTitleCSS,
                 commentBubbleCSS: remapped.commentBubbleCSS,
-                godCommentCSS: remapped.godCommentCSS
+                godCommentCSS: remapped.godCommentCSS,
+                surfaceTokens: remapped.surfaceTokens
             )
         }
     }

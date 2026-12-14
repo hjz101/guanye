@@ -5,7 +5,7 @@ import Foundation
 /// Unified theme package shared by built-in iOS 27 Liquid Glass presets and user-created custom themes.
 /// Supports JSON export/import and `.qtheme` archive sharing.
 struct ThemePack: Identifiable, Codable, Hashable, Sendable {
-    static let schemaVersion = 4
+    static let schemaVersion = 5
 
     let id: String
     var version: Int
@@ -23,6 +23,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     var chapterTitleCSS: String?
     var commentBubbleCSS: String?
     var godCommentCSS: String?
+    /// Optional Schema v5 semantic surface tokens (backward-compatible with v4 JSON/`.qtheme`).
+    var surfaceTokens: ThemeSurfaceTokens?
 
     init(
         id: String = UUID().uuidString,
@@ -40,7 +42,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         iconOverrides: [String: ThemeIconOverride] = [:],
         chapterTitleCSS: String? = nil,
         commentBubbleCSS: String? = nil,
-        godCommentCSS: String? = nil
+        godCommentCSS: String? = nil,
+        surfaceTokens: ThemeSurfaceTokens? = nil
     ) {
         self.id = id
         self.version = version
@@ -58,12 +61,13 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         self.chapterTitleCSS = chapterTitleCSS
         self.commentBubbleCSS = commentBubbleCSS
         self.godCommentCSS = godCommentCSS
+        self.surfaceTokens = surfaceTokens
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let identifying: [CodingKeys] = [.baseSkin, .chrome, .readerPaper, .chapterTitle, .commentStyle, .headerFooter,
-                                         .typographyPreset, .iconOverrides, .chapterTitleCSS, .commentBubbleCSS, .godCommentCSS]
+                                         .typographyPreset, .iconOverrides, .chapterTitleCSS, .commentBubbleCSS, .godCommentCSS, .surfaceTokens]
         guard identifying.contains(where: { c.contains($0) }) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "JSON 不含任何主题包字段"))
         }
@@ -83,6 +87,11 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         chapterTitleCSS = try c.decodeIfPresent(String.self, forKey: .chapterTitleCSS)
         commentBubbleCSS = try c.decodeIfPresent(String.self, forKey: .commentBubbleCSS)
         godCommentCSS = try c.decodeIfPresent(String.self, forKey: .godCommentCSS)
+        surfaceTokens = try? c.decodeIfPresent(ThemeSurfaceTokens.self, forKey: .surfaceTokens)
+    }
+
+    var resolvedSurfaceTokens: ThemeSurfaceTokens {
+        ThemeSurfaceTokens.resolved(from: self)
     }
 
     func resolvedReaderCSS(isDark: Bool) -> ResolvedReaderCSS {

@@ -125,12 +125,16 @@ struct ThemeEditorView: View {
         effectivePreviewScheme == .dark
     }
 
+    var compiledDraftSnapshot: CompiledThemeSnapshot {
+        themeManager.compiledSnapshot(for: session.draft)
+    }
+
     var previewPalette: AppSkinPalette {
-        AppSkinPalette.palette(for: session.draft, colorScheme: effectivePreviewScheme)
+        compiledDraftSnapshot.appearance(for: effectivePreviewScheme).palette
     }
 
     var editorChromePalette: AppSkinPalette {
-        AppSkinPalette.palette(for: session.draft, colorScheme: colorScheme)
+        compiledDraftSnapshot.appearance(for: colorScheme).palette
     }
 
     /// Live typography used by the real-time reading canvas and the typography deck card.

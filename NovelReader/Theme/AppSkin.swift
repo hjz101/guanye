@@ -141,6 +141,8 @@ struct AppSkinPalette {
     var skinKind: AppSkinKind = .pureGlass
     var settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
     var compiledCardStyle: CompiledCardSurfaceStyle? = nil
+    var specularHighlightEnabled: Bool = true
+    var specularRimIntensity: Double = 0.28
 
     var settingsTitleColor: Color {
         if let hex = settingsCard.titleColorHex, let ui = UIColor(hexString: hex) {
@@ -324,6 +326,7 @@ struct AppSkinPalette {
             cardBorderWidth: base.cardBorderWidth,
             cardOpacity: finalCardOpacity
         )
+        let surfaceTokens = pack.resolvedSurfaceTokens
         return AppSkinPalette(
             canvasTop: resolvedCanvasTop ?? base.canvasTop,
             canvasBottom: resolvedCanvasBottom ?? base.canvasBottom,
@@ -354,7 +357,9 @@ struct AppSkinPalette {
             isDarkAppearance: isDark,
             skinKind: pack.baseSkin,
             settingsCard: pack.chrome.settingsCard,
-            compiledCardStyle: compiledCard
+            compiledCardStyle: compiledCard,
+            specularHighlightEnabled: surfaceTokens.specularHighlightEnabled,
+            specularRimIntensity: surfaceTokens.specularRimIntensity
         )
     }
 

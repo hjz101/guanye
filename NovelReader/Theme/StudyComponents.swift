@@ -292,6 +292,26 @@ extension View {
             }
         }
         .overlay {
+            if palette.specularHighlightEnabled && palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
+                let topAlpha = palette.isDarkAppearance
+                    ? palette.specularRimIntensity * 0.72
+                    : min(palette.specularRimIntensity * 1.45, 0.60)
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(topAlpha),
+                            Color.white.opacity(topAlpha * 0.15),
+                            .clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay {
             if compiled.resolvedBorderWidth > 0 && (compiled.hasVisualCustomization || !(palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid)) {
                 shape.strokeBorder(compiled.resolvedBorderColor, lineWidth: compiled.resolvedBorderWidth)
             }

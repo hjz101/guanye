@@ -26,10 +26,12 @@ struct ThemeEditorView: View {
     @State var feedbackNotice: String?
     @State private var showFullscreenPreview = false
     @State private var showRemixSheet = false
+    @State private var isComparingBefore = false
 
     enum CanvasMode: String, CaseIterable, Identifiable {
         case reader = "正文"
         case bookshelf = "书架"
+        case settings = "设置"
         case icons = "图标"
         var id: String { rawValue }
     }
@@ -223,7 +225,7 @@ struct ThemeEditorView: View {
             let canvasHeight = isDeckExpanded ? compactCanvasHeight : splitCanvasHeight
 
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     HStack(spacing: 2) {
                         ForEach(CanvasMode.allCases) { mode in
                             let selected = (canvasMode == mode)
@@ -236,7 +238,7 @@ struct ThemeEditorView: View {
                                 Text(mode.rawValue)
                                     .font(.caption.weight(selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 9)
                                     .frame(minHeight: 32)
                                     .contentShape(Capsule())
                                     .background(selected ? editorChromePalette.cardSurface : .clear, in: Capsule())
@@ -247,21 +249,50 @@ struct ThemeEditorView: View {
                     .padding(3)
                     .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
+
+                    if session.draft != initialSnapshot {
+                        HStack(spacing: 3) {
+                            Image(systemName: isComparingBefore ? "eye.fill" : "rectangle.lefthalf.inset.filled.arrow.left")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(isComparingBefore ? "原貌中" : "对比")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(isComparingBefore ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 34)
+                        .background(
+                            isComparingBefore ? AnyShapeStyle(editorChromePalette.accent) : AnyShapeStyle(.clear),
+                            in: Capsule()
+                        )
+                        .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    if !isComparingBefore {
+                                        withAnimation(.easeInOut(duration: 0.14)) { isComparingBefore = true }
+                                    }
+                                }
+                                .onEnded { _ in
+                                    withAnimation(.easeInOut(duration: 0.14)) { isComparingBefore = false }
+                                }
+                        )
+                        .accessibilityLabel("长按对比修改前原貌")
+                    }
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             previewAppearance = previewIsDark ? .light : .dark
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             Image(systemName: previewIsDark ? "moon.stars.fill" : "sun.max.fill")
                                 .font(.system(size: 11, weight: .semibold))
                             Text(previewIsDark ? "夜" : "日")
                                 .font(.caption2.weight(.semibold))
                         }
                         .foregroundStyle(editorChromePalette.accent)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 9)
                         .frame(minHeight: 34)
                         .liquidGlassSurface(editorChromePalette, in: Capsule(), interactive: true)
                     }
@@ -288,6 +319,8 @@ struct ThemeEditorView: View {
                     .frame(height: canvasHeight)
                     .padding(.horizontal, 14)
                     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
+                    .animation(.easeInOut(duration: 0.22), value: effectivePreviewScheme)
+                    .animation(.easeInOut(duration: 0.18), value: isComparingBefore)
 
                 if let error = photoError ?? session.importError ?? themeManager.storageError {
                     Text(error)
@@ -477,6 +510,22 @@ struct ThemeEditorView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(editorChromePalette.inkPrimary)
                 Spacer()
+                if session.draft != initialSnapshot {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            resetSingleModule(module)
+                        }
+                        feedbackNotice = "已还原「\(module.rawValue)」模块（可撤销）"
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("还原\(module.rawValue)模块")
+                }
                 Button {
                     if isCodeEditorFocused { isCodeEditorFocused = false }
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
@@ -508,13 +557,56 @@ struct ThemeEditorView: View {
         .studyCard(editorChromePalette, cornerRadius: 22)
     }
 
-    /// Type-erases the live canvas branches so SwiftUI never fuses all 3 interactive canvases into one deep `Body` type.
+    private func resetSingleModule(_ module: EditorDeckModule) {
+        switch module {
+        case .typography: session.resetModule(typography: true)
+        case .chapterTitle: session.resetModule(chapterTitle: true)
+        case .commentBubble: session.resetModule(commentBubble: true)
+        case .godComment: session.resetModule(godComment: true)
+        case .chapterBar: session.resetModule(chapterBar: true)
+        case .paperAndWallpaper: session.resetModule(paperAndWallpaper: true)
+        case .colorsAndGlass: session.resetModule(colorsAndGlass: true)
+        case .settingsCards: session.resetModule(settingsCards: true)
+        case .icons: session.resetModule(icons: true)
+        case .headerFooter: session.resetModule(headerFooter: true)
+        }
+    }
+
+    /// Type-erases the live canvas branches so SwiftUI never fuses all 4 interactive canvases into one deep `Body` type.
     private var activeCanvasPreview: AnyView {
+        if isComparingBefore {
+            return AnyView(
+                ZStack(alignment: .topLeading) {
+                    ThemePaperSpecimenView(
+                        pack: initialSnapshot,
+                        colorScheme: effectivePreviewScheme,
+                        assetStore: themeManager.assetStore,
+                        compact: isDeckExpanded
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(editorChromePalette.accent, lineWidth: 1.5)
+                    )
+
+                    Text("修改前原貌 · 松手返回")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(editorChromePalette.primaryButtonFg)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(editorChromePalette.accent, in: Capsule())
+                        .padding(10)
+                }
+                .environment(\.colorScheme, effectivePreviewScheme)
+            )
+        }
         switch canvasMode {
         case .reader:
             return AnyView(directTapReaderCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
         case .bookshelf:
             return AnyView(directTapBookshelfCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
+        case .settings:
+            return AnyView(directTapSettingsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
         case .icons:
             return AnyView(directTapIconsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
         }

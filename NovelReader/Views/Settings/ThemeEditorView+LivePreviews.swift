@@ -571,6 +571,131 @@ extension ThemeEditorView {
         )
     }
 
+    // MARK: - Direct-Tap Settings Cards & Bottom Dock Canvas
+
+    func directTapSettingsCanvas(compact: Bool) -> some View {
+        let p = previewPalette
+        let bgFilename = session.draft.chrome.resolvedBackgroundImageFilename(isDark: previewIsDark)
+
+        return ZStack(alignment: .topTrailing) {
+            ZStack {
+                LinearGradient(colors: [p.canvasTop, p.canvasBottom], startPoint: .top, endPoint: .bottom)
+                if let bgImg = themeManager.assetStore.blurredImage(named: bgFilename, radius: session.draft.chrome.backgroundBlur) {
+                    GeometryReader { geo in
+                        Image(uiImage: bgImg)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    }
+                    p.canvasTop.opacity(min(max(session.draft.chrome.backgroundOverlayOpacity, 0.15), 0.90))
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if compact {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { isDeckExpanded = false }
+                } else {
+                    jumpToModule(.paperAndWallpaper)
+                }
+            }
+
+            VStack(spacing: compact ? 6 : 10) {
+                HStack {
+                    Text("设置 · 卡片与底栏")
+                        .font(.appTitle(size: compact ? 13 : 15, weight: .bold, palette: p))
+                        .foregroundStyle(p.inkPrimary)
+                    Spacer()
+                    Text(session.draft.chrome.settingsCard.iconBadgeStyle.displayName)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(p.inkMuted)
+                }
+
+                // Tappable Settings Card Group -> Settings Cards Module
+                Button {
+                    jumpToModule(.settingsCards)
+                } label: {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            SettingsThemedIconBadge(slot: .settingsTheme, palette: p, explicitPack: session.draft)
+                            Text("主题工坊与外观")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(p.settingsTitleColor)
+                            Spacer()
+                            Text("定制中")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(p.accent)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(p.settingsSubtitleColor.opacity(0.7))
+                        }
+                        .padding(.vertical, compact ? 4 : 7)
+
+                        if !compact {
+                            Divider().opacity(0.24).padding(.leading, 40)
+                            HStack(spacing: 10) {
+                                SettingsThemedIconBadge(slot: .settingsSources, palette: p, explicitPack: session.draft)
+                                Text("开源书源与订阅")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(p.settingsTitleColor)
+                                Spacer()
+                                Text("12 启用")
+                                    .font(.caption2)
+                                    .foregroundStyle(p.settingsSubtitleColor)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(p.settingsSubtitleColor.opacity(0.7))
+                            }
+                            .padding(.vertical, 7)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .groupedStudyCard(p)
+                    .hotspotHighlight(
+                        active: currentModule == .settingsCards,
+                        tag: "栏目卡片",
+                        accent: p.accent,
+                        palette: p
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if !compact { Spacer(minLength: 2) }
+
+                // Floating Liquid Glass Dock -> Icons / Glass
+                Button {
+                    jumpToModule(.colorsAndGlass)
+                } label: {
+                    HStack(spacing: 0) {
+                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings], id: \.self) { slot in
+                            VStack(spacing: 2) {
+                                ThemeSlotIconView(slot: slot, size: 12, weight: .semibold, explicitPack: session.draft)
+                                    .foregroundStyle(slot == .tabSettings ? p.accent : p.inkMuted)
+                                if !compact {
+                                    Text(slot.displayName.replacingOccurrences(of: "底栏 · ", with: ""))
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(slot == .tabSettings ? p.accent : p.inkMuted)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .liquidGlassSurface(p, in: Capsule(), interactive: false)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(12)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(p.cardBorder, lineWidth: 0.8)
+        )
+    }
+
     // MARK: - Helpers
 
     private func makePreviewParagraph(

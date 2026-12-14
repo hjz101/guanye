@@ -1047,6 +1047,17 @@ struct ThemePreferencesMaintenanceView: View {
 
                         Divider().opacity(0.3)
 
+                        Toggle(isOn: $manager.useSolarDayNight) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("按当地日出日落自动切换")
+                                    .font(.subheadline)
+                                Text("今日日间窗口：\(SolarTimeCalculator.solarWindow().formattedRange)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+                        .tint(palette.accent)
+
                         Toggle("按自定义时间段切换", isOn: $manager.useScheduledDayNight)
                             .font(.subheadline)
                             .tint(palette.accent)

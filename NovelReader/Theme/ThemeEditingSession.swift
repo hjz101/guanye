@@ -258,6 +258,76 @@ final class ThemeEditingSession {
         cleanupCreatedAssets(using: manager, keeping: draft.referencedAssetFilenames)
     }
 
+    /// Resets only the fields belonging to a single editor module back to `initial` as one undoable step.
+    func resetModule(
+        typography: Bool = false,
+        chapterTitle: Bool = false,
+        commentBubble: Bool = false,
+        godComment: Bool = false,
+        chapterBar: Bool = false,
+        paperAndWallpaper: Bool = false,
+        colorsAndGlass: Bool = false,
+        settingsCards: Bool = false,
+        icons: Bool = false,
+        headerFooter: Bool = false
+    ) {
+        lastUndoPushAt = nil
+        var next = draft
+        if typography { next.typographyPreset = initial.typographyPreset }
+        if chapterTitle {
+            next.chapterTitle = initial.chapterTitle
+            next.chapterTitleCSS = initial.chapterTitleCSS
+        }
+        if commentBubble {
+            next.commentStyle = initial.commentStyle
+            next.commentBubbleCSS = initial.commentBubbleCSS
+        }
+        if godComment {
+            next.commentStyle.godCommentStyle = initial.commentStyle.godCommentStyle
+            next.godCommentCSS = initial.godCommentCSS
+        }
+        if chapterBar {
+            next.commentStyle.chapterBar = initial.commentStyle.chapterBar
+        }
+        if paperAndWallpaper {
+            next.chrome.backgroundImageFilename = initial.chrome.backgroundImageFilename
+            next.chrome.darkBackgroundImageFilename = initial.chrome.darkBackgroundImageFilename
+            next.chrome.backgroundBlur = initial.chrome.backgroundBlur
+            next.chrome.backgroundOverlayOpacity = initial.chrome.backgroundOverlayOpacity
+            next.readerPaper = initial.readerPaper
+        }
+        if colorsAndGlass {
+            next.baseSkin = initial.baseSkin
+            next.chrome.accentHex = initial.chrome.accentHex
+            next.chrome.canvasTintHex = initial.chrome.canvasTintHex
+            next.chrome.cardSurfaceHex = initial.chrome.cardSurfaceHex
+            next.chrome.inkPrimaryHex = initial.chrome.inkPrimaryHex
+            next.chrome.cardBorderHex = initial.chrome.cardBorderHex
+            next.chrome.darkAccentHex = initial.chrome.darkAccentHex
+            next.chrome.darkCanvasTintHex = initial.chrome.darkCanvasTintHex
+            next.chrome.darkCardSurfaceHex = initial.chrome.darkCardSurfaceHex
+            next.chrome.darkInkPrimaryHex = initial.chrome.darkInkPrimaryHex
+            next.chrome.darkCardBorderHex = initial.chrome.darkCardBorderHex
+            next.chrome.glassStyle = initial.chrome.glassStyle
+            next.chrome.glassTintHex = initial.chrome.glassTintHex
+            next.chrome.darkGlassTintHex = initial.chrome.darkGlassTintHex
+            next.chrome.glassTintOpacity = initial.chrome.glassTintOpacity
+            next.chrome.titleFontStyle = initial.chrome.titleFontStyle
+            next.chrome.listDensity = initial.chrome.listDensity
+            next.chrome.cardCornerRadius = initial.chrome.cardCornerRadius
+            next.chrome.cardOpacity = initial.chrome.cardOpacity
+        }
+        if settingsCards { next.chrome.settingsCard = initial.chrome.settingsCard }
+        if icons { next.iconOverrides = initial.iconOverrides }
+        if headerFooter {
+            next.headerFooter = initial.headerFooter
+            next.readerPaper.dialogueColorHex = initial.readerPaper.dialogueColorHex
+            next.readerPaper.ttsHighlightStyle = initial.readerPaper.ttsHighlightStyle
+            next.readerPaper.ttsHighlightHex = initial.readerPaper.ttsHighlightHex
+        }
+        draft = Self.sanitizeForEditor(next)
+    }
+
     /// False keeps the editor open with its draft when storage fails.
     @discardableResult
     func finish(using manager: ThemeManager) -> Bool {

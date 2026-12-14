@@ -17,6 +17,7 @@ final class ThemeManager {
         static let dayPackID = "theme.dayPackID"
         static let nightPackID = "theme.nightPackID"
         static let useScheduledDayNight = "theme.useScheduledDayNight"
+        static let useSolarDayNight = "theme.useSolarDayNight"
         static let nightStartMinutes = "theme.nightStartMinutes"
         static let nightEndMinutes = "theme.nightEndMinutes"
         static let bookThemeBindings = "theme.bookThemeBindings"
@@ -88,6 +89,15 @@ final class ThemeManager {
     var useScheduledDayNight: Bool {
         didSet {
             defaults.set(useScheduledDayNight, forKey: Keys.useScheduledDayNight)
+            if useScheduledDayNight && useSolarDayNight { useSolarDayNight = false }
+            refreshScheduleTick()
+            reconcileScheduleTask()
+        }
+    }
+    var useSolarDayNight: Bool {
+        didSet {
+            defaults.set(useSolarDayNight, forKey: Keys.useSolarDayNight)
+            if useSolarDayNight && useScheduledDayNight { useScheduledDayNight = false }
             refreshScheduleTick()
             reconcileScheduleTask()
         }
@@ -172,6 +182,7 @@ final class ThemeManager {
         self.nightPackID = defaults.string(forKey: Keys.nightPackID)
             ?? ThemePack.builtInID(for: .midnightPrism)
         self.useScheduledDayNight = defaults.object(forKey: Keys.useScheduledDayNight) as? Bool ?? false
+        self.useSolarDayNight = defaults.object(forKey: Keys.useSolarDayNight) as? Bool ?? false
         self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
         self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
         self.bookThemeBindings = defaults.dictionary(forKey: Keys.bookThemeBindings) as? [String: String] ?? [:]
@@ -267,9 +278,12 @@ final class ThemeManager {
         }
     }
 
-    /// Preferred ColorScheme for the root WindowGroup, honoring scheduled night window when active.
+    /// Preferred ColorScheme for the root WindowGroup, honoring solar or scheduled night window when active.
     var effectivePreferredColorScheme: ColorScheme? {
         _ = scheduleTick
+        if autoSwitchDayNightPacks && useSolarDayNight {
+            return SolarTimeCalculator.isNight(at: scheduleNow()) ? .dark : .light
+        }
         if autoSwitchDayNightPacks && useScheduledDayNight {
             return isScheduledNight(at: scheduleNow()) ? .dark : .light
         }
@@ -289,7 +303,7 @@ final class ThemeManager {
     }
 
     private func reconcileScheduleTask() {
-        guard applicationActive, autoSwitchDayNightPacks, useScheduledDayNight else {
+        guard applicationActive, autoSwitchDayNightPacks, (useScheduledDayNight || useSolarDayNight) else {
             scheduleGeneration &+= 1
             scheduleTask?.cancel()
             scheduleTask = nil
@@ -383,7 +397,15 @@ final class ThemeManager {
             return boundPack
         }
         guard autoSwitchDayNightPacks else { return activePack }
-        let useNight = useScheduledDayNight ? isScheduledNight(at: date ?? scheduleNow()) : (colorScheme == .dark)
+        let now = date ?? scheduleNow()
+        let useNight: Bool
+        if useSolarDayNight {
+            useNight = SolarTimeCalculator.isNight(at: now)
+        } else if useScheduledDayNight {
+            useNight = isScheduledNight(at: now)
+        } else {
+            useNight = (colorScheme == .dark)
+        }
         let targetID = useNight ? nightPackID : dayPackID
         return allPacks.first(where: { $0.id == targetID }) ?? activePack
     }

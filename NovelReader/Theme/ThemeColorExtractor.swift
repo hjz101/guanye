@@ -268,4 +268,89 @@ enum ThemeContrastAuditor {
             return "#14110E"
         }
     }
+
+    // MARK: - Full 6-Point WCAG Readability Audit & Auto-Fix
+
+    struct AuditItem: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let ratio: Double
+        let isDark: Bool
+
+        var gradeLabel: String {
+            if ratio >= 7.0 { return "AAA" }
+            if ratio >= 4.5 { return "AA" }
+            if ratio >= 3.0 { return "偏低" }
+            return "过低"
+        }
+
+        var isHealthy: Bool { ratio >= 4.5 }
+    }
+
+    static func audit(pack: ThemePack) -> [AuditItem] {
+        let light = AppSkinPalette.palette(for: pack, colorScheme: .light)
+        let dark = AppSkinPalette.palette(for: pack, colorScheme: .dark)
+
+        let lightPaperBg = pack.readerPaper.lightBackgroundHex.flatMap(UIColor.init(hexString:)) ?? UIColor(light.canvasTop)
+        let lightPaperInk = pack.readerPaper.lightTextHex.flatMap(UIColor.init(hexString:)) ?? UIColor(light.inkPrimary)
+        let darkPaperBg = pack.readerPaper.darkBackgroundHex.flatMap(UIColor.init(hexString:)) ?? UIColor(dark.canvasTop)
+        let darkPaperInk = pack.readerPaper.darkTextHex.flatMap(UIColor.init(hexString:)) ?? UIColor(dark.inkPrimary)
+
+        return [
+            AuditItem(id: "light_paper", title: "日间正文 / 纸面", ratio: contrastRatio(foreground: lightPaperInk, background: lightPaperBg), isDark: false),
+            AuditItem(id: "light_card", title: "日间界面 / 卡片", ratio: contrastRatio(foreground: UIColor(light.inkPrimary), background: UIColor(light.cardSurface)), isDark: false),
+            AuditItem(id: "light_accent", title: "日间强调色 / 画布", ratio: contrastRatio(foreground: UIColor(light.accent), background: UIColor(light.canvasTop)), isDark: false),
+            AuditItem(id: "dark_paper", title: "夜间正文 / 纸面", ratio: contrastRatio(foreground: darkPaperInk, background: darkPaperBg), isDark: true),
+            AuditItem(id: "dark_card", title: "夜间界面 / 卡片", ratio: contrastRatio(foreground: UIColor(dark.inkPrimary), background: UIColor(dark.cardSurface)), isDark: true),
+            AuditItem(id: "dark_accent", title: "夜间强调色 / 画布", ratio: contrastRatio(foreground: UIColor(dark.accent), background: UIColor(dark.canvasTop)), isDark: true)
+        ]
+    }
+
+    /// Automatically repairs any failing contrast pairs in `pack` to meet WCAG readability standards.
+    @discardableResult
+    static func autoFixLowContrast(in pack: inout ThemePack) -> Int {
+        var fixed = 0
+        let light = AppSkinPalette.palette(for: pack, colorScheme: .light)
+        let dark = AppSkinPalette.palette(for: pack, colorScheme: .dark)
+
+        let lBgHex = pack.readerPaper.lightBackgroundHex ?? UIColor(light.canvasTop).hexString
+        let lInk = pack.readerPaper.lightTextHex.flatMap(UIColor.init(hexString:)) ?? UIColor(light.inkPrimary)
+        if let lBg = UIColor(hexString: lBgHex), contrastRatio(foreground: lInk, background: lBg) < 4.5 {
+            pack.readerPaper.lightTextHex = recommendedReadableInkHex(forBackgroundHex: lBgHex)
+            pack.readerPaper.linkPaperColors = true
+            fixed += 1
+        }
+
+        if contrastRatio(foreground: UIColor(light.inkPrimary), background: UIColor(light.cardSurface)) < 4.5 {
+            pack.chrome.inkPrimaryHex = recommendedReadableInkHex(forBackgroundHex: UIColor(light.cardSurface).hexString)
+            fixed += 1
+        }
+
+        if contrastRatio(foreground: UIColor(light.accent), background: UIColor(light.canvasTop)) < 3.2 {
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+            UIColor(light.accent).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            pack.chrome.accentHex = UIColor(hue: h, saturation: max(s, 0.52), brightness: 0.44, alpha: 1).hexString
+            fixed += 1
+        }
+
+        let dBgHex = pack.readerPaper.darkBackgroundHex ?? UIColor(dark.canvasTop).hexString
+        let dInk = pack.readerPaper.darkTextHex.flatMap(UIColor.init(hexString:)) ?? UIColor(dark.inkPrimary)
+        if let dBg = UIColor(hexString: dBgHex), contrastRatio(foreground: dInk, background: dBg) < 4.5 {
+            pack.readerPaper.darkTextHex = recommendedReadableInkHex(forBackgroundHex: dBgHex)
+            pack.readerPaper.linkPaperColors = true
+            fixed += 1
+        }
+
+        if contrastRatio(foreground: UIColor(dark.inkPrimary), background: UIColor(dark.cardSurface)) < 4.5 {
+            pack.chrome.darkInkPrimaryHex = recommendedReadableInkHex(forBackgroundHex: UIColor(dark.cardSurface).hexString)
+            fixed += 1
+        }
+
+        if contrastRatio(foreground: UIColor(dark.accent), background: UIColor(dark.canvasTop)) < 3.5 {
+            pack.chrome.darkAccentHex = ThemeColorExtractor.harmonizeAccentForDarkMode(UIColor(dark.accent)).hexString
+            fixed += 1
+        }
+
+        return fixed
+    }
 }

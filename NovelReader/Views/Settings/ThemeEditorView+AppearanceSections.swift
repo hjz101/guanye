@@ -541,6 +541,9 @@ extension ThemeEditorView {
                     .buttonStyle(.plain)
                 }
 
+                // 6-Point WCAG Readability Audit & One-Tap Auto-Fix
+                contrastHealthAuditCard
+
                 Divider().opacity(0.3)
 
                 optionalColorPickerRow(title: "浅色强调色", hex: $session.draft.chrome.accentHex, fallbackColor: lightBase.accent)
@@ -1056,5 +1059,62 @@ extension ThemeEditorView {
                 .foregroundStyle(p.settingsSubtitleColor.opacity(0.75))
         }
         .padding(.vertical, 8)
+    }
+
+    var contrastHealthAuditCard: some View {
+        let items = ThemeContrastAuditor.audit(pack: session.draft)
+        let warningCount = items.filter { !$0.isHealthy }.count
+        let p = editorChromePalette
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: warningCount == 0 ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(warningCount == 0 ? .green : .orange)
+                Text(warningCount == 0 ? "WCAG 护眼对比度体检 · 全部通过" : "WCAG 对比度体检 · \(warningCount) 项偏低")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(p.inkPrimary)
+                Spacer()
+                if warningCount > 0 {
+                    Button("一键修复") {
+                        var fixedPack = session.draft
+                        let fixed = ThemeContrastAuditor.autoFixLowContrast(in: &fixedPack)
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            session.draft = fixedPack
+                        }
+                        feedbackNotice = fixed > 0 ? "已自动修复 \(fixed) 项低对比度配色（可撤销）" : "当前配色对比度已达标"
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(p.primaryButtonFg)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(p.primaryButtonBg, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(items) { item in
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(item.isHealthy ? Color.green : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(item.title)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(p.inkSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text("\(String(format: "%.1f", item.ratio)) \(item.gradeLabel)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(item.isHealthy ? p.inkPrimary : .orange)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(p.cardSurface.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+        .padding(10)
+        .background(p.cardElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

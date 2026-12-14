@@ -162,6 +162,10 @@ extension ThemeStudioView {
                                 expandedCardPackID = nil
                                 exportPack(pack)
                             }
+                            overlayMiniAction("色卡海报", icon: "photo.artframe", palette: cardPalette) {
+                                expandedCardPackID = nil
+                                exportPoster(pack)
+                            }
                             overlayMiniAction("收录素材", icon: "square.stack.3d.up", palette: cardPalette) {
                                 let count = themeManager.collectAssetsIntoLibrary(from: pack)
                                 expandedCardPackID = nil
@@ -351,6 +355,12 @@ extension ThemeStudioView {
         }
 
         Button {
+            exportPoster(pack)
+        } label: {
+            Label("生成色卡预览海报", systemImage: "photo.artframe")
+        }
+
+        Button {
             copyShareCode(pack)
         } label: {
             Label("复制轻主题口令", systemImage: "doc.on.clipboard")
@@ -457,6 +467,14 @@ extension ThemeStudioView {
             exportItem = ShareableURL(url: try themeManager.exportPackArchive(pack))
         } catch {
             statusBanner = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    func exportPoster(_ pack: ThemePack) {
+        if let url = ThemePosterRenderer.renderPosterPNGURL(for: pack, assetStore: themeManager.assetStore) {
+            exportItem = ShareableURL(url: url)
+        } else {
+            statusBanner = "色卡海报生成失败"
         }
     }
 

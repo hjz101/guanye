@@ -239,7 +239,22 @@ struct ThemeAssetLibraryView: View {
                     Button {
                         showCSSImportSheet = true
                     } label: {
-                        Label("导入 CSS 样式（文件 / 代码）", systemImage: "chevron.left.forwardslash.chevron.right")
+                        Label("导入 CSS / .styles 样式", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    Button {
+                        SystemFilePicker.present(contentTypes: ExternalStylesImporter.supportedStyleTypes, allowsMultipleSelection: false) { urls in
+                            guard let url = urls.first else { return }
+                            do {
+                                let saved = try ExternalStylesImporter.importIntoLibrary(from: url, assetStore: themeManager.assetStore)
+                                themeManager.bumpAssetLibraryRevision()
+                                storageBytes = themeManager.assetStore.totalStorageBytes()
+                                statusMessage = "已从「\(url.lastPathComponent)」导入 \(saved.count) 组样式至素材库"
+                            } catch {
+                                statusMessage = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        Label("一键解析导入 .styles 样式包", systemImage: "doc.badge.gearshape")
                     }
                     Button {
                         presentLaunchFilePicker()
@@ -1484,11 +1499,7 @@ struct ThemeLibraryCSSImportSheet: View {
     let onSave: (String, String, ReaderCSSScope?) -> String?
 
     static var supportedCSSTypes: [UTType] {
-        var types: [UTType] = [.plainText, .text, .sourceCode]
-        if let cssType = UTType(filenameExtension: "css") {
-            types.insert(cssType, at: 0)
-        }
-        return types
+        ExternalStylesImporter.supportedStyleTypes
     }
 
     @State private var name = ""
@@ -1554,19 +1565,24 @@ struct ThemeLibraryCSSImportSheet: View {
                                 guard let url = urls.first else { return }
                                 let scoped = url.startAccessingSecurityScopedResource()
                                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                                if let data = try? Data(contentsOf: url),
-                                   let text = String(data: data, encoding: .utf8) {
-                                    cssText = text
-                                    if name.isEmpty {
-                                        name = url.deletingPathExtension().lastPathComponent
+                                do {
+                                    let data = try Data(contentsOf: url)
+                                    let baseName = url.deletingPathExtension().lastPathComponent
+                                    let entries = try ExternalStylesImporter.parse(data: data, defaultName: baseName)
+                                    if let first = entries.first {
+                                        cssText = entries.count == 1 ? first.css : entries.map(\.css).joined(separator: "\n\n")
+                                        if name.isEmpty { name = baseName }
+                                        if selectedScope == nil, let inferred = first.scope {
+                                            selectedScope = inferred
+                                        }
+                                        errorMsg = nil
                                     }
-                                    errorMsg = nil
-                                } else {
-                                    errorMsg = "无法以 UTF-8 文本读取该 CSS 文件"
+                                } catch {
+                                    errorMsg = error.localizedDescription
                                 }
                             }
                         } label: {
-                            Label("从文件导入 .css", systemImage: "doc.badge.plus")
+                            Label("导入 .css/.styles", systemImage: "doc.badge.plus")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.accent)
                                 .frame(maxWidth: .infinity, minHeight: 40)

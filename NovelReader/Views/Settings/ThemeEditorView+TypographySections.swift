@@ -727,31 +727,31 @@ extension ThemeEditorView {
                 }
             }
 
-            // Direct Import (.css file) + Theme Asset Library Calls (CSS & SVG)
+            // Direct Import (.css / .styles file) + Theme Asset Library Calls (CSS & SVG)
             HStack(spacing: 8) {
                 Button {
                     SystemFilePicker.present(
-                        contentTypes: ThemeLibraryCSSImportSheet.supportedCSSTypes,
+                        contentTypes: ExternalStylesImporter.supportedStyleTypes,
                         allowsMultipleSelection: false
                     ) { urls in
                         guard let url = urls.first else { return }
                         let scoped = url.startAccessingSecurityScopedResource()
                         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        guard let data = try? Data(contentsOf: url),
-                              let text = String(data: data, encoding: .utf8) else {
-                            feedbackNotice = "无法读取该 CSS 文件（仅支持 UTF-8 文本）"
-                            return
+                        do {
+                            let data = try Data(contentsOf: url)
+                            let baseName = url.deletingPathExtension().lastPathComponent
+                            let entries = try ExternalStylesImporter.parse(data: data, defaultName: baseName)
+                            let chosen = ExternalStylesImporter.pickBestCSS(from: entries, for: scope)
+                            cssBinding.wrappedValue = chosen
+                            feedbackNotice = entries.count > 1
+                                ? "已解析「\(url.lastPathComponent)」（共 \(entries.count) 组规则）并匹配填入\(title)"
+                                : "已导入「\(url.lastPathComponent)」至\(title)"
+                        } catch {
+                            feedbackNotice = error.localizedDescription
                         }
-                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else {
-                            feedbackNotice = "所选 CSS 文件内容为空"
-                            return
-                        }
-                        cssBinding.wrappedValue = trimmed
-                        feedbackNotice = "已导入「\(url.lastPathComponent)」至\(title)"
                     }
                 } label: {
-                    Label("导入 .css", systemImage: "doc.badge.plus")
+                    Label("导入样式", systemImage: "doc.badge.plus")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(editorChromePalette.accent)
                         .frame(maxWidth: .infinity, minHeight: 36)
@@ -829,7 +829,7 @@ extension ThemeEditorView {
                 }
             }
 
-            // Quick CSS snippets + Copy / Clear + Done Keyboard Button
+            // Quick CSS snippets + Format / Strip Comments + Copy / Clear + Done Keyboard Button
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if isCodeEditorFocused {
@@ -858,6 +858,28 @@ extension ThemeEditorView {
                     }
 
                     if hasCustom {
+                        Button("格式化") {
+                            cssBinding.wrappedValue = ReaderCSSStyleSheet.formatCSS(currentText)
+                            feedbackNotice = "已自动缩进并格式化 CSS"
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(editorChromePalette.cardElevated, in: Capsule())
+                        .buttonStyle(.plain)
+
+                        Button("去注释") {
+                            cssBinding.wrappedValue = ReaderCSSStyleSheet.stripCommentsAndCompact(currentText)
+                            feedbackNotice = "已移除注释并整理 CSS"
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(editorChromePalette.cardElevated, in: Capsule())
+                        .buttonStyle(.plain)
+
                         Button("存入素材库") {
                             let themeName = session.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                             let assetName = themeName.isEmpty ? title : "\(themeName) · \(title)"
@@ -906,7 +928,29 @@ extension ThemeEditorView {
                 }
             }
 
-            // Live Parser Diagnostics Bar
+            // CSS Variable Quick Bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    Text("变量")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(editorChromePalette.inkMuted)
+                    ForEach(ReaderCSSStyleSheet.commonVariableChips, id: \.label) { chip in
+                        Button(chip.label) {
+                            let sep = currentText.isEmpty || currentText.hasSuffix("\n") || currentText.hasSuffix(" ") ? "" : " "
+                            cssBinding.wrappedValue = currentText + sep + chip.code
+                        }
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(editorChromePalette.cardElevated, in: Capsule())
+                        .overlay(Capsule().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.5))
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Live Parser Diagnostics Bar with Line Excerpts
             if let parsed {
                 if parsed.diagnostics.isEmpty {
                     HStack(spacing: 5) {
@@ -918,16 +962,36 @@ extension ThemeEditorView {
                             .foregroundStyle(editorChromePalette.inkMuted)
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(parsed.diagnostics.prefix(3)) { diag in
-                            HStack(spacing: 5) {
-                                Image(systemName: diag.severity == .error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(diag.severity == .error ? editorChromePalette.destructiveInk : editorChromePalette.accent)
-                                Text("第 \(diag.line) 行：\(diag.message)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(editorChromePalette.inkPrimary)
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(parsed.diagnostics.prefix(4)) { diag in
+                            let excerpt = ReaderCSSStyleSheet.lineExcerpt(in: currentText, line: diag.line)
+                            Button {
+                                if let excerpt {
+                                    UIPasteboard.general.string = excerpt
+                                    feedbackNotice = "已复制第 \(diag.line) 行源码以便定位修改"
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: diag.severity == .error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(diag.severity == .error ? editorChromePalette.destructiveInk : editorChromePalette.accent)
+                                        Text("第 \(diag.line) 行：\(diag.message)")
+                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(editorChromePalette.inkPrimary)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    if let excerpt {
+                                        Text(excerpt)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(editorChromePalette.inkMuted)
+                                            .lineLimit(1)
+                                            .padding(.leading, 18)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(8)
@@ -1092,6 +1156,8 @@ extension ThemeEditorView {
             .padding(12)
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
+            savedIconPacksCard
+
             ForEach(ThemeIconGroup.allCases) { group in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(group.rawValue)
@@ -1147,6 +1213,110 @@ extension ThemeEditorView {
                 }
             }
         }
+    }
+
+    private var savedIconPacksCard: some View {
+        let packStore = ThemeIconPackStore.shared
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("全局图标套装（保存 / 套用 / ZIP 导入）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    guard !session.draft.iconOverrides.isEmpty else {
+                        feedbackNotice = "当前尚未自定义任何图标，请先修改或导入后再保存套装"
+                        return
+                    }
+                    let themeName = session.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let saved = packStore.savePack(
+                        name: themeName.isEmpty ? "我的图标套装" : "\(themeName) 图标组",
+                        overrides: session.draft.iconOverrides
+                    )
+                    feedbackNotice = "已保存图标套装「\(saved.name)」（含 \(saved.overrides.count) 枚图标）"
+                } label: {
+                    Label("存为套装", systemImage: "tray.and.arrow.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(editorChromePalette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    SystemFilePicker.present(
+                        contentTypes: ThemeIconPackStore.supportedZipTypes,
+                        allowsMultipleSelection: false
+                    ) { urls in
+                        guard let url = urls.first else { return }
+                        do {
+                            let summary = try packStore.importZipIconPack(from: url, assetStore: themeManager.assetStore)
+                            for (k, v) in summary.pack.overrides {
+                                session.draft.iconOverrides[k] = v
+                            }
+                            feedbackNotice = "已从 ZIP 匹配导入 \(summary.matchedCount) 枚图标并存为「\(summary.pack.name)」"
+                        } catch {
+                            feedbackNotice = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    Label("ZIP 批量导入", systemImage: "doc.zipper")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.7)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !packStore.packs.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(packStore.packs) { savedPack in
+                            Button {
+                                session.draft.iconOverrides = savedPack.overrides
+                                feedbackNotice = "已套用图标套装「\(savedPack.name)」（\(savedPack.overrides.count) 枚）"
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "square.grid.2x2.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(editorChromePalette.accent)
+                                    Text(savedPack.name)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(editorChromePalette.inkPrimary)
+                                        .lineLimit(1)
+                                    Text("\(savedPack.overrides.count)")
+                                        .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(editorChromePalette.inkMuted)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(editorChromePalette.cardElevated, in: Capsule())
+                                .overlay(Capsule().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.6))
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    packStore.deletePack(id: savedPack.id)
+                                    feedbackNotice = "已删除图标套装「\(savedPack.name)」"
+                                } label: {
+                                    Label("删除套装", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func iconOverrideSubtitle(for slot: ThemeIconSlot) -> String {

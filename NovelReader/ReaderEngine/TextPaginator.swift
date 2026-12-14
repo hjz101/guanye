@@ -1195,6 +1195,21 @@ enum TextPaginator {
                 nextOffset = blockRange.location
             }
         }
+        // 防止场景分隔线（如「—— 三日后 ——」）孤悬在页底，将其顺移到下一页顶部引领新场景。
+        if nextOffset < totalLength,
+           nextOffset > startOffset,
+           (attributedText.attribute(.novelImmersiveBlockKind, at: nextOffset - 1, effectiveRange: nil) as? String) == "transition" {
+            var transRange = NSRange(location: 0, length: 0)
+            _ = attributedText.attribute(
+                .novelImmersiveBlockKind,
+                at: nextOffset - 1,
+                longestEffectiveRange: &transRange,
+                in: NSRange(location: startOffset, length: nextOffset - startOffset)
+            )
+            if transRange.location > startOffset {
+                nextOffset = transRange.location
+            }
+        }
         return nextOffset
     }
 
@@ -1299,16 +1314,24 @@ enum TextPaginator {
             && title.topSpacing >= 0 && title.bottomSpacing >= 0
     }
 
-    /// Maps a saved character offset back to the page containing it after re-pagination.
+    /// Maps a saved character offset back to the page containing it after re-pagination (O(log N)).
     static func pageIndex(forCharOffset offset: Int, in slices: [PageSlice]) -> Int {
         guard !slices.isEmpty else { return 0 }
         let clampedOffset = max(0, offset)
-        for slice in slices {
-            if clampedOffset >= slice.range.location && clampedOffset < NSMaxRange(slice.range) {
+        var low = 0
+        var high = slices.count - 1
+        while low <= high {
+            let mid = (low + high) / 2
+            let slice = slices[mid]
+            if clampedOffset < slice.range.location {
+                high = mid - 1
+            } else if clampedOffset >= NSMaxRange(slice.range) {
+                low = mid + 1
+            } else {
                 return slice.pageIndex
             }
         }
-        return slices.count - 1
+        return clampedOffset < slices[0].range.location ? slices[0].pageIndex : slices[slices.count - 1].pageIndex
     }
 
     private static let dialogueRegex = try? NSRegularExpression(

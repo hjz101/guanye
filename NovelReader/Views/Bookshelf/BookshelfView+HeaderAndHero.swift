@@ -192,9 +192,14 @@ extension BookshelfView {
                             .font(.system(size: 9, weight: .bold))
                     }
                     .foregroundStyle(selectedGroup != "全部" || selectedMediaFilter != nil ? palette.accent : palette.inkSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(palette.cardElevated, in: Capsule())
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .liquidGlassSurface(
+                        palette,
+                        in: Capsule(),
+                        interactive: true,
+                        tintOverride: (selectedGroup != "全部" || selectedMediaFilter != nil) ? palette.accent.opacity(0.12) : nil
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -368,6 +373,7 @@ extension BookshelfView {
     var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(palette.inkMuted)
             TextField("搜索书名或作者...", text: $searchText)
                 .textInputAutocapitalization(.never)
@@ -380,9 +386,8 @@ extension BookshelfView {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.8))
+        .padding(.vertical, 11)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     // MARK: - Slim Atmospheric "Continue Reading" Ribbon
@@ -403,6 +408,7 @@ extension BookshelfView {
         return HStack(spacing: 14) {
             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 8)
                 .frame(width: 56, height: 78)
+                .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
                 .matchedTransitionSource(id: "hero-\(book.id)", in: shelfNamespace)
 
             VStack(alignment: .leading, spacing: 5) {
@@ -414,12 +420,15 @@ extension BookshelfView {
                     Spacer(minLength: 4)
                     Text("\(Int(book.readingProgress * 100))%")
                         .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(heroInk.opacity(0.82))
+                        .foregroundStyle(heroInk.opacity(0.86))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(heroHighlight.opacity(0.14), in: Capsule())
                 }
 
                 Text(currentChapterTitle)
                     .font(.caption)
-                    .foregroundStyle(heroInk.opacity(0.78))
+                    .foregroundStyle(heroInk.opacity(0.80))
                     .lineLimit(1)
 
                 GeometryReader { geo in
@@ -439,7 +448,16 @@ extension BookshelfView {
                 .foregroundStyle(heroInk)
                 .frame(width: 38, height: 38)
                 .background(heroHighlight.opacity(0.18), in: Circle())
-                .overlay(Circle().strokeBorder(heroHighlight.opacity(0.28), lineWidth: 0.6))
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(
+                            colors: [heroHighlight.opacity(0.45), heroHighlight.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+                )
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -451,6 +469,17 @@ extension BookshelfView {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [heroHighlight.opacity(0.32), heroHighlight.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.8
+                        )
                 )
                 .shadow(color: palette.shelfShadow, radius: 14, y: 6)
         }

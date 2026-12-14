@@ -48,16 +48,113 @@ extension ReaderViewModel {
                 chapterCount: self.chapters.count,
                 preloadCount: self.settings.chapterPreloadCount
             )
-            for idx in targets {
-                guard !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
+            let pendingTargets: [(index: Int, chapterID: UUID, meta: ChapterMeta)] = targets.compactMap { idx in
+                guard self.chapters.indices.contains(idx) else { return nil }
                 let ch = self.chapters[idx]
-                if ch.cachedContent?.isEmpty != false {
-                    _ = try? await self.resolveStructuredContent(for: ch)
-                }
+                guard ch.cachedContent?.isEmpty != false else { return nil }
+                return (idx, ch.id, ch.meta)
+            }
+            guard !pendingTargets.isEmpty else { return }
+
+            let descriptor = BookDescriptor(book: self.book)
+            let sourceType = self.book.sourceType
+            let apiSnapshot = self.apiConfigSnapshot
+            let resolvedLegadoSource: LegadoBookSource? = {
+                guard sourceType == .legadoSource else { return nil }
+                let sourceURL = self.book.sourceIdentifier
+                let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+                return (try? self.modelContext.fetch(query).first)?.parsedSource
+            }()
+            if sourceType == .legadoSource && resolvedLegadoSource == nil { return }
+
+            let capturedSourceGeneration = self.sourceGeneration
+            let capturedDirectoryGeneration = self.directoryGeneration
+            var unsavedWrites = 0
+
+            // 2a. Prioritize the immediate next chapter (`index + 1`) first so cross-chapter page turn is instant
+            let immediateNext = pendingTargets.first(where: { $0.index == index + 1 })
+            let remainingTargets = pendingTargets.filter { $0.index != index + 1 }
+
+            if let first = immediateNext {
                 guard !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
-                if idx == index + 1 {
-                    await self.refreshAdjacentPagePreview(forChapterIndex: idx, isNext: true)
+                if let parsed = try? await Self.fetchRemoteStructuredChapter(
+                    sourceType: sourceType,
+                    descriptor: descriptor,
+                    meta: first.meta,
+                    apiSnapshot: apiSnapshot,
+                    legadoSource: resolvedLegadoSource
+                ), !parsed.plainText.isEmpty,
+                   !Task.isCancelled, self.canContinue(privacyGeneration: generation),
+                   self.chapters.indices.contains(first.index),
+                   self.chapters[first.index].id == first.chapterID,
+                   self.isCurrentChapterRequest(
+                    chapterID: first.chapterID,
+                    meta: first.meta,
+                    sourceGeneration: capturedSourceGeneration,
+                    directoryGeneration: capturedDirectoryGeneration
+                   ) {
+                    let ch = self.chapters[first.index]
+                    ch.cachedContent = parsed.plainText
+                    ch.cachedCommentsJSON = self.encodeCommentsJSON(parsed.comments)
+                    try? self.modelContext.save()
+                    await self.refreshAdjacentPagePreview(forChapterIndex: first.index, isNext: true)
                 }
+            }
+
+            // 2b. Fetch remaining preload chapters with bounded 3-way concurrency and a single batched SwiftData save
+            guard !remainingTargets.isEmpty, !Task.isCancelled, self.canContinue(privacyGeneration: generation) else { return }
+            let maxPreloadConcurrency = 3
+            var cursor = 0
+            await withTaskGroup(of: (Int, UUID, ChapterMeta, ParsedStructuredChapter?).self) { group in
+                func enqueueNext() {
+                    guard cursor < remainingTargets.count else { return }
+                    let work = remainingTargets[cursor]
+                    cursor += 1
+                    group.addTask {
+                        let parsed = try? await Self.fetchRemoteStructuredChapter(
+                            sourceType: sourceType,
+                            descriptor: descriptor,
+                            meta: work.meta,
+                            apiSnapshot: apiSnapshot,
+                            legadoSource: resolvedLegadoSource
+                        )
+                        return (work.index, work.chapterID, work.meta, parsed)
+                    }
+                }
+
+                for _ in 0..<min(maxPreloadConcurrency, remainingTargets.count) {
+                    enqueueNext()
+                }
+
+                for await (idx, chapterID, meta, parsed) in group {
+                    guard !Task.isCancelled, self.canContinue(privacyGeneration: generation),
+                          self.sourceGeneration == capturedSourceGeneration,
+                          self.directoryGeneration == capturedDirectoryGeneration else {
+                        group.cancelAll()
+                        break
+                    }
+                    if let parsed, !parsed.plainText.isEmpty,
+                       self.chapters.indices.contains(idx),
+                       self.chapters[idx].id == chapterID,
+                       self.isCurrentChapterRequest(
+                        chapterID: chapterID,
+                        meta: meta,
+                        sourceGeneration: capturedSourceGeneration,
+                        directoryGeneration: capturedDirectoryGeneration
+                       ) {
+                        let ch = self.chapters[idx]
+                        ch.cachedContent = parsed.plainText
+                        ch.cachedCommentsJSON = self.encodeCommentsJSON(parsed.comments)
+                        unsavedWrites += 1
+                    }
+                    enqueueNext()
+                }
+            }
+
+            if unsavedWrites > 0, !Task.isCancelled, self.canContinue(privacyGeneration: generation),
+               self.sourceGeneration == capturedSourceGeneration,
+               self.directoryGeneration == capturedDirectoryGeneration {
+                try? self.modelContext.save()
             }
         }
     }

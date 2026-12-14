@@ -470,70 +470,95 @@ struct LegadoProvider: BookContentProvider, Sendable {
             return (chapters, extractedBookInfo)
         }
 
-        // 分页目录：对每页响应重新求值 `nextTocUrl`（相对于该页重定向后的实际 URL）并合并章节，
-        // 任一页失败或超过页数上限都视为未完整取回并抛错，避免把残缺目录当成全本写进书架。
+        // 分页目录：对每页响应重新求值 `nextTocUrl`（相对于该页重定向后的实际 URL）并合并章节；
+        // 当书源一次返回多页地址时以 4 路并发拉取并按页序保序合并；任一页失败或超过页数上限都视为未完整取回并抛错。
         let maxTocPages = 20
+        let maxTocConcurrency = 4
         var merged = chapters
         var knownChapterURLs = Set(chapters.map(\.url).filter { !$0.isEmpty })
         var visitedPages: Set<String> = [finalURL]
-        var currentEngine = tocEngine
         var pageCount = 1
         var pendingPages = Self.resolvePageURLs(
-            try await currentEngine.evaluateStringAsync(rule: nextRule, in: htmlBody),
-            baseURL: currentEngine.baseUrl
+            try await tocEngine.evaluateStringAsync(rule: nextRule, in: htmlBody),
+            baseURL: tocEngine.baseUrl
         )
 
         while !pendingPages.isEmpty {
-            let nextURL = pendingPages.removeFirst()
-            // 已请求过的页说明书源 next 规则自环，跳过防死循环
-            guard visitedPages.insert(nextURL).inserted else { continue }
-            guard pageCount < maxTocPages else {
-                throw BookProviderError.parseError("目录分页超过 \(maxTocPages) 页上限（已取 \(merged.count) 章），未完整取回")
+            var wave: [(pageNumber: Int, url: String)] = []
+            while !pendingPages.isEmpty && wave.count < maxTocConcurrency {
+                let nextURL = pendingPages.removeFirst()
+                // 已请求过的页说明书源 next 规则自环，跳过防死循环
+                guard visitedPages.insert(nextURL).inserted else { continue }
+                guard pageCount < maxTocPages else {
+                    throw BookProviderError.parseError("目录分页超过 \(maxTocPages) 页上限（已取 \(merged.count) 章），未完整取回")
+                }
+                pageCount += 1
+                wave.append((pageNumber: pageCount, url: nextURL))
             }
+            guard !wave.isEmpty else { continue }
             try Task.checkCancellation()
-            pageCount += 1
 
-            let pageResp: LegadoHTTPResponse
-            do {
-                pageResp = try await LegadoNetwork.fetch(
-                    urlSpec: nextURL,
-                    baseUrl: source.bookSourceUrl,
-                    sourceHeaderJSON: resolvedHeader,
-                    store: store,
-                    session: session,
-                    sourceKey: source.bookSourceUrl,
-                    enabledCookieJar: source.enabledCookieJar
-                )
-            } catch {
-                if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-                throw BookProviderError.parseError("目录第 \(pageCount) 页获取失败，未完整取回：\(error.localizedDescription)")
+            let capturedSource = source
+            let capturedStore = store
+            let capturedSession = session
+            let waveResults: [(order: Int, chapters: [ChapterMeta], nextURLs: [String])] = try await withThrowingTaskGroup(
+                of: (Int, [ChapterMeta], [String]).self
+            ) { group in
+                for (order, item) in wave.enumerated() {
+                    group.addTask {
+                        let pageResp: LegadoHTTPResponse
+                        do {
+                            pageResp = try await LegadoNetwork.fetch(
+                                urlSpec: item.url,
+                                baseUrl: capturedSource.bookSourceUrl,
+                                sourceHeaderJSON: resolvedHeader,
+                                store: capturedStore,
+                                session: capturedSession,
+                                sourceKey: capturedSource.bookSourceUrl,
+                                enabledCookieJar: capturedSource.enabledCookieJar
+                            )
+                        } catch {
+                            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                            throw BookProviderError.parseError("目录第 \(item.pageNumber) 页获取失败，未完整取回：\(error.localizedDescription)")
+                        }
+                        let pageEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
+                            source: capturedSource,
+                            baseUrl: pageResp.finalURL,
+                            book: bookSnapshot,
+                            resolvedHeaderJSON: resolvedHeader,
+                            varBag: varBag,
+                            store: capturedStore,
+                            session: capturedSession
+                        ))
+                        let pageChapters = try await pageEngine.extractChapterMetasAsync(
+                            listRule: ruleToc.chapterList,
+                            nameRule: ruleToc.chapterName,
+                            urlRule: ruleToc.chapterUrl,
+                            isVolumeRule: ruleToc.isVolume,
+                            in: pageResp.body,
+                            fallbackURL: pageResp.finalURL
+                        )
+                        let discoveredNext = Self.resolvePageURLs(
+                            try await pageEngine.evaluateStringAsync(rule: nextRule, in: pageResp.body),
+                            baseURL: pageEngine.baseUrl
+                        )
+                        return (order, pageChapters, discoveredNext)
+                    }
+                }
+                var collected: [(Int, [ChapterMeta], [String])] = []
+                collected.reserveCapacity(wave.count)
+                for try await result in group {
+                    collected.append(result)
+                }
+                return collected.sorted { $0.0 < $1.0 }
             }
 
-            currentEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
-                source: source,
-                baseUrl: pageResp.finalURL,
-                book: bookSnapshot,
-                resolvedHeaderJSON: resolvedHeader,
-                varBag: varBag,
-                store: store,
-                session: session
-            ))
-            let pageChapters = try await currentEngine.extractChapterMetasAsync(
-                listRule: ruleToc.chapterList,
-                nameRule: ruleToc.chapterName,
-                urlRule: ruleToc.chapterUrl,
-                isVolumeRule: ruleToc.isVolume,
-                in: pageResp.body,
-                fallbackURL: pageResp.finalURL
-            )
-            for chapter in pageChapters where chapter.url.isEmpty || knownChapterURLs.insert(chapter.url).inserted {
-                merged.append(ChapterMeta(index: merged.count, title: chapter.title, url: chapter.url))
+            for item in waveResults {
+                for chapter in item.chapters where chapter.url.isEmpty || knownChapterURLs.insert(chapter.url).inserted {
+                    merged.append(ChapterMeta(index: merged.count, title: chapter.title, url: chapter.url))
+                }
+                pendingPages += item.nextURLs
             }
-
-            pendingPages += Self.resolvePageURLs(
-                try await currentEngine.evaluateStringAsync(rule: nextRule, in: pageResp.body),
-                baseURL: currentEngine.baseUrl
-            )
         }
 
         return (merged, extractedBookInfo)

@@ -23,7 +23,8 @@ struct ReadingJournalHeroRingCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 18) {
+        let reachedGoal = goalMinutes > 0 && todayMinutes >= goalMinutes
+        return HStack(spacing: 18) {
             ZStack {
                 Circle()
                     .stroke(palette.inkPrimary.opacity(0.08), lineWidth: 9)
@@ -37,6 +38,7 @@ struct ReadingJournalHeroRingCard: View {
                         style: StrokeStyle(lineWidth: 9, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
+                    .shadow(color: palette.accent.opacity(reachedGoal ? 0.30 : 0.14), radius: 5, y: 2)
                     .animation(.spring(response: 0.45, dampingFraction: 0.85), value: progress)
 
                 VStack(spacing: 1) {
@@ -51,16 +53,26 @@ struct ReadingJournalHeroRingCard: View {
             .frame(width: 82, height: 82)
 
             VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("连续打卡 \(streakDays) 天 · 累计 \(totalText)")
                         .font(.subheadline.weight(.semibold).monospacedDigit())
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
 
-                    Text(goalMinutes > 0 ? "今日目标 \(todayMinutes) / \(goalMinutes) 分钟" : "保持每日翻页习惯")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(palette.inkMuted)
+                    HStack(spacing: 6) {
+                        Text(goalMinutes > 0 ? "今日目标 \(todayMinutes) / \(goalMinutes) 分钟" : "保持每日翻页习惯")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                        if reachedGoal {
+                            Label("已达标", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                    }
                 }
 
                 Button(action: onOpenMonthlyReport) {
@@ -222,7 +234,7 @@ struct ReadingJournalCalendarDiaryCard: View {
                     .buttonStyle(.plain)
                 }
 
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) { monthOffset -= 1 }
                     } label: {
@@ -230,7 +242,7 @@ struct ReadingJournalCalendarDiaryCard: View {
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(palette.inkSecondary)
                             .frame(width: 28, height: 28)
-                            .background(palette.cardElevated, in: Circle())
+                            .liquidGlassSurface(palette, in: Circle(), interactive: true)
                     }
                     .buttonStyle(.plain)
 
@@ -243,7 +255,7 @@ struct ReadingJournalCalendarDiaryCard: View {
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(monthOffset < 0 ? palette.inkSecondary : palette.inkMuted.opacity(0.35))
                             .frame(width: 28, height: 28)
-                            .background(palette.cardElevated, in: Circle())
+                            .liquidGlassSurface(palette, in: Circle(), interactive: monthOffset < 0)
                     }
                     .buttonStyle(.plain)
                     .disabled(monthOffset >= 0)
@@ -438,14 +450,21 @@ struct ReadingUnifiedHeatmapCard: View {
                     ForEach(Mode.allCases) { tab in
                         let selected = (mode == tab)
                         Button {
-                            withAnimation(.easeInOut(duration: 0.16)) { mode = tab }
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) { mode = tab }
                         } label: {
                             Text(tab.rawValue)
                                 .font(.system(size: 11, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
-                                .background(selected ? palette.cardSurface : .clear, in: Capsule())
+                                .background {
+                                    if selected {
+                                        Capsule()
+                                            .fill(palette.cardSurface)
+                                            .overlay(Capsule().strokeBorder(palette.cardBorder.opacity(0.75), lineWidth: 0.6))
+                                            .shadow(color: palette.shelfShadow.opacity(0.45), radius: 3, y: 1)
+                                    }
+                                }
                         }
                         .buttonStyle(.plain)
                     }

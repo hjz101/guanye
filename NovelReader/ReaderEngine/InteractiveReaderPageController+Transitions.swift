@@ -376,11 +376,17 @@ extension InteractiveReaderPageContainerController {
         }
         let elapsed = max(0, link.timestamp - transition.animStartTime)
         let t = min(max(elapsed / transition.animDuration, 0), 1)
-        // Ease-in-out so the page visibly accelerates away and settles into rest; a pure ease-out
-        // front-loads almost all motion into the first frames and reads as an instant switch.
-        let eased = t < 0.5
-            ? 4 * t * t * t
-            : 1 - pow(-2 * t + 2, 3) / 2
+        // 手势拖拽松手时页面已有初速度，采用三次 ease-out 自然减速滑停；
+        // 点击触发的整页翻页（animStartProgress ≈ 0）保持 ease-in-out 平滑起止。
+        let eased: Double
+        if transition.animStartProgress > 0.01 {
+            let inv = 1.0 - t
+            eased = 1.0 - inv * inv * inv
+        } else {
+            eased = t < 0.5
+                ? 4 * t * t * t
+                : 1 - pow(-2 * t + 2, 3) / 2
+        }
         let currentP = transition.animStartProgress + (transition.animTargetProgress - transition.animStartProgress) * CGFloat(eased)
         transition.progress = currentP
         activeTransition = transition

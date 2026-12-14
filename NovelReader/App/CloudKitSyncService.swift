@@ -6,8 +6,8 @@ import SwiftData
 
 /// Incremental iCloud (CloudKit Private Database) sync for bookshelf reading progress,
 /// shelf groups, pinned flags, and reading status.
-/// Safely checks iCloud account availability at runtime so sideloaded / unsigned builds
-/// degrade gracefully without crashing.
+/// Verifies actual binary CloudKit entitlements before ever touching `CKContainer.default()`,
+/// so unsigned / sideloaded / personal-team builds degrade gracefully without throwing `CKException`.
 @Observable
 @MainActor
 final class CloudKitSyncService {
@@ -22,8 +22,18 @@ final class CloudKitSyncService {
     private let defaults: UserDefaults
     private static let recordType = "GuanyeBookProgress"
 
+    /// Cached once per launch by inspecting the running binary's embedded code-signature entitlements.
+    let hasCloudKitEntitlement: Bool
+
     var isEnabled: Bool {
-        didSet { defaults.set(isEnabled, forKey: Keys.enabled) }
+        didSet {
+            let clamped = hasCloudKitEntitlement ? isEnabled : false
+            if isEnabled != clamped {
+                isEnabled = clamped
+                return
+            }
+            defaults.set(isEnabled, forKey: Keys.enabled)
+        }
     }
     private(set) var isSyncing = false
     private(set) var accountStatusText = "未检测"
@@ -34,7 +44,13 @@ final class CloudKitSyncService {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
+        let entitled = Self.detectCloudKitEntitlement()
+        self.hasCloudKitEntitlement = entitled
+        let storedEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
+        self.isEnabled = entitled ? storedEnabled : false
+        if !entitled {
+            self.accountStatusText = "当前安装包未包含 iCloud CloudKit 权限"
+        }
         if let ts = defaults.object(forKey: Keys.lastSyncAt) as? Double, ts > 0 {
             self.lastSyncAt = Date(timeIntervalSince1970: ts)
         }
@@ -42,11 +58,16 @@ final class CloudKitSyncService {
     }
 
     /// Checks whether iCloud private database is available in the current signing environment.
+    /// Never invokes `CKContainer.default()` unless `hasCloudKitEntitlement` is verified true.
     func refreshAccountStatus() async {
-        // Unsigned builds without iCloud entitlements may lack ubiquityIdentityToken.
+        guard hasCloudKitEntitlement else {
+            isAccountAvailable = false
+            accountStatusText = "当前安装包未包含 iCloud CloudKit 权限"
+            return
+        }
         guard FileManager.default.ubiquityIdentityToken != nil else {
             isAccountAvailable = false
-            accountStatusText = "当前签名环境未开启 iCloud 权限或未登录"
+            accountStatusText = "设备未登录 iCloud 或未开启云盘权限"
             return
         }
         do {
@@ -74,6 +95,7 @@ final class CloudKitSyncService {
         } catch {
             isAccountAvailable = false
             accountStatusText = "iCloud 不可用（\(error.localizedDescription)）"
+            AppDiagnosticLog.shared.warn(.sync, accountStatusText)
         }
     }
 
@@ -89,6 +111,14 @@ final class CloudKitSyncService {
     /// and pushes locally newer progress to iCloud Private Database.
     func syncNow(modelContext: ModelContext) async {
         guard !isSyncing else { return }
+        guard hasCloudKitEntitlement else {
+            isAccountAvailable = false
+            accountStatusText = "当前安装包未包含 iCloud CloudKit 权限"
+            lastMessage = "自签或未签名安装包不支持 CloudKit，请改用 WebDAV 云备份。"
+            AppDiagnosticLog.shared.warn(.sync, "iCloud 同步跳过：当前签名缺少 CloudKit Entitlement")
+            return
+        }
+
         isSyncing = true
         defer { isSyncing = false }
 
@@ -197,5 +227,131 @@ final class CloudKitSyncService {
         record["shelfGroup"] = book.shelfGroup as CKRecordValue
         record["isPinned"] = Int64(book.isPinned ? 1 : 0) as CKRecordValue
         record["lastReadAt"] = book.lastReadAt as CKRecordValue
+    }
+
+    // MARK: - Runtime Entitlement Verification (Fail-Closed)
+
+    /// Inspects the running binary's embedded code-signature entitlements (and `embedded.mobileprovision` fallback)
+    /// to confirm both `com.apple.developer.icloud-services` (CloudKit) and `com.apple.developer.icloud-container-identifiers`
+    /// are present. Prevents uncaught `CKException` crashes on unsigned or sideloaded builds.
+    nonisolated static func detectCloudKitEntitlement() -> Bool {
+        if let entitlements = readEntitlementsFromExecutable() {
+            return entitlementsSupportCloudKit(entitlements)
+        }
+        if let entitlements = readEntitlementsFromMobileProvision() {
+            return entitlementsSupportCloudKit(entitlements)
+        }
+        return false
+    }
+
+    nonisolated static func entitlementsSupportCloudKit(_ entitlements: [String: Any]) -> Bool {
+        let services = entitlements["com.apple.developer.icloud-services"] as? [String] ?? []
+        let hasCloudKitService = services.contains { $0.localizedCaseInsensitiveContains("CloudKit") }
+        let containers = entitlements["com.apple.developer.icloud-container-identifiers"] as? [String] ?? []
+        let hasValidContainer = containers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return hasCloudKitService && hasValidContainer
+    }
+
+    private nonisolated static func readEntitlementsFromExecutable() -> [String: Any]? {
+        guard let execURL = Bundle.main.executableURL,
+              let handle = try? FileHandle(forReadingFrom: execURL) else {
+            return nil
+        }
+        defer { try? handle.close() }
+
+        guard let headerData = try? handle.read(upToCount: 32),
+              headerData.count == 32 else {
+            return nil
+        }
+        let magic = readUInt32LE(headerData, at: 0)
+        // MH_MAGIC_64 = 0xfeedfacf
+        guard magic == 0xfeed_facf else { return nil }
+        let ncmds = Int(readUInt32LE(headerData, at: 16))
+        let sizeofcmds = Int(readUInt32LE(headerData, at: 20))
+        guard ncmds > 0, sizeofcmds > 0, sizeofcmds < 2_000_000 else { return nil }
+
+        guard let cmdsData = try? handle.read(upToCount: sizeofcmds),
+              cmdsData.count == sizeofcmds else {
+            return nil
+        }
+
+        var cursor = 0
+        var sigOffset: UInt32 = 0
+        var sigSize: UInt32 = 0
+        for _ in 0..<ncmds {
+            guard cursor + 8 <= cmdsData.count else { break }
+            let cmd = readUInt32LE(cmdsData, at: cursor)
+            let cmdSize = Int(readUInt32LE(cmdsData, at: cursor + 4))
+            guard cmdSize >= 8, cursor + cmdSize <= cmdsData.count else { break }
+            // LC_CODE_SIGNATURE = 0x1d
+            if cmd == 0x1d, cmdSize >= 16 {
+                sigOffset = readUInt32LE(cmdsData, at: cursor + 8)
+                sigSize = readUInt32LE(cmdsData, at: cursor + 12)
+                break
+            }
+            cursor += cmdSize
+        }
+
+        guard sigOffset > 0, sigSize >= 12, sigSize < 16_000_000 else { return nil }
+        do {
+            try handle.seek(toOffset: UInt64(sigOffset))
+            guard let sigData = try handle.read(upToCount: Int(sigSize)),
+                  sigData.count >= 12 else {
+                return nil
+            }
+            // CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0 (Big-Endian)
+            guard readUInt32BE(sigData, at: 0) == 0xfade_0cc0 else { return nil }
+            let count = Int(readUInt32BE(sigData, at: 8))
+            guard count > 0, count < 256, 12 + count * 8 <= sigData.count else { return nil }
+
+            for i in 0..<count {
+                let entryOffset = 12 + i * 8
+                let blobOffset = Int(readUInt32BE(sigData, at: entryOffset + 4))
+                guard blobOffset >= 0, blobOffset + 8 <= sigData.count else { continue }
+                let blobMagic = readUInt32BE(sigData, at: blobOffset)
+                let blobLength = Int(readUInt32BE(sigData, at: blobOffset + 4))
+                // CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xfade7171
+                if blobMagic == 0xfade_7171, blobLength > 8, blobOffset + blobLength <= sigData.count {
+                    let plistData = sigData.subdata(in: (blobOffset + 8)..<(blobOffset + blobLength))
+                    if let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any] {
+                        return plist
+                    }
+                }
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
+    private nonisolated static func readEntitlementsFromMobileProvision() -> [String: Any]? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url),
+              let startRange = raw.range(of: Data("<plist".utf8)),
+              let endRange = raw.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<raw.endIndex) else {
+            return nil
+        }
+        let plistData = raw.subdata(in: startRange.lowerBound..<endRange.upperBound)
+        guard let root = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let entitlements = root["Entitlements"] as? [String: Any] else {
+            return nil
+        }
+        return entitlements
+    }
+
+    private nonisolated static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
+        let b0 = UInt32(data[offset])
+        let b1 = UInt32(data[offset + 1]) << 8
+        let b2 = UInt32(data[offset + 2]) << 16
+        let b3 = UInt32(data[offset + 3]) << 24
+        return b0 | b1 | b2 | b3
+    }
+
+    private nonisolated static func readUInt32BE(_ data: Data, at offset: Int) -> UInt32 {
+        let b0 = UInt32(data[offset]) << 24
+        let b1 = UInt32(data[offset + 1]) << 16
+        let b2 = UInt32(data[offset + 2]) << 8
+        let b3 = UInt32(data[offset + 3])
+        return b0 | b1 | b2 | b3
     }
 }

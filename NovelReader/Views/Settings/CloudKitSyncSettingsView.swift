@@ -45,6 +45,10 @@ struct CloudKitSyncSettingsView: View {
                         Text("上次同步：\(last.formatted(date: .abbreviated, time: .shortened)) · \(syncService.lastSyncedCount) 册")
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
+                    } else if !syncService.hasCloudKitEntitlement {
+                        Text("未签名 / 自签安装包无法启用 Apple CloudKit 容器，已安全降级为本地模式")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
                     } else {
                         Text("通过你的私有 iCloud 数据库增量同步进度与分组")
                             .font(.caption)
@@ -63,21 +67,34 @@ struct CloudKitSyncSettingsView: View {
                     .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            Button {
-                Task { await syncService.syncNow(modelContext: modelContext) }
-            } label: {
-                HStack(spacing: 8) {
-                    if syncService.isSyncing {
-                        ProgressView().tint(palette.primaryButtonFg)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath.icloud")
+            if syncService.hasCloudKitEntitlement {
+                Button {
+                    Task { await syncService.syncNow(modelContext: modelContext) }
+                } label: {
+                    HStack(spacing: 8) {
+                        if syncService.isSyncing {
+                            ProgressView().tint(palette.primaryButtonFg)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath.icloud")
+                        }
+                        Text(syncService.isSyncing ? "正在同步…" : "立即同步")
                     }
-                    Text(syncService.isSyncing ? "正在同步…" : "立即同步")
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                .disabled(syncService.isSyncing || !syncService.isAccountAvailable)
+            } else {
+                NavigationLink {
+                    WebDAVSettingsView()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.badge.icloud")
+                        Text("改用 WebDAV 云备份（支持所有签名）")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
             }
-            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-            .disabled(syncService.isSyncing)
         }
         .padding(16)
         .groupedStudyCard(palette)
@@ -90,12 +107,15 @@ struct CloudKitSyncSettingsView: View {
                     Text("自动后台增量同步")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
-                    Text("返回前台或切换设备时自动合并最新阅读进度、书架分组与置顶状态")
+                    Text(syncService.hasCloudKitEntitlement
+                         ? "返回前台或切换设备时自动合并最新阅读进度、书架分组与置顶状态"
+                         : "需要包含 CloudKit 权限的开发者签名或 App Store 安装包方可开启")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }
             }
             .tint(palette.accent)
+            .disabled(!syncService.hasCloudKitEntitlement)
         }
         .padding(16)
         .groupedStudyCard(palette)

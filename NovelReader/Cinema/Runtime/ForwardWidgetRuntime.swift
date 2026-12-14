@@ -664,7 +664,7 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
             let allowRedirects = (options["allow_redirects"] as? Bool) ?? (options["allowRedirects"] as? Bool) ?? true
 
             // Build final URL including `options.params` query parameters (Axios / ForwardWidget style)
-            var finalURLString = urlString
+            var resolvedURLString = urlString
             if let queryParams, !queryParams.isEmpty, var comps = URLComponents(string: urlString) {
                 var items = comps.queryItems ?? []
                 for (k, v) in queryParams {
@@ -673,9 +673,12 @@ final class ForwardWidgetRuntime: @unchecked Sendable {
                 }
                 comps.queryItems = items
                 if let built = comps.url?.absoluteString {
-                    finalURLString = built
+                    resolvedURLString = built
                 }
             }
+            // Immutable snapshot so the completion handler below never captures a mutable `var`
+            // (Swift 6 `SendableClosureCaptures`).
+            let finalURLString = resolvedURLString
 
             guard let url = URL(string: finalURLString) else {
                 queue.async {

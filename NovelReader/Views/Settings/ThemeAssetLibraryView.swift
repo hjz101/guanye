@@ -343,6 +343,18 @@ struct ThemeAssetLibraryView: View {
                 assetFileSizes = sizes
             }
         }
+        .task(id: "\(selectedFilter.rawValue)_\(themeManager.assetLibraryRevision)") {
+            let filenames = filteredVisibleAssets.compactMap(\.filename).filter { !$0.isEmpty }
+            let pixelSize = (selectedFilter == .icon) ? 144 : 320
+            await ThemeAssetImagePipeline.shared.prefetchThumbnails(
+                filenames: filenames,
+                maxPixelSize: pixelSize,
+                from: themeManager.assetStore
+            )
+        }
+        .onDisappear {
+            Task { await ThemeAssetImagePipeline.shared.cancelPrefetch() }
+        }
     }
 
     // MARK: - Group Expansion & Bucketing Helpers

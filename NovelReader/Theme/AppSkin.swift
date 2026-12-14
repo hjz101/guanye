@@ -1,5 +1,6 @@
 import os
 import SwiftUI
+import UIKit
 
 /// Pure iOS 27 Liquid Glass native skin registry decoupled from business logic.
 enum AppSkinKind: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -139,6 +140,7 @@ struct AppSkinPalette {
     var isDarkAppearance: Bool = false
     var skinKind: AppSkinKind = .pureGlass
     var settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
+    var compiledCardStyle: CompiledCardSurfaceStyle? = nil
 
     var settingsTitleColor: Color {
         if let hex = settingsCard.titleColorHex, let ui = UIColor(hexString: hex) {
@@ -309,6 +311,19 @@ struct AppSkinPalette {
             return hasWallpaper && isDark ? Color.white.opacity(0.70) : base.inkMuted
         }()
 
+        let finalAccent = resolvedAccent ?? base.accent
+        let finalCardOpacity = min(max(pack.chrome.cardOpacity, 0.55), 1.0)
+        let compiledCard = CompiledCardSurfaceStyle.compile(
+            settingsCard: pack.chrome.settingsCard,
+            isDarkAppearance: isDark,
+            accent: finalAccent,
+            inkPrimary: resolvedInkPrimary,
+            inkSecondary: resolvedInkSecondary,
+            cardSurface: resolvedCardSurface,
+            cardBorder: resolvedCardBorder,
+            cardBorderWidth: base.cardBorderWidth,
+            cardOpacity: finalCardOpacity
+        )
         return AppSkinPalette(
             canvasTop: resolvedCanvasTop ?? base.canvasTop,
             canvasBottom: resolvedCanvasBottom ?? base.canvasBottom,
@@ -319,14 +334,14 @@ struct AppSkinPalette {
             inkPrimary: resolvedInkPrimary,
             inkSecondary: resolvedInkSecondary,
             inkMuted: resolvedInkMuted,
-            accent: resolvedAccent ?? base.accent,
-            primaryButtonBg: resolvedAccent ?? base.primaryButtonBg,
+            accent: finalAccent,
+            primaryButtonBg: finalAccent,
             primaryButtonFg: resolvedButtonFg,
             shelfTop: base.shelfTop,
             shelfBottom: base.shelfBottom,
             shelfShadow: base.shelfShadow,
             cardCornerRadius: CGFloat(min(max(pack.chrome.cardCornerRadius, 8), 28)),
-            cardOpacity: min(max(pack.chrome.cardOpacity, 0.55), 1.0),
+            cardOpacity: finalCardOpacity,
             backgroundImageFilename: pack.chrome.backgroundImageFilename,
             darkBackgroundImageFilename: pack.chrome.darkBackgroundImageFilename,
             backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
@@ -338,7 +353,8 @@ struct AppSkinPalette {
             listDensity: pack.chrome.listDensity,
             isDarkAppearance: isDark,
             skinKind: pack.baseSkin,
-            settingsCard: pack.chrome.settingsCard
+            settingsCard: pack.chrome.settingsCard,
+            compiledCardStyle: compiledCard
         )
     }
 

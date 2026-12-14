@@ -352,17 +352,20 @@ extension ThemeAssetStore {
             cachedLibraryManifest = []
             return []
         }
-        let filtered = decoded.filter { asset in
-            if asset.kind == .svg {
-                return !(asset.svgContent?.isEmpty ?? true)
+        let filtered = decoded
+            .filter { asset in
+                if asset.kind == .svg {
+                    return !(asset.svgContent?.isEmpty ?? true)
+                }
+                if asset.kind == .css {
+                    return !(asset.cssContent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                }
+                guard let name = asset.filename else { return false }
+                return fileManager.fileExists(atPath: directoryURL.appendingPathComponent(name).path)
             }
-            if asset.kind == .css {
-                return !(asset.cssContent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            }
-            guard let name = asset.filename else { return false }
-            return fileManager.fileExists(atPath: directoryURL.appendingPathComponent(name).path)
-        }
+            .sorted { $0.createdAt > $1.createdAt }
         cachedLibraryManifest = filtered
+        cachedProtectedFilenameSet = Set(filtered.compactMap(\.filename))
         return filtered
     }
 
@@ -372,20 +375,25 @@ extension ThemeAssetStore {
         let data = try encoder.encode(assets)
         try data.write(to: manifestURL, options: .atomic)
         cachedLibraryManifest = assets
+        cachedProtectedFilenameSet = Set(assets.compactMap(\.filename))
     }
 
-    /// Filenames currently protected by the shared asset library manifest.
+    /// Filenames currently protected by the shared asset library manifest (O(1) cached lookup).
     func protectedLibraryFilenames() -> Set<String> {
         libraryLock.lock()
         defer { libraryLock.unlock() }
-        return Set(loadManifestLocked().compactMap(\.filename))
+        if let cached = cachedProtectedFilenameSet { return cached }
+        let items = loadManifestLocked()
+        let names = Set(items.compactMap(\.filename))
+        cachedProtectedFilenameSet = names
+        return names
     }
 
-    /// Returns user library assets (optionally filtered by kind), newest first,
+    /// Returns user library assets (optionally filtered by kind), pre-sorted newest first,
     /// plus built-in starter SVG vectors when `includeBuiltInSVG` is true.
     func libraryAssets(kind: ThemeAssetKind? = nil, includeBuiltInSVG: Bool = true) -> [ThemeLibraryAsset] {
         libraryLock.lock()
-        let userItems = loadManifestLocked().sorted { $0.createdAt > $1.createdAt }
+        let userItems = loadManifestLocked()
         libraryLock.unlock()
 
         var combined: [ThemeLibraryAsset] = []
@@ -665,19 +673,36 @@ extension ThemeAssetStore {
     @discardableResult
     func collectAssets(from pack: ThemePack) -> Int {
         var added = 0
-        var existingProtected = protectedLibraryFilenames()
-        for ref in pack.assetReferences {
-            guard fileURL(for: ref.filename) != nil else { continue }
-            let before = existingProtected.contains(ref.filename)
-            if (try? registerExistingFile(
-                filename: ref.filename,
-                kind: ref.slot.assetKind,
-                name: "\(pack.name) · \(ref.slot.displayLabel)",
-                sourcePackID: pack.id,
-                groupName: pack.name
-            )) != nil, !before {
-                existingProtected.insert(ref.filename)
-                added += 1
+        // Batch-register all file-backed assets from this pack in a single atomic manifest write.
+        do {
+            libraryLock.lock()
+            defer { libraryLock.unlock() }
+            var items = loadManifestLocked()
+            var mutated = false
+            for ref in pack.assetReferences {
+                guard fileURL(for: ref.filename) != nil else { continue }
+                let kind = ref.slot.assetKind
+                if let idx = items.firstIndex(where: { $0.filename == ref.filename && $0.kind == kind }) {
+                    if items[idx].groupName == nil, !pack.name.isEmpty {
+                        items[idx].groupName = pack.name
+                        items[idx].sourcePackID = pack.id
+                        mutated = true
+                    }
+                } else {
+                    let asset = ThemeLibraryAsset(
+                        kind: kind,
+                        name: "\(pack.name) · \(ref.slot.displayLabel)",
+                        filename: ref.filename,
+                        sourcePackID: pack.id,
+                        groupName: pack.name
+                    )
+                    items.insert(asset, at: 0)
+                    added += 1
+                    mutated = true
+                }
+            }
+            if mutated {
+                try? saveManifestLocked(items)
             }
         }
         if let rawSVG = pack.chrome.settingsCard.decorationSVG {

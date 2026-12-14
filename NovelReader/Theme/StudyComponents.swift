@@ -99,7 +99,11 @@ struct ThemeAssetThumbnailView: View {
                 loadedImage = hit
                 return
             }
-            let decoded = await assetStore.loadThumbnail(named: filename, maxPixelSize: maxPixelSize)
+            let decoded = await ThemeAssetImagePipeline.shared.thumbnail(
+                named: filename,
+                maxPixelSize: maxPixelSize,
+                from: assetStore
+            )
             if !Task.isCancelled {
                 loadedImage = decoded
             }
@@ -142,7 +146,11 @@ struct ThemeBlurredBackdropView: View {
                 loadedImage = hit
                 return
             }
-            let img = await assetStore.loadBlurredImage(named: filename, radius: blurRadius)
+            let img = await ThemeAssetImagePipeline.shared.blurredBackdrop(
+                named: filename,
+                radius: blurRadius,
+                from: assetStore
+            )
             if !Task.isCancelled {
                 loadedImage = img
             }
@@ -225,63 +233,23 @@ extension View {
     @ViewBuilder
     func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat? = nil, elevated: Bool = false) -> some View {
         let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
-        let sc = palette.settingsCard
-        let cssBlock = ReaderCSSStyleSheet.resolveCardBox(css: sc.customCSS, isDark: palette.isDarkAppearance)
-        let radius = cssBlock?.borderRadius.map { CGFloat(min(max($0, 4), 32)) } ?? baseRadius
+        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
+        let radius = compiled.cssBorderRadius ?? baseRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let effectiveOpacity = min(max(palette.cardOpacity * sc.cardOpacity, 0.15), 1.0)
-        let customTintColor: Color? = {
-            if let hex = sc.cardTintHex, let ui = UIColor(hexString: hex) {
-                return Color(uiColor: ui)
-            }
-            if let cssBg = cssBlock?.backgroundColor {
-                let trait = UITraitCollection(userInterfaceStyle: palette.isDarkAppearance ? .dark : .light)
-                let ui = cssBg.resolveUIColor(
-                    accent: UIColor(palette.accent).resolvedColor(with: trait),
-                    ink: UIColor(palette.inkPrimary).resolvedColor(with: trait),
-                    secondaryInk: UIColor(palette.inkSecondary).resolvedColor(with: trait),
-                    paper: UIColor(palette.cardSurface).resolvedColor(with: trait)
-                )
-                return Color(uiColor: ui)
-            }
-            return nil
-        }()
-        let resolvedBorderColor: Color = {
-            if let hex = sc.borderColorHex, let ui = UIColor(hexString: hex) {
-                return Color(uiColor: ui)
-            }
-            if let topBorder = cssBlock?.borders.top.color {
-                let trait = UITraitCollection(userInterfaceStyle: palette.isDarkAppearance ? .dark : .light)
-                let ui = topBorder.resolveUIColor(
-                    accent: UIColor(palette.accent).resolvedColor(with: trait),
-                    ink: UIColor(palette.inkPrimary).resolvedColor(with: trait),
-                    secondaryInk: UIColor(palette.inkSecondary).resolvedColor(with: trait),
-                    paper: UIColor(palette.cardSurface).resolvedColor(with: trait)
-                )
-                return Color(uiColor: ui)
-            }
-            return palette.cardBorder
-        }()
-        let resolvedBorderWidth: CGFloat = {
-            if let cssW = cssBlock?.borders.top.width, cssW > 0 { return min(cssW, 3.0) }
-            if sc.borderColorHex != nil || abs(sc.borderWidth - 0.8) > 0.05 { return CGFloat(sc.borderWidth) }
-            return palette.cardBorderWidth
-        }()
 
         Group {
             if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
                 self
                     .background {
-                        if let bgName = sc.backgroundImageFilename,
-                           let uiImg = ThemeAssetStore.shared.image(named: bgName) {
-                            GeometryReader { geo in
-                                Image(uiImage: uiImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: geo.size.width, height: geo.size.height)
-                                    .opacity(sc.backgroundImageOpacity)
-                                    .clipped()
-                            }
+                        if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                            ThemeAssetThumbnailView(
+                                filename: bgName,
+                                assetStore: ThemeAssetStore.shared,
+                                maxPixelSize: 540,
+                                contentMode: .fill,
+                                placeholderColor: .clear
+                            )
+                            .opacity(compiled.backgroundImageOpacity)
                             .clipShape(shape)
                             .allowsHitTesting(false)
                         }
@@ -290,22 +258,21 @@ extension View {
                         palette,
                         in: shape,
                         interactive: false,
-                        tintOverride: customTintColor?.opacity(min(effectiveOpacity, 0.55))
+                        tintOverride: compiled.customTintColor?.opacity(min(compiled.effectiveOpacity, 0.55))
                     )
             } else {
                 self.background {
                     ZStack {
-                        shape.fill((customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(effectiveOpacity))
-                        if let bgName = sc.backgroundImageFilename,
-                           let uiImg = ThemeAssetStore.shared.image(named: bgName) {
-                            GeometryReader { geo in
-                                Image(uiImage: uiImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: geo.size.width, height: geo.size.height)
-                                    .opacity(sc.backgroundImageOpacity)
-                                    .clipped()
-                            }
+                        shape.fill((compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(compiled.effectiveOpacity))
+                        if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                            ThemeAssetThumbnailView(
+                                filename: bgName,
+                                assetStore: ThemeAssetStore.shared,
+                                maxPixelSize: 540,
+                                contentMode: .fill,
+                                placeholderColor: .clear
+                            )
+                            .opacity(compiled.backgroundImageOpacity)
                             .clipShape(shape)
                             .allowsHitTesting(false)
                         }
@@ -314,10 +281,10 @@ extension View {
             }
         }
         .overlay {
-            if let svg = sc.decorationSVG, !svg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let svg = compiled.decorationSVG {
                 ThemedCardSVGOrnamentView(
                     svgXML: svg,
-                    position: sc.decorationPosition,
+                    position: compiled.decorationPosition,
                     palette: palette
                 )
                 .clipShape(shape)
@@ -325,8 +292,8 @@ extension View {
             }
         }
         .overlay {
-            if resolvedBorderWidth > 0 && (sc.hasVisualCustomization || !(palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid)) {
-                shape.strokeBorder(resolvedBorderColor, lineWidth: resolvedBorderWidth)
+            if compiled.resolvedBorderWidth > 0 && (compiled.hasVisualCustomization || !(palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid)) {
+                shape.strokeBorder(compiled.resolvedBorderColor, lineWidth: compiled.resolvedBorderWidth)
             }
         }
         .clipShape(shape)

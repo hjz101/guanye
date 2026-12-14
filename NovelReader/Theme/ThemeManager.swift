@@ -141,8 +141,7 @@ final class ThemeManager {
     /// Non-nil while the user is reading a book belonging to a shelf group that may have a group theme binding.
     var activeBookGroupOverride: String? = nil
 
-    @ObservationIgnored private var resolvedPaletteCache: [ColorScheme: (pack: ThemePack, palette: AppSkinPalette)] = [:]
-    @ObservationIgnored private var resolvedReaderPaletteCache: [ColorScheme: (pack: ThemePack, palette: AppSkinPalette)] = [:]
+    @ObservationIgnored private var compiledSnapshotCache: [String: CompiledThemeSnapshot] = [:]
 
     init(
         defaults: UserDefaults = .standard,
@@ -654,27 +653,35 @@ final class ThemeManager {
         return try ThemeArchiveService.exportArchive(pack: pack, assetStore: store, bundle: resolvedBundle)
     }
 
-    // MARK: - Palette Resolution
+    // MARK: - Compiled Theme Snapshot & Palette Resolution
+
+    /// Returns an immutable precompiled snapshot (Light + Dark palettes, card surface styles, and reader CSS) for `pack`.
+    func compiledSnapshot(for pack: ThemePack) -> CompiledThemeSnapshot {
+        if let cached = compiledSnapshotCache[pack.id], cached.pack == pack {
+            return cached
+        }
+        let snapshot = CompiledThemeSnapshot(pack: pack)
+        if compiledSnapshotCache.count > 16 {
+            compiledSnapshotCache.removeAll(keepingCapacity: true)
+        }
+        compiledSnapshotCache[pack.id] = snapshot
+        return snapshot
+    }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
         let pack = effectivePack(for: colorScheme)
-        if let cached = resolvedPaletteCache[colorScheme], cached.pack == pack {
-            return cached.palette
-        }
         ThemeDisplayFontBridge.set(pack.chrome.titleFontStyle)
-        let palette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
-        resolvedPaletteCache[colorScheme] = (pack, palette)
-        return palette
+        return compiledSnapshot(for: pack).appearance(for: colorScheme).palette
     }
 
     func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {
         let pack = effectiveReaderPack(for: colorScheme)
-        if let cached = resolvedReaderPaletteCache[colorScheme], cached.pack == pack {
-            return cached.palette
-        }
-        let palette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
-        resolvedReaderPaletteCache[colorScheme] = (pack, palette)
-        return palette
+        return compiledSnapshot(for: pack).appearance(for: colorScheme).palette
+    }
+
+    func resolvedReaderCSS(colorScheme: ColorScheme) -> ResolvedReaderCSS {
+        let pack = effectiveReaderPack(for: colorScheme)
+        return compiledSnapshot(for: pack).appearance(for: colorScheme).readerCSS
     }
 
     // MARK: - Repository Sync & Validation

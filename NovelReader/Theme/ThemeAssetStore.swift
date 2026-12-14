@@ -18,6 +18,7 @@ final class ThemeAssetStore: @unchecked Sendable {
     let directoryURL: URL
     let libraryLock = NSLock()
     var cachedLibraryManifest: [ThemeLibraryAsset]? = nil
+    var cachedProtectedFilenameSet: Set<String>? = nil
     private var memoryWarningToken: NSObjectProtocol?
 
     init(directoryURL: URL? = nil) {
@@ -337,6 +338,7 @@ final class ThemeAssetStore: @unchecked Sendable {
         try? fileManager.removeItem(at: fileURL)
         libraryLock.lock()
         cachedLibraryManifest = nil
+        cachedProtectedFilenameSet = nil
         libraryLock.unlock()
     }
 

@@ -478,11 +478,11 @@ extension ThemeAssetStore {
                 userInfo: [NSLocalizedDescriptionKey: "CSS 内容为空，无法入库"]
             )
         }
-        guard cleaned.utf8.count <= 524_288 else {
+        guard cleaned.utf8.count <= 12_582_912 else {
             throw NSError(
                 domain: "ThemeAssetLibrary",
                 code: 12,
-                userInfo: [NSLocalizedDescriptionKey: "CSS 体积超过 512KB 限制"]
+                userInfo: [NSLocalizedDescriptionKey: "CSS 体积超过 12MB 限制"]
             )
         }
         let parsed = ReaderCSSStyleSheet.parse(cleaned, defaultScope: scope ?? .chapterTitle)

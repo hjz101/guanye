@@ -466,7 +466,7 @@ enum ReaderCSSStyleSheet {
                         diagnostics.append(ReaderCSSDiagnostic(
                             line: decl.line,
                             severity: .error,
-                            message: "内嵌图片 Base64 数据无效或体积超限（上限 512KB）"
+                            message: "内嵌图片 Base64 数据无效或体积超限（上限 8MB）"
                         ))
                     }
                 }
@@ -912,15 +912,54 @@ enum ReaderCSSStyleSheet {
             || lower.contains("data:image/jpg")
             || lower.contains("data:image/webp")
             || lower.contains("data:image/gif")
+            || lower.contains("data:image/heic")
+            || lower.contains("data:image/avif")
+            || lower.contains("data:image/bmp")
+    }
+
+    /// Extracts the inner string of the first `url(...)` token inside a CSS value (including
+    /// shorthand `background: url(...) no-repeat center / 100% 100%` declarations).
+    private static func extractFirstURLToken(from rawValue: String) -> String? {
+        guard let urlRange = rawValue.range(of: "url(", options: .caseInsensitive) else {
+            return nil
+        }
+        var idx = urlRange.upperBound
+        while idx < rawValue.endIndex && rawValue[idx].isWhitespace {
+            idx = rawValue.index(after: idx)
+        }
+        guard idx < rawValue.endIndex else { return nil }
+        let firstChar = rawValue[idx]
+        if firstChar == "\"" || firstChar == "'" {
+            let quote = firstChar
+            idx = rawValue.index(after: idx)
+            let start = idx
+            while idx < rawValue.endIndex {
+                let c = rawValue[idx]
+                if c == "\\" {
+                    let next = rawValue.index(after: idx)
+                    idx = next < rawValue.endIndex ? rawValue.index(after: next) : next
+                    continue
+                }
+                if c == quote {
+                    return String(rawValue[start..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                idx = rawValue.index(after: idx)
+            }
+            return nil
+        } else {
+            let start = idx
+            while idx < rawValue.endIndex && rawValue[idx] != ")" {
+                idx = rawValue.index(after: idx)
+            }
+            guard idx < rawValue.endIndex else { return nil }
+            return String(rawValue[start..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     static func extractRasterImageData(from rawValue: String) -> Data? {
-        var trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = extractFirstURLToken(from: rawValue)
+            ?? rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed.lowercased().hasPrefix("url("), trimmed.hasSuffix(")") {
-            trimmed = String(trimmed.dropFirst(4).dropLast(1))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         if (trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"")) ||
            (trimmed.hasPrefix("'") && trimmed.hasSuffix("'")) {
             trimmed = String(trimmed.dropFirst().dropLast())
@@ -931,16 +970,34 @@ enum ReaderCSSStyleSheet {
                 || lower.hasPrefix("data:image/jpeg")
                 || lower.hasPrefix("data:image/jpg")
                 || lower.hasPrefix("data:image/webp")
-                || lower.hasPrefix("data:image/gif"),
+                || lower.hasPrefix("data:image/gif")
+                || lower.hasPrefix("data:image/heic")
+                || lower.hasPrefix("data:image/avif")
+                || lower.hasPrefix("data:image/bmp"),
               let commaIdx = trimmed.firstIndex(of: ",") else {
             return nil
         }
         let meta = trimmed[..<commaIdx].lowercased()
-        guard meta.contains(";base64") else { return nil }
-        let payload = String(trimmed[trimmed.index(after: commaIdx)...])
-        guard payload.utf8.count <= 700_000,
-              let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
-              data.count <= 524_288,
+        guard meta.contains("base64") else { return nil }
+        var payload = String(trimmed[trimmed.index(after: commaIdx)...])
+        if payload.contains("%"), let unescaped = payload.removingPercentEncoding {
+            payload = unescaped
+        }
+        // Strip whitespace/newlines and normalize URL-safe Base64 alphabet if used.
+        let sanitizedScalars = payload.unicodeScalars.compactMap { scalar -> Character? in
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) { return nil }
+            if scalar == "-" { return "+" }
+            if scalar == "_" { return "/" }
+            return Character(scalar)
+        }
+        var normalized = String(sanitizedScalars)
+        let remainder = normalized.count % 4
+        if remainder > 0 {
+            normalized.append(String(repeating: "=", count: 4 - remainder))
+        }
+        guard normalized.utf8.count <= 12_000_000,
+              let data = Data(base64Encoded: normalized, options: .ignoreUnknownCharacters),
+              data.count <= 8_388_608,
               !data.isEmpty else {
             return nil
         }
@@ -1012,6 +1069,9 @@ enum ReaderCSSStyleSheet {
                     block.backgroundImageData = data
                     block.backgroundSVGXML = nil
                     block.clearsBackgroundImage = false
+                    if lower.contains("no-repeat") { block.backgroundRepeat = .noRepeat }
+                    else if lower.contains("repeat-x") { block.backgroundRepeat = .repeatX }
+                    else if lower.contains("repeat-y") { block.backgroundRepeat = .repeatY }
                 }
             } else {
                 block.backgroundColor = parseColor(value)

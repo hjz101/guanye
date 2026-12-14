@@ -24,7 +24,7 @@ enum ThemeAIPromptHelper {
   "name": "主题名称（4-8字）",
   "tagline": "一句话风格简介",
   "isBuiltIn": false,
-  "baseSkin": "paper",
+  "baseSkin": "pureGlass",
   "chrome": {
     "accentHex": "#8C3B2B",
     "canvasTintHex": "#F7F1E6",
@@ -44,7 +44,7 @@ enum ThemeAIPromptHelper {
     "lightTextHex": "#2A231C",
     "darkBackgroundHex": "#161412",
     "darkTextHex": "#D8D0C3",
-    "texture": "ricePaper",
+    "texture": "xuanPaper",
     "textureIntensity": 0.28,
     "dialogueColorHex": "#8C3B2B"
   },

@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 
 // MARK: - Wallpaper Smart Palette Extraction

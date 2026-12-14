@@ -494,10 +494,10 @@ extension ThemeAssetStore {
                 userInfo: [NSLocalizedDescriptionKey: "未在 CSS 中解析到有效样式规则"]
             )
         }
-        if !parsed.warnings.isEmpty {
+        if !parsed.diagnostics.isEmpty {
             AppDiagnosticLog.shared.warn(
                 .theme,
-                "CSS「\(name)」解析含 \(parsed.warnings.count) 条提示：\(parsed.warnings.prefix(2).joined(separator: "；"))"
+                "CSS「\(name)」解析含 \(parsed.diagnostics.count) 条提示：\(parsed.diagnostics.prefix(2).map(\.message).joined(separator: "；"))"
             )
         }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)

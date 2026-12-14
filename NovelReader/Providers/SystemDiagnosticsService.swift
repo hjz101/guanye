@@ -3,6 +3,19 @@ import Foundation
 import Network
 import UserNotifications
 
+private final class DiagnosticsFinishFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            if value { return false }
+            value = true
+            return true
+        }
+    }
+}
+
 struct SystemDiagnosticSnapshot: Codable, Equatable, Sendable {
     let appVersion: String
     let buildNumber: String
@@ -145,16 +158,10 @@ enum SystemDiagnosticsService {
         await withCheckedContinuation { continuation in
             let monitor = NWPathMonitor()
             let queue = DispatchQueue(label: "com.novelreader.diagnostics.nwpath", qos: .utility)
-            let lock = NSLock()
-            var finished = false
+            let finished = DiagnosticsFinishFlag()
 
             let finish: @Sendable (String, Bool) -> Void = { summary, reachable in
-                let shouldResume = lock.withLock { () -> Bool in
-                    if finished { return false }
-                    finished = true
-                    return true
-                }
-                guard shouldResume else { return }
+                guard finished.claim() else { return }
                 monitor.cancel()
                 continuation.resume(returning: (summary, reachable))
             }

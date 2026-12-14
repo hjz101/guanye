@@ -96,18 +96,118 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         )
     }
 
+    /// Typed slot identifier for every image asset field stored inside a `ThemePack`.
+    enum AssetSlot: Hashable, Sendable {
+        case globalLightWallpaper
+        case globalDarkWallpaper
+        case settingsCardTexture
+        case readerLightWallpaper
+        case readerDarkWallpaper
+        case icon(slotKey: String)
+
+        var isIcon: Bool {
+            if case .icon = self { return true }
+            return false
+        }
+
+        var assetKind: ThemeAssetKind {
+            switch self {
+            case .globalLightWallpaper, .globalDarkWallpaper, .readerLightWallpaper, .readerDarkWallpaper:
+                return .wallpaper
+            case .settingsCardTexture:
+                return .texture
+            case .icon:
+                return .icon
+            }
+        }
+
+        var displayLabel: String {
+            switch self {
+            case .globalLightWallpaper: return "全局浅色壁纸"
+            case .globalDarkWallpaper: return "全局深色壁纸"
+            case .settingsCardTexture: return "栏目卡片底纹"
+            case .readerLightWallpaper: return "阅读日间壁纸"
+            case .readerDarkWallpaper: return "阅读夜间壁纸"
+            case .icon(let slotKey):
+                return ThemeIconSlot(rawValue: slotKey)?.displayName ?? slotKey
+            }
+        }
+    }
+
+    struct AssetReference: Hashable, Sendable {
+        let slot: AssetSlot
+        let filename: String
+    }
+
+    /// Single source of truth enumerating every non-empty image asset referenced by this pack.
+    var assetReferences: [AssetReference] {
+        var refs: [AssetReference] = []
+        if let bg = chrome.backgroundImageFilename, !bg.isEmpty {
+            refs.append(AssetReference(slot: .globalLightWallpaper, filename: bg))
+        }
+        if let dbg = chrome.darkBackgroundImageFilename, !dbg.isEmpty {
+            refs.append(AssetReference(slot: .globalDarkWallpaper, filename: dbg))
+        }
+        if let scbg = chrome.settingsCard.backgroundImageFilename, !scbg.isEmpty {
+            refs.append(AssetReference(slot: .settingsCardTexture, filename: scbg))
+        }
+        if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty {
+            refs.append(AssetReference(slot: .readerLightWallpaper, filename: pbg))
+        }
+        if let dpbg = readerPaper.darkBackgroundImageFilename, !dpbg.isEmpty {
+            refs.append(AssetReference(slot: .readerDarkWallpaper, filename: dpbg))
+        }
+        for slotKey in iconOverrides.keys.sorted() {
+            if let img = iconOverrides[slotKey]?.imageFilename, !img.isEmpty {
+                refs.append(AssetReference(slot: .icon(slotKey: slotKey), filename: img))
+            }
+        }
+        return refs
+    }
+
     /// Returns all asset filenames referenced by this pack (wallpapers + custom icon PNGs).
     var referencedAssetFilenames: Set<String> {
-        var names: Set<String> = []
-        if let bg = chrome.backgroundImageFilename, !bg.isEmpty { names.insert(bg) }
-        if let dbg = chrome.darkBackgroundImageFilename, !dbg.isEmpty { names.insert(dbg) }
-        if let scbg = chrome.settingsCard.backgroundImageFilename, !scbg.isEmpty { names.insert(scbg) }
-        if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty { names.insert(pbg) }
-        if let dpbg = readerPaper.darkBackgroundImageFilename, !dpbg.isEmpty { names.insert(dpbg) }
-        for ov in iconOverrides.values {
-            if let img = ov.imageFilename, !img.isEmpty { names.insert(img) }
+        Set(assetReferences.map(\.filename))
+    }
+
+    /// Returns a copy of this pack with every image asset filename transformed through a single mapping closure.
+    func remappingAssetFilenames(
+        pruneEmptyIconOverrides: Bool = false,
+        _ transform: (_ filename: String, _ slot: AssetSlot) -> String?
+    ) -> ThemePack {
+        func mapField(_ value: String?, _ slot: AssetSlot) -> String? {
+            guard let value, !value.isEmpty else { return nil }
+            return transform(value, slot)
         }
-        return names
+
+        var copy = self
+        copy.chrome.backgroundImageFilename = mapField(chrome.backgroundImageFilename, .globalLightWallpaper)
+        copy.chrome.darkBackgroundImageFilename = mapField(chrome.darkBackgroundImageFilename, .globalDarkWallpaper)
+        copy.chrome.settingsCard.backgroundImageFilename = mapField(chrome.settingsCard.backgroundImageFilename, .settingsCardTexture)
+        copy.readerPaper.backgroundImageFilename = mapField(readerPaper.backgroundImageFilename, .readerLightWallpaper)
+        copy.readerPaper.darkBackgroundImageFilename = mapField(readerPaper.darkBackgroundImageFilename, .readerDarkWallpaper)
+
+        var remappedIcons: [String: ThemeIconOverride] = [:]
+        for (slotKey, ov) in iconOverrides {
+            var ovCopy = ov
+            ovCopy.imageFilename = mapField(ov.imageFilename, .icon(slotKey: slotKey))
+            if !pruneEmptyIconOverrides || ovCopy.imageFilename != nil || (ovCopy.symbolName?.isEmpty == false) {
+                remappedIcons[slotKey] = ovCopy
+            }
+        }
+        copy.iconOverrides = remappedIcons
+        return copy
+    }
+
+    /// Strips all local file-backed image references while preserving SF Symbol icon overrides.
+    func strippingLocalAssetFilenames() -> ThemePack {
+        var copy = remappingAssetFilenames(pruneEmptyIconOverrides: true) { _, _ in nil }
+        for (slotKey, ov) in copy.iconOverrides {
+            if let sym = ov.symbolName, !sym.isEmpty {
+                copy.iconOverrides[slotKey] = ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
+            }
+        }
+        return copy
     }
 
     static func builtInID(for skin: AppSkinKind) -> String {

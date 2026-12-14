@@ -665,37 +665,18 @@ extension ThemeAssetStore {
     @discardableResult
     func collectAssets(from pack: ThemePack) -> Int {
         var added = 0
-        let pairs: [(String?, ThemeAssetKind, String)] = [
-            (pack.chrome.backgroundImageFilename, .wallpaper, "\(pack.name) · 全局浅色壁纸"),
-            (pack.chrome.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 全局深色壁纸"),
-            (pack.chrome.settingsCard.backgroundImageFilename, .texture, "\(pack.name) · 栏目卡片底纹"),
-            (pack.readerPaper.backgroundImageFilename, .wallpaper, "\(pack.name) · 阅读日间壁纸"),
-            (pack.readerPaper.darkBackgroundImageFilename, .wallpaper, "\(pack.name) · 阅读夜间壁纸")
-        ]
-        for (filename, kind, label) in pairs {
-            guard let filename, fileURL(for: filename) != nil else { continue }
-            let before = protectedLibraryFilenames().contains(filename)
+        var existingProtected = protectedLibraryFilenames()
+        for ref in pack.assetReferences {
+            guard fileURL(for: ref.filename) != nil else { continue }
+            let before = existingProtected.contains(ref.filename)
             if (try? registerExistingFile(
-                filename: filename,
-                kind: kind,
-                name: label,
+                filename: ref.filename,
+                kind: ref.slot.assetKind,
+                name: "\(pack.name) · \(ref.slot.displayLabel)",
                 sourcePackID: pack.id,
                 groupName: pack.name
             )) != nil, !before {
-                added += 1
-            }
-        }
-        for (slotKey, override) in pack.iconOverrides {
-            guard let filename = override.imageFilename, fileURL(for: filename) != nil else { continue }
-            let before = protectedLibraryFilenames().contains(filename)
-            let slotLabel = ThemeIconSlot(rawValue: slotKey)?.displayName ?? slotKey
-            if (try? registerExistingFile(
-                filename: filename,
-                kind: .icon,
-                name: "\(pack.name) · \(slotLabel)",
-                sourcePackID: pack.id,
-                groupName: pack.name
-            )) != nil, !before {
+                existingProtected.insert(ref.filename)
                 added += 1
             }
         }

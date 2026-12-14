@@ -42,23 +42,12 @@ enum ThemeCollectionArchiveService {
             return safeName
         }
 
-        var exportPacks: [ThemePack] = []
-        for raw in packs {
-            var copy = raw
-            copy.isBuiltIn = false
-            copy.chrome.backgroundImageFilename = copyAssetIfPresent(raw.chrome.backgroundImageFilename)
-            copy.chrome.darkBackgroundImageFilename = copyAssetIfPresent(raw.chrome.darkBackgroundImageFilename)
-            copy.chrome.settingsCard.backgroundImageFilename = copyAssetIfPresent(raw.chrome.settingsCard.backgroundImageFilename)
-            copy.readerPaper.backgroundImageFilename = copyAssetIfPresent(raw.readerPaper.backgroundImageFilename)
-            copy.readerPaper.darkBackgroundImageFilename = copyAssetIfPresent(raw.readerPaper.darkBackgroundImageFilename)
-            var remappedIcons: [String: ThemeIconOverride] = [:]
-            for (k, ov) in raw.iconOverrides {
-                var ovCopy = ov
-                ovCopy.imageFilename = copyAssetIfPresent(ov.imageFilename)
-                remappedIcons[k] = ovCopy
+        let exportPacks: [ThemePack] = packs.map { raw in
+            var copy = raw.remappingAssetFilenames { filename, _ in
+                copyAssetIfPresent(filename)
             }
-            copy.iconOverrides = remappedIcons
-            exportPacks.append(copy)
+            copy.isBuiltIn = false
+            return copy
         }
 
         let manifest = Manifest(packs: exportPacks)
@@ -123,41 +112,26 @@ enum ThemeCollectionArchiveService {
         }
 
         return manifest.packs.map { raw in
-            var chrome = raw.chrome
-            chrome.backgroundImageFilename = importAsset(raw.chrome.backgroundImageFilename, isIcon: false)
-            chrome.darkBackgroundImageFilename = importAsset(raw.chrome.darkBackgroundImageFilename, isIcon: false)
-            chrome.settingsCard.backgroundImageFilename = importAsset(raw.chrome.settingsCard.backgroundImageFilename, isIcon: false)
-
-            var readerPaper = raw.readerPaper
-            readerPaper.backgroundImageFilename = importAsset(raw.readerPaper.backgroundImageFilename, isIcon: false)
-            readerPaper.darkBackgroundImageFilename = importAsset(raw.readerPaper.darkBackgroundImageFilename, isIcon: false)
-
-            var remappedIcons: [String: ThemeIconOverride] = [:]
-            for (k, ov) in raw.iconOverrides {
-                var ovCopy = ov
-                ovCopy.imageFilename = importAsset(ov.imageFilename, isIcon: true)
-                if ovCopy.imageFilename != nil || (ovCopy.symbolName?.isEmpty == false) {
-                    remappedIcons[k] = ovCopy
-                }
+            let remapped = raw.remappingAssetFilenames(pruneEmptyIconOverrides: true) { filename, slot in
+                importAsset(filename, isIcon: slot.isIcon)
             }
-
             return ThemePack(
                 id: UUID().uuidString,
                 version: ThemePack.schemaVersion,
-                name: raw.name,
-                tagline: raw.tagline,
+                name: remapped.name,
+                tagline: remapped.tagline,
                 isBuiltIn: false,
-                baseSkin: raw.baseSkin,
-                chrome: chrome,
-                readerPaper: readerPaper,
-                chapterTitle: raw.chapterTitle,
-                commentStyle: raw.commentStyle,
-                headerFooter: raw.headerFooter,
-                typographyPreset: raw.typographyPreset,
-                iconOverrides: remappedIcons,
-                chapterTitleCSS: raw.chapterTitleCSS,
-                commentBubbleCSS: raw.commentBubbleCSS,
-                godCommentCSS: raw.godCommentCSS
+                baseSkin: remapped.baseSkin,
+                chrome: remapped.chrome,
+                readerPaper: remapped.readerPaper,
+                chapterTitle: remapped.chapterTitle,
+                commentStyle: remapped.commentStyle,
+                headerFooter: remapped.headerFooter,
+                typographyPreset: remapped.typographyPreset,
+                iconOverrides: remapped.iconOverrides,
+                chapterTitleCSS: remapped.chapterTitleCSS,
+                commentBubbleCSS: remapped.commentBubbleCSS,
+                godCommentCSS: remapped.godCommentCSS
             )
         }
     }

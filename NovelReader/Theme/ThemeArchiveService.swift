@@ -78,14 +78,8 @@ enum ThemeArchiveService {
         try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: stagingDir) }
 
-        var exportPack = pack
-        exportPack.isBuiltIn = false
-
-        func copyAssetIfPresent(_ filename: String?) -> String? {
-            guard let filename, !filename.isEmpty,
-                  let sourceURL = assetStore.fileURL(for: filename) else {
-                return nil
-            }
+        var exportPack = pack.remappingAssetFilenames { filename, _ in
+            guard let sourceURL = assetStore.fileURL(for: filename) else { return nil }
             let safeName = URL(fileURLWithPath: filename).lastPathComponent
             let destURL = assetsDir.appendingPathComponent(safeName)
             if !fm.fileExists(atPath: destURL.path) {
@@ -93,20 +87,7 @@ enum ThemeArchiveService {
             }
             return safeName
         }
-
-        exportPack.chrome.backgroundImageFilename = copyAssetIfPresent(pack.chrome.backgroundImageFilename)
-        exportPack.chrome.darkBackgroundImageFilename = copyAssetIfPresent(pack.chrome.darkBackgroundImageFilename)
-        exportPack.chrome.settingsCard.backgroundImageFilename = copyAssetIfPresent(pack.chrome.settingsCard.backgroundImageFilename)
-        exportPack.readerPaper.backgroundImageFilename = copyAssetIfPresent(pack.readerPaper.backgroundImageFilename)
-        exportPack.readerPaper.darkBackgroundImageFilename = copyAssetIfPresent(pack.readerPaper.darkBackgroundImageFilename)
-
-        var remappedIcons: [String: ThemeIconOverride] = [:]
-        for (slotKey, ov) in pack.iconOverrides {
-            var copy = ov
-            copy.imageFilename = copyAssetIfPresent(ov.imageFilename)
-            remappedIcons[slotKey] = copy
-        }
-        exportPack.iconOverrides = remappedIcons
+        exportPack.isBuiltIn = false
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -521,42 +502,27 @@ enum ThemeArchiveService {
     }
 
     private static func sanitizeImportedPack(_ decoded: ThemePack, remapAsset: (String?, Bool) -> String?) -> ThemePack {
-        var chrome = decoded.chrome
-        chrome.backgroundImageFilename = remapAsset(chrome.backgroundImageFilename, false)
-        chrome.darkBackgroundImageFilename = remapAsset(chrome.darkBackgroundImageFilename, false)
-        chrome.settingsCard.backgroundImageFilename = remapAsset(chrome.settingsCard.backgroundImageFilename, false)
-
-        var paper = decoded.readerPaper
-        paper.backgroundImageFilename = remapAsset(paper.backgroundImageFilename, false)
-        paper.darkBackgroundImageFilename = remapAsset(paper.darkBackgroundImageFilename, false)
-
-        var remappedIcons: [String: ThemeIconOverride] = [:]
-        for (slotKey, ov) in decoded.iconOverrides {
-            var copy = ov
-            copy.imageFilename = remapAsset(ov.imageFilename, true)
-            if copy.imageFilename != nil || (copy.symbolName?.isEmpty == false) {
-                remappedIcons[slotKey] = copy
-            }
+        let remapped = decoded.remappingAssetFilenames(pruneEmptyIconOverrides: true) { filename, slot in
+            remapAsset(filename, slot.isIcon)
         }
-
-        let name = decoded.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = remapped.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return ThemePack(
             id: UUID().uuidString,
             version: ThemePack.schemaVersion,
             name: name.isEmpty ? "导入主题包" : name,
-            tagline: decoded.tagline.isEmpty ? "导入的主题包" : decoded.tagline,
+            tagline: remapped.tagline.isEmpty ? "导入的主题包" : remapped.tagline,
             isBuiltIn: false,
-            baseSkin: decoded.baseSkin,
-            chrome: chrome,
-            readerPaper: paper,
-            chapterTitle: decoded.chapterTitle,
-            commentStyle: decoded.commentStyle,
-            headerFooter: decoded.headerFooter,
-            typographyPreset: decoded.typographyPreset,
-            iconOverrides: remappedIcons,
-            chapterTitleCSS: decoded.chapterTitleCSS,
-            commentBubbleCSS: decoded.commentBubbleCSS,
-            godCommentCSS: decoded.godCommentCSS
+            baseSkin: remapped.baseSkin,
+            chrome: remapped.chrome,
+            readerPaper: remapped.readerPaper,
+            chapterTitle: remapped.chapterTitle,
+            commentStyle: remapped.commentStyle,
+            headerFooter: remapped.headerFooter,
+            typographyPreset: remapped.typographyPreset,
+            iconOverrides: remapped.iconOverrides,
+            chapterTitleCSS: remapped.chapterTitleCSS,
+            commentBubbleCSS: remapped.commentBubbleCSS,
+            godCommentCSS: remapped.godCommentCSS
         )
     }
 

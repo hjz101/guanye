@@ -15,6 +15,8 @@ final class ReaderParagraphStyler {
         let capFont: ReaderFontFamily?
         let capColor: String?
         let dialogueColor: String?
+        let dialogueHighlightStyle: DialogueHighlightStyle
+        let dialogueBubbleStripQuotes: Bool
         let rules: [HighlightRule]
         let isDark: Bool
         let accent: Color
@@ -28,6 +30,8 @@ final class ReaderParagraphStyler {
             capFont = config.chapterTitleStyle.fontFamily
             capColor = config.chapterTitleStyle.colorHex
             dialogueColor = config.dialogueColorHex
+            dialogueHighlightStyle = config.dialogueHighlightStyle
+            dialogueBubbleStripQuotes = config.dialogueBubbleStripQuotes
             rules = config.highlightRules
             isDark = config.resolvedIsDark
             self.accent = accent
@@ -38,6 +42,8 @@ final class ReaderParagraphStyler {
                 && lhs.fontSize == rhs.fontSize && lhs.indent == rhs.indent
                 && lhs.dropCap == rhs.dropCap && lhs.capFont == rhs.capFont
                 && lhs.capColor == rhs.capColor && lhs.dialogueColor == rhs.dialogueColor
+                && lhs.dialogueHighlightStyle == rhs.dialogueHighlightStyle
+                && lhs.dialogueBubbleStripQuotes == rhs.dialogueBubbleStripQuotes
                 && lhs.isDark == rhs.isDark && lhs.accent == rhs.accent
                 && lhs.rules.elementsEqual(rhs.rules) { $0 == $1 && $0.pattern.utf16.elementsEqual($1.pattern.utf16) }
         }
@@ -47,6 +53,7 @@ final class ReaderParagraphStyler {
         let id: Int
         let rawText: String
         let styledText: AttributedString
+        let dialogueBubbleSide: DialogueBubbleSide?
     }
 
     private(set) var paragraphs: [Paragraph] = []
@@ -68,11 +75,28 @@ final class ReaderParagraphStyler {
             return (rule, color, expression)
         }
         let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let useGlassBubbles = (config.dialogueHighlightStyle == .liquidGlassBubbles)
+        var dialogueTurnIndex = 0
         paragraphs = ChapterBodyText.paragraphs(in: text).enumerated().map { index, source in
-            let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled
-            let display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
+            let bubbleText: String? = useGlassBubbles
+                ? TextPaginator.standaloneDialogueText(from: source.text, stripQuotes: config.dialogueBubbleStripQuotes)
+                : nil
+            let bubbleSide: DialogueBubbleSide?
+            if bubbleText != nil {
+                bubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
+                dialogueTurnIndex += 1
+            } else {
+                bubbleSide = nil
+            }
+            let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled && bubbleSide == nil
+            let display: String
+            if let bubbleText {
+                display = bubbleText
+            } else {
+                display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
+            }
             var attr = AttributedString(display)
-            if let dialogueColor {
+            if bubbleSide == nil, let dialogueColor {
                 for range in TextPaginator.dialogueRanges(in: display) {
                     if let start = AttributedString.Index(range.lowerBound, within: attr),
                        let end = AttributedString.Index(range.upperBound, within: attr) {
@@ -107,7 +131,7 @@ final class ReaderParagraphStyler {
                 attr[start..<end].foregroundColor = config.chapterTitleStyle.colorHex
                     .flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
             }
-            return Paragraph(id: index, rawText: source.text, styledText: attr)
+            return Paragraph(id: index, rawText: source.text, styledText: attr, dialogueBubbleSide: bubbleSide)
         }
     }
 }

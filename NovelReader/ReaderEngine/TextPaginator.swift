@@ -35,6 +35,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let paperTexture: ReaderPaperTexture
     let paperTextureIntensity: Double
     let dialogueColorHex: String?
+    let dialogueHighlightStyle: DialogueHighlightStyle
+    let dialogueBubbleStripQuotes: Bool
     let ttsHighlightStyle: TTSHighlightStyle
     let ttsHighlightHex: String?
     let highlightRules: [HighlightRule]
@@ -74,6 +76,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         paperTexture: ReaderPaperTexture = .none,
         paperTextureIntensity: Double = 0.45,
         dialogueColorHex: String? = nil,
+        dialogueHighlightStyle: DialogueHighlightStyle = .textColor,
+        dialogueBubbleStripQuotes: Bool = true,
         ttsHighlightStyle: TTSHighlightStyle = .tintPill,
         ttsHighlightHex: String? = nil,
         highlightRules: [HighlightRule] = [],
@@ -114,6 +118,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.paperTexture = paperTexture
         self.paperTextureIntensity = paperTextureIntensity
         self.dialogueColorHex = dialogueColorHex
+        self.dialogueHighlightStyle = dialogueHighlightStyle
+        self.dialogueBubbleStripQuotes = dialogueBubbleStripQuotes
         self.ttsHighlightStyle = ttsHighlightStyle
         self.ttsHighlightHex = ttsHighlightHex
         self.highlightRules = highlightRules
@@ -203,6 +209,13 @@ extension NSAttributedString.Key {
     static let novelParagraphIndex = NSAttributedString.Key("novelParagraphIndex")
     /// Marks custom HighlightRule background pill color (`UIColor`) for rounded CoreText rendering.
     static let novelRuleHighlightBackgroundColor = NSAttributedString.Key("novelRuleHighlightBackgroundColor")
+    /// Marks WeChat-style Liquid Glass dialogue bubble alignment (`DialogueBubbleSide.rawValue`).
+    static let novelDialogueBubbleSide = NSAttributedString.Key("novelDialogueBubbleSide")
+}
+
+enum DialogueBubbleSide: Int, Equatable, Sendable {
+    case left = 0
+    case right = 1
 }
 
 final class ParagraphBubbleRunPayload: NSObject, @unchecked Sendable {
@@ -473,11 +486,39 @@ enum TextPaginator {
         }
 
         let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }
+        let useDialogueBubbles = (config.dialogueHighlightStyle == .liquidGlassBubbles)
         let dropCapColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) } ?? defaultAccentColor
         let compiledHighlightRules = compileHighlightRules(config.highlightRules)
 
-        func makeStyledBodyParagraph(_ text: String, index: Int, style: NSMutableParagraphStyle) -> NSAttributedString {
-            let useDropCap = (index == 0 && titleStyle.dropCapEnabled && !text.isEmpty)
+        func makeDialogueBubbleParagraphStyle(side: DialogueBubbleSide, textCount: Int, baseSpacing: CGFloat) -> NSMutableParagraphStyle {
+            let bubbleStyle = NSMutableParagraphStyle()
+            bubbleStyle.lineSpacing = max(2, config.lineSpacing * 0.85)
+            bubbleStyle.paragraphSpacingBefore = max(8, config.paragraphSpacing * 0.65)
+            bubbleStyle.paragraphSpacing = max(12, baseSpacing + 8)
+            bubbleStyle.lineBreakMode = .byWordWrapping
+            let oppositeInset = max(56, min(92, config.fontSize * 3.3))
+            let innerPad: CGFloat = 14
+            if side == .right {
+                bubbleStyle.firstLineHeadIndent = oppositeInset
+                bubbleStyle.headIndent = oppositeInset
+                bubbleStyle.tailIndent = -innerPad
+                bubbleStyle.alignment = (textCount <= 13) ? .right : .left
+            } else {
+                bubbleStyle.firstLineHeadIndent = innerPad
+                bubbleStyle.headIndent = innerPad
+                bubbleStyle.tailIndent = -oppositeInset
+                bubbleStyle.alignment = .left
+            }
+            return bubbleStyle
+        }
+
+        func makeStyledBodyParagraph(
+            _ text: String,
+            index: Int,
+            style: NSMutableParagraphStyle,
+            bubbleSide: DialogueBubbleSide? = nil
+        ) -> NSAttributedString {
+            let useDropCap = (index == 0 && titleStyle.dropCapEnabled && bubbleSide == nil && !text.isEmpty)
             let effectiveStyle: NSMutableParagraphStyle
             if useDropCap {
                 effectiveStyle = style.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
@@ -491,11 +532,14 @@ enum TextPaginator {
                 .paragraphStyle: effectiveStyle,
                 .novelParagraphIndex: index
             ]
+            if let bubbleSide {
+                attrs[.novelDialogueBubbleSide] = bubbleSide.rawValue
+            }
             if abs(config.letterSpacing) > 0.01 {
                 attrs[.kern] = config.letterSpacing
             }
             let attributed = NSMutableAttributedString(string: text, attributes: attrs)
-            if let dialogueColor {
+            if bubbleSide == nil, let dialogueColor {
                 applyDialogueHighlight(to: attributed, text: text, color: dialogueColor)
             }
             if !compiledHighlightRules.isEmpty {
@@ -524,10 +568,27 @@ enum TextPaginator {
         let godAnchors = activeComments?.godCommentsByParagraphIndex ?? [:]
         let chapterAnchor = activeComments?.chapterAnchor
 
+        var dialogueTurnIndex = 0
+        func resolveBubble(for rawPara: String) -> (text: String, side: DialogueBubbleSide)? {
+            guard useDialogueBubbles,
+                  let cleaned = standaloneDialogueText(from: rawPara, stripQuotes: config.dialogueBubbleStripQuotes) else {
+                return nil
+            }
+            let side: DialogueBubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
+            dialogueTurnIndex += 1
+            return (cleaned, side)
+        }
+
         if paraAnchors.isEmpty && godAnchors.isEmpty && chapterAnchor == nil {
             for (idx, para) in paragraphs.enumerated() {
-                let line = idx == paragraphs.count - 1 ? para : (para + "\n")
-                result.append(makeStyledBodyParagraph(line, index: idx, style: bodyParagraph))
+                if let bubble = resolveBubble(for: para) {
+                    let line = idx == paragraphs.count - 1 ? bubble.text : (bubble.text + "\n")
+                    let bStyle = makeDialogueBubbleParagraphStyle(side: bubble.side, textCount: bubble.text.count, baseSpacing: config.paragraphSpacing)
+                    result.append(makeStyledBodyParagraph(line, index: idx, style: bStyle, bubbleSide: bubble.side))
+                } else {
+                    let line = idx == paragraphs.count - 1 ? para : (para + "\n")
+                    result.append(makeStyledBodyParagraph(line, index: idx, style: bodyParagraph))
+                }
             }
             return result
         }
@@ -585,9 +646,14 @@ enum TextPaginator {
         for (idx, para) in paragraphs.enumerated() {
             let hasGodBelow = !(godAnchors[idx]?.isEmpty ?? true)
             let isLast = (idx == paragraphs.count - 1)
+            let bubble = resolveBubble(for: para)
+            let displayPara = bubble?.text ?? para
 
             let paraStyle: NSMutableParagraphStyle
-            if hasGodBelow {
+            if let bubble {
+                let baseSpacing = hasGodBelow ? max(4, config.paragraphSpacing * 0.35) : config.paragraphSpacing
+                paraStyle = makeDialogueBubbleParagraphStyle(side: bubble.side, textCount: bubble.text.count, baseSpacing: baseSpacing)
+            } else if hasGodBelow {
                 paraStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
                 paraStyle.paragraphSpacing = max(4, config.paragraphSpacing * 0.35)
             } else {
@@ -600,10 +666,13 @@ enum TextPaginator {
                 .paragraphStyle: paraStyle,
                 .novelParagraphIndex: idx
             ]
+            if let bubble {
+                paraAttrs[.novelDialogueBubbleSide] = bubble.side.rawValue
+            }
             if abs(config.letterSpacing) > 0.01 {
                 paraAttrs[.kern] = config.letterSpacing
             }
-            result.append(makeStyledBodyParagraph(para, index: idx, style: paraStyle))
+            result.append(makeStyledBodyParagraph(displayPara, index: idx, style: paraStyle, bubbleSide: bubble?.side))
 
             if let anchor = paraAnchors[idx], anchor.count >= minHot {
                 let rawInner = (bubbleCSS.before.text ?? "") + "\(anchor.count)" + (bubbleCSS.after.text ?? "")
@@ -1004,7 +1073,8 @@ enum TextPaginator {
                               let mutable = style.mutableCopy() as? NSMutableParagraphStyle else {
                             return
                         }
-                        mutable.firstLineHeadIndent = 0
+                        let isDialogueBubble = slice.attribute(.novelDialogueBubbleSide, at: attrRange.location, effectiveRange: nil) != nil
+                        mutable.firstLineHeadIndent = isDialogueBubble ? style.headIndent : 0
                         mutable.paragraphSpacingBefore = 0
                         slice.addAttribute(.paragraphStyle, value: mutable, range: attrRange)
                     }
@@ -1057,6 +1127,28 @@ enum TextPaginator {
         return regex.matches(in: text, options: [], range: fullRange).compactMap {
             Range($0.range, in: text)
         }
+    }
+
+    /// Detects whether a paragraph is a standalone quoted dialogue turn (e.g. `“……”`, `「……」`, `『……』`).
+    /// Rejects mixed narration+dialogue paragraphs like `“你好，”他说，“再见。”` so prose stays full-width.
+    static func standaloneDialogueText(from paragraph: String, stripQuotes: Bool) -> String? {
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{3000}"))
+        let trimmed = paragraph.trimmingCharacters(in: trimSet)
+        guard trimmed.count >= 3 else { return nil }
+        let pairs: [(Character, Character)] = [("“", "”"), ("「", "」"), ("『", "』"), ("\"", "\"")]
+        guard let first = trimmed.first, let last = trimmed.last,
+              pairs.contains(where: { $0.0 == first && $0.1 == last }) else {
+            return nil
+        }
+        let innerStart = trimmed.index(after: trimmed.startIndex)
+        let innerEnd = trimmed.index(before: trimmed.endIndex)
+        guard innerStart < innerEnd else { return nil }
+        let inner = String(trimmed[innerStart..<innerEnd])
+        // Ensure no premature closing quote inside (which indicates narrative text between two quotes).
+        if inner.contains(last) { return nil }
+        let cleanedInner = inner.trimmingCharacters(in: trimSet)
+        guard !cleanedInner.isEmpty else { return nil }
+        return stripQuotes ? cleanedInner : trimmed
     }
 
     private static func compileHighlightRules(_ rules: [HighlightRule]) -> [(HighlightRule, UIColor, NSRegularExpression)] {

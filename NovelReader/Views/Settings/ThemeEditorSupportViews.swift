@@ -338,8 +338,9 @@ struct ThemeFullscreenReaderPreview: View {
 
         let paragraphs = [
             "立秋后的长安城，暮色比往日来得更早些。朱雀大街两侧的灯笼一盏盏亮了起来，暖黄光晕映在青石板上，像极了一川流动的星河。",
-            "“你听见了吗？更鼓刚敲过二更。”沈清秋合上折扇，指尖轻轻摩挲着半枚温润的铜鱼符，“这批旧卷宗，今夜怕是要有人来取。”",
-            "茶楼二层临窗的位置静悄悄的，唯有炭炉上的紫砂壶发出细微的松风声。窗外细雨渐密，檐角滴落的雨珠在灯火下划出银亮的细线。"
+            "“你听见了吗？更鼓刚敲过二更，这批旧卷宗今夜怕是要有人来取。”",
+            "沈清秋合上折扇，指尖轻轻摩挲着半枚温润的铜鱼符。",
+            "“无妨，茶楼二层临窗看得一清二楚，我们且静观其变。”"
         ]
 
         ZStack {
@@ -420,34 +421,55 @@ struct ThemeFullscreenReaderPreview: View {
                         .padding(.bottom, max(6, css.chapterTitle.margin.bottom - paraSpace))
 
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
-                            let useDropCap = (idx == 0 && titleStyle.dropCapEnabled)
-                            let raw = (useDropCap || !typo.firstLineIndentEnabled ? "" : "　　") + para
-                            let styled: AttributedString = {
-                                var a = AttributedString(raw)
-                                if let dialogueColor {
-                                    for r in TextPaginator.dialogueRanges(in: raw) {
-                                        if let s = AttributedString.Index(r.lowerBound, within: a),
-                                           let e = AttributedString.Index(r.upperBound, within: a) {
-                                            a[s..<e].foregroundColor = dialogueColor
+                            let bubbleText: String? = (pack.readerPaper.dialogueHighlightStyle == .liquidGlassBubbles)
+                                ? TextPaginator.standaloneDialogueText(from: para, stripQuotes: pack.readerPaper.dialogueBubbleStripQuotes)
+                                : nil
+                            if let bubbleText {
+                                let priorBubbles = paragraphs.prefix(idx).filter {
+                                    TextPaginator.standaloneDialogueText(from: $0, stripQuotes: true) != nil
+                                }.count
+                                let side: DialogueBubbleSide = (priorBubbles % 2 == 0) ? .right : .left
+                                ReaderDialogueGlassBubbleView(
+                                    side: side,
+                                    tintHex: pack.readerPaper.dialogueColorHex,
+                                    isDark: isDark
+                                ) {
+                                    Text(bubbleText)
+                                        .font(Font(bodyUIFont))
+                                        .kerning(kerning)
+                                        .lineSpacing(max(2, lineSpace * 0.85))
+                                        .foregroundStyle(paperTextColor)
+                                }
+                            } else {
+                                let useDropCap = (idx == 0 && titleStyle.dropCapEnabled)
+                                let raw = (useDropCap || !typo.firstLineIndentEnabled ? "" : "　　") + para
+                                let styled: AttributedString = {
+                                    var a = AttributedString(raw)
+                                    if let dialogueColor {
+                                        for r in TextPaginator.dialogueRanges(in: raw) {
+                                            if let s = AttributedString.Index(r.lowerBound, within: a),
+                                               let e = AttributedString.Index(r.upperBound, within: a) {
+                                                a[s..<e].foregroundColor = dialogueColor
+                                            }
                                         }
                                     }
-                                }
-                                if useDropCap, let second = raw.index(raw.startIndex, offsetBy: 1, limitedBy: raw.endIndex),
-                                   let s = AttributedString.Index(raw.startIndex, within: a),
-                                   let e = AttributedString.Index(second, within: a) {
-                                    let capFont = titleStyle.fontFamily?.uiFont(size: bodyFontSize * 1.52, weight: .bold)
-                                        ?? cfg.resolvedUIFont(size: bodyFontSize * 1.52, weight: .bold)
-                                    a[s..<e].font = Font(capFont)
-                                    a[s..<e].foregroundColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
-                                }
-                                return a
-                            }()
+                                    if useDropCap, let second = raw.index(raw.startIndex, offsetBy: 1, limitedBy: raw.endIndex),
+                                       let s = AttributedString.Index(raw.startIndex, within: a),
+                                       let e = AttributedString.Index(second, within: a) {
+                                        let capFont = titleStyle.fontFamily?.uiFont(size: bodyFontSize * 1.52, weight: .bold)
+                                            ?? cfg.resolvedUIFont(size: bodyFontSize * 1.52, weight: .bold)
+                                        a[s..<e].font = Font(capFont)
+                                        a[s..<e].foregroundColor = titleStyle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accent
+                                    }
+                                    return a
+                                }()
 
-                            Text(styled)
-                                .font(Font(bodyUIFont))
-                                .kerning(kerning)
-                                .lineSpacing(lineSpace)
-                                .foregroundStyle(paperTextColor)
+                                Text(styled)
+                                    .font(Font(bodyUIFont))
+                                    .kerning(kerning)
+                                    .lineSpacing(lineSpace)
+                                    .foregroundStyle(paperTextColor)
+                            }
                         }
 
                         // Sample CSS + SVG God Comment Card

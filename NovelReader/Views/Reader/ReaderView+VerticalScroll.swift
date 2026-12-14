@@ -282,123 +282,171 @@ extension ReaderView {
             return .clear
         }()
 
+        let paragraphText = Text(paragraph.styledText)
+            .onScrollVisibilityChange(threshold: 1) { visible in
+                if visible, vm.renderToken == renderToken, !vm.isPrivacyLocked {
+                    vm.markAIParagraphVisible(idx, text: para)
+                }
+            }
+            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                guard !vm.isPrivacyLocked,
+                      let firstVisible = verticalParagraphVisibility.update(
+                        paragraphIndex: idx, isVisible: visible,
+                        renderToken: renderToken, currentRenderToken: vm.renderToken
+                      ), vm.pendingVerticalScrollAnchor == nil else { return }
+                vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+            }
+            .onDisappear {
+                _ = verticalParagraphVisibility.update(
+                    paragraphIndex: idx, isVisible: false,
+                    renderToken: renderToken, currentRenderToken: vm.renderToken
+                )
+            }
+            .font(bodyFont)
+            .lineSpacing(paragraph.dialogueBubbleSide != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+            .foregroundStyle(settings.effectiveTextColor)
+            .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
+            .padding(.trailing, hasTint ? 6 : 0)
+            .padding(.vertical, hasTint ? 3 : 0)
+            .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(alignment: .leading) {
+                if showTTSLeftBar {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(ttsAccent.opacity(0.88))
+                        .frame(width: 3)
+                        .padding(.vertical, 2)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if showTTSUnderline {
+                    Rectangle()
+                        .fill(ttsAccent.opacity(0.82))
+                        .frame(height: 1.8)
+                        .padding(.horizontal, 2)
+                } else if let userHiColor {
+                    Rectangle()
+                        .fill(userHiColor.opacity(0.68))
+                        .frame(height: 1.4)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .contextMenu {
+                Button {
+                    startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
+                    showQuickToast("已开始本页高亮跟读")
+                } label: {
+                    Label("本页高亮跟读", systemImage: "waveform")
+                }
+                Button {
+                    startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
+                    showAudioPlayer = true
+                } label: {
+                    Label("打开听书播放器", systemImage: "headphones")
+                }
+                Menu("多色划线高亮") {
+                    ForEach(HighlightInkColor.allCases) { ink in
+                        Button(ink.displayName) {
+                            vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
+                            showQuickToast("已更新「\(ink.displayName)」划线")
+                        }
+                    }
+                }
+                Button {
+                    vocabularySeedTerm = String(para.prefix(40))
+                    vocabularySeedContext = para
+                    showVocabularySheet = true
+                } label: {
+                    Label("翻译并收入生词本", systemImage: "character.book.closed")
+                }
+                Button {
+                    quoteCardParagraph = SelectedParagraph(index: idx, text: para)
+                } label: {
+                    Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                }
+                Button {
+                    activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
+                } label: {
+                    Label("写段评 / 查看批注", systemImage: "text.bubble")
+                }
+                Button {
+                    UIPasteboard.general.string = para
+                    showQuickToast("已复制该段正文")
+                } label: {
+                    Label("复制本段", systemImage: "doc.on.doc")
+                }
+                Button {
+                    vm.addQuickReplaceRule(for: para)
+                    showQuickToast("已加入正文净化规则")
+                } label: {
+                    Label("一键净化此句", systemImage: "wand.and.stars")
+                }
+            }
+
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 6) {
-                Text(paragraph.styledText)
-                    .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible, vm.renderToken == renderToken, !vm.isPrivacyLocked {
-                            vm.markAIParagraphVisible(idx, text: para)
-                        }
-                    }
-                    .onScrollVisibilityChange(threshold: 0.01) { visible in
-                        guard !vm.isPrivacyLocked,
-                              let firstVisible = verticalParagraphVisibility.update(
-                                paragraphIndex: idx, isVisible: visible,
-                                renderToken: renderToken, currentRenderToken: vm.renderToken
-                              ), vm.pendingVerticalScrollAnchor == nil else { return }
-                        vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
-                    }
-                    .onDisappear {
-                        _ = verticalParagraphVisibility.update(
-                            paragraphIndex: idx, isVisible: false,
-                            renderToken: renderToken, currentRenderToken: vm.renderToken
-                        )
-                    }
-                    .font(bodyFont)
-                    .lineSpacing(settings.lineSpacing)
-                    .foregroundStyle(settings.effectiveTextColor)
-                    .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
-                    .padding(.trailing, hasTint ? 6 : 0)
-                    .padding(.vertical, hasTint ? 3 : 0)
-                    .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(alignment: .leading) {
-                        if showTTSLeftBar {
-                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                .fill(ttsAccent.opacity(0.88))
-                                .frame(width: 3)
-                                .padding(.vertical, 2)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if showTTSUnderline {
-                            Rectangle()
-                                .fill(ttsAccent.opacity(0.82))
-                                .frame(height: 1.8)
-                                .padding(.horizontal, 2)
-                        } else if let userHiColor {
-                            Rectangle()
-                                .fill(userHiColor.opacity(0.68))
-                                .frame(height: 1.4)
-                                .padding(.horizontal, 4)
-                        }
-                    }
-                    .contextMenu {
+            if let bubbleSide = paragraph.dialogueBubbleSide {
+                HStack(alignment: .bottom, spacing: 6) {
+                    if bubbleSide == .right, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
                         Button {
-                            startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                            showQuickToast("已开始本页高亮跟读")
+                            activeCommentSelection = vm.commentSelection(for: anchor)
                         } label: {
-                            Label("本页高亮跟读", systemImage: "waveform")
+                            ReaderCSSCommentBubbleView(
+                                count: anchor.count,
+                                block: css.commentBubble,
+                                baseFont: baseUIFont,
+                                accent: cfg.resolvedAccentUIColor,
+                                ink: cfg.resolvedTextUIColor,
+                                secondaryInk: cfg.resolvedSecondaryUIColor,
+                                paper: cfg.resolvedBackgroundUIColor
+                            )
                         }
-                        Button {
-                            startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                            showAudioPlayer = true
-                        } label: {
-                            Label("打开听书播放器", systemImage: "headphones")
-                        }
-                        Menu("多色划线高亮") {
-                            ForEach(HighlightInkColor.allCases) { ink in
-                                Button(ink.displayName) {
-                                    vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
-                                    showQuickToast("已更新「\(ink.displayName)」划线")
-                                }
-                            }
-                        }
-                        Button {
-                            vocabularySeedTerm = String(para.prefix(40))
-                            vocabularySeedContext = para
-                            showVocabularySheet = true
-                        } label: {
-                            Label("翻译并收入生词本", systemImage: "character.book.closed")
-                        }
-                        Button {
-                            quoteCardParagraph = SelectedParagraph(index: idx, text: para)
-                        } label: {
-                            Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
-                        }
-                        Button {
-                            activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
-                        } label: {
-                            Label("写段评 / 查看批注", systemImage: "text.bubble")
-                        }
-                        Button {
-                            UIPasteboard.general.string = para
-                            showQuickToast("已复制该段正文")
-                        } label: {
-                            Label("复制本段", systemImage: "doc.on.doc")
-                        }
-                        Button {
-                            vm.addQuickReplaceRule(for: para)
-                            showQuickToast("已加入正文净化规则")
-                        } label: {
-                            Label("一键净化此句", systemImage: "wand.and.stars")
-                        }
+                        .buttonStyle(.plain)
                     }
 
-                if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                    Button {
-                        activeCommentSelection = vm.commentSelection(for: anchor)
-                    } label: {
-                        ReaderCSSCommentBubbleView(
-                            count: anchor.count,
-                            block: css.commentBubble,
-                            baseFont: baseUIFont,
-                            accent: cfg.resolvedAccentUIColor,
-                            ink: cfg.resolvedTextUIColor,
-                            secondaryInk: cfg.resolvedSecondaryUIColor,
-                            paper: cfg.resolvedBackgroundUIColor
-                        )
+                    ReaderDialogueGlassBubbleView(
+                        side: bubbleSide,
+                        tintHex: cfg.dialogueColorHex,
+                        isDark: settings.effectiveIsDark
+                    ) {
+                        paragraphText
                     }
-                    .buttonStyle(.plain)
+
+                    if bubbleSide == .left, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                        Button {
+                            activeCommentSelection = vm.commentSelection(for: anchor)
+                        } label: {
+                            ReaderCSSCommentBubbleView(
+                                count: anchor.count,
+                                block: css.commentBubble,
+                                baseFont: baseUIFont,
+                                accent: cfg.resolvedAccentUIColor,
+                                ink: cfg.resolvedTextUIColor,
+                                secondaryInk: cfg.resolvedSecondaryUIColor,
+                                paper: cfg.resolvedBackgroundUIColor
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                HStack(alignment: .bottom, spacing: 6) {
+                    paragraphText
+
+                    if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
+                        Button {
+                            activeCommentSelection = vm.commentSelection(for: anchor)
+                        } label: {
+                            ReaderCSSCommentBubbleView(
+                                count: anchor.count,
+                                block: css.commentBubble,
+                                baseFont: baseUIFont,
+                                accent: cfg.resolvedAccentUIColor,
+                                ink: cfg.resolvedTextUIColor,
+                                secondaryInk: cfg.resolvedSecondaryUIColor,
+                                paper: cfg.resolvedBackgroundUIColor
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 

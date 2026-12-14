@@ -883,6 +883,8 @@ final class ReaderSettingsStore {
             paperTexture: eInkPaper ? .xuanPaper : pack.readerPaper.texture,
             paperTextureIntensity: eInkPaper ? 0.14 : pack.readerPaper.textureIntensity,
             dialogueColorHex: pack.readerPaper.dialogueColorHex,
+            dialogueHighlightStyle: pack.readerPaper.dialogueHighlightStyle,
+            dialogueBubbleStripQuotes: pack.readerPaper.dialogueBubbleStripQuotes,
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
             highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),

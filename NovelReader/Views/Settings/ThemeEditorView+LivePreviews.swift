@@ -184,13 +184,43 @@ extension ThemeEditorView {
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
                                 if !compact {
-                                    Text(para2)
-                                        .font(Font(bodyUIFont))
-                                        .kerning(kerning)
-                                        .lineSpacing(lineSpace)
-                                        .foregroundStyle(paperTextColor)
-                                        .lineLimit(3)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if session.draft.readerPaper.dialogueHighlightStyle == .liquidGlassBubbles {
+                                        let strip = session.draft.readerPaper.dialogueBubbleStripQuotes
+                                        let rightQuote = strip ? "灯笼亮了，今夜朱雀街怕是要起风。" : "“灯笼亮了，今夜朱雀街怕是要起风。”"
+                                        let leftQuote = strip ? "无妨，铜鱼符还在袖中，我们静观其变。" : "“无妨，铜鱼符还在袖中，我们静观其变。”"
+                                        ReaderDialogueGlassBubbleView(
+                                            side: .right,
+                                            tintHex: session.draft.readerPaper.dialogueColorHex,
+                                            isDark: previewIsDark,
+                                            compact: true
+                                        ) {
+                                            Text(rightQuote)
+                                                .font(Font(bodyUIFont))
+                                                .kerning(kerning)
+                                                .lineSpacing(max(2, lineSpace * 0.8))
+                                                .foregroundStyle(paperTextColor)
+                                        }
+                                        ReaderDialogueGlassBubbleView(
+                                            side: .left,
+                                            tintHex: session.draft.readerPaper.dialogueColorHex,
+                                            isDark: previewIsDark,
+                                            compact: true
+                                        ) {
+                                            Text(leftQuote)
+                                                .font(Font(bodyUIFont))
+                                                .kerning(kerning)
+                                                .lineSpacing(max(2, lineSpace * 0.8))
+                                                .foregroundStyle(paperTextColor)
+                                        }
+                                    } else {
+                                        Text(para2)
+                                            .font(Font(bodyUIFont))
+                                            .kerning(kerning)
+                                            .lineSpacing(lineSpace)
+                                            .foregroundStyle(paperTextColor)
+                                            .lineLimit(3)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                 }
                             }
                             .padding(4)

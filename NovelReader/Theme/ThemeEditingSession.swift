@@ -146,6 +146,8 @@ final class ThemeEditingSession {
             case .headerFooter:
                 next.headerFooter = source.headerFooter
                 next.readerPaper.dialogueColorHex = source.readerPaper.dialogueColorHex
+                next.readerPaper.dialogueHighlightStyle = source.readerPaper.dialogueHighlightStyle
+                next.readerPaper.dialogueBubbleStripQuotes = source.readerPaper.dialogueBubbleStripQuotes
                 next.readerPaper.ttsHighlightStyle = source.readerPaper.ttsHighlightStyle
                 next.readerPaper.ttsHighlightHex = source.readerPaper.ttsHighlightHex
             case .icons:
@@ -322,6 +324,8 @@ final class ThemeEditingSession {
         if headerFooter {
             next.headerFooter = initial.headerFooter
             next.readerPaper.dialogueColorHex = initial.readerPaper.dialogueColorHex
+            next.readerPaper.dialogueHighlightStyle = initial.readerPaper.dialogueHighlightStyle
+            next.readerPaper.dialogueBubbleStripQuotes = initial.readerPaper.dialogueBubbleStripQuotes
             next.readerPaper.ttsHighlightStyle = initial.readerPaper.ttsHighlightStyle
             next.readerPaper.ttsHighlightHex = initial.readerPaper.ttsHighlightHex
         }

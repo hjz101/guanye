@@ -160,6 +160,20 @@ enum TTSHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum DialogueHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case textColor
+    case liquidGlassBubbles
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .textColor: return "文字染色"
+        case .liquidGlassBubbles: return "微信液态气泡"
+        }
+    }
+}
+
 enum LiquidGlassMaterialStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case clear
     case regular
@@ -815,6 +829,8 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
     var darkBackgroundHex: String?
     var darkTextHex: String?
     var dialogueColorHex: String?
+    var dialogueHighlightStyle: DialogueHighlightStyle
+    var dialogueBubbleStripQuotes: Bool
     var ttsHighlightStyle: TTSHighlightStyle
     var ttsHighlightHex: String?
 
@@ -832,6 +848,8 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         darkBackgroundHex: String? = nil,
         darkTextHex: String? = nil,
         dialogueColorHex: String? = nil,
+        dialogueHighlightStyle: DialogueHighlightStyle = .textColor,
+        dialogueBubbleStripQuotes: Bool = true,
         ttsHighlightStyle: TTSHighlightStyle = .tintPill,
         ttsHighlightHex: String? = nil
     ) {
@@ -848,6 +866,8 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         self.darkBackgroundHex = darkBackgroundHex
         self.darkTextHex = darkTextHex
         self.dialogueColorHex = dialogueColorHex
+        self.dialogueHighlightStyle = dialogueHighlightStyle
+        self.dialogueBubbleStripQuotes = dialogueBubbleStripQuotes
         self.ttsHighlightStyle = ttsHighlightStyle
         self.ttsHighlightHex = ttsHighlightHex
     }
@@ -867,6 +887,8 @@ struct ReaderPaperThemeConfig: Codable, Hashable, Sendable {
         darkBackgroundHex = try c.decodeIfPresent(String.self, forKey: .darkBackgroundHex)
         darkTextHex = try c.decodeIfPresent(String.self, forKey: .darkTextHex)
         dialogueColorHex = try c.decodeIfPresent(String.self, forKey: .dialogueColorHex)
+        dialogueHighlightStyle = decodeLenientEnum(DialogueHighlightStyle.self, c, key: .dialogueHighlightStyle, fallback: .textColor)
+        dialogueBubbleStripQuotes = try c.decodeIfPresent(Bool.self, forKey: .dialogueBubbleStripQuotes) ?? true
         ttsHighlightStyle = decodeLenientEnum(TTSHighlightStyle.self, c, key: .ttsHighlightStyle, fallback: .tintPill)
         ttsHighlightHex = try c.decodeIfPresent(String.self, forKey: .ttsHighlightHex)
     }

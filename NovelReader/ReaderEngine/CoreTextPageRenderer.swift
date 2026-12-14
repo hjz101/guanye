@@ -143,6 +143,60 @@ enum CoreTextPageRenderer {
                 idx = endIdx + 1
                 continue
             }
+
+            if let bubbleSide = lineDialogueBubbleSide(line) {
+                let targetParaIdx = lineParagraphIndexStatic(line)
+                let startIdx = idx
+                var endIdx = idx
+                while endIdx + 1 < lineCount {
+                    let nextLine = lines[endIdx + 1] as! CTLine
+                    guard lineDialogueBubbleSide(nextLine) == bubbleSide,
+                          lineParagraphIndexStatic(nextLine) == targetParaIdx else { break }
+                    endIdx += 1
+                }
+                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+
+                var minLineX = drawWidth
+                var maxLineRight: CGFloat = 0
+                for k in startIdx...endIdx {
+                    let kLine = lines[k] as! CTLine
+                    let kWidth = CGFloat(CTLineGetTypographicBounds(kLine, nil, nil, nil))
+                    minLineX = min(minLineX, origins[k].x)
+                    maxLineRight = max(maxLineRight, origins[k].x + kWidth)
+                }
+
+                let padH: CGFloat = 13
+                let padV: CGFloat = 8.5
+                let boxMinY = origins[endIdx].y - botDescent - padV
+                let boxMaxY = origins[startIdx].y + topAscent + padV
+                let minOppositeGap: CGFloat = min(44, drawWidth * 0.16)
+                let boxLeft: CGFloat
+                let boxRight: CGFloat
+                if bubbleSide == .right {
+                    boxLeft = max(minOppositeGap, min(drawWidth - 44, minLineX - padH))
+                    boxRight = drawWidth
+                } else {
+                    boxLeft = 0
+                    boxRight = min(drawWidth - minOppositeGap, max(44, maxLineRight + padH))
+                }
+                let bubbleRect = CGRect(
+                    x: boxLeft,
+                    y: boxMinY,
+                    width: max(36, boxRight - boxLeft),
+                    height: max(28, boxMaxY - boxMinY)
+                )
+                drawDialogueLiquidGlassBubble(
+                    in: ctx,
+                    rect: bubbleRect,
+                    side: bubbleSide,
+                    config: config
+                )
+                idx = endIdx + 1
+                continue
+            }
             idx += 1
         }
 
@@ -504,6 +558,137 @@ enum CoreTextPageRenderer {
             }
         }
         return false
+    }
+
+    private static func lineDialogueBubbleSide(_ line: CTLine) -> DialogueBubbleSide? {
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        for run in runs {
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let raw = attrs[NSAttributedString.Key.novelDialogueBubbleSide] as? Int,
+               let side = DialogueBubbleSide(rawValue: raw) {
+                return side
+            }
+        }
+        return nil
+    }
+
+    private static func lineParagraphIndexStatic(_ line: CTLine) -> Int? {
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        for run in runs {
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let idx = attrs[NSAttributedString.Key.novelParagraphIndex] as? Int {
+                return idx
+            }
+        }
+        return nil
+    }
+
+    private static func makeDialogueBubblePath(in rect: CGRect, side: DialogueBubbleSide) -> CGPath {
+        let maxR = min(rect.width * 0.45, rect.height * 0.45)
+        let largeR = min(15, maxR)
+        let tailR = min(5, maxR)
+        // CoreText Y-up: maxY is visual top, minY is visual bottom.
+        let topLeftR = (side == .left) ? tailR : largeR
+        let topRightR = (side == .right) ? tailR : largeR
+        let botLeftR = largeR
+        let botRightR = largeR
+
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX + botLeftR, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: botRightR)
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY), radius: topRightR)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.minY), radius: topLeftR)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: botLeftR)
+        path.closeSubpath()
+        return path
+    }
+
+    private static func drawDialogueLiquidGlassBubble(
+        in ctx: CGContext,
+        rect: CGRect,
+        side: DialogueBubbleSide,
+        config: ReaderTypographyConfig
+    ) {
+        let isDark = config.resolvedIsDark
+        let ink = config.resolvedTextUIColor
+        let rightTint: UIColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }
+            ?? (isDark
+                ? UIColor(red: 0.19, green: 0.82, blue: 0.35, alpha: 1)
+                : UIColor(red: 0.32, green: 0.84, blue: 0.38, alpha: 1))
+        let bubblePath = makeDialogueBubblePath(in: rect, side: side)
+
+        ctx.saveGState()
+
+        // 1. Soft ambient glass elevation shadow
+        ctx.saveGState()
+        let shadowColor = UIColor.black.withAlphaComponent(isDark ? 0.26 : 0.075)
+        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: shadowColor.cgColor)
+        let shadowFill: UIColor = side == .right
+            ? rightTint.withAlphaComponent(isDark ? 0.26 : 0.24)
+            : (isDark ? UIColor(white: 0.18, alpha: 0.48) : UIColor.white.withAlphaComponent(0.68))
+        ctx.setFillColor(shadowFill.cgColor)
+        ctx.addPath(bubblePath)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        // 2. Layered frosted Liquid Glass body fill
+        let baseFrost = isDark
+            ? UIColor(white: 0.16, alpha: side == .right ? 0.42 : 0.62)
+            : UIColor.white.withAlphaComponent(side == .right ? 0.50 : 0.76)
+        ctx.addPath(bubblePath)
+        ctx.setFillColor(baseFrost.cgColor)
+        ctx.fillPath()
+
+        if side == .right {
+            ctx.addPath(bubblePath)
+            ctx.setFillColor(rightTint.withAlphaComponent(isDark ? 0.32 : 0.38).cgColor)
+            ctx.fillPath()
+        } else {
+            ctx.addPath(bubblePath)
+            ctx.setFillColor(ink.withAlphaComponent(isDark ? 0.05 : 0.035).cgColor)
+            ctx.fillPath()
+        }
+
+        // 3. Top-to-bottom specular Liquid Glass sheen (maxY is visual top in CoreText)
+        ctx.saveGState()
+        ctx.addPath(bubblePath)
+        ctx.clip()
+        let sheenTop = UIColor.white.withAlphaComponent(isDark ? (side == .right ? 0.18 : 0.14) : (side == .right ? 0.46 : 0.60)).cgColor
+        let sheenMid = (side == .right ? rightTint.withAlphaComponent(isDark ? 0.08 : 0.06) : UIColor.white.withAlphaComponent(isDark ? 0.03 : 0.12)).cgColor
+        let sheenBot = UIColor.clear.cgColor
+        if let grad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [sheenTop, sheenMid, sheenBot] as CFArray,
+            locations: [0.0, 0.38, 1.0]
+        ) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: rect.midX, y: rect.maxY),
+                end: CGPoint(x: rect.midX, y: rect.minY),
+                options: []
+            )
+        }
+        ctx.restoreGState()
+
+        // 4. Outer glass rim + inner specular highlight hairline
+        let outerRim = side == .right
+            ? rightTint.withAlphaComponent(isDark ? 0.46 : 0.42)
+            : ink.withAlphaComponent(isDark ? 0.18 : 0.11)
+        ctx.setStrokeColor(outerRim.cgColor)
+        ctx.setLineWidth(0.8)
+        ctx.addPath(bubblePath)
+        ctx.strokePath()
+
+        let innerRect = rect.insetBy(dx: 0.75, dy: 0.75)
+        if innerRect.width > 12 && innerRect.height > 12 {
+            let innerPath = makeDialogueBubblePath(in: innerRect, side: side)
+            ctx.setStrokeColor(UIColor.white.withAlphaComponent(isDark ? 0.20 : 0.72).cgColor)
+            ctx.setLineWidth(0.6)
+            ctx.addPath(innerPath)
+            ctx.strokePath()
+        }
+
+        ctx.restoreGState()
     }
 
     private static func drawChapterCommentGlassBar(

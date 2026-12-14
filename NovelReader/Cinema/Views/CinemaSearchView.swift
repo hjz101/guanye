@@ -15,6 +15,7 @@ struct CinemaSearchView: View {
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var searchSummary: String = ""
+    @State private var searchDiagnostics: [String] = []
     @State private var directResolveItem: CinemaItem?
     @FocusState private var isInputFocused: Bool
 
@@ -47,16 +48,39 @@ struct CinemaSearchView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 30))
                                 .foregroundStyle(palette.inkMuted)
-                            Text("未找到匹配的目录结果")
+                            Text(store.enabledSearchPlugins.isEmpty && !store.tmdbConfig.isConfigured ? "尚未启用任何可搜索的影视源" : "未找到匹配的目录结果")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                            Text("你可以直接点击上方的「用纯解析插件直搜播放」，或导入更多支持搜索的 JS 影视源。")
+                            Text("你可以直接点击上方的「用纯解析插件直搜播放」，或在插件管理中导入支持搜索的 JS 影视源。")
                                 .font(.caption)
                                 .foregroundStyle(palette.inkSecondary)
                                 .multilineTextAlignment(.center)
+                            if !searchDiagnostics.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(searchDiagnostics, id: \.self) { line in
+                                        Text("• \(line)")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            NavigationLink {
+                                CinemaPluginManagerView()
+                            } label: {
+                                Label("管理 JS 影视插件", systemImage: "puzzlepiece.extension")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.primaryButtonFg)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 36)
+                                    .background(palette.primaryButtonBg, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 32)
+                        .padding(.vertical, 28)
                         .padding(.horizontal, 16)
                         .groupedStudyCard(palette)
                     } else if !results.isEmpty {
@@ -213,29 +237,43 @@ struct CinemaSearchView: View {
         isSearching = true
         hasSearched = true
         results = []
+        searchDiagnostics = []
 
         let searchPlugins = store.enabledSearchPlugins
         let tmdbConfig = store.tmdbConfig
 
         var merged: [CinemaItem] = []
-        await withTaskGroup(of: [CinemaItem].self) { group in
+        var diags: [String] = []
+        await withTaskGroup(of: (String, [CinemaItem], String?).self) { group in
             for plugin in searchPlugins {
                 group.addTask {
-                    (try? await ForwardWidgetRuntime.shared.searchVideos(plugin: plugin, keyword: keyword, page: 1)) ?? []
+                    do {
+                        let items = try await ForwardWidgetRuntime.shared.searchVideos(plugin: plugin, keyword: keyword, page: 1)
+                        return (plugin.name, items, items.isEmpty ? "无匹配结果" : nil)
+                    } catch {
+                        return (plugin.name, [], error.localizedDescription)
+                    }
                 }
             }
             if tmdbConfig.isConfigured {
                 group.addTask {
-                    (try? await CinemaRankingService.shared.searchTMDB(keyword: keyword, page: 1, config: tmdbConfig)) ?? []
+                    do {
+                        let items = try await CinemaRankingService.shared.searchTMDB(keyword: keyword, page: 1, config: tmdbConfig)
+                        return ("TMDB", items, nil)
+                    } catch {
+                        return ("TMDB", [], error.localizedDescription)
+                    }
                 }
             }
-            for await partial in group {
+            for await (sourceName, partial, err) in group {
                 merged.append(contentsOf: partial)
+                if let err { diags.append("\(sourceName)：\(err)") }
             }
         }
 
         var seen = Set<String>()
         results = merged.filter { seen.insert($0.id).inserted }
+        searchDiagnostics = diags
         searchSummary = "共搜到 \(results.count) 条影视结果"
         isSearching = false
     }

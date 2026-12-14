@@ -21,6 +21,7 @@ struct CinemaDetailView: View {
     @State private var isLoadingDetail = false
     @State private var isResolvingStreams = false
     @State private var resolveStatusMessage: String?
+    @State private var pluginDiagnostics: [String] = []
     @State private var playbackRequest: CinemaPlaybackRequest?
 
     init(item: CinemaItem) {
@@ -226,14 +227,34 @@ struct CinemaDetailView: View {
             }
 
             if resolvedStreams.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(resolveStatusMessage ?? (isResolvingStreams ? "正在并发调用已启用的 JS 影视插件解析线路…" : "暂未解析到播放线路"))
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
-                    if store.enabledStreamPlugins.isEmpty && item.directVideoURL == nil {
-                        Text("提示：请在「影院设置 → JS 影视插件管理」中导入并启用至少一个解析插件（如 one-rex.js 或 大师兄(rex).js）。")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
+
+                    if !pluginDiagnostics.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(pluginDiagnostics, id: \.self) { line in
+                                Text("• \(line)")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                                    .lineLimit(3)
+                            }
+                        }
+                    }
+
+                    if store.enabledPlugins.isEmpty && item.directVideoURL == nil {
+                        NavigationLink {
+                            CinemaPluginManagerView()
+                        } label: {
+                            Label("前往导入 JS 影视插件", systemImage: "puzzlepiece.extension")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
+                                .background(palette.primaryButtonBg, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(12)
@@ -421,18 +442,33 @@ struct CinemaDetailView: View {
         guard episodes.indices.contains(selectedEpisodeIndex) else { return }
         let ep = episodes[selectedEpisodeIndex]
         isResolvingStreams = true
+        pluginDiagnostics = []
         resolveStatusMessage = "正在解析播放线路…"
-        let list = await resolveStreamsForEpisode(ep)
+        let (list, diags) = await resolveStreamsWithDiagnostics(for: ep)
         resolvedStreams = list
+        pluginDiagnostics = diags
         selectedStreamIndex = 0
         isResolvingStreams = false
-        resolveStatusMessage = list.isEmpty ? "当前启用的插件未匹配到该片源线路" : nil
+        if list.isEmpty {
+            if store.enabledPlugins.isEmpty {
+                resolveStatusMessage = "尚未导入或启用任何 JS 影视插件"
+            } else {
+                resolveStatusMessage = "当前启用的 \(store.enabledPlugins.count) 个插件未匹配到「\(item.title)」的可播线路"
+            }
+        } else {
+            resolveStatusMessage = nil
+        }
     }
 
     private func resolveStreamsForEpisode(_ episode: CinemaEpisode) async -> [CinemaStreamOption] {
-        var collected: [CinemaStreamOption] = []
+        await resolveStreamsWithDiagnostics(for: episode).0
+    }
 
-        // Direct video URL if already present
+    private func resolveStreamsWithDiagnostics(for episode: CinemaEpisode) async -> ([CinemaStreamOption], [String]) {
+        var collected: [CinemaStreamOption] = []
+        var diagnostics: [String] = []
+
+        // Strategy A: Direct video URL if already present
         if let direct = episode.directVideoURL ?? item.directVideoURL,
            direct.hasPrefix("http://") || direct.hasPrefix("https://") {
             collected.append(CinemaStreamOption(
@@ -444,9 +480,7 @@ struct CinemaDetailView: View {
             ))
         }
 
-        // Determine candidate plugins:
-        // 1) Owning plugin (if item came from a JS plugin and has loadResource)
-        // 2) All enabled stream-only plugins (e.g. 大师兄(rex).js)
+        // Strategy B: Concurrent loadResource across owning plugin + all enabled stream plugins
         var candidates: [CinemaPluginRecord] = []
         if let ownerID = item.originSource.pluginID,
            let owner = store.plugin(for: ownerID),
@@ -455,31 +489,120 @@ struct CinemaDetailView: View {
         }
         for plugin in store.enabledStreamPlugins {
             if !candidates.contains(where: { $0.id == plugin.id }) {
-                if plugin.kind == .streamOnly || item.originSource.pluginID == nil {
-                    candidates.append(plugin)
-                }
+                candidates.append(plugin)
             }
         }
 
         let currentItem = item
-        await withTaskGroup(of: [CinemaStreamOption].self) { group in
+        await withTaskGroup(of: (String, [CinemaStreamOption], String?).self) { group in
             for plugin in candidates {
                 group.addTask {
-                    (try? await ForwardWidgetRuntime.shared.loadResource(
-                        plugin: plugin,
-                        item: currentItem,
-                        episode: episode
-                    )) ?? []
+                    do {
+                        let streams = try await ForwardWidgetRuntime.shared.loadResource(
+                            plugin: plugin,
+                            item: currentItem,
+                            episode: episode
+                        )
+                        return (plugin.name, streams, streams.isEmpty ? "无匹配片源" : nil)
+                    } catch {
+                        return (plugin.name, [], error.localizedDescription)
+                    }
                 }
             }
-            for await partial in group {
+            for await (name, partial, err) in group {
                 collected.append(contentsOf: partial)
+                if let err { diagnostics.append("\(name)：\(err)") }
+            }
+        }
+
+        // Strategy C: If still empty (e.g. opened from Douban/TMDB and user has catalog plugins like one-rex.js),
+        // search enabled catalog plugins by title, load detail for best match, and extract playable URLs.
+        if collected.isEmpty {
+            let searchPlugins = store.enabledSearchPlugins.filter { sp in
+                !candidates.contains(where: { $0.id == sp.id })
+            }
+            let targetTitle = currentItem.title
+            let targetEpNum = episode.episodeNumber
+
+            await withTaskGroup(of: (String, [CinemaStreamOption], String?).self) { group in
+                for plugin in searchPlugins {
+                    group.addTask {
+                        do {
+                            let found = try await ForwardWidgetRuntime.shared.searchVideos(
+                                plugin: plugin,
+                                keyword: targetTitle,
+                                page: 1
+                            )
+                            guard let best = Self.pickBestMatch(for: targetTitle, from: found) else {
+                                return (plugin.name, [], "搜索无匹配结果")
+                            }
+                            var streams: [CinemaStreamOption] = []
+                            if let direct = best.directVideoURL, direct.hasPrefix("http") {
+                                streams.append(CinemaStreamOption(
+                                    name: "\(plugin.name) 直连",
+                                    url: direct,
+                                    sourcePluginID: plugin.id,
+                                    sourcePluginName: plugin.name
+                                ))
+                            }
+                            if streams.isEmpty, plugin.hasLoadDetail, let link = best.pluginLink, !link.isEmpty {
+                                let detailed = try await ForwardWidgetRuntime.shared.loadDetail(
+                                    plugin: plugin,
+                                    link: link,
+                                    fallback: best
+                                )
+                                if let matchedEp = detailed.episodes.first(where: { $0.episodeNumber == targetEpNum }) ?? detailed.episodes.first,
+                                   let epURL = matchedEp.directVideoURL, epURL.hasPrefix("http") {
+                                    streams.append(CinemaStreamOption(
+                                        name: "\(plugin.name) · \(matchedEp.title)",
+                                        url: epURL,
+                                        sourcePluginID: plugin.id,
+                                        sourcePluginName: plugin.name
+                                    ))
+                                } else if let detailURL = detailed.directVideoURL, detailURL.hasPrefix("http") {
+                                    streams.append(CinemaStreamOption(
+                                        name: "\(plugin.name) 详情线路",
+                                        url: detailURL,
+                                        sourcePluginID: plugin.id,
+                                        sourcePluginName: plugin.name
+                                    ))
+                                } else if plugin.hasLoadResource {
+                                    let epToResolve = detailed.episodes.first(where: { $0.episodeNumber == targetEpNum }) ?? detailed.episodes.first
+                                    streams = try await ForwardWidgetRuntime.shared.loadResource(
+                                        plugin: plugin,
+                                        item: detailed,
+                                        episode: epToResolve
+                                    )
+                                }
+                            }
+                            return (plugin.name, streams, streams.isEmpty ? "已搜到条目但未提取到直链" : nil)
+                        } catch {
+                            return (plugin.name, [], error.localizedDescription)
+                        }
+                    }
+                }
+                for await (name, partial, err) in group {
+                    collected.append(contentsOf: partial)
+                    if let err { diagnostics.append("\(name)：\(err)") }
+                }
             }
         }
 
         // Deduplicate by URL
         var seen = Set<String>()
-        return collected.filter { seen.insert($0.url).inserted }
+        let unique = collected.filter { seen.insert($0.url).inserted }
+        return (unique, diagnostics)
+    }
+
+    private nonisolated static func pickBestMatch(for title: String, from items: [CinemaItem]) -> CinemaItem? {
+        let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let exact = items.first(where: { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized }) {
+            return exact
+        }
+        if let contains = items.first(where: { $0.title.lowercased().contains(normalized) || normalized.contains($0.title.lowercased()) }) {
+            return contains
+        }
+        return items.first
     }
 
     private func launchPlayback() {

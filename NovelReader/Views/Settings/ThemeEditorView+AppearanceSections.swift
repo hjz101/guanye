@@ -489,6 +489,58 @@ extension ThemeEditorView {
                     }
                 }
 
+                HStack(spacing: 8) {
+                    Button {
+                        let derived = ThemeColorExtractor.deriveNightPalette(
+                            lightAccentHex: session.draft.chrome.accentHex,
+                            lightCanvasHex: session.draft.chrome.canvasTintHex,
+                            lightPaperHex: session.draft.readerPaper.lightBackgroundHex
+                        )
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            session.draft.chrome.darkAccentHex = derived.darkAccentHex
+                            session.draft.chrome.darkCanvasTintHex = derived.darkCanvasHex
+                            session.draft.chrome.darkCardSurfaceHex = derived.darkCardHex
+                            session.draft.chrome.darkInkPrimaryHex = derived.darkInkHex
+                            session.draft.readerPaper.darkBackgroundHex = derived.darkPaperBgHex
+                            session.draft.readerPaper.darkTextHex = derived.darkPaperTextHex
+                            session.draft.readerPaper.linkPaperColors = true
+                        }
+                        feedbackNotice = "已由日间配色智能推导护眼夜间配色（AAA 对比度）"
+                    } label: {
+                        Label("由日间推夜间", systemImage: "moon.stars")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.accent)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(editorChromePalette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        let derived = ThemeColorExtractor.deriveDayPalette(
+                            darkAccentHex: session.draft.chrome.darkAccentHex,
+                            darkCanvasHex: session.draft.chrome.darkCanvasTintHex,
+                            darkPaperHex: session.draft.readerPaper.darkBackgroundHex
+                        )
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            session.draft.chrome.accentHex = derived.lightAccentHex
+                            session.draft.chrome.canvasTintHex = derived.lightCanvasHex
+                            session.draft.chrome.cardSurfaceHex = derived.lightCardHex
+                            session.draft.chrome.inkPrimaryHex = derived.lightInkHex
+                            session.draft.readerPaper.lightBackgroundHex = derived.lightPaperBgHex
+                            session.draft.readerPaper.lightTextHex = derived.lightPaperTextHex
+                            session.draft.readerPaper.linkPaperColors = true
+                        }
+                        feedbackNotice = "已由夜间配色智能推导日间配色（AAA 对比度）"
+                    } label: {
+                        Label("由夜间推日间", systemImage: "sun.max")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Divider().opacity(0.3)
 
                 optionalColorPickerRow(title: "浅色强调色", hex: $session.draft.chrome.accentHex, fallbackColor: lightBase.accent)

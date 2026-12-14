@@ -1,23 +1,166 @@
 import Foundation
 import Observation
 
+/// Modules that can be selectively remixed from another existing `ThemePack` into the current draft.
+enum ThemeRemixModule: String, CaseIterable, Identifiable, Sendable {
+    case colorsAndGlass = "配色与毛玻璃"
+    case paperAndWallpaper = "壁纸与纸纹"
+    case typography = "正文排版"
+    case cssStyles = "章节与评论 CSS"
+    case settingsCards = "栏目卡片样式"
+    case headerFooter = "页眉页脚与高亮"
+    case icons = "全局图标"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .colorsAndGlass: return "paintpalette"
+        case .paperAndWallpaper: return "photo.on.rectangle.angled"
+        case .typography: return "textformat.size"
+        case .cssStyles: return "chevron.left.forwardslash.chevron.right"
+        case .settingsCards: return "rectangle.stack"
+        case .headerFooter: return "doc.plaintext"
+        case .icons: return "app.grid"
+        }
+    }
+}
+
 /// A local preview owns its imports until a real editor exit commits them.
+/// Supports a 20-step Undo/Redo history stack and cross-theme partial module remixing.
 @Observable
 @MainActor
 final class ThemeEditingSession {
     enum PhotoTarget: Hashable { case global, globalDark, readerLight, readerDark, settingsCard }
     let initial: ThemePack
-    var draft: ThemePack
+    var draft: ThemePack {
+        didSet {
+            guard !isApplyingHistory, draft != oldValue else { return }
+            let now = Date()
+            // Coalesce rapid slider drags within 0.45s into one undo step.
+            if let last = lastUndoPushAt, now.timeIntervalSince(last) < 0.45, !undoStack.isEmpty {
+                lastUndoPushAt = now
+                redoStack.removeAll()
+                return
+            }
+            undoStack.append(oldValue)
+            if undoStack.count > Self.maxHistoryDepth {
+                undoStack.removeFirst(undoStack.count - Self.maxHistoryDepth)
+            }
+            redoStack.removeAll()
+            lastUndoPushAt = now
+        }
+    }
     private(set) var isClosed = false
     private(set) var importError: String?
+    private(set) var undoStack: [ThemePack] = []
+    private(set) var redoStack: [ThemePack] = []
+    @ObservationIgnored private var isApplyingHistory = false
+    @ObservationIgnored private var lastUndoPushAt: Date?
     @ObservationIgnored private var imports: [PhotoTarget: Task<Void, Never>] = [:]
     @ObservationIgnored private var tokens: [PhotoTarget: UUID] = [:]
     @ObservationIgnored private var createdAssets: Set<String> = []
+
+    private static let maxHistoryDepth = 20
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     init(pack: ThemePack) {
         let sanitized = Self.sanitizeForEditor(pack)
         initial = sanitized
         draft = sanitized
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        isApplyingHistory = true
+        redoStack.append(draft)
+        draft = previous
+        isApplyingHistory = false
+        lastUndoPushAt = nil
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        isApplyingHistory = true
+        undoStack.append(draft)
+        draft = next
+        isApplyingHistory = false
+        lastUndoPushAt = nil
+    }
+
+    /// Selectively copies chosen modules from `source` into `draft` as a single undoable step.
+    func remix(from source: ThemePack, modules: Set<ThemeRemixModule>, assetStore: ThemeAssetStore) {
+        guard !modules.isEmpty else { return }
+        lastUndoPushAt = nil
+        var next = draft
+        for module in modules {
+            switch module {
+            case .colorsAndGlass:
+                next.baseSkin = source.baseSkin
+                next.chrome.accentHex = source.chrome.accentHex
+                next.chrome.canvasTintHex = source.chrome.canvasTintHex
+                next.chrome.cardSurfaceHex = source.chrome.cardSurfaceHex
+                next.chrome.inkPrimaryHex = source.chrome.inkPrimaryHex
+                next.chrome.cardBorderHex = source.chrome.cardBorderHex
+                next.chrome.darkAccentHex = source.chrome.darkAccentHex
+                next.chrome.darkCanvasTintHex = source.chrome.darkCanvasTintHex
+                next.chrome.darkCardSurfaceHex = source.chrome.darkCardSurfaceHex
+                next.chrome.darkInkPrimaryHex = source.chrome.darkInkPrimaryHex
+                next.chrome.darkCardBorderHex = source.chrome.darkCardBorderHex
+                next.chrome.glassStyle = source.chrome.glassStyle
+                next.chrome.glassTintHex = source.chrome.glassTintHex
+                next.chrome.darkGlassTintHex = source.chrome.darkGlassTintHex
+                next.chrome.glassTintOpacity = source.chrome.glassTintOpacity
+                next.chrome.titleFontStyle = source.chrome.titleFontStyle
+                next.chrome.listDensity = source.chrome.listDensity
+                next.chrome.cardCornerRadius = source.chrome.cardCornerRadius
+                next.chrome.cardOpacity = source.chrome.cardOpacity
+            case .paperAndWallpaper:
+                next.chrome.backgroundImageFilename = assetStore.duplicateImage(named: source.chrome.backgroundImageFilename)
+                    ?? source.chrome.backgroundImageFilename
+                next.chrome.darkBackgroundImageFilename = assetStore.duplicateImage(named: source.chrome.darkBackgroundImageFilename)
+                    ?? source.chrome.darkBackgroundImageFilename
+                next.chrome.backgroundBlur = source.chrome.backgroundBlur
+                next.chrome.backgroundOverlayOpacity = source.chrome.backgroundOverlayOpacity
+                var paper = source.readerPaper
+                paper.backgroundImageFilename = assetStore.duplicateImage(named: source.readerPaper.backgroundImageFilename)
+                    ?? source.readerPaper.backgroundImageFilename
+                paper.darkBackgroundImageFilename = assetStore.duplicateImage(named: source.readerPaper.darkBackgroundImageFilename)
+                    ?? source.readerPaper.darkBackgroundImageFilename
+                next.readerPaper = paper
+            case .typography:
+                next.typographyPreset = source.typographyPreset
+            case .cssStyles:
+                next.chapterTitle = source.chapterTitle
+                next.commentStyle = source.commentStyle
+                next.chapterTitleCSS = source.chapterTitleCSS
+                next.commentBubbleCSS = source.commentBubbleCSS
+                next.godCommentCSS = source.godCommentCSS
+            case .settingsCards:
+                var card = source.chrome.settingsCard
+                card.backgroundImageFilename = assetStore.duplicateImage(named: card.backgroundImageFilename)
+                    ?? card.backgroundImageFilename
+                next.chrome.settingsCard = card
+            case .headerFooter:
+                next.headerFooter = source.headerFooter
+                next.readerPaper.dialogueColorHex = source.readerPaper.dialogueColorHex
+                next.readerPaper.ttsHighlightStyle = source.readerPaper.ttsHighlightStyle
+                next.readerPaper.ttsHighlightHex = source.readerPaper.ttsHighlightHex
+            case .icons:
+                var copiedIcons: [String: ThemeIconOverride] = [:]
+                for (k, ov) in source.iconOverrides {
+                    var copy = ov
+                    if let imgName = ov.imageFilename {
+                        copy.imageFilename = assetStore.duplicateImage(named: imgName) ?? imgName
+                    }
+                    copiedIcons[k] = copy
+                }
+                next.iconOverrides = copiedIcons
+            }
+        }
+        draft = Self.sanitizeForEditor(next)
     }
 
     /// Clamps non-finite or out-of-range numeric values from imported `.qtheme`/JSON packs so
@@ -110,6 +253,7 @@ final class ThemeEditingSession {
 
     func restore(using manager: ThemeManager) {
         cancelImports()
+        lastUndoPushAt = nil
         draft = initial
         cleanupCreatedAssets(using: manager, keeping: draft.referencedAssetFilenames)
     }

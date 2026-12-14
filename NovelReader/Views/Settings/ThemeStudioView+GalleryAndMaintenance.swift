@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import UIKit
 
@@ -789,10 +790,18 @@ struct ThemePreferencesMaintenanceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    @Query private var books: [Book]
     @Binding var storageBytes: Int64
 
     @State private var currentAlternateIconName: String? = UIApplication.shared.alternateIconName
     @State private var feedbackMessage: String?
+
+    private var availableShelfGroups: [String] {
+        var set = Set(books.filter(\.isInBookshelf).map { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) })
+        set.formUnion(themeManager.groupThemeBindings.keys)
+        set.remove("")
+        return set.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -974,30 +983,92 @@ struct ThemePreferencesMaintenanceView: View {
                 .padding(16)
                 .studyCard(palette, cornerRadius: 18)
 
-                // 3. Asset Storage & Garbage Collection
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("本地主题素材存储")
+                // 2.5 Per-Shelf-Group Automatic Theme Binding
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("按书架分组自动换肤")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.inkPrimary)
-                        Text("壁纸与自定义图标共占用 \(ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file))")
-                            .font(.caption.monospacedDigit())
+                        Text("优先级：单书绑定 > 分组绑定 > 独立阅读主题 > 全局主题")
+                            .font(.caption2)
                             .foregroundStyle(palette.inkMuted)
                     }
-                    Spacer()
-                    Button("清理冗余") {
-                        let removed = themeManager.pruneUnreferencedAssets()
-                        storageBytes = themeManager.assetStorageBytes()
-                        feedbackMessage = removed > 0
-                            ? "已清理 \(removed) 个未被引用的冗余图片"
-                            : "当前无冗余主题素材文件"
+
+                    if availableShelfGroups.isEmpty {
+                        Text("在书架为书籍设置分组后，可在此为不同分组指定专属阅读主题")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkMuted)
+                    } else {
+                        ForEach(availableShelfGroups, id: \.self) { group in
+                            HStack {
+                                Text(group)
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Picker(group, selection: Binding(
+                                    get: { themeManager.boundThemePackID(forShelfGroup: group) ?? "" },
+                                    set: { newVal in
+                                        themeManager.bindTheme(newVal.isEmpty ? nil : newVal, forShelfGroup: group)
+                                        feedbackMessage = newVal.isEmpty
+                                            ? "已取消「\(group)」分组的专属主题"
+                                            : "已为「\(group)」分组绑定专属主题"
+                                    }
+                                )) {
+                                    Text("跟随默认").tag("")
+                                    ForEach(themeManager.allPacks) { pack in
+                                        Text(pack.name).tag(pack.id)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(palette.accent)
+                            }
+                        }
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(palette.accent.opacity(0.11), in: Capsule())
-                    .buttonStyle(.plain)
+                }
+                .padding(16)
+                .studyCard(palette, cornerRadius: 18)
+
+                // 3. Asset Storage, Deduplication & One-Tap Compression
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("本地主题素材存储（已启用哈希去重）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("壁纸与自定义图标共占用 \(ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 8) {
+                        Button("一键瘦身压缩") {
+                            let res = themeManager.assetStore.compressOversizedAssets()
+                            storageBytes = themeManager.assetStorageBytes()
+                            feedbackMessage = res.compressedCount > 0
+                                ? "已压缩 \(res.compressedCount) 张大图，节省 \(ByteCountFormatter.string(fromByteCount: res.savedBytes, countStyle: .file))"
+                                : "所有壁纸体积均已处于合理范围"
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(palette.primaryButtonBg, in: Capsule())
+                        .buttonStyle(.plain)
+
+                        Button("清理冗余") {
+                            let removed = themeManager.pruneUnreferencedAssets()
+                            storageBytes = themeManager.assetStorageBytes()
+                            feedbackMessage = removed > 0
+                                ? "已清理 \(removed) 个未被引用的冗余图片"
+                                : "当前无冗余主题素材文件"
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(palette.accent.opacity(0.11), in: Capsule())
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(16)
                 .studyCard(palette, cornerRadius: 18)

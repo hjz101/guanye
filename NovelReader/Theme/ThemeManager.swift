@@ -20,6 +20,8 @@ final class ThemeManager {
         static let nightStartMinutes = "theme.nightStartMinutes"
         static let nightEndMinutes = "theme.nightEndMinutes"
         static let bookThemeBindings = "theme.bookThemeBindings"
+        static let groupThemeBindings = "theme.groupThemeBindings"
+        static let pinnedPackIDs = "theme.pinnedPackIDs"
     }
 
     static let shareCodePrefix = "GUANYE-THEME:v2:"
@@ -114,10 +116,24 @@ final class ThemeManager {
             defaults.set(bookThemeBindings, forKey: Keys.bookThemeBindings)
         }
     }
+    /// Per-shelf-group theme bindings (`shelfGroup -> packID`) persisted across launches.
+    var groupThemeBindings: [String: String] = [:] {
+        didSet {
+            defaults.set(groupThemeBindings, forKey: Keys.groupThemeBindings)
+        }
+    }
+    /// Pinned favorite theme pack IDs shown first in Theme Studio.
+    var pinnedPackIDs: Set<String> = [] {
+        didSet {
+            defaults.set(Array(pinnedPackIDs), forKey: Keys.pinnedPackIDs)
+        }
+    }
     /// Incremented whenever shared asset library contents change so SwiftUI views refresh immediately.
     var assetLibraryRevision: Int = 0
     /// Non-nil while the user is reading a book that may have a per-book theme override.
     var activeBookOverrideID: UUID? = nil
+    /// Non-nil while the user is reading a book belonging to a shelf group that may have a group theme binding.
+    var activeBookGroupOverride: String? = nil
 
     @ObservationIgnored private var resolvedPaletteCache: [ColorScheme: (pack: ThemePack, palette: AppSkinPalette)] = [:]
     @ObservationIgnored private var resolvedReaderPaletteCache: [ColorScheme: (pack: ThemePack, palette: AppSkinPalette)] = [:]
@@ -159,6 +175,8 @@ final class ThemeManager {
         self.nightStartMinutes = defaults.object(forKey: Keys.nightStartMinutes) as? Int ?? (22 * 60)
         self.nightEndMinutes = defaults.object(forKey: Keys.nightEndMinutes) as? Int ?? (7 * 60)
         self.bookThemeBindings = defaults.dictionary(forKey: Keys.bookThemeBindings) as? [String: String] ?? [:]
+        self.groupThemeBindings = defaults.dictionary(forKey: Keys.groupThemeBindings) as? [String: String] ?? [:]
+        self.pinnedPackIDs = Set(defaults.stringArray(forKey: Keys.pinnedPackIDs) ?? [])
 
         loadCustomPacks()
         validatePackReferences()
@@ -211,6 +229,14 @@ final class ThemeManager {
         let cleanedBindings = bookThemeBindings.filter { validIDs.contains($0.value) }
         if cleanedBindings.count != bookThemeBindings.count {
             bookThemeBindings = cleanedBindings
+        }
+        let cleanedGroups = groupThemeBindings.filter { validIDs.contains($0.value) }
+        if cleanedGroups.count != groupThemeBindings.count {
+            groupThemeBindings = cleanedGroups
+        }
+        let cleanedPins = pinnedPackIDs.intersection(validIDs)
+        if cleanedPins.count != pinnedPackIDs.count {
+            pinnedPackIDs = cleanedPins
         }
     }
 
@@ -310,12 +336,49 @@ final class ThemeManager {
         return allPacks.first(where: { $0.id == id })?.name
     }
 
+    func bindTheme(_ packID: String?, forShelfGroup groupName: String) {
+        let key = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if let packID, !packID.isEmpty, allPacks.contains(where: { $0.id == packID }) {
+            groupThemeBindings[key] = packID
+        } else {
+            groupThemeBindings.removeValue(forKey: key)
+        }
+    }
+
+    func boundThemePackID(forShelfGroup groupName: String) -> String? {
+        let key = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty,
+              let id = groupThemeBindings[key],
+              allPacks.contains(where: { $0.id == id }) else {
+            return nil
+        }
+        return id
+    }
+
+    func togglePinPack(_ id: String) {
+        if pinnedPackIDs.contains(id) {
+            pinnedPackIDs.remove(id)
+        } else if allPacks.contains(where: { $0.id == id }) {
+            pinnedPackIDs.insert(id)
+        }
+    }
+
+    func isPackPinned(_ id: String) -> Bool {
+        pinnedPackIDs.contains(id)
+    }
+
     /// Returns the active pack for a given Light/Dark color scheme, honoring per-book override first,
-    /// then Day/Night auto-switching (system or scheduled), and finally the global active pack.
+    /// then shelf-group binding, then Day/Night auto-switching, and finally the global active pack.
     func effectivePack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
         _ = scheduleTick
         if let overrideBookID = activeBookOverrideID,
            let boundID = bookThemeBindings[overrideBookID.uuidString],
+           let boundPack = allPacks.first(where: { $0.id == boundID }) {
+            return boundPack
+        }
+        if let group = activeBookGroupOverride,
+           let boundID = boundThemePackID(forShelfGroup: group),
            let boundPack = allPacks.first(where: { $0.id == boundID }) {
             return boundPack
         }
@@ -326,11 +389,16 @@ final class ThemeManager {
     }
 
     /// Returns the active reader theme pack, honoring:
-    /// 1) per-book theme binding, 2) explicit independent `readerPackID`, 3) global `effectivePack`.
+    /// 1) per-book binding, 2) shelf-group binding, 3) independent `readerPackID`, 4) global `effectivePack`.
     func effectiveReaderPack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
         _ = scheduleTick
         if let overrideBookID = activeBookOverrideID,
            let boundID = bookThemeBindings[overrideBookID.uuidString],
+           let boundPack = allPacks.first(where: { $0.id == boundID }) {
+            return boundPack
+        }
+        if let group = activeBookGroupOverride,
+           let boundID = boundThemePackID(forShelfGroup: group),
            let boundPack = allPacks.first(where: { $0.id == boundID }) {
             return boundPack
         }
@@ -454,6 +522,11 @@ final class ThemeManager {
         if remainingBindings.count != bookThemeBindings.count {
             bookThemeBindings = remainingBindings
         }
+        let remainingGroupBindings = groupThemeBindings.filter { $0.value != id }
+        if remainingGroupBindings.count != groupThemeBindings.count {
+            groupThemeBindings = remainingGroupBindings
+        }
+        pinnedPackIDs.remove(id)
         LaunchAnimationStore.shared.bindAnimation(nil, forThemePackID: id)
         LoadingAnimationStore.shared.bindAnimation(nil, forThemePackID: id)
         AmbientSoundStore.shared.bindSound(nil, forThemePackID: id)

@@ -449,7 +449,10 @@ struct ReaderView: View {
         AnyView(readerCoreCanvas)
         .onAppear {
             themeManager.activeBookOverrideID = book.id
-            if let boundID = themeManager.boundThemePackID(for: book.id),
+            themeManager.activeBookGroupOverride = book.shelfGroup
+            let effectiveBoundID = themeManager.boundThemePackID(for: book.id)
+                ?? themeManager.boundThemePackID(forShelfGroup: book.shelfGroup)
+            if let boundID = effectiveBoundID,
                let boundPack = themeManager.allPacks.first(where: { $0.id == boundID }),
                boundPack.readerPaper.linkPaperColors {
                 settings.followThemePaperColors = true
@@ -468,6 +471,7 @@ struct ReaderView: View {
             restoreChapterSyncOnAppear = true
             if themeManager.activeBookOverrideID == book.id {
                 themeManager.activeBookOverrideID = nil
+                themeManager.activeBookGroupOverride = nil
             }
             volumeMonitor.stop()
             stopAutoPaging()

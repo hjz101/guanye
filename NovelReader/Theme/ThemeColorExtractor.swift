@@ -158,6 +158,59 @@ enum ThemeColorExtractor {
         return UIColor(hue: h, saturation: max(s * 0.85, 0.32), brightness: 0.76, alpha: 1)
     }
 
+    /// Derives a comfortable, eye-care dark palette from light theme colors (WCAG AAA ink guaranteed).
+    static func deriveNightPalette(
+        lightAccentHex: String?,
+        lightCanvasHex: String?,
+        lightPaperHex: String?
+    ) -> (darkAccentHex: String, darkCanvasHex: String, darkCardHex: String, darkInkHex: String, darkPaperBgHex: String, darkPaperTextHex: String) {
+        let accentBase = lightAccentHex.flatMap(UIColor.init(hexString:)) ?? UIColor(red: 0.65, green: 0.35, blue: 0.25, alpha: 1)
+        let canvasBase = lightCanvasHex.flatMap(UIColor.init(hexString:)) ?? UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1)
+        let paperBase = lightPaperHex.flatMap(UIColor.init(hexString:)) ?? canvasBase
+
+        let darkAccent = harmonizeAccentForDarkMode(accentBase)
+        let darkCanvas = harmonizeCanvasForDarkMode(canvasBase)
+        var ch: CGFloat = 0, cs: CGFloat = 0, cb: CGFloat = 0, ca: CGFloat = 1
+        darkCanvas.getHue(&ch, saturation: &cs, brightness: &cb, alpha: &ca)
+        let darkCard = UIColor(hue: ch, saturation: min(cs * 0.9, 0.20), brightness: min(cb + 0.055, 0.19), alpha: 1)
+
+        var ph: CGFloat = 0, ps: CGFloat = 0, pb: CGFloat = 0, pa: CGFloat = 1
+        paperBase.getHue(&ph, saturation: &ps, brightness: &pb, alpha: &pa)
+        let darkPaperBg = UIColor(hue: ph, saturation: min(max(ps * 1.2, 0.05), 0.22), brightness: 0.105, alpha: 1)
+        let darkPaperBgHex = darkPaperBg.hexString
+        let darkPaperTextHex = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: darkPaperBgHex)
+        let darkInkHex = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: darkCanvas.hexString)
+        return (darkAccent.hexString, darkCanvas.hexString, darkCard.hexString, darkInkHex, darkPaperBgHex, darkPaperTextHex)
+    }
+
+    /// Derives a harmonious light palette from dark theme colors (WCAG AAA ink guaranteed).
+    static func deriveDayPalette(
+        darkAccentHex: String?,
+        darkCanvasHex: String?,
+        darkPaperHex: String?
+    ) -> (lightAccentHex: String, lightCanvasHex: String, lightCardHex: String, lightInkHex: String, lightPaperBgHex: String, lightPaperTextHex: String) {
+        let accentBase = darkAccentHex.flatMap(UIColor.init(hexString:)) ?? UIColor(red: 0.80, green: 0.56, blue: 0.44, alpha: 1)
+        let canvasBase = darkCanvasHex.flatMap(UIColor.init(hexString:)) ?? UIColor(red: 0.11, green: 0.10, blue: 0.10, alpha: 1)
+        let paperBase = darkPaperHex.flatMap(UIColor.init(hexString:)) ?? canvasBase
+
+        var ah: CGFloat = 0, asat: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 1
+        accentBase.getHue(&ah, saturation: &asat, brightness: &ab, alpha: &aa)
+        let lightAccent = UIColor(hue: ah, saturation: min(max(asat * 1.12, 0.42), 0.72), brightness: min(max(ab * 0.68, 0.44), 0.58), alpha: 1)
+
+        var ch: CGFloat = 0, cs: CGFloat = 0, cb: CGFloat = 0, ca: CGFloat = 1
+        canvasBase.getHue(&ch, saturation: &cs, brightness: &cb, alpha: &ca)
+        let lightCanvas = UIColor(hue: ch, saturation: min(cs * 0.35, 0.09), brightness: 0.96, alpha: 1)
+        let lightCard = UIColor(hue: ch, saturation: min(cs * 0.22, 0.06), brightness: 0.99, alpha: 1)
+
+        var ph: CGFloat = 0, ps: CGFloat = 0, pb: CGFloat = 0, pa: CGFloat = 1
+        paperBase.getHue(&ph, saturation: &ps, brightness: &pb, alpha: &pa)
+        let lightPaperBg = UIColor(hue: ph, saturation: min(ps * 0.35, 0.08), brightness: 0.955, alpha: 1)
+        let lightPaperBgHex = lightPaperBg.hexString
+        let lightPaperTextHex = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: lightPaperBgHex)
+        let lightInkHex = ThemeContrastAuditor.recommendedReadableInkHex(forBackgroundHex: lightCanvas.hexString)
+        return (lightAccent.hexString, lightCanvas.hexString, lightCard.hexString, lightInkHex, lightPaperBgHex, lightPaperTextHex)
+    }
+
     /// Blends two UIColors by `ratio` (0 = self, 1 = other).
     static func blend(_ base: UIColor, with overlay: UIColor, ratio: CGFloat) -> UIColor {
         let t = min(max(ratio, 0), 1)

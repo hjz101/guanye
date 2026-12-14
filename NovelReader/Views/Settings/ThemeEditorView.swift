@@ -25,6 +25,7 @@ struct ThemeEditorView: View {
     @State private var photoError: String?
     @State var feedbackNotice: String?
     @State private var showFullscreenPreview = false
+    @State private var showRemixSheet = false
 
     enum CanvasMode: String, CaseIterable, Identifiable {
         case reader = "正文"
@@ -199,6 +200,19 @@ struct ThemeEditorView: View {
                 preferredCSSScope: req.preferredCSSScope,
                 onSelect: req.onSelect
             )
+        }
+        .sheet(isPresented: $showRemixSheet) {
+            ThemeModuleRemixSheet(
+                currentPackID: session.draft.id,
+                palette: editorChromePalette
+            ) { source, modules in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    session.remix(from: source, modules: modules, assetStore: themeManager.assetStore)
+                }
+                feedbackNotice = "已从「\(source.name)」吸取 \(modules.count) 项模块（可随时撤销）"
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -391,16 +405,42 @@ struct ThemeEditorView: View {
         .navigationTitle(session.draft.name.isEmpty ? "定制主题" : session.draft.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") {
-                    isCodeEditorFocused = false
-                    if commitEdits() { dismiss() }
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        session.undo()
+                    }
+                    feedbackNotice = "已撤销上一步修改"
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 13, weight: .semibold))
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(editorChromePalette.accent)
+                .disabled(!session.canUndo)
+                .accessibilityLabel("撤销")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        session.redo()
+                    }
+                    feedbackNotice = "已重做修改"
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .disabled(!session.canRedo)
+                .accessibilityLabel("重做")
             }
-            if session.draft != initialSnapshot {
-                ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showRemixSheet = true
+                } label: {
+                    Image(systemName: "wand.and.rays")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                }
+                .accessibilityLabel("从其他主题混搭局部模块")
+
+                if session.draft != initialSnapshot {
                     Button("还原") {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             session.restore(using: themeManager)
@@ -410,6 +450,13 @@ struct ThemeEditorView: View {
                     .font(.subheadline)
                     .foregroundStyle(editorChromePalette.inkSecondary)
                 }
+
+                Button("完成") {
+                    isCodeEditorFocused = false
+                    if commitEdits() { dismiss() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(editorChromePalette.accent)
             }
         }
         .hidesMainDock()

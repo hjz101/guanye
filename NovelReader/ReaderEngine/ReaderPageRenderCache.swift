@@ -55,10 +55,37 @@ final class ReaderPageRenderCache {
     private var inFlightKeys: Set<String> = []
     private var prewarmWorkItem: DispatchWorkItem?
     private let renderQueue = DispatchQueue(label: "com.novelreader.page-prerender", qos: .userInitiated)
+    private var memoryObservers: [NSObjectProtocol] = []
 
     private init() {
         cache.countLimit = 14
         cache.totalCostLimit = 144 * 1024 * 1024
+        let memObs = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                ReaderPageRenderCache.shared.trimMemory()
+            }
+        }
+        let bgObs = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                ReaderPageRenderCache.shared.trimMemory()
+            }
+        }
+        memoryObservers = [memObs, bgObs]
+    }
+
+    func trimMemory() {
+        prewarmWorkItem?.cancel()
+        prewarmWorkItem = nil
+        cache.removeAllObjects()
+        ReaderPageBackdropCache.shared.trimMemory()
     }
 
     private static func bitmapCost(of image: UIImage) -> Int {
@@ -429,6 +456,10 @@ private final class ReaderPageBackdropCache {
     private init() {
         cache.countLimit = 2
         cache.totalCostLimit = 24 * 1024 * 1024
+    }
+
+    func trimMemory() {
+        cache.removeAllObjects()
     }
 
     func backdropImage(for config: ReaderTypographyConfig, size: CGSize, scale: CGFloat) -> UIImage {

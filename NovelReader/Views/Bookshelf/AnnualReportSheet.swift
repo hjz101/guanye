@@ -34,6 +34,12 @@ struct AnnualReadingReport: Equatable, Sendable {
 }
 
 enum AnnualReportCalculator {
+    private static let dayKeyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
     static func compute(
         year: Int,
         sessions: [ReadingSessionSnapshot],
@@ -71,8 +77,7 @@ enum AnnualReportCalculator {
         let notesInYear = notes.filter { cal.component(.year, from: $0.createdAt) == year }.count
 
         let sortedDays = daySet.sorted()
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
+        let formatter = Self.dayKeyFormatter
         var longest = 0
         var run = 0
         var previousDate: Date? = nil

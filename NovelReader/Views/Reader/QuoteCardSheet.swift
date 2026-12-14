@@ -175,11 +175,15 @@ struct QuoteCardSheet: View {
         }
     }
 
+    private static let cardDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy · MM · dd"
+        return f
+    }()
+
     private func cardCanvas(style: CardStyle) -> some View {
         let resolved = resolvedPalette(for: style)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy · MM · dd"
-        let dateStr = formatter.string(from: date)
+        let dateStr = Self.cardDateFormatter.string(from: date)
 
         return ZStack {
             resolved.bg

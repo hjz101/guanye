@@ -345,6 +345,12 @@ struct ReadingNotesLibraryView: View {
         }
     }
 
+    private static let markdownDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
     static func renderMarkdown(notes: [LocalReaderNote], bookTitles: [UUID: String]) -> String {
         guard !notes.isEmpty else { return "" }
         let grouped = Dictionary(grouping: notes) { note -> String in
@@ -352,8 +358,7 @@ struct ReadingNotesLibraryView: View {
             if !title.isEmpty { return title }
             return bookTitles[note.bookID] ?? "未命名书籍"
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let formatter = Self.markdownDateFormatter
 
         var lines: [String] = ["# 观页书房摘录与划线", ""]
         for bookTitle in grouped.keys.sorted() {

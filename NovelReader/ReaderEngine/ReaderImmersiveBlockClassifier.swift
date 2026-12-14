@@ -96,7 +96,7 @@ enum ReaderImmersiveBlockClassifier {
 
         var result: [ReaderImmersiveBlockKind?] = []
         result.reserveCapacity(paragraphs.count)
-        var dialogueTurnIndex = 0
+        var speakerTracker = DialogueSpeakerTracker()
 
         for raw in paragraphs {
             let trimmed = raw.trimmingCharacters(in: trimSet)
@@ -107,21 +107,21 @@ enum ReaderImmersiveBlockClassifier {
 
             // 1. Cinematic Scene / Time Transition Divider
             if effects.sceneTransitionDividersEnabled, let transition = matchSceneTransition(trimmed) {
+                speakerTracker.resetScene()
                 result.append(transition)
                 continue
             }
 
-            // 2. WeChat-style Alternating Liquid Glass Dialogue Bubble (standalone or mixed narration+dialogue)
+            // 2. WeChat-style Speaker-Aware Liquid Glass Dialogue Bubble (standalone or mixed narration+dialogue)
             if useDialogue {
                 if let dialogue = TextPaginator.standaloneDialogueText(from: trimmed, stripQuotes: stripDialogueQuotes) {
-                    let side: DialogueBubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
-                    dialogueTurnIndex += 1
+                    let side = speakerTracker.assignSide(forSpeaker: nil)
                     result.append(.dialogueBubble(side: side, displayText: dialogue))
                     continue
                 }
                 if let segments = extractMixedDialogueSegments(from: trimmed, stripQuotes: stripDialogueQuotes) {
-                    let side: DialogueBubbleSide = (dialogueTurnIndex % 2 == 0) ? .right : .left
-                    dialogueTurnIndex += 1
+                    let speaker = extractExplicitSpeaker(from: segments)
+                    let side = speakerTracker.assignSide(forSpeaker: speaker)
                     if segments.count == 1, segments[0].isDialogueBubble {
                         result.append(.dialogueBubble(side: side, displayText: segments[0].text))
                     } else {
@@ -130,6 +130,8 @@ enum ReaderImmersiveBlockClassifier {
                     continue
                 }
             }
+
+            speakerTracker.noteNonDialogueParagraph()
 
             // 3. Soft Frosted Thought / Telepathy Bubble
             if effects.thoughtBubblesEnabled,
@@ -313,6 +315,16 @@ enum ReaderImmersiveBlockClassifier {
                     ))
                     cursor = afterClose
                     continue
+                } else if pair.0 != "\"", searchStart < trimmed.endIndex {
+                    // Recover common web-novel typo: narration + colon + unclosed opening quote at paragraph end
+                    let pre = String(trimmed[trimmed.startIndex..<openIdx]).trimmingCharacters(in: trimSet)
+                    if let lastPre = pre.last, lastPre == "：" || lastPre == ":" {
+                        spans.append(QuoteSpan(
+                            fullRange: openIdx..<trimmed.endIndex,
+                            innerRange: searchStart..<trimmed.endIndex
+                        ))
+                        break
+                    }
                 }
             }
             cursor = trimmed.index(after: cursor)
@@ -391,5 +403,91 @@ enum ReaderImmersiveBlockClassifier {
             }
         }
         return false
+    }
+
+    // MARK: - Speaker-Aware Bubble Side Assignment
+
+    private static let leadingSpeakerRegex = try? NSRegularExpression(
+        pattern: #"^([\u{4E00}-\u{9FFF}]{2,4})(?:冷笑|微笑|轻笑|苦笑|嗤笑|皱眉|抬头|低头|沉声|轻声|冷声|厉声|朗声|叹了口气|叹道|问道|答道|笑道|怒道|喝道|喊道|说道|道|说|问|答|回|叫|喊|叹|哼|笑|看|盯|望|继续|终于|缓缓|连忙|急忙|淡淡|微微|轻轻|忽然|突然)"#,
+        options: []
+    )
+
+    private static let invalidSpeakerTokens: Set<String> = [
+        "此时", "此刻", "这时", "此时此刻", "片刻", "良久", "忽然", "突然", "随后", "接着",
+        "于是", "只是", "但是", "然而", "不过", "其实", "众人", "大家", "周围", "一旁",
+        "门外", "屋内", "厅内", "殿内", "心中", "心里", "耳边", "身后", "眼前", "对面"
+    ]
+
+    private static func extractExplicitSpeaker(from segments: [DialogueParagraphSegment]) -> String? {
+        for seg in segments where !seg.isDialogueBubble {
+            let cleaned = seg.text.trimmingCharacters(in: trimSet)
+            guard cleaned.count >= 3 else { continue }
+            let range = NSRange(location: 0, length: cleaned.utf16.count)
+            if let match = leadingSpeakerRegex?.firstMatch(in: cleaned, range: range),
+               let nameRange = Range(match.range(at: 1), in: cleaned) {
+                let candidate = String(cleaned[nameRange])
+                if !invalidSpeakerTokens.contains(candidate) {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
+    private struct DialogueSpeakerTracker {
+        private var rightSpeaker: String?
+        private var leftSpeaker: String?
+        private var lastSide: DialogueBubbleSide?
+        private var nonDialogueStreak: Int = 0
+
+        mutating func resetScene() {
+            rightSpeaker = nil
+            leftSpeaker = nil
+            lastSide = nil
+            nonDialogueStreak = 0
+        }
+
+        mutating func noteNonDialogueParagraph() {
+            nonDialogueStreak += 1
+            if nonDialogueStreak >= 4 {
+                resetScene()
+            }
+        }
+
+        mutating func assignSide(forSpeaker speaker: String?) -> DialogueBubbleSide {
+            nonDialogueStreak = 0
+            if let speaker {
+                if speaker == rightSpeaker {
+                    lastSide = .right
+                    return .right
+                }
+                if speaker == leftSpeaker {
+                    lastSide = .left
+                    return .left
+                }
+                if rightSpeaker == nil {
+                    rightSpeaker = speaker
+                    lastSide = .right
+                    return .right
+                }
+                if leftSpeaker == nil {
+                    leftSpeaker = speaker
+                    lastSide = .left
+                    return .left
+                }
+                // Third character enters: take the side opposite the previous speaker
+                let nextSide: DialogueBubbleSide = (lastSide == .right) ? .left : .right
+                if nextSide == .right {
+                    rightSpeaker = speaker
+                } else {
+                    leftSpeaker = speaker
+                }
+                lastSide = nextSide
+                return nextSide
+            }
+            let nextSide: DialogueBubbleSide = (lastSide == .right) ? .left : .right
+            lastSide = nextSide
+            return nextSide
+        }
     }
 }

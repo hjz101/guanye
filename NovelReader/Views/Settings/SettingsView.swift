@@ -23,6 +23,7 @@ struct SettingsView: View {
     }
 
     @State private var highlightRuleStore = HighlightRuleStore.shared
+    @State private var contextualTypesettingStore = ContextualTypesettingStore.shared
     @State private var aiCompanion = AIReadingCompanionStore.shared
     @State private var showTypographySheet = false
     @State private var coverCacheBytes: Int64 = 0
@@ -410,6 +411,23 @@ struct SettingsView: View {
                     title: "正文高亮规则",
                     badge: "\(highlightRuleStore.enabledCount) 启用",
                     accentBadge: highlightRuleStore.enabledCount > 0
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
+            NavigationLink {
+                ContextualTypesettingView()
+            } label: {
+                let readerPaper = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).readerPaper
+                let activeCount = contextualTypesettingStore.enabledFeatureCount(themePaper: readerPaper)
+                SettingsCompactRow(
+                    palette: palette,
+                    systemImage: "sparkles.rectangle.stack",
+                    title: "语境排版",
+                    badge: contextualTypesettingStore.statusBadgeText(themePaper: readerPaper),
+                    accentBadge: activeCount > 0
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))

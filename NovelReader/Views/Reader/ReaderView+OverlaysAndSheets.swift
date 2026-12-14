@@ -429,6 +429,13 @@ extension ReaderView {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showContextualTypesetting, onDismiss: {
+            viewModel?.applyTypographyChange()
+        }) {
+            ContextualTypesettingView(isSheet: true)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showCompletionCard) {
             BookCompletionCardSheet(book: book)
                 .presentationDetents([.large])

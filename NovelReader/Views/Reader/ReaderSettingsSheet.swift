@@ -31,8 +31,10 @@ struct ReaderSettingsSheet: View {
     @State var themeEditorPresentation = ThemeEditorPresentation()
     @State var themeSaveError: String?
     @State var showHighlightRules = false
+    @State var showContextualTypesetting = false
     @State var showOfflineDownloads = false
     @State var highlightRuleStore = HighlightRuleStore.shared
+    @State var contextualTypesettingStore = ContextualTypesettingStore.shared
     @State var eyeCare = EyeCareSettingsStore.shared
     /// Cell being edited in the 3×3 tap grid; nil means the editor is closed.
     @State var editingTapCell: (row: Int, column: Int)? = nil
@@ -197,6 +199,13 @@ struct ReaderSettingsSheet: View {
             onTypographyChanged()
         }) {
             HighlightRulesView(currentBookTitle: bookTitle, isSheet: true)
+        }
+        .sheet(isPresented: $showContextualTypesetting, onDismiss: {
+            onTypographyChanged()
+        }) {
+            ContextualTypesettingView(isSheet: true)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showOfflineDownloads) {
             NavigationStack {

@@ -163,6 +163,7 @@ final class ReaderSettingsStore {
     private let defaults: UserDefaults
     private let themeManager: ThemeManager
     private let highlightRuleStore: HighlightRuleStore
+    private let contextualTypesettingStore: ContextualTypesettingStore
     private let eyeCare: EyeCareSettingsStore
     @ObservationIgnored private nonisolated(unsafe) var externalSyncObserver: NSObjectProtocol?
 
@@ -428,11 +429,13 @@ final class ReaderSettingsStore {
         defaults: UserDefaults = .standard,
         themeManager: ThemeManager = .shared,
         highlightRuleStore: HighlightRuleStore = .shared,
+        contextualTypesettingStore: ContextualTypesettingStore = .shared,
         eyeCare: EyeCareSettingsStore = .shared
     ) {
         self.defaults = defaults
         self.themeManager = themeManager
         self.highlightRuleStore = highlightRuleStore
+        self.contextualTypesettingStore = contextualTypesettingStore
         self.eyeCare = eyeCare
         self.appSkin = AppSkinKind(rawValue: defaults.string(forKey: Keys.appSkin) ?? "") ?? .pureGlass
         self.theme = ReaderTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .paper
@@ -882,10 +885,10 @@ final class ReaderSettingsStore {
             paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
             paperTexture: eInkPaper ? .xuanPaper : pack.readerPaper.texture,
             paperTextureIntensity: eInkPaper ? 0.14 : pack.readerPaper.textureIntensity,
-            dialogueColorHex: pack.readerPaper.dialogueColorHex,
-            dialogueHighlightStyle: pack.readerPaper.dialogueHighlightStyle,
-            dialogueBubbleStripQuotes: pack.readerPaper.dialogueBubbleStripQuotes,
-            immersiveEffects: pack.readerPaper.immersiveEffects,
+            dialogueColorHex: contextualTypesettingStore.resolvedDialogueColorHex(themePaper: pack.readerPaper),
+            dialogueHighlightStyle: contextualTypesettingStore.resolvedDialogueStyle(themePaper: pack.readerPaper),
+            dialogueBubbleStripQuotes: contextualTypesettingStore.resolvedStripQuotes(themePaper: pack.readerPaper),
+            immersiveEffects: contextualTypesettingStore.resolvedImmersiveEffects(themePaper: pack.readerPaper),
             ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
             highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),

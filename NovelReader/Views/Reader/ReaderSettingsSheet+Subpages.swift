@@ -1089,6 +1089,20 @@ extension ReaderSettingsSheet {
                     }
                     .buttonStyle(.plain)
 
+                    Divider().opacity(0.35).padding(.horizontal, 14)
+
+                    Button {
+                        showContextualTypesetting = true
+                    } label: {
+                        let readerPaper = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).readerPaper
+                        appearanceActionRow(
+                            icon: "sparkles.rectangle.stack",
+                            title: "语境排版",
+                            value: contextualTypesettingStore.statusBadgeText(themePaper: readerPaper)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
                     if canBatchCache {
                         Divider().opacity(0.35).padding(.horizontal, 14)
 

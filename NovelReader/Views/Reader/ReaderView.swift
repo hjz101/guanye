@@ -64,6 +64,7 @@ struct ReaderView: View {
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
     @State var showHighlightRules = false
+    @State var showContextualTypesetting = false
     @State var showCompletionCard = false
     @State var showSerialEndBanner = false
     @State var serialEndBannerTask: Task<Void, Never>? = nil

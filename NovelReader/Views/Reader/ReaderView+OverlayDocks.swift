@@ -60,6 +60,10 @@ extension ReaderView {
                 showHUD = false
                 showHighlightRules = true
             },
+            onOpenContextualTypesetting: {
+                showHUD = false
+                showContextualTypesetting = true
+            },
             onOpenEPUBIllustrations: {
                 let sorted = book.sortedChapters
                 let chapter = sorted.indices.contains(vm.currentChapterIndex) ? sorted[vm.currentChapterIndex] : nil
@@ -409,6 +413,7 @@ private struct ReaderHUDOverlayView: View {
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
+    let onOpenContextualTypesetting: () -> Void
     let onOpenEPUBIllustrations: () -> Void
     let onToggleAutoPage: () -> Void
     let onDismissOverlays: () -> Void
@@ -440,6 +445,7 @@ private struct ReaderHUDOverlayView: View {
                 onOpenSourceSwitch: onOpenSourceSwitch,
                 onOpenInBookSearch: onOpenInBookSearch,
                 onOpenHighlightRules: onOpenHighlightRules,
+                onOpenContextualTypesetting: onOpenContextualTypesetting,
                 onOpenEPUBIllustrations: onOpenEPUBIllustrations,
                 onToggleAutoPage: onToggleAutoPage
             )
@@ -490,6 +496,7 @@ private struct ReaderHUDTopBarView: View {
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
+    let onOpenContextualTypesetting: () -> Void
     let onOpenEPUBIllustrations: () -> Void
     let onToggleAutoPage: () -> Void
 
@@ -550,6 +557,7 @@ private struct ReaderHUDTopBarView: View {
                     onOpenSourceSwitch: onOpenSourceSwitch,
                     onOpenInBookSearch: onOpenInBookSearch,
                     onOpenHighlightRules: onOpenHighlightRules,
+                    onOpenContextualTypesetting: onOpenContextualTypesetting,
                     onOpenEPUBIllustrations: onOpenEPUBIllustrations,
                     onToggleAutoPage: onToggleAutoPage
                 )
@@ -605,6 +613,7 @@ private struct ReaderHUDMoreMenuView: View {
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
+    let onOpenContextualTypesetting: () -> Void
     let onOpenEPUBIllustrations: () -> Void
     let onToggleAutoPage: () -> Void
 
@@ -640,6 +649,10 @@ private struct ReaderHUDMoreMenuView: View {
 
             Button(action: onOpenHighlightRules) {
                 ThemeMenuLabel(title: "正文高亮规则", slot: .readerHighlight)
+            }
+
+            Button(action: onOpenContextualTypesetting) {
+                Label("语境排版", systemImage: "sparkles.rectangle.stack")
             }
 
             if isLocalEPUB {

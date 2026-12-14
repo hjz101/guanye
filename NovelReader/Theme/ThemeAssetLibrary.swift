@@ -561,13 +561,46 @@ extension ThemeAssetStore {
     }
 
     func setLibraryAssetGroup(id: UUID, groupName: String?, sourcePackID: String? = nil) throws {
+        _ = try setLibraryAssetGroup(ids: [id], groupName: groupName, sourcePackID: sourcePackID)
+    }
+
+    /// Updates group metadata for multiple assets in a single atomic manifest write.
+    @discardableResult
+    func setLibraryAssetGroup(ids: Set<UUID>, groupName: String?, sourcePackID: String? = nil) throws -> Int {
+        guard !ids.isEmpty else { return 0 }
         libraryLock.lock()
         defer { libraryLock.unlock() }
         var items = loadManifestLocked()
-        guard let idx = items.firstIndex(where: { $0.id == id && !$0.isBuiltIn }) else { return }
-        items[idx].groupName = groupName
-        items[idx].sourcePackID = sourcePackID
-        try saveManifestLocked(items)
+        var updated = 0
+        for idx in items.indices where ids.contains(items[idx].id) && !items[idx].isBuiltIn {
+            items[idx].groupName = groupName
+            items[idx].sourcePackID = sourcePackID
+            updated += 1
+        }
+        if updated > 0 {
+            try saveManifestLocked(items)
+        }
+        return updated
+    }
+
+    /// Computes disk/text byte sizes for a list of assets off the main thread for smooth size sorting.
+    func computeByteSizes(for assets: [ThemeLibraryAsset]) -> [UUID: Int64] {
+        var result: [UUID: Int64] = [:]
+        result.reserveCapacity(assets.count)
+        for asset in assets {
+            if let filename = asset.filename, !filename.isEmpty,
+               let url = fileURL(for: filename),
+               let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) {
+                result[asset.id] = Int64(size)
+            } else if let svg = asset.svgContent {
+                result[asset.id] = Int64(svg.utf8.count)
+            } else if let css = asset.cssContent {
+                result[asset.id] = Int64(css.utf8.count)
+            } else {
+                result[asset.id] = 0
+            }
+        }
+        return result
     }
 
     func deleteLibraryAssets(ids: Set<UUID>, referencedByPacks: Set<String>) throws -> Int {

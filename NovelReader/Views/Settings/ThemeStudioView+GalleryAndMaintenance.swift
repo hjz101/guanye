@@ -22,14 +22,27 @@ extension ThemeStudioView {
                 endPoint: .bottomTrailing
             )
 
-            if let bgImg = themeManager.assetStore.blurredImage(named: bgFilename, radius: pack.chrome.backgroundBlur) {
-                Image(uiImage: bgImg)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: width, height: height)
-                    .clipped()
+            if let bgFilename, !bgFilename.isEmpty {
+                ThemeBlurredBackdropView(
+                    filename: bgFilename,
+                    blurRadius: pack.chrome.backgroundBlur,
+                    assetStore: themeManager.assetStore
+                )
+                .frame(width: width, height: height)
+                .clipped()
                 cardPalette.canvasTop.opacity(min(max(pack.chrome.backgroundOverlayOpacity * 0.65, 0.08), 0.72))
             }
+
+            // Subtle top specular highlight for depth & Liquid Glass clarity
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(colorScheme == .dark ? 0.08 : 0.28),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: .center
+            )
+            .allowsHitTesting(false)
 
             // Main Content Layer
             VStack(spacing: 12) {

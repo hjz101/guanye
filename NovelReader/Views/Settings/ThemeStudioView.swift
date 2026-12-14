@@ -416,10 +416,14 @@ struct ThemeStudioView: View {
         }
         .hidesMainDock()
         .onAppear {
-            storageBytes = themeManager.assetStorageBytes()
             if centeredPackID == nil {
                 centeredPackID = focusedPack.id
             }
+        }
+        .task(id: themeManager.assetLibraryRevision) {
+            let store = themeManager.assetStore
+            let bytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value
+            if !Task.isCancelled { storageBytes = bytes }
         }
         .sheet(item: $editorPresentation.pack, onDismiss: {
             finishEditing()

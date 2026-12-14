@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Global iOS 27 clean surface building blocks shared across all screens.
 /// Every legacy `.studyCanvas` / `.studyCard` / `.studyListRow` caller automatically
@@ -53,6 +54,102 @@ struct StudyPrimaryPillButtonStyle: ButtonStyle {
     }
 }
 
+/// Zero-hitch async thumbnail renderer backed by `ThemeAssetStore.thumbnailCache`.
+/// Hits memory cache synchronously (zero flicker) and decodes via ImageIO off the main thread on miss.
+struct ThemeAssetThumbnailView: View {
+    let filename: String?
+    let assetStore: ThemeAssetStore
+    var maxPixelSize: Int = 320
+    var contentMode: ContentMode = .fill
+    var placeholderColor: Color = Color.gray.opacity(0.12)
+
+    @State private var loadedImage: UIImage?
+
+    private var displayImage: UIImage? {
+        if let loadedImage { return loadedImage }
+        return assetStore.cachedThumbnail(named: filename, maxPixelSize: maxPixelSize)
+    }
+
+    var body: some View {
+        Group {
+            if let img = displayImage {
+                if contentMode == .fill {
+                    Color.clear
+                        .overlay {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                        }
+                        .clipped()
+                } else {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                }
+            } else {
+                placeholderColor
+            }
+        }
+        .task(id: "\(filename ?? "")_\(maxPixelSize)") {
+            guard let filename, !filename.isEmpty else {
+                loadedImage = nil
+                return
+            }
+            if let hit = assetStore.cachedThumbnail(named: filename, maxPixelSize: maxPixelSize) {
+                loadedImage = hit
+                return
+            }
+            let decoded = await assetStore.loadThumbnail(named: filename, maxPixelSize: maxPixelSize)
+            if !Task.isCancelled {
+                loadedImage = decoded
+            }
+        }
+    }
+}
+
+/// Zero-hitch async blurred wallpaper backdrop backed by `ThemeAssetStore`.
+/// Serves cached blurred images synchronously and runs `CIGaussianBlur` off the main thread on miss.
+struct ThemeBlurredBackdropView: View {
+    let filename: String?
+    let blurRadius: Double
+    let assetStore: ThemeAssetStore
+
+    @State private var loadedImage: UIImage?
+
+    private var displayImage: UIImage? {
+        if let loadedImage { return loadedImage }
+        return assetStore.cachedBlurredImage(named: filename, radius: blurRadius)
+    }
+
+    var body: some View {
+        Group {
+            if let uiImage = displayImage {
+                Color.clear
+                    .overlay {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+            }
+        }
+        .task(id: "\(filename ?? "")_b\(Int(blurRadius.rounded()))") {
+            guard let filename, !filename.isEmpty else {
+                loadedImage = nil
+                return
+            }
+            if let hit = assetStore.cachedBlurredImage(named: filename, radius: blurRadius) {
+                loadedImage = hit
+                return
+            }
+            let img = await assetStore.loadBlurredImage(named: filename, radius: blurRadius)
+            if !Task.isCancelled {
+                loadedImage = img
+            }
+        }
+    }
+}
+
 /// Unified spotless canvas renderer supporting pure solid surfaces as well as optional
 /// custom dual-mode background wallpapers with blur & adaptive contrast scrim.
 struct StudyCanvasBackgroundView: View {
@@ -62,14 +159,12 @@ struct StudyCanvasBackgroundView: View {
         ZStack {
             palette.canvasTop
 
-            if let uiImage = ThemeAssetStore.shared.blurredImage(named: palette.resolvedBackgroundImageFilename, radius: Double(palette.backgroundBlur)) {
-                GeometryReader { geo in
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                }
+            if let filename = palette.resolvedBackgroundImageFilename, !filename.isEmpty {
+                ThemeBlurredBackdropView(
+                    filename: filename,
+                    blurRadius: Double(palette.backgroundBlur),
+                    assetStore: ThemeAssetStore.shared
+                )
                 palette.canvasTop.opacity(palette.backgroundOverlayOpacity)
             }
         }

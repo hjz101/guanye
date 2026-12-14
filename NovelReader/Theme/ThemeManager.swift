@@ -210,6 +210,17 @@ final class ThemeManager {
         return allPacks.filter { $0.referencedAssetFilenames.contains(filename) }.count
     }
 
+    /// Precomputes filename -> pack reference count in O(P) so 500-item asset grids stay O(1) per cell.
+    var referenceCountByFilename: [String: Int] {
+        var counts: [String: Int] = [:]
+        for pack in allPacks {
+            for name in pack.referencedAssetFilenames {
+                counts[name, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
     var allReferencedAssetFilenames: Set<String> {
         allPacks.reduce(into: Set<String>()) { $0.formUnion($1.referencedAssetFilenames) }
     }

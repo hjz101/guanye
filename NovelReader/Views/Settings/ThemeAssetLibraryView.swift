@@ -87,6 +87,7 @@ struct ThemeAssetLibraryView: View {
     @State private var renameDraft = ""
     @State private var statusMessage: String?
     @State private var storageBytes: Int64 = 0
+    @State private var assetFileSizes: [UUID: Int64] = [:]
     @State private var groupExpansionOverrides: [String: Bool] = [:]
 
     private var palette: AppSkinPalette {
@@ -116,11 +117,7 @@ struct ThemeAssetLibraryView: View {
     }
 
     private func byteSize(of asset: ThemeLibraryAsset) -> Int64 {
-        if let filename = asset.filename, !filename.isEmpty,
-           let url = themeManager.assetStore.fileURL(for: filename),
-           let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) {
-            return Int64(size)
-        }
+        if let cached = assetFileSizes[asset.id] { return cached }
         if let svg = asset.svgContent { return Int64(svg.utf8.count) }
         if let css = asset.cssContent { return Int64(css.utf8.count) }
         return 0
@@ -157,7 +154,7 @@ struct ThemeAssetLibraryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                 if let statusMessage {
                     ThemeAssetStatusBanner(
                         message: statusMessage,
@@ -334,8 +331,16 @@ struct ThemeAssetLibraryView: View {
                 renamingAsset = nil
             }
         }
-        .onAppear {
-            storageBytes = themeManager.assetStore.totalStorageBytes()
+        .task(id: themeManager.assetLibraryRevision) {
+            let store = themeManager.assetStore
+            let snapshot = store.libraryAssets(kind: nil, includeBuiltInSVG: true)
+            let (bytes, sizes) = await Task.detached(priority: .utility) {
+                (store.totalStorageBytes(), store.computeByteSizes(for: snapshot))
+            }.value
+            if !Task.isCancelled {
+                storageBytes = bytes
+                assetFileSizes = sizes
+            }
         }
     }
 
@@ -449,19 +454,16 @@ struct ThemeAssetLibraryView: View {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(palette.accent)
-            } else if let img = themeManager.assetStore.image(named: asset.filename) {
-                if asset.kind == .icon {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 16, height: 16)
-                } else {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 24, height: 24)
-                        .clipped()
-                }
+            } else if let filename = asset.filename, !filename.isEmpty {
+                ThemeAssetThumbnailView(
+                    filename: filename,
+                    assetStore: themeManager.assetStore,
+                    maxPixelSize: 96,
+                    contentMode: asset.kind == .icon ? .fit : .fill,
+                    placeholderColor: palette.cardElevated
+                )
+                .frame(width: asset.kind == .icon ? 16 : 24, height: asset.kind == .icon ? 16 : 24)
+                .clipped()
             }
         }
         .frame(width: 24, height: 24)
@@ -575,6 +577,7 @@ struct ThemeAssetLibraryView: View {
 
     private var wallpaperSection: some View {
         let buckets = assetBuckets(for: wallpapers)
+        let refCounts = themeManager.referenceCountByFilename
         return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("壁纸", count: wallpapers.count, actionTitle: "+ 选图") {
                 presentPhotoPicker(for: .wallpaper)
@@ -590,7 +593,7 @@ struct ThemeAssetLibraryView: View {
                     collapsibleAssetGroupCard(sectionKey: "wallpaper", bucket: bucket, bucketIndex: idx) {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { asset in
-                                wallpaperCard(asset, in: bucket.group)
+                                wallpaperCard(asset, in: bucket.group, refCounts: refCounts)
                             }
                         }
                     }
@@ -601,6 +604,7 @@ struct ThemeAssetLibraryView: View {
 
     private var textureSection: some View {
         let buckets = assetBuckets(for: textures)
+        let refCounts = themeManager.referenceCountByFilename
         return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("卡片与纸张底纹", count: textures.count, actionTitle: "+ 选图") {
                 presentPhotoPicker(for: .texture)
@@ -616,7 +620,7 @@ struct ThemeAssetLibraryView: View {
                     collapsibleAssetGroupCard(sectionKey: "texture", bucket: bucket, bucketIndex: idx) {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { asset in
-                                wallpaperCard(asset, in: bucket.group)
+                                wallpaperCard(asset, in: bucket.group, refCounts: refCounts)
                             }
                         }
                     }
@@ -625,22 +629,22 @@ struct ThemeAssetLibraryView: View {
         }
     }
 
-    private func wallpaperCard(_ asset: ThemeLibraryAsset, in group: ThemeAssetOriginGroup) -> some View {
-        let refs = themeManager.referenceCount(for: asset)
+    private func wallpaperCard(_ asset: ThemeLibraryAsset, in group: ThemeAssetOriginGroup, refCounts: [String: Int]) -> some View {
+        let refs = asset.filename.flatMap { refCounts[$0] } ?? 0
         let isSelected = selectedAssetIDs.contains(asset.id)
         return VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                ZStack {
-                    palette.cardElevated
-                    if let img = themeManager.assetStore.image(named: asset.filename) {
-                        GeometryReader { geo in
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
-                        }
-                    } else {
+                if let filename = asset.filename, !filename.isEmpty {
+                    ThemeAssetThumbnailView(
+                        filename: filename,
+                        assetStore: themeManager.assetStore,
+                        maxPixelSize: 320,
+                        contentMode: .fill,
+                        placeholderColor: palette.cardElevated
+                    )
+                } else {
+                    ZStack {
+                        palette.cardElevated
                         Image(systemName: "photo")
                             .foregroundStyle(palette.inkMuted)
                     }
@@ -655,6 +659,10 @@ struct ThemeAssetLibraryView: View {
             }
             .frame(height: 102)
             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.45), lineWidth: 0.5)
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(asset.displayLabel(in: group))
@@ -685,6 +693,7 @@ struct ThemeAssetLibraryView: View {
 
     private var iconSection: some View {
         let buckets = assetBuckets(for: icons)
+        let refCounts = themeManager.referenceCountByFilename
         return VStack(alignment: .leading, spacing: 10) {
             sectionTitle("自定义图标", count: icons.count, actionTitle: "+ 选图") {
                 presentPhotoPicker(for: .icon)
@@ -700,16 +709,20 @@ struct ThemeAssetLibraryView: View {
                     collapsibleAssetGroupCard(sectionKey: "icon", bucket: bucket, bucketIndex: idx) {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 9)], spacing: 9) {
                             ForEach(bucket.items) { asset in
-                                let refs = themeManager.referenceCount(for: asset)
+                                let refs = asset.filename.flatMap { refCounts[$0] } ?? 0
                                 VStack(spacing: 5) {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                                             .fill(palette.cardElevated)
-                                        if let img = themeManager.assetStore.image(named: asset.filename) {
-                                            Image(uiImage: img)
-                                                .resizable()
-                                                .scaledToFit()
-                                                .frame(width: 32, height: 32)
+                                        if let filename = asset.filename, !filename.isEmpty {
+                                            ThemeAssetThumbnailView(
+                                                filename: filename,
+                                                assetStore: themeManager.assetStore,
+                                                maxPixelSize: 144,
+                                                contentMode: .fit,
+                                                placeholderColor: .clear
+                                            )
+                                            .frame(width: 32, height: 32)
                                         }
                                     }
                                     .frame(width: 54, height: 54)
@@ -894,7 +907,7 @@ struct ThemeAssetLibraryView: View {
             if sorted.isEmpty {
                 emptyPlaceholder(icon: "magnifyingglass", text: "未找到符合条件的素材")
             } else {
-                VStack(spacing: 8) {
+                LazyVStack(spacing: 8) {
                     ForEach(sorted, id: \.asset.id) { entry in
                         let asset = entry.asset
                         let isSelected = selectedAssetIDs.contains(asset.id)
@@ -1022,12 +1035,11 @@ struct ThemeAssetLibraryView: View {
     private func batchMoveSelected(groupName: String, sourcePackID: String?, label: String) {
         let ids = selectedAssetIDs
         guard !ids.isEmpty else { return }
-        var moved = 0
-        for id in ids {
-            if (try? themeManager.assetStore.setLibraryAssetGroup(id: id, groupName: groupName, sourcePackID: sourcePackID)) != nil {
-                moved += 1
-            }
-        }
+        let moved = (try? themeManager.assetStore.setLibraryAssetGroup(
+            ids: ids,
+            groupName: groupName,
+            sourcePackID: sourcePackID
+        )) ?? 0
         selectedAssetIDs.removeAll()
         isMultiSelectMode = false
         themeManager.bumpAssetLibraryRevision()
@@ -2088,14 +2100,14 @@ struct ThemeAssetLibraryPickerSheet: View {
                     } label: {
                         VStack(spacing: 5) {
                             ZStack(alignment: .topTrailing) {
-                                if let img = themeManager.assetStore.image(named: asset.filename) {
-                                    GeometryReader { geo in
-                                        Image(uiImage: img)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: geo.size.width, height: geo.size.height)
-                                            .clipped()
-                                    }
+                                if let filename = asset.filename, !filename.isEmpty {
+                                    ThemeAssetThumbnailView(
+                                        filename: filename,
+                                        assetStore: themeManager.assetStore,
+                                        maxPixelSize: 240,
+                                        contentMode: .fill,
+                                        placeholderColor: palette.cardElevated
+                                    )
                                 } else {
                                     palette.cardElevated
                                 }
@@ -2134,11 +2146,15 @@ struct ThemeAssetLibraryPickerSheet: View {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(isChosen ? palette.accent.opacity(0.14) : palette.cardElevated)
-                                if let img = themeManager.assetStore.image(named: asset.filename) {
-                                    Image(uiImage: img)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 30, height: 30)
+                                if let filename = asset.filename, !filename.isEmpty {
+                                    ThemeAssetThumbnailView(
+                                        filename: filename,
+                                        assetStore: themeManager.assetStore,
+                                        maxPixelSize: 128,
+                                        contentMode: .fit,
+                                        placeholderColor: .clear
+                                    )
+                                    .frame(width: 30, height: 30)
                                 }
                             }
                             .frame(width: 54, height: 54)
@@ -2238,7 +2254,7 @@ struct ThemeAssetLibraryPickerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if supportsBackdropCrossPick {
                         HStack(spacing: 4) {
                             ForEach([ThemeAssetKind.texture, ThemeAssetKind.wallpaper], id: \.self) { option in

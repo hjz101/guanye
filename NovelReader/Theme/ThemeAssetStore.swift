@@ -12,6 +12,7 @@ final class ThemeAssetStore: @unchecked Sendable {
     static let shared = ThemeAssetStore()
 
     private let cache = NSCache<NSString, UIImage>()
+    private let thumbnailCache = NSCache<NSString, UIImage>()
     private let tabBarCache = NSCache<NSString, UIImage>()
     let fileManager = FileManager.default
     let directoryURL: URL
@@ -28,7 +29,9 @@ final class ThemeAssetStore: @unchecked Sendable {
             self.directoryURL = appSupport.appendingPathComponent("ThemeAssets", isDirectory: true)
         }
         cache.countLimit = 28
-        cache.totalCostLimit = 48 * 1024 * 1024 // 48 MB decoded pixel budget
+        cache.totalCostLimit = 48 * 1024 * 1024 // 48 MB decoded full wallpaper budget
+        thumbnailCache.countLimit = 260
+        thumbnailCache.totalCostLimit = 18 * 1024 * 1024 // 18 MB for ~260 crisp grid thumbnails
         tabBarCache.countLimit = 40
         tabBarCache.totalCostLimit = 4 * 1024 * 1024
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
@@ -50,6 +53,7 @@ final class ThemeAssetStore: @unchecked Sendable {
 
     func clearMemoryCaches() {
         cache.removeAllObjects()
+        thumbnailCache.removeAllObjects()
         tabBarCache.removeAllObjects()
     }
 
@@ -190,6 +194,71 @@ final class ThemeAssetStore: @unchecked Sendable {
         return img
     }
 
+    /// Fast O(1) synchronous memory-cache lookup for grid/card thumbnails (never touches disk).
+    func cachedThumbnail(named filename: String?, maxPixelSize: Int) -> UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        let bucket = Self.normalizedThumbnailBucket(maxPixelSize)
+        let key = "\(filename)_t\(bucket)" as NSString
+        if let thumb = thumbnailCache.object(forKey: key) {
+            return thumb
+        }
+        if let full = cache.object(forKey: filename as NSString) {
+            return full
+        }
+        return nil
+    }
+
+    /// Decodes a memory-light thumbnail off the main thread using ImageIO so scrolling 500+ assets stays at 120Hz.
+    func loadThumbnail(named filename: String?, maxPixelSize: Int = 320) async -> UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        if let hit = cachedThumbnail(named: filename, maxPixelSize: maxPixelSize) {
+            return hit
+        }
+        guard let fileURL = confinedURL(for: filename) else { return nil }
+        let bucket = Self.normalizedThumbnailBucket(maxPixelSize)
+        let key = "\(filename)_t\(bucket)" as NSString
+        return await Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+            guard let self else { return nil }
+            if let hit = self.thumbnailCache.object(forKey: key) {
+                return hit
+            }
+            guard let img = Self.downsampledImage(at: fileURL, maxPixelSize: bucket) else {
+                return nil
+            }
+            self.thumbnailCache.setObject(img, forKey: key, cost: Self.imageByteCost(img))
+            return img
+        }.value
+    }
+
+    private static func normalizedThumbnailBucket(_ requested: Int) -> Int {
+        if requested <= 96 { return 96 }
+        if requested <= 180 { return 180 }
+        if requested <= 360 { return 360 }
+        return 540
+    }
+
+    /// Fast O(1) synchronous memory-cache lookup for blurred wallpapers (never runs CoreImage on main thread).
+    func cachedBlurredImage(named filename: String?, radius: Double) -> UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        guard radius.isFinite, radius >= 0.5 else {
+            return cache.object(forKey: filename as NSString)
+        }
+        let rounded = Int(min(radius, 100).rounded())
+        let cacheKey = "\(filename)_blur_\(rounded)" as NSString
+        return cache.object(forKey: cacheKey)
+    }
+
+    /// Loads and optionally Gaussian-blurs a wallpaper off the main thread for zero-hitch Theme Studio scrolling.
+    func loadBlurredImage(named filename: String?, radius: Double) async -> UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        if let hit = cachedBlurredImage(named: filename, radius: radius) {
+            return hit
+        }
+        return await Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+            self?.blurredImage(named: filename, radius: radius)
+        }.value
+    }
+
     /// Returns a cached Gaussian-blurred wallpaper for 120Hz CoreText & SwiftUI rendering without per-frame filter cost.
     func blurredImage(named filename: String?, radius: Double) -> UIImage? {
         guard let filename, let fileURL = confinedURL(for: filename) else { return nil }
@@ -260,6 +329,9 @@ final class ThemeAssetStore: @unchecked Sendable {
     func deleteImage(named filename: String?) {
         guard let filename, let fileURL = confinedURL(for: filename) else { return }
         cache.removeObject(forKey: filename as NSString)
+        for bucket in [96, 180, 360, 540] {
+            thumbnailCache.removeObject(forKey: "\(filename)_t\(bucket)" as NSString)
+        }
         tabBarCache.removeObject(forKey: "\(filename)_orig" as NSString)
         tabBarCache.removeObject(forKey: "\(filename)_tmpl" as NSString)
         try? fileManager.removeItem(at: fileURL)

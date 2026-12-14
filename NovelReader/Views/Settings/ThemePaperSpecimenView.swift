@@ -49,15 +49,15 @@ struct ThemePaperSpecimenView: View {
         ZStack {
             paperBackground
 
-            if let img = assetStore.image(named: bgFilename) {
-                Color.clear
-                    .overlay {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                    }
-                    .clipped()
-                    .opacity(1.0 - min(max(pack.readerPaper.backgroundOverlayOpacity * 0.65, 0.12), 0.72))
+            if let bgFilename, !bgFilename.isEmpty {
+                ThemeAssetThumbnailView(
+                    filename: bgFilename,
+                    assetStore: assetStore,
+                    maxPixelSize: compact ? 300 : 480,
+                    contentMode: .fill,
+                    placeholderColor: .clear
+                )
+                .opacity(1.0 - min(max(pack.readerPaper.backgroundOverlayOpacity * 0.65, 0.12), 0.72))
             }
 
             if pack.readerPaper.texture != .none {
@@ -67,6 +67,16 @@ struct ThemePaperSpecimenView: View {
                     isDark: isDark
                 )
             }
+
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    paperBackground.opacity(isDark ? 0.35 : 0.28)
+                ],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: compact ? 5 : 6) {
                 ReaderCSSChapterTitleView(

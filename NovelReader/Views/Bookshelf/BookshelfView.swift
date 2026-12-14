@@ -45,6 +45,8 @@ struct BookshelfView: View {
     @State var showShelfHealthCheck = false
     @State var showBlindBox = false
     @State var showFattenGoalManager = false
+    @State var showGlobalFullTextSearch = false
+    @State var jumpToChapterForActiveBook: Int? = nil
     @State var groupInputText = ""
     @State var updateBanner: String?
     @State var showRadarPanel = false
@@ -257,8 +259,10 @@ struct BookshelfView: View {
                     coverPickingBook = nil
                 }
             }
-            .fullScreenCover(item: $activeBook) { book in
-                ReaderView(book: book)
+            .fullScreenCover(item: $activeBook, onDismiss: {
+                jumpToChapterForActiveBook = nil
+            }) { book in
+                ReaderView(book: book, jumpToChapterIndex: jumpToChapterForActiveBook)
                     .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
                     .onAppear {
@@ -315,6 +319,13 @@ struct BookshelfView: View {
             .sheet(isPresented: $showFattenGoalManager) {
                 FattenGoalManagerSheet(books: books) { book in
                     openBook(book, zoomSourceID: "hero-\(book.id)")
+                }
+            }
+            .sheet(isPresented: $showGlobalFullTextSearch) {
+                GlobalFullTextSearchSheet(books: books) { book, chapterIndex in
+                    jumpToChapterForActiveBook = chapterIndex
+                    activeZoomSourceID = "hero-\(book.id)"
+                    activeBook = book
                 }
             }
             .sheet(isPresented: $showWebArticleImport) {

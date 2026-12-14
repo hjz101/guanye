@@ -16,6 +16,7 @@ struct ReadingNotesLibraryView: View {
     @State private var selectedBookID: UUID? = nil
     @State private var quoteNote: LocalReaderNote?
     @State private var showLongImageSheet = false
+    @State private var showObsidianExportSheet = false
     @State private var exportedFileURL: URL? = nil
     @State private var exportBanner: String? = nil
 
@@ -151,6 +152,12 @@ struct ReadingNotesLibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
+                            showObsidianExportSheet = true
+                        } label: {
+                            Label("Obsidian / Markdown 结构化导出…", systemImage: "tray.and.arrow.up")
+                        }
+                        Divider()
+                        Button {
                             exportNotesFile(format: .markdown)
                         } label: {
                             Label("导出 Markdown 文件（.md）", systemImage: "doc.text")
@@ -190,6 +197,13 @@ struct ReadingNotesLibraryView: View {
                 return "观页书房摘录"
             }()
             NotesLongImageSheet(entries: entries, title: sheetTitle)
+        }
+        .sheet(isPresented: $showObsidianExportSheet) {
+            ObsidianNotesExportSheet(
+                books: books,
+                allNotes: allNotes,
+                preselectedBookID: selectedBookID
+            )
         }
         .sheet(isPresented: Binding(
             get: { exportedFileURL != nil },

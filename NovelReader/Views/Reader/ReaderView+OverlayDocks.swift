@@ -44,6 +44,13 @@ extension ReaderView {
                 showHUD = false
                 showForeshadowingSheet = true
             },
+            canToggleSplitCompanion: horizontalSizeClass == .regular,
+            isSplitCompanionOpen: showSplitCompanionSidebar,
+            onToggleSplitCompanion: {
+                withAnimation(AppMotion.snappy) {
+                    showSplitCompanionSidebar.toggle()
+                }
+            },
             onOpenSourceSwitch: { showSourceSwitch = true },
             onOpenInBookSearch: {
                 showHUD = false
@@ -366,6 +373,9 @@ private struct ReaderHUDOverlayView: View {
     let onOpenAICompanion: () -> Void
     let onOpenVocabulary: () -> Void
     let onOpenForeshadowing: () -> Void
+    let canToggleSplitCompanion: Bool
+    let isSplitCompanionOpen: Bool
+    let onToggleSplitCompanion: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -394,6 +404,9 @@ private struct ReaderHUDOverlayView: View {
                 onOpenAICompanion: onOpenAICompanion,
                 onOpenVocabulary: onOpenVocabulary,
                 onOpenForeshadowing: onOpenForeshadowing,
+                canToggleSplitCompanion: canToggleSplitCompanion,
+                isSplitCompanionOpen: isSplitCompanionOpen,
+                onToggleSplitCompanion: onToggleSplitCompanion,
                 onOpenSourceSwitch: onOpenSourceSwitch,
                 onOpenInBookSearch: onOpenInBookSearch,
                 onOpenHighlightRules: onOpenHighlightRules,
@@ -441,6 +454,9 @@ private struct ReaderHUDTopBarView: View {
     let onOpenAICompanion: () -> Void
     let onOpenVocabulary: () -> Void
     let onOpenForeshadowing: () -> Void
+    let canToggleSplitCompanion: Bool
+    let isSplitCompanionOpen: Bool
+    let onToggleSplitCompanion: () -> Void
     let onOpenSourceSwitch: () -> Void
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
@@ -473,6 +489,23 @@ private struct ReaderHUDTopBarView: View {
                         .liquidGlassSurface(palette, in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
+                }
+
+                if canToggleSplitCompanion {
+                    Button(action: onToggleSplitCompanion) {
+                        HStack(spacing: 5) {
+                            Image(systemName: isSplitCompanionOpen ? "sidebar.right" : "rectangle.split.2x1")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(isSplitCompanionOpen ? "收起伴读" : "双栏伴读")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(isSplitCompanionOpen ? palette.accent : palette.inkPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换双栏伴读侧栏")
                 }
 
                 ReaderHUDMoreMenuView(

@@ -243,6 +243,12 @@ extension BookshelfView {
                         Label(showSearchBar ? "收起书架搜索" : "搜索书架", systemImage: "magnifyingglass")
                     }
 
+                    Button {
+                        showGlobalFullTextSearch = true
+                    } label: {
+                        Label("全书库正文与笔记全文检索", systemImage: "text.magnifyingglass")
+                    }
+
                     Menu {
                         ForEach(BookshelfLayoutMode.allCases) { mode in
                             Button {

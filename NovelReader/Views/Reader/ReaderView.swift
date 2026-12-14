@@ -21,6 +21,7 @@ struct ReaderView: View {
     }
 
     @Environment(\.colorScheme) var colorScheme
+    @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.modelContext) var modelContext
@@ -59,6 +60,7 @@ struct ReaderView: View {
     @State var vocabularySeedContext: String = ""
     @State var showForeshadowingSheet = false
     @State var foreshadowingSeedExcerpt: String = ""
+    @State var showSplitCompanionSidebar = false
     @State var showIllustrationGallery = false
     @State var illustrationURLs: [URL] = []
     @State var showHighlightRules = false
@@ -234,8 +236,34 @@ struct ReaderView: View {
                 }
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
-                AnyView(readerMainContent(vm: vm))
-                AnyView(readerOverlayStack(vm: vm))
+                HStack(spacing: 0) {
+                    ZStack {
+                        AnyView(readerMainContent(vm: vm))
+                        AnyView(readerOverlayStack(vm: vm))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showSplitCompanionSidebar && horizontalSizeClass == .regular {
+                        ReaderSplitCompanionSidebar(
+                            book: book,
+                            vm: vm,
+                            palette: palette,
+                            onClose: {
+                                withAnimation(AppMotion.snappy) {
+                                    showSplitCompanionSidebar = false
+                                }
+                            },
+                            onJumpToChapter: { targetChapterIdx in
+                                Task {
+                                    _ = await vm.loadChapter(at: targetChapterIdx, targetCharOffset: 0, jumpToLastPage: false)
+                                }
+                            }
+                        )
+                        .frame(width: 332)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .animation(AppMotion.snappy, value: showSplitCompanionSidebar)
             }
         }
     }

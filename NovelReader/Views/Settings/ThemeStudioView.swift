@@ -18,8 +18,19 @@ struct ThemeStudioView: View {
         var id: String { rawValue }
     }
 
+    enum StudioDisplayMode: String, CaseIterable, Identifiable {
+        case carousel
+        case grid
+        var id: String { rawValue }
+    }
+
     @State private var editorPresentation: ThemeEditorPresentation
     @State var selectedScope: ThemeTargetScope = .global
+    @State var displayMode: StudioDisplayMode = .carousel
+    @State var searchQuery: String = ""
+    @State var showSearchField: Bool = false
+    @State var showWallpaperWizard: Bool = false
+    @State var stagedImport: ThemeManager.StagedThemeImport?
     @State var centeredPackID: String?
     @State var expandedCardPackID: String?
     @State var previewingPack: ThemePack?
@@ -52,7 +63,15 @@ struct ThemeStudioView: View {
     }
 
     var orderedCarouselPacks: [ThemePack] {
-        themeManager.customPacks + ThemePack.builtInPacks
+        let combined = themeManager.customPacks + ThemePack.builtInPacks
+        let pinned = combined.filter { themeManager.isPackPinned($0.id) }
+        let unpinned = combined.filter { !themeManager.isPackPinned($0.id) }
+        let ordered = pinned + unpinned
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return ordered }
+        return ordered.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || $0.tagline.localizedCaseInsensitiveContains(q)
+        }
     }
 
     var currentCarouselPack: ThemePack {
@@ -111,6 +130,36 @@ struct ThemeStudioView: View {
 
                 Spacer(minLength: 4)
 
+                Button {
+                    withAnimation(AppMotion.snappy) {
+                        showSearchField.toggle()
+                        if !showSearchField { searchQuery = "" }
+                    }
+                } label: {
+                    Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(showSearchField ? palette.accent : palette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("搜索主题")
+
+                Button {
+                    withAnimation(AppMotion.snappy) {
+                        displayMode = (displayMode == .carousel) ? .grid : .carousel
+                        expandedCardPackID = nil
+                    }
+                } label: {
+                    Image(systemName: displayMode == .carousel ? "square.grid.2x2" : "rectangle.stack")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(displayMode == .grid ? palette.accent : palette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换卡片/网格视图")
+
                 Menu {
                     ForEach(AppAppearanceMode.allCases) { mode in
                         Button {
@@ -142,6 +191,34 @@ struct ThemeStudioView: View {
             .padding(.horizontal, 16)
             .padding(.top, 4)
 
+            if showSearchField {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                    TextField("搜索主题名称或描述…", text: $searchQuery)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
+                .studyCard(palette, cornerRadius: 14)
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if let statusBanner {
                 statusNoticeBanner(statusBanner)
                     .padding(.horizontal, 16)
@@ -158,61 +235,85 @@ struct ThemeStudioView: View {
                     .padding(.horizontal, 16)
             }
 
-            // 2. Lock-Screen Style Large Theme Card Carousel
-            GeometryReader { geo in
-                let cardWidth = min(max(geo.size.width * 0.76, 252), 340)
-                let sideInset = max(16, (geo.size.width - cardWidth) * 0.5)
-                let cardHeight = min(max(geo.size.height - 8, 340), 500)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 16) {
+            if orderedCarouselPacks.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.title2)
+                        .foregroundStyle(palette.inkMuted)
+                    Text("未找到匹配「\(searchQuery)」的主题")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if displayMode == .grid {
+                // 2A. 2-Column Grid Overview
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(orderedCarouselPacks) { pack in
-                            lockScreenThemeCard(
-                                for: pack,
-                                width: cardWidth,
-                                height: cardHeight
-                            )
-                            .id(pack.id)
-                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                content
-                                    .scaleEffect(phase.isIdentity ? 1.0 : 0.93)
-                                    .opacity(phase.isIdentity ? 1.0 : 0.78)
+                            compactGridThemeCard(for: pack)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                }
+                .frame(maxHeight: .infinity)
+            } else {
+                // 2B. Lock-Screen Style Large Theme Card Carousel
+                GeometryReader { geo in
+                    let cardWidth = min(max(geo.size.width * 0.76, 252), 340)
+                    let sideInset = max(16, (geo.size.width - cardWidth) * 0.5)
+                    let cardHeight = min(max(geo.size.height - 8, 340), 500)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 16) {
+                            ForEach(orderedCarouselPacks) { pack in
+                                lockScreenThemeCard(
+                                    for: pack,
+                                    width: cardWidth,
+                                    height: cardHeight
+                                )
+                                .id(pack.id)
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    content
+                                        .scaleEffect(phase.isIdentity ? 1.0 : 0.93)
+                                        .opacity(phase.isIdentity ? 1.0 : 0.78)
+                                }
+                            }
+                        }
+                        .scrollTargetLayout()
+                        .padding(.horizontal, sideInset)
+                        .padding(.vertical, 4)
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: $centeredPackID)
+                    .onChange(of: centeredPackID) { _, newID in
+                        if expandedCardPackID != nil && expandedCardPackID != newID {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                expandedCardPackID = nil
                             }
                         }
                     }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, sideInset)
-                    .padding(.vertical, 4)
                 }
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $centeredPackID)
-                .onChange(of: centeredPackID) { _, newID in
-                    if expandedCardPackID != nil && expandedCardPackID != newID {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            expandedCardPackID = nil
+                .frame(maxHeight: .infinity)
+
+                // 3. Compact Page Dots + Hint
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        ForEach(orderedCarouselPacks) { pack in
+                            let active = (currentCarouselPack.id == pack.id)
+                            Capsule()
+                                .fill(active ? palette.accent : palette.inkMuted.opacity(0.32))
+                                .frame(width: active ? 18 : 6, height: 6)
+                                .animation(.spring(response: 0.25, dampingFraction: 0.8), value: currentCarouselPack.id)
                         }
                     }
-                }
-            }
-            .frame(maxHeight: .infinity)
 
-            // 3. Compact Page Dots + Hint
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    ForEach(orderedCarouselPacks) { pack in
-                        let active = (currentCarouselPack.id == pack.id)
-                        Capsule()
-                            .fill(active ? palette.accent : palette.inkMuted.opacity(0.32))
-                            .frame(width: active ? 18 : 6, height: 6)
-                            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: currentCarouselPack.id)
-                    }
+                    Text(currentCarouselPack.tagline.isEmpty ? "轻点卡片应用或进入点选编辑" : currentCarouselPack.tagline)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 24)
                 }
-
-                Text(currentCarouselPack.tagline.isEmpty ? "轻点卡片应用或进入点选编辑" : currentCarouselPack.tagline)
-                    .font(.caption2)
-                    .foregroundStyle(palette.inkMuted)
-                    .lineLimit(1)
-                    .padding(.horizontal, 24)
             }
 
             // 4. Bottom Compact System Bar (App Icons · Day/Night Schedule · 3+1/4+1 Dock)
@@ -248,6 +349,12 @@ struct ThemeStudioView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        showWallpaperWizard = true
+                    } label: {
+                        Label("以图生主题向导", systemImage: "wand.and.stars")
+                    }
+
                     Button {
                         createCustomPackFromFocused()
                     } label: {
@@ -325,6 +432,28 @@ struct ThemeStudioView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
+        }
+        .sheet(isPresented: $showWallpaperWizard) {
+            WallpaperThemeWizardSheet { created in
+                activatePack(created, for: selectedScope)
+                centeredPackID = created.id
+                storageBytes = themeManager.assetStorageBytes()
+                statusBanner = "已根据壁纸生成并启用主题「\(created.name)」"
+            }
+        }
+        .sheet(item: $stagedImport) { staged in
+            ThemeImportPreviewSheet(
+                staged: staged,
+                onCommit: { finalName in
+                    commitStagedImport(staged, customName: finalName)
+                    stagedImport = nil
+                },
+                onCancel: {
+                    themeManager.discardStagedImport(staged)
+                    stagedImport = nil
+                    statusBanner = "已取消导入，未写入本地主题库"
+                }
+            )
         }
         .sheet(item: $exportItem) { item in
             ShareActivitySheet(activityItems: [item.url]) {

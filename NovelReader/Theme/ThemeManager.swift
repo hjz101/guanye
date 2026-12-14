@@ -777,6 +777,183 @@ final class ThemeManager {
         try importPackArchiveBundle(from: fileURL, assetStore: assetStore, activateGlobal: activateGlobal).pack
     }
 
+    // MARK: - Preview-Before-Save Staging (`StagedThemeImport`)
+
+    struct StagedThemeImport: Identifiable, Sendable {
+        let id: String
+        var pack: ThemePack
+        let extrasSummaryText: String?
+        let importedFontNames: [String]
+        let sourceLabel: String
+        let newlyAddedAssets: Set<String>
+
+        init(
+            pack: ThemePack,
+            extrasSummaryText: String? = nil,
+            importedFontNames: [String] = [],
+            sourceLabel: String,
+            newlyAddedAssets: Set<String> = []
+        ) {
+            self.id = pack.id
+            self.pack = pack
+            self.extrasSummaryText = extrasSummaryText
+            self.importedFontNames = importedFontNames
+            self.sourceLabel = sourceLabel
+            self.newlyAddedAssets = newlyAddedAssets
+        }
+    }
+
+    /// Parses a share code or JSON text into a staged `ThemePack` without saving to disk yet.
+    func stageImportShareCode(_ rawText: String) throws -> StagedThemeImport {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(domain: "ThemeManager", code: 10, userInfo: [NSLocalizedDescriptionKey: "剪贴板为空，未找到主题口令"])
+        }
+
+        let jsonData: Data
+        let sourceLabel: String
+        if let prefixRange = trimmed.range(of: Self.shareCodePrefix) {
+            let payloadPart = String(trimmed[prefixRange.upperBound...])
+                .components(separatedBy: .whitespacesAndNewlines)
+                .first ?? ""
+            guard let compressed = Data(base64Encoded: payloadPart) else {
+                throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令编码格式无效"])
+            }
+            jsonData = try (compressed as NSData).decompressed(using: .zlib) as Data
+            sourceLabel = "主题口令"
+        } else if let extracted = Self.extractJSONObjectString(from: trimmed) {
+            jsonData = Data(extracted.utf8)
+            sourceLabel = "JSON 文本"
+        } else {
+            throw NSError(domain: "ThemeManager", code: 12, userInfo: [NSLocalizedDescriptionKey: "未识别的主题口令（需以 \(Self.shareCodePrefix) 开头或为 JSON）"])
+        }
+
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: jsonData)
+        var sanitizedChrome = decoded.chrome
+        sanitizedChrome.backgroundImageFilename = nil
+        sanitizedChrome.darkBackgroundImageFilename = nil
+        sanitizedChrome.settingsCard.backgroundImageFilename = nil
+        var sanitizedPaper = decoded.readerPaper
+        sanitizedPaper.backgroundImageFilename = nil
+        sanitizedPaper.darkBackgroundImageFilename = nil
+        var sanitizedIcons: [String: ThemeIconOverride] = [:]
+        for (slotKey, ov) in decoded.iconOverrides {
+            if let sym = ov.symbolName, !sym.isEmpty {
+                sanitizedIcons[slotKey] = ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
+            }
+        }
+        let cleanName = decoded.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stagedPack = ThemePack(
+            id: UUID().uuidString,
+            version: ThemePack.schemaVersion,
+            name: cleanName.isEmpty ? "口令导入主题" : cleanName,
+            tagline: decoded.tagline.isEmpty ? "通过主题口令导入" : decoded.tagline,
+            isBuiltIn: false,
+            baseSkin: decoded.baseSkin,
+            chrome: sanitizedChrome,
+            readerPaper: sanitizedPaper,
+            chapterTitle: decoded.chapterTitle,
+            commentStyle: decoded.commentStyle,
+            headerFooter: decoded.headerFooter,
+            typographyPreset: decoded.typographyPreset,
+            iconOverrides: sanitizedIcons,
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
+        )
+        return StagedThemeImport(pack: stagedPack, sourceLabel: sourceLabel)
+    }
+
+    /// Parses a standalone `.json` theme file into a staged `ThemePack` without saving to disk yet.
+    func stageImportPackJSON(_ data: Data) throws -> StagedThemeImport {
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: data)
+        var chrome = decoded.chrome
+        chrome.backgroundImageFilename = nil
+        chrome.darkBackgroundImageFilename = nil
+        chrome.settingsCard.backgroundImageFilename = nil
+        var paper = decoded.readerPaper
+        paper.backgroundImageFilename = nil
+        paper.darkBackgroundImageFilename = nil
+        let stagedPack = ThemePack(
+            id: UUID().uuidString,
+            version: ThemePack.schemaVersion,
+            name: decoded.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "导入主题" : decoded.name,
+            tagline: decoded.tagline.isEmpty ? "外部导入主题包" : decoded.tagline,
+            isBuiltIn: false,
+            baseSkin: decoded.baseSkin,
+            chrome: chrome,
+            readerPaper: paper,
+            chapterTitle: decoded.chapterTitle,
+            commentStyle: decoded.commentStyle,
+            headerFooter: decoded.headerFooter,
+            typographyPreset: decoded.typographyPreset,
+            iconOverrides: decoded.iconOverrides.compactMapValues { ov in
+                guard let sym = ov.symbolName, !sym.isEmpty else { return nil }
+                return ThemeIconOverride(symbolName: sym, imageFilename: nil, useOriginalColors: false)
+            },
+            chapterTitleCSS: decoded.chapterTitleCSS,
+            commentBubbleCSS: decoded.commentBubbleCSS,
+            godCommentCSS: decoded.godCommentCSS
+        )
+        return StagedThemeImport(pack: stagedPack, sourceLabel: "JSON 文件")
+    }
+
+    /// Unpacks a `.qtheme` archive for live preview without persisting the `ThemePack` yet.
+    /// Any newly extracted asset files are tracked so `discardStagedImport` can clean them up on cancel.
+    func stageImportArchiveBundle(from fileURL: URL) throws -> StagedThemeImport {
+        guard !storageReadFailed, !hasUnrecoveredPacks else {
+            throw persistenceFailure
+        }
+        let existingRefs = allReferencedAssetFilenames
+        let result = try ThemeArchiveService.importArchiveBundle(
+            from: fileURL,
+            assetStore: assetStore,
+            launchStore: LaunchAnimationStore.shared,
+            loadingStore: LoadingAnimationStore.shared,
+            ambientStore: AmbientSoundStore.shared,
+            widgetStore: JournalWidgetStore.shared
+        )
+        let newlyAdded = result.pack.referencedAssetFilenames.subtracting(existingRefs)
+        return StagedThemeImport(
+            pack: result.pack,
+            extrasSummaryText: result.extrasSummaryText,
+            importedFontNames: result.importedFontNames,
+            sourceLabel: ".qtheme 主题包",
+            newlyAddedAssets: newlyAdded
+        )
+    }
+
+    /// Commits a previewed staged import into `customPacks` and optionally activates it globally.
+    @discardableResult
+    func commitStagedImport(
+        _ staged: StagedThemeImport,
+        customName: String? = nil,
+        activateGlobal: Bool = true
+    ) throws -> ThemePack {
+        var pack = staged.pack
+        if let customName {
+            let trimmed = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { pack.name = trimmed }
+        }
+        guard persistCustomPacks([pack] + customPacks) else {
+            discardStagedImport(staged)
+            throw persistenceFailure
+        }
+        if activateGlobal { activePackID = pack.id }
+        return pack
+    }
+
+    /// Discards a previewed staged import and deletes any unreferenced asset files it extracted.
+    func discardStagedImport(_ staged: StagedThemeImport) {
+        let protected = allReferencedAssetFilenames
+        for filename in staged.newlyAddedAssets where !protected.contains(filename) {
+            assetStore.deleteImage(named: filename)
+        }
+        LaunchAnimationStore.shared.bindAnimation(nil, forThemePackID: staged.pack.id)
+        LoadingAnimationStore.shared.bindAnimation(nil, forThemePackID: staged.pack.id)
+        AmbientSoundStore.shared.bindSound(nil, forThemePackID: staged.pack.id)
+    }
+
     func buildExportBundle(
         for pack: ThemePack,
         includeBoundSplash: Bool = true,

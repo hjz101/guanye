@@ -36,6 +36,13 @@ extension ThemeStudioView {
                 // Header: Title + Status Pills
                 VStack(spacing: 6) {
                     HStack(spacing: 6) {
+                        if themeManager.isPackPinned(pack.id) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(cardPalette.accent)
+                                .padding(5)
+                                .background(cardPalette.cardSurface.opacity(0.9), in: Circle())
+                        }
                         if isGlobalActive {
                             badgePill("全局使用中", accent: cardPalette.accent, fg: cardPalette.primaryButtonFg)
                         }
@@ -218,6 +225,91 @@ extension ThemeStudioView {
         }
     }
 
+    // MARK: - 2-Column Grid Overview Compact Theme Card
+
+    func compactGridThemeCard(for pack: ThemePack) -> some View {
+        let isGlobalActive = (activeGlobalPack.id == pack.id)
+        let isReaderDedicated = (themeManager.readerPack?.id == pack.id)
+        let isScopeActive = (selectedScope == .global) ? isGlobalActive : (activeReaderPack.id == pack.id)
+        let isPinned = themeManager.isPackPinned(pack.id)
+        let cardPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                ThemePaperSpecimenView(
+                    pack: pack,
+                    colorScheme: colorScheme,
+                    assetStore: themeManager.assetStore,
+                    compact: true
+                )
+                .frame(height: 122)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                HStack(spacing: 4) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(cardPalette.accent)
+                            .padding(5)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    if isScopeActive {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(cardPalette.accent)
+                            .background(Circle().fill(cardPalette.cardSurface))
+                    }
+                }
+                .padding(7)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pack.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(cardPalette.inkPrimary)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Circle().fill(cardPalette.accent).frame(width: 7, height: 7)
+                    Text(pack.isBuiltIn ? "官方" : "自定义")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(cardPalette.inkMuted)
+                    Spacer()
+                    if isGlobalActive {
+                        Text("全局")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(cardPalette.accent)
+                    } else if isReaderDedicated {
+                        Text("阅读")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(cardPalette.accent)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+        .padding(8)
+        .background(
+            LinearGradient(
+                colors: [cardPalette.canvasTop, cardPalette.canvasBottom],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(isScopeActive ? cardPalette.accent : cardPalette.cardBorder, lineWidth: isScopeActive ? 2 : 0.7)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onTapGesture {
+            activatePack(pack, for: selectedScope)
+            centeredPackID = pack.id
+        }
+        .contextMenu {
+            packContextActions(for: pack)
+        }
+    }
+
     private func overlayMiniAction(
         _ title: String,
         icon: String,
@@ -312,6 +404,22 @@ extension ThemeStudioView {
 
     @ViewBuilder
     private func packContextActions(for pack: ThemePack) -> some View {
+        Button {
+            withAnimation(AppMotion.snappy) {
+                themeManager.togglePinPack(pack.id)
+                statusBanner = themeManager.isPackPinned(pack.id)
+                    ? "已置顶收藏主题「\(pack.name)」"
+                    : "已取消置顶「\(pack.name)」"
+            }
+        } label: {
+            Label(
+                themeManager.isPackPinned(pack.id) ? "取消置顶收藏" : "置顶收藏",
+                systemImage: themeManager.isPackPinned(pack.id) ? "pin.slash" : "pin"
+            )
+        }
+
+        Divider()
+
         Button {
             activatePack(pack, for: .global)
         } label: {
@@ -529,9 +637,7 @@ extension ThemeStudioView {
                 }
             }
 
-            let imported = try themeManager.importShareCode(text)
-            settings.appSkin = imported.baseSkin
-            statusBanner = "已导入主题「\(imported.name)」"
+            stagedImport = try themeManager.stageImportShareCode(text)
         } catch {
             statusBanner = "导入失败：\(error.localizedDescription)"
         }
@@ -546,36 +652,45 @@ extension ThemeStudioView {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
-                let imported: ThemePack
-                var extrasSummary: String?
                 if url.pathExtension.lowercased() == "json" {
                     let data = try Data(contentsOf: url)
-                    imported = try themeManager.importPackJSON(data, activateGlobal: selectedScope != .reader)
+                    stagedImport = try themeManager.stageImportPackJSON(data)
                 } else {
-                    let result = try themeManager.importPackArchiveBundle(from: url, activateGlobal: selectedScope != .reader)
-                    imported = result.pack
-                    extrasSummary = result.extrasSummaryText
-                    if !result.importedFontNames.isEmpty {
-                        settings.refreshImportedFonts()
-                    }
-                }
-                if selectedScope == .reader {
-                    themeManager.selectReaderPack(imported.id)
-                } else {
-                    settings.appSkin = imported.baseSkin
-                }
-                if let preset = imported.typographyPreset {
-                    settings.applyTypographyPreset(preset)
-                }
-                storageBytes = themeManager.assetStorageBytes()
-                if let extrasSummary {
-                    statusBanner = "已导入完整主题包「\(imported.name)」（含 \(extrasSummary)）"
-                } else {
-                    statusBanner = "已导入主题「\(imported.name)」"
+                    stagedImport = try themeManager.stageImportArchiveBundle(from: url)
                 }
             } catch {
-                statusBanner = "主题包导入失败：\(error.localizedDescription)"
+                statusBanner = "主题包解析失败：\(error.localizedDescription)"
             }
+        }
+    }
+
+    func commitStagedImport(_ staged: ThemeManager.StagedThemeImport, customName: String) {
+        do {
+            let imported = try themeManager.commitStagedImport(
+                staged,
+                customName: customName,
+                activateGlobal: selectedScope != .reader
+            )
+            if !staged.importedFontNames.isEmpty {
+                settings.refreshImportedFonts()
+            }
+            if selectedScope == .reader {
+                themeManager.selectReaderPack(imported.id)
+            } else {
+                settings.appSkin = imported.baseSkin
+            }
+            if let preset = imported.typographyPreset {
+                settings.applyTypographyPreset(preset)
+            }
+            centeredPackID = imported.id
+            storageBytes = themeManager.assetStorageBytes()
+            if let extras = staged.extrasSummaryText {
+                statusBanner = "已保存并启用主题包「\(imported.name)」（含 \(extras)）"
+            } else {
+                statusBanner = "已保存并启用主题「\(imported.name)」"
+            }
+        } catch {
+            statusBanner = "主题入库失败：\(error.localizedDescription)"
         }
     }
 }

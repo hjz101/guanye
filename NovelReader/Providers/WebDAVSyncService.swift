@@ -43,6 +43,10 @@ struct WebDAVSyncService: Sendable {
         try folderURL().appendingPathComponent(Self.backupFileName)
     }
 
+    func themeAssetsFolderURL() throws -> URL {
+        try folderURL().appendingPathComponent("ThemeAssets", isDirectory: true)
+    }
+
     func testConnection() async throws -> String {
         let url = try folderURL()
         var req = authorizedRequest(url: url, method: "PROPFIND")
@@ -89,6 +93,9 @@ struct WebDAVSyncService: Sendable {
         do {
             let payload = try Self.buildPayload(from: context, themeManager: themeManager)
             try await uploadBackup(payload)
+            if let packs = payload.themes?.customPacks, !packs.isEmpty {
+                await syncThemeAssetsUp(for: packs, assetStore: themeManager.assetStore)
+            }
             await WebDAVOperationGate.shared.release(operationKey)
             return payload
         } catch {
@@ -262,6 +269,9 @@ struct WebDAVSyncService: Sendable {
         await WebDAVOperationGate.shared.acquire(operationKey)
         do {
             let downloaded = try await downloadVersionedBackup()
+            if let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
+                await syncThemeAssetsDown(for: packs, assetStore: themeManager.assetStore)
+            }
             let summary = try Self.mergeRestore(downloaded.payload, into: context, themeManager: themeManager)
             await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
             await WebDAVOperationGate.shared.release(operationKey)
@@ -312,5 +322,65 @@ struct WebDAVSyncService: Sendable {
             forHTTPHeaderField: "Authorization"
         )
         return req
+    }
+
+    // MARK: - Incremental WebDAV ThemeAssets/ Sync
+
+    @MainActor
+    func syncThemeAssetsUp(for packs: [ThemePack], assetStore: ThemeAssetStore) async {
+        guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
+        var filenames = Set<String>()
+        for pack in packs {
+            filenames.formUnion(pack.referencedAssetFilenames)
+        }
+        guard !filenames.isEmpty else { return }
+
+        let mkcol = authorizedRequest(url: assetsDirURL, method: "MKCOL")
+        _ = try? await session.data(for: mkcol, delegate: SameOriginAuthRedirectDelegate())
+
+        for rawName in filenames {
+            let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
+            guard !cleanName.isEmpty,
+                  let localURL = assetStore.fileURL(for: cleanName),
+                  let data = try? Data(contentsOf: localURL),
+                  data.count <= 12 * 1024 * 1024 else { continue }
+
+            let remoteURL = assetsDirURL.appendingPathComponent(cleanName)
+            let headReq = authorizedRequest(url: remoteURL, method: "HEAD")
+            if let (_, headResp) = try? await session.data(for: headReq, delegate: SameOriginAuthRedirectDelegate()),
+               let http = headResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                continue
+            }
+
+            var putReq = authorizedRequest(url: remoteURL, method: "PUT")
+            let ext = localURL.pathExtension.lowercased()
+            let mime = (ext == "png") ? "image/png" : "image/jpeg"
+            putReq.setValue(mime, forHTTPHeaderField: "Content-Type")
+            putReq.httpBody = data
+            _ = try? await session.data(for: putReq, delegate: SameOriginAuthRedirectDelegate())
+        }
+    }
+
+    @MainActor
+    func syncThemeAssetsDown(for packs: [ThemePack], assetStore: ThemeAssetStore) async {
+        guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
+        var filenames = Set<String>()
+        for pack in packs {
+            filenames.formUnion(pack.referencedAssetFilenames)
+        }
+        guard !filenames.isEmpty else { return }
+
+        for rawName in filenames {
+            let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
+            guard !cleanName.isEmpty, assetStore.fileURL(for: cleanName) == nil else { continue }
+            let remoteURL = assetsDirURL.appendingPathComponent(cleanName)
+            let getReq = authorizedRequest(url: remoteURL, method: "GET")
+            if let (data, resp) = try? await session.data(for: getReq, delegate: SameOriginAuthRedirectDelegate()),
+               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+               !data.isEmpty {
+                let ext = URL(fileURLWithPath: cleanName).pathExtension
+                _ = try? assetStore.saveRawAssetData(data, preferredExtension: ext, exactFilename: cleanName)
+            }
+        }
     }
 }

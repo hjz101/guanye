@@ -106,11 +106,16 @@ final class ThemeAssetStore: @unchecked Sendable {
         return filename
     }
 
-    /// Saves raw already-encoded asset bytes (used when extracting bundled images from a `.qtheme` ZIP archive).
-    func saveRawAssetData(_ data: Data, preferredExtension: String) throws -> String {
+    /// Saves raw already-encoded asset bytes (used when extracting bundled images from a `.qtheme` ZIP archive or WebDAV).
+    func saveRawAssetData(_ data: Data, preferredExtension: String, exactFilename: String? = nil) throws -> String {
         let ext = preferredExtension.isEmpty ? "png" : preferredExtension.lowercased()
-        let prefix = ext == "png" ? "icon_" : "bg_"
-        let filename = "\(prefix)\(Self.shortContentHash(for: data)).\(ext)"
+        let filename: String
+        if let exact = exactFilename, !exact.isEmpty, confinedURL(for: exact) != nil {
+            filename = exact
+        } else {
+            let prefix = ext == "png" ? "icon_" : "bg_"
+            filename = "\(prefix)\(Self.shortContentHash(for: data)).\(ext)"
+        }
         let dest = directoryURL.appendingPathComponent(filename)
         if !fileManager.fileExists(atPath: dest.path) {
             try data.write(to: dest, options: .atomic)

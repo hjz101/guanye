@@ -106,10 +106,8 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         var buffer = ""
 
         func flushBuffer() {
-            let collapsed = buffer
-                .replacingOccurrences(of: "\u{00A0}", with: " ")
-                .replacingOccurrences(of: #"[ \t\r\n]+"#, with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !buffer.isEmpty else { return }
+            let collapsed = Self.collapseWhitespace(buffer)
             if !collapsed.isEmpty {
                 paragraphs.append(collapsed)
             }
@@ -148,6 +146,27 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         return paragraphs.joined(separator: "\n")
     }
 
+    /// Single-pass O(N) whitespace normalization replacing NBSP and ASCII whitespace runs without regex overhead.
+    private static func collapseWhitespace(_ input: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(input.unicodeScalars.count)
+        var pendingSpace = false
+        for scalar in input.unicodeScalars {
+            if scalar == " " || scalar == "\t" || scalar == "\r" || scalar == "\n" || scalar == "\u{00A0}" {
+                if !scalars.isEmpty {
+                    pendingSpace = true
+                }
+            } else {
+                if pendingSpace {
+                    scalars.append(" ")
+                    pendingSpace = false
+                }
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: - Internal EPUB Parsing
 
     /// Metadata budgets prevent decompression bombs before ZIPFoundation writes any entry.
@@ -161,7 +180,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         try LocalArchiveSafety.extract(archive, to: root)
     }
 
-    private func sandboxedURL(_ reference: String, relativeTo directory: URL, root: URL, percentEncoded: Bool = true, allowRoot: Bool = false) throws -> URL {
+    private func sandboxedURL(_ reference: String, relativeTo directory: URL, root: URL, percentEncoded: Bool = true, allowRoot: Bool = false, canonicalRootPath: String? = nil) throws -> URL {
         let path: String
         if percentEncoded {
             guard let components = URLComponents(string: reference), components.scheme == nil, components.host == nil,
@@ -176,7 +195,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
             throw BookProviderError.invalidEPUB("非法 EPUB 路径")
         }
         let resolvedPath = LocalArchiveSafety.canonicalPath(for: directory.appendingPathComponent(path))
-        let rootPath = LocalArchiveSafety.canonicalPath(for: root)
+        let rootPath = canonicalRootPath ?? LocalArchiveSafety.canonicalPath(for: root)
         guard resolvedPath.hasPrefix(rootPath + "/") || (allowRoot && resolvedPath == rootPath) else {
             throw BookProviderError.invalidEPUB("EPUB 路径超出书籍目录")
         }
@@ -209,14 +228,14 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         let rootPath = LocalArchiveSafety.canonicalPath(for: rootDir)
 
         func relativeToRoot(_ href: String, directory: URL? = nil) throws -> String {
-            let url = try sandboxedURL(href, relativeTo: directory ?? opfDir, root: rootDir)
+            let url = try sandboxedURL(href, relativeTo: directory ?? opfDir, root: rootDir, canonicalRootPath: rootPath)
             return String(url.path.dropFirst(rootPath.count + 1))
         }
 
         // Parse TOC titles (prefer EPUB 3 nav, fallback to EPUB 2 NCX)
         var hrefToTitle: [String: String] = [:]
         if let navItem = opf.manifest.values.first(where: { ($0.properties ?? "").contains("nav") }) {
-            let navURL = try sandboxedURL(navItem.href, relativeTo: opfDir, root: rootDir)
+            let navURL = try sandboxedURL(navItem.href, relativeTo: opfDir, root: rootDir, canonicalRootPath: rootPath)
             if let navHTML = try? String(contentsOf: navURL, encoding: .utf8),
                let doc = try? SwiftSoup.parse(navHTML),
                let links = try? doc.select("nav a[href]") {
@@ -234,7 +253,7 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         if hrefToTitle.isEmpty,
            let ncxID = opf.spineTOCId ?? opf.manifest.first(where: { $0.value.mediaType.contains("dtbncx") })?.key,
            let ncxItem = opf.manifest[ncxID] {
-            let ncxURL = try sandboxedURL(ncxItem.href, relativeTo: opfDir, root: rootDir)
+            let ncxURL = try sandboxedURL(ncxItem.href, relativeTo: opfDir, root: rootDir, canonicalRootPath: rootPath)
             if let ncxData = try? Data(contentsOf: ncxURL) {
                 let ncxEntries = NCXXMLParser.parse(data: ncxData)
                 for (src, label) in ncxEntries {
@@ -281,9 +300,15 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         )
     }
 
+    /// Reads only the leading 8 KB of an XHTML file to extract its heading/title during TOC build.
     private func extractHeadingTitle(at fileURL: URL) -> String? {
-        guard let html = try? String(contentsOf: fileURL, encoding: .utf8),
-              let doc = try? SwiftSoup.parse(html) else {
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? handle.close() }
+        guard let prefixData = try? handle.read(upToCount: 8_192), !prefixData.isEmpty else {
+            return nil
+        }
+        let html = String(decoding: prefixData, as: UTF8.self)
+        guard let doc = try? SwiftSoup.parse(html) else {
             return nil
         }
         if let heading = try? doc.select("h1, h2, h3").first()?.text().trimmingCharacters(in: .whitespacesAndNewlines),

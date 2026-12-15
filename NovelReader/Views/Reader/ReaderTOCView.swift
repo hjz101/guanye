@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ReaderTOCView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -278,7 +279,12 @@ struct ReaderTOCView: View {
                                             .foregroundStyle(currentPalette.accent)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
-                                            .background(currentPalette.accent.opacity(0.12), in: Capsule())
+                                            .liquidGlassSurface(
+                                                currentPalette,
+                                                in: Capsule(),
+                                                interactive: true,
+                                                tintOverride: currentPalette.accent.opacity(0.16)
+                                            )
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -286,14 +292,20 @@ struct ReaderTOCView: View {
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
                             .background(currentPalette.cardSurface.opacity(0.75))
+                            .overlay(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(currentPalette.cardBorder.opacity(0.55))
+                                    .frame(height: 0.5)
+                            }
                             .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
                         if let msg = refreshMessage, !msg.isEmpty {
+                            let isFailure = msg.contains("失败")
                             HStack(spacing: 6) {
-                                Image(systemName: msg.contains("失败") ? "exclamationmark.circle" : "checkmark.circle")
+                                Image(systemName: isFailure ? "exclamationmark.circle" : "checkmark.circle")
                                     .font(.caption2)
-                                    .foregroundStyle(currentPalette.accent)
+                                    .foregroundStyle(isFailure ? currentPalette.destructiveInk : currentPalette.accent)
                                 Text(msg)
                                     .font(.caption)
                                     .foregroundStyle(currentPalette.inkSecondary)
@@ -307,35 +319,66 @@ struct ReaderTOCView: View {
                         }
 
                         ScrollViewReader { proxy in
-                            List(displayedEntries) { entry in
-                                let isCurrent = entry.position == currentChapterIndex
-                                Button {
-                                    onSelectChapter(entry.position)
-                                } label: {
-                                    TOCChapterRowLabel(
-                                        position: entry.position,
-                                        title: entry.title,
-                                        isCurrent: isCurrent,
-                                        isCached: entry.isCached,
-                                        isAudioBook: isAudioBook,
-                                        titleFont: isCurrent ? currentTitleFont : regularTitleFont,
-                                        accent: currentPalette.accent,
-                                        inkPrimary: currentPalette.inkPrimary,
-                                        inkMuted: currentPalette.inkMuted
+                            ZStack(alignment: .bottomTrailing) {
+                                List(displayedEntries) { entry in
+                                    let isCurrent = entry.position == currentChapterIndex
+                                    Button {
+                                        onSelectChapter(entry.position)
+                                    } label: {
+                                        TOCChapterRowLabel(
+                                            position: entry.position,
+                                            title: entry.title,
+                                            isCurrent: isCurrent,
+                                            isCached: entry.isCached,
+                                            isAudioBook: isAudioBook,
+                                            titleFont: isCurrent ? currentTitleFont : regularTitleFont,
+                                            accent: currentPalette.accent,
+                                            inkPrimary: currentPalette.inkPrimary,
+                                            inkMuted: currentPalette.inkMuted
+                                        )
+                                        .equatable()
+                                    }
+                                    .studyListRow(
+                                        currentPalette,
+                                        highlighted: isCurrent,
+                                        lightweight: lightweightChapterRows
                                     )
-                                    .equatable()
+                                    .id(entry.position)
                                 }
-                                .studyListRow(
-                                    currentPalette,
-                                    highlighted: isCurrent,
-                                    lightweight: lightweightChapterRows
-                                )
-                                .id(entry.position)
-                            }
-                            .listStyle(.plain)
-                            .scrollContentBackground(.hidden)
-                            .onAppear {
-                                proxy.scrollTo(currentChapterIndex, anchor: .center)
+                                .listStyle(.plain)
+                                .scrollContentBackground(.hidden)
+                                .overlay {
+                                    if displayedEntries.isEmpty, !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        ContentUnavailableView(isAudioBook ? "没有匹配剧集" : "没有匹配章节", systemImage: "magnifyingglass")
+                                            .foregroundStyle(currentPalette.inkSecondary)
+                                    }
+                                }
+                                .onAppear {
+                                    proxy.scrollTo(currentChapterIndex, anchor: .center)
+                                }
+
+                                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                   !displayedEntries.isEmpty,
+                                   currentChapterIndex >= 0,
+                                   currentChapterIndex < totalChapterCount {
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(AppMotion.snappy) {
+                                            proxy.scrollTo(currentChapterIndex, anchor: .center)
+                                        }
+                                    } label: {
+                                        Label(isAudioBook ? "当前剧集" : "当前章", systemImage: "scope")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(currentPalette.inkPrimary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 8)
+                                            .liquidGlassSurface(currentPalette, in: Capsule(), interactive: true)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.trailing, 18)
+                                    .padding(.bottom, 16)
+                                    .accessibilityLabel(isAudioBook ? "定位到当前剧集" : "定位到当前章节")
+                                }
                             }
                         }
                         .transition(.opacity)
@@ -455,7 +498,7 @@ struct ReaderTOCView: View {
                 .swipeActions(edge: .trailing) {
                     if let onDeleteBookmark {
                         Button("删除", systemImage: "trash", role: .destructive) { onDeleteBookmark(bookmark) }
-                            .tint(palette.accent)
+                            .tint(palette.destructiveInk)
                     }
                 }
             }
@@ -480,7 +523,7 @@ struct ReaderTOCView: View {
                 .swipeActions(edge: .trailing) {
                     if let onDeleteNote {
                         Button("删除", systemImage: "trash", role: .destructive) { onDeleteNote(note) }
-                            .tint(palette.accent)
+                            .tint(palette.destructiveInk)
                     }
                 }
             }

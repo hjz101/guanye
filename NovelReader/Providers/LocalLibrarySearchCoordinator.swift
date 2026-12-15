@@ -53,6 +53,17 @@ final class LocalLibrarySearchService {
         let notes = (try? context.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
         let bookmarks = (try? context.fetch(FetchDescriptor<Bookmark>())) ?? []
 
+        // Pre-group notes and bookmarks by bookID once to avoid O(books * records) scans.
+        let notesByBook = Dictionary(grouping: notes, by: \.bookID)
+        var bookmarksByBook: [UUID: [Bookmark]] = [:]
+        for mark in bookmarks {
+            if let bookID = mark.book?.id {
+                bookmarksByBook[bookID, default: []].append(mark)
+            }
+        }
+        let txtProvider = LocalTXTProvider()
+        let epubProvider = LocalEPUBProvider()
+
         var delivered = 0
         var pending: [LocalLibraryHit] = []
 
@@ -74,21 +85,30 @@ final class LocalLibrarySearchService {
             var perBook = 0
             let chapters = book.sortedChapters
             let descriptor = BookDescriptor(book: book)
+            var skippedSinceYield = 0
 
             // Body text: one chapter at a time, never holding a whole book's text in memory.
             for (chapterPosition, chapter) in chapters.enumerated() {
                 try Task.checkCancellation()
-                await Task.yield()
                 var body = chapter.cachedContent ?? ""
                 if body.isEmpty {
                     // Local files are not cached into chapters; read them one chapter at a time.
                     switch book.sourceType {
-                    case .localTXT: body = (try? await LocalTXTProvider().fetchContent(for: descriptor, chapter: chapter.meta)) ?? ""
-                    case .localEPUB: body = (try? await LocalEPUBProvider().fetchContent(for: descriptor, chapter: chapter.meta)) ?? ""
+                    case .localTXT: body = (try? await txtProvider.fetchContent(for: descriptor, chapter: chapter.meta)) ?? ""
+                    case .localEPUB: body = (try? await epubProvider.fetchContent(for: descriptor, chapter: chapter.meta)) ?? ""
                     default: break
                     }
                 }
-                guard !body.isEmpty else { continue }
+                guard !body.isEmpty else {
+                    skippedSinceYield += 1
+                    if skippedSinceYield >= 32 {
+                        skippedSinceYield = 0
+                        await Task.yield()
+                    }
+                    continue
+                }
+                skippedSinceYield = 0
+                await Task.yield()
                 let text = body
                 let title = chapter.title
                 let matches = ChapterBodyText.searchMatches(
@@ -112,11 +132,23 @@ final class LocalLibrarySearchService {
                 if perBook >= LocalLibraryMatcher.maximumHitsPerBook { break }
             }
 
+            let bookNotes = notesByBook[book.id] ?? []
+            let bookBookmarks = bookmarksByBook[book.id] ?? []
+            guard !bookNotes.isEmpty || !bookBookmarks.isEmpty else {
+                try await emitIfNeeded(force: true)
+                continue
+            }
+            let chaptersByIndex = Dictionary(
+                chapters.map { ($0.index, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+
             // Notes for this book.
-            for note in notes where note.bookID == book.id {
+            for note in bookNotes {
                 let haystack = [note.paragraphExcerpt, note.content].filter { !$0.isEmpty }.joined(separator: "：")
                 guard let range = LocalLibraryMatcher.ranges(of: keyword, in: haystack, limit: 1).first else { continue }
                 let snippet = LocalLibraryMatcher.snippet(in: haystack, around: range)
+                let matchedChapter = chaptersByIndex[note.chapterIndex]
                 pending.append(LocalLibraryHit(
                     kind: .note, bookID: book.id, bookTitle: book.title,
                     chapterIndex: note.chapterIndex, chapterTitle: note.chapterTitle,
@@ -124,19 +156,20 @@ final class LocalLibrarySearchService {
                     paragraphIndex: max(0, note.paragraphIndex),
                     id: "note-\(note.id.uuidString)",
                     readingTarget: LocalLibraryReadingTarget(
-                        chapterID: chapters.first { $0.index == note.chapterIndex }?.id,
+                        chapterID: matchedChapter?.id,
                         chapterIndex: note.chapterIndex, position: .paragraph(max(0, note.paragraphIndex)),
-                        chapterMeta: chapters.first { $0.index == note.chapterIndex }?.meta)
+                        chapterMeta: matchedChapter?.meta)
                 ))
                 perBook += 1
                 try await emitIfNeeded()
             }
 
             // Bookmarks for this book.
-            for mark in bookmarks where mark.book?.id == book.id {
+            for mark in bookBookmarks {
                 let haystack = [mark.excerpt, mark.note].filter { !$0.isEmpty }.joined(separator: "：")
                 guard let range = LocalLibraryMatcher.ranges(of: keyword, in: haystack, limit: 1).first else { continue }
                 let snippet = LocalLibraryMatcher.snippet(in: haystack, around: range)
+                let matchedChapter = chaptersByIndex[mark.chapterIndex]
                 pending.append(LocalLibraryHit(
                     kind: .bookmark, bookID: book.id, bookTitle: book.title,
                     chapterIndex: mark.chapterIndex, chapterTitle: mark.chapterTitle,
@@ -144,9 +177,9 @@ final class LocalLibrarySearchService {
                     paragraphIndex: 0,
                     id: "bookmark-\(mark.id.uuidString)",
                     readingTarget: LocalLibraryReadingTarget(
-                        chapterID: chapters.first { $0.index == mark.chapterIndex }?.id,
+                        chapterID: matchedChapter?.id,
                         chapterIndex: mark.chapterIndex, position: .bookmark(mark.id),
-                        chapterMeta: chapters.first { $0.index == mark.chapterIndex }?.meta)
+                        chapterMeta: matchedChapter?.meta)
                 ))
                 perBook += 1
                 try await emitIfNeeded()

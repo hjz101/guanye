@@ -75,13 +75,17 @@ final class BookshelfUpdateCoordinator {
     }
 
     static func jobs(books: [Book], sources: [BookSourceRecord], api: CustomAPISettingsSnapshot) -> [Job] {
-        books.compactMap { book in
+        let enabledSourcesByURL = Dictionary(
+            sources.filter(\.enabled).map { ($0.sourceURL, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return books.compactMap { book in
             guard book.resolvedMediaCategory == .novel else { return nil }
             if book.sourceType == .customAPI, api.isEnabled {
                 return Job(book: book, provider: CustomAPIProvider(config: api))
             }
             guard book.sourceType.isLegadoBacked,
-                  let source = sources.first(where: { $0.sourceURL == book.sourceIdentifier && $0.enabled })?.parsedSource else { return nil }
+                  let source = enabledSourcesByURL[book.sourceIdentifier]?.parsedSource else { return nil }
             return Job(book: book, provider: LegadoProvider(source: source))
         }
     }
@@ -275,7 +279,8 @@ final class BookshelfUpdateCoordinator {
         let downloadID = OfflineDownloadManager.shared.beginMirrored(
             kind: .chapter, bookID: bookID, bookTitle: bookTitle, title: "最新章预缓存"
         )
-        defer { OfflineDownloadManager.shared.finishMirrored(id: downloadID, bytes: 0) }
+        var cachedBytes = 0
+        defer { OfflineDownloadManager.shared.finishMirrored(id: downloadID, bytes: cachedBytes) }
         do {
             let parsed = try result.get()
             guard !parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -290,6 +295,7 @@ final class BookshelfUpdateCoordinator {
                     chapter.cachedCommentsJSON = String(data: try JSONEncoder().encode(parsed.comments), encoding: .utf8)
                 }
                 try context.save()
+                cachedBytes = parsed.plainText.utf8.count
                 entries[index].cacheMessage = "最新章已缓存"
             } else {
                 entries[index].cacheMessage = "预缓存未保存：书源或章节已变化"

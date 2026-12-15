@@ -508,8 +508,14 @@ struct ReadingStatsView: View {
                     .padding(.horizontal, 16)
                     .frame(minHeight: 42)
                     .background(palette.primaryButtonBg, in: Capsule())
+                    .liquidGlassSurface(
+                        palette,
+                        in: Capsule(),
+                        interactive: true,
+                        tintOverride: palette.primaryButtonBg.opacity(0.24)
+                    )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 36)
@@ -569,7 +575,7 @@ struct ReadingStatsView: View {
                     Image(systemName: "minus.circle.fill")
                         .font(.system(size: 22))
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(palette.primaryButtonFg, palette.inkSecondary)
+                        .foregroundStyle(palette.primaryButtonFg, palette.destructiveInk)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -865,7 +871,7 @@ struct ReadingStatsView: View {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 18)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.98))
         case .calendarHeatmap:
             ReadingCalendarHeatmapCard(sessions: snapshots, palette: palette)
         case .timeSlotHeatmap:

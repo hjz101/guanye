@@ -248,7 +248,9 @@ struct ReadingCalendarHeatmapCard: View {
                         VStack(spacing: 4) {
                             ForEach(column) { day in
                                 Button {
-                                    selectedDay = day
+                                    withAnimation(AppMotion.snappy) {
+                                        selectedDay = day
+                                    }
                                 } label: {
                                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                         .fill(heatmapCellColor(level: day.level, palette: palette))
@@ -514,7 +516,12 @@ struct ReadingJournalLayoutEditorSheet: View {
                                         .foregroundStyle(palette.accent)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 4)
-                                        .background(palette.accent.opacity(0.11), in: Capsule())
+                                        .liquidGlassSurface(
+                                            palette,
+                                            in: Capsule(),
+                                            interactive: true,
+                                            tintOverride: palette.accent.opacity(0.14)
+                                        )
                                 }
                                 .buttonStyle(.plain)
                             }

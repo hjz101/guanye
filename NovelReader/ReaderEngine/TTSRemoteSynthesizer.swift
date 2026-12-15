@@ -132,7 +132,7 @@ enum TTSRemoteSynthesizer {
         let requestID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let ratePct = Int(((min(max(rateMultiplier, 0.5), 2.0) - 1.0) * 100.0).rounded())
         let rateStr = ratePct >= 0 ? "+\(ratePct)%" : "\(ratePct)%"
-        let escaped = escapeXML(stripIncompatibleControlChars(text))
+        let escaped = sanitizeAndEscapeSSML(text)
         let ssml =
             "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
             "<voice name='\(voice.isEmpty ? "zh-CN-XiaoxiaoNeural" : voice)'>" +
@@ -154,6 +154,7 @@ enum TTSRemoteSynthesizer {
                 try await task.send(.string(ssmlPayload))
                 try Task.checkCancellation()
                 var audioBuffer = Data()
+                audioBuffer.reserveCapacity(32_768)
                 while true {
                     try Task.checkCancellation()
                     let message = try await task.receive()
@@ -307,30 +308,40 @@ enum TTSRemoteSynthesizer {
 
     // MARK: - Edge Helpers
 
-    private static func edgeDateString() -> String {
+    private static let edgeDateLock = NSLock()
+    private nonisolated(unsafe) static let edgeDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'"
-        return formatter.string(from: Date())
+        return formatter
+    }()
+
+    private static func edgeDateString() -> String {
+        edgeDateLock.lock()
+        defer { edgeDateLock.unlock() }
+        return edgeDateFormatter.string(from: Date())
     }
 
-    private static func stripIncompatibleControlChars(_ input: String) -> String {
-        String(input.unicodeScalars.map { scalar in
+    /// Single-pass control-character sanitization and XML entity escaping for Edge SSML.
+    private static func sanitizeAndEscapeSSML(_ input: String) -> String {
+        var result = ""
+        result.reserveCapacity(input.utf8.count + 16)
+        for scalar in input.unicodeScalars {
             let v = scalar.value
             if (v <= 8) || (v >= 11 && v <= 12) || (v >= 14 && v <= 31) {
-                return " "
+                result.append(" ")
+            } else {
+                switch scalar {
+                case "&": result.append("&amp;")
+                case "<": result.append("&lt;")
+                case ">": result.append("&gt;")
+                case "\"": result.append("&quot;")
+                case "'": result.append("&apos;")
+                default: result.unicodeScalars.append(scalar)
+                }
             }
-            return Character(scalar)
-        })
-    }
-
-    private static func escapeXML(_ input: String) -> String {
-        input
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&apos;")
+        }
+        return result
     }
 }

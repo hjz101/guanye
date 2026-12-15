@@ -582,7 +582,8 @@ struct SettingsView: View {
                     slot: .settingsLogs,
                     title: "诊断与运行日志",
                     badge: hasDiagnosticAlert ? "有异常" : (detailedLoggingEnabled ? "详细" : "标准"),
-                    accentBadge: hasDiagnosticAlert || detailedLoggingEnabled
+                    accentBadge: !hasDiagnosticAlert && detailedLoggingEnabled,
+                    destructiveBadge: hasDiagnosticAlert
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
@@ -708,6 +709,10 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                )
 
                 VStack(spacing: 6) {
                     ZStack {
@@ -725,6 +730,10 @@ struct SettingsView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.cardBorder, lineWidth: 0.5)
+                    )
 
                     ZStack {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -738,6 +747,10 @@ struct SettingsView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.cardBorder, lineWidth: 0.5)
+                    )
                 }
                 .frame(width: 46, height: 60)
             }
@@ -788,6 +801,7 @@ private struct SettingsCompactRow: View {
     let title: String
     var badge: String? = nil
     var accentBadge: Bool = false
+    var destructiveBadge: Bool = false
     var trailingIcon: String = "chevron.right"
 
     init(
@@ -796,6 +810,7 @@ private struct SettingsCompactRow: View {
         title: String,
         badge: String? = nil,
         accentBadge: Bool = false,
+        destructiveBadge: Bool = false,
         trailingIcon: String = "chevron.right"
     ) {
         self.palette = palette
@@ -804,6 +819,7 @@ private struct SettingsCompactRow: View {
         self.title = title
         self.badge = badge
         self.accentBadge = accentBadge
+        self.destructiveBadge = destructiveBadge
         self.trailingIcon = trailingIcon
     }
 
@@ -813,6 +829,7 @@ private struct SettingsCompactRow: View {
         title: String,
         badge: String? = nil,
         accentBadge: Bool = false,
+        destructiveBadge: Bool = false,
         trailingIcon: String = "chevron.right"
     ) {
         self.palette = palette
@@ -821,6 +838,7 @@ private struct SettingsCompactRow: View {
         self.title = title
         self.badge = badge
         self.accentBadge = accentBadge
+        self.destructiveBadge = destructiveBadge
         self.trailingIcon = trailingIcon
     }
 
@@ -833,7 +851,11 @@ private struct SettingsCompactRow: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.accent)
                     .frame(width: 30, height: 30)
-                    .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .liquidGlassSurface(
+                        palette,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous),
+                        tintOverride: palette.accent.opacity(0.12)
+                    )
             }
 
             Text(title)
@@ -845,8 +867,8 @@ private struct SettingsCompactRow: View {
 
             if let badge, !badge.isEmpty {
                 Text(badge)
-                    .font(.caption.monospacedDigit().weight(accentBadge ? .semibold : .regular))
-                    .foregroundStyle(accentBadge ? palette.accent : palette.settingsSubtitleColor)
+                    .font(.caption.monospacedDigit().weight((accentBadge || destructiveBadge) ? .semibold : .regular))
+                    .foregroundStyle(destructiveBadge ? palette.destructiveInk : (accentBadge ? palette.accent : palette.settingsSubtitleColor))
                     .lineLimit(1)
             }
 

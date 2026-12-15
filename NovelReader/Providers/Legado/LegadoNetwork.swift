@@ -14,11 +14,21 @@ enum LegadoNetwork {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
+        configuration.urlCache = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 0)
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 45
         configuration.httpMaximumConnectionsPerHost = 6
         configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
+    }()
+    private static let lowercaseHexBytes = Array("0123456789abcdef".utf8)
+    private static let uppercaseHexBytes = Array("0123456789ABCDEF".utf8)
+    private static let malformedBodyKeyRegex = try? NSRegularExpression(pattern: #""body"\s*:\s*""#)
+    private static let malformedBodyNextKeyRegex = try? NSRegularExpression(pattern: #"\"\s*,\s*\"(?:headers|method|charset|type)\"\s*:"#)
+    private nonisolated(unsafe) static let parsedHeaderCache: NSCache<NSString, NSDictionary> = {
+        let cache = NSCache<NSString, NSDictionary>()
+        cache.countLimit = 128
+        return cache
     }()
     static let defaultUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -173,7 +183,14 @@ enum LegadoNetwork {
             let unescaped = payload.removingPercentEncoding ?? payload
             rawBytes = Data(unescaped.utf8)
         }
-        return rawBytes.map { String(format: "%02x", $0) }.joined()
+        var out = [UInt8]()
+        out.reserveCapacity(rawBytes.count * 2)
+        let hex = Self.lowercaseHexBytes
+        for byte in rawBytes {
+            out.append(hex[Int(byte >> 4)])
+            out.append(hex[Int(byte & 0x0F)])
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     // MARK: - Internal Helpers
@@ -221,11 +238,9 @@ enum LegadoNetwork {
         request.timeoutInterval = 20
         request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
 
-        if let sourceHeaderJSON,
-           let data = sourceHeaderJSON.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        if let sourceHeaderJSON, let dict = parsedSourceHeaders(from: sourceHeaderJSON) {
             for (k, v) in dict {
-                request.setValue("\(v)", forHTTPHeaderField: k)
+                request.setValue(v, forHTTPHeaderField: k)
             }
         }
 
@@ -390,14 +405,33 @@ enum LegadoNetwork {
         return (trimmed, nil)
     }
 
+    private static func parsedSourceHeaders(from jsonString: String) -> [String: String]? {
+        let key = jsonString as NSString
+        if let cached = parsedHeaderCache.object(forKey: key) as? [String: String] {
+            return cached
+        }
+        guard let data = jsonString.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let normalized = raw.mapValues { "\($0)" }
+        parsedHeaderCache.setObject(normalized as NSDictionary, forKey: key)
+        return normalized
+    }
+
     private static func recoverMalformedBodyOption(_ rawOpt: String) -> RequestOption? {
-        guard let bodyKey = rawOpt.range(of: #""body"\s*:\s*""#, options: .regularExpression) else {
+        let nsRaw = rawOpt as NSString
+        guard let keyRegex = malformedBodyKeyRegex,
+              let nextRegex = malformedBodyNextKeyRegex,
+              let bodyMatch = keyRegex.firstMatch(in: rawOpt, range: NSRange(location: 0, length: nsRaw.length)),
+              let bodyKey = Range(bodyMatch.range, in: rawOpt) else {
             return nil
         }
         // Locate the next top-level JSON field key after body (`","headers":` or `","method":` or `","charset":`)
-        let tailRange = bodyKey.upperBound..<rawOpt.endIndex
-        let nextKeyPattern = #"\"\s*,\s*\"(?:headers|method|charset|type)\"\s*:"#
-        guard let nextKey = rawOpt.range(of: nextKeyPattern, options: .regularExpression, range: tailRange) else {
+        let tailStart = bodyMatch.range.location + bodyMatch.range.length
+        let tailNSRange = NSRange(location: tailStart, length: nsRaw.length - tailStart)
+        guard let nextMatch = nextRegex.firstMatch(in: rawOpt, range: tailNSRange),
+              let nextKey = Range(nextMatch.range, in: rawOpt) else {
             return nil
         }
         let rawBodyValue = String(rawOpt[bodyKey.upperBound..<nextKey.lowerBound])
@@ -463,20 +497,23 @@ enum LegadoNetwork {
         } else {
             bytes = Data(keyword.utf8)
         }
-        var out = ""
+        var out = [UInt8]()
         out.reserveCapacity(bytes.count * 3)
+        let hex = Self.uppercaseHexBytes
         for byte in bytes {
             // A-Z a-z 0-9 - . _ ~
             let isUnreserved = (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
                 || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
             if isUnreserved {
-                out.append(Character(UnicodeScalar(byte)))
+                out.append(byte)
             } else {
                 // 空格与其他所有字节（含 GBK 高位字节）逐字节转 %XX，绝不经 String/Unicode 再分类。
-                out += String(format: "%%%02X", byte)
+                out.append(0x25)
+                out.append(hex[Int(byte >> 4)])
+                out.append(hex[Int(byte & 0x0F)])
             }
         }
-        return out
+        return String(decoding: out, as: UTF8.self)
     }
 
     private static func decodeResponseData(_ data: Data, explicitCharset: String?, response: HTTPURLResponse) -> String {

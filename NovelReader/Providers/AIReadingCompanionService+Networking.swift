@@ -65,7 +65,7 @@ extension AIReadingCompanionStore {
         )
     }
 
-    func fetchAvailableModels() async throws -> [String] {
+    func fetchAvailableModels(forceRefresh: Bool = false) async throws -> [String] {
         try Task.checkCancellation()
         let profile = activeProfile
         if let error = credentialState(for: profile.id).readFailure { throw error }
@@ -75,6 +75,11 @@ extension AIReadingCompanionStore {
         }
         guard let url = Self.resolveModelsListURL(from: profile.baseURL, protocol: profile.apiProtocol) else {
             throw NSError(domain: "AICompanion", code: 1, userInfo: [NSLocalizedDescriptionKey: "请先配置有效的接口地址"])
+        }
+        let cacheKey = "\(profile.apiProtocol.rawValue)|\(url.absoluteString)|\(key.hashValue)"
+        if !forceRefresh, session === URLSession.shared,
+           let cached = AICompanionModelsCache.shared.models(for: cacheKey) {
+            return cached
         }
 
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -112,6 +117,9 @@ extension AIReadingCompanionStore {
         let sorted = Array(Set(names.filter { !$0.isEmpty })).sorted()
         guard !sorted.isEmpty else {
             throw NSError(domain: "AICompanion", code: 5, userInfo: [NSLocalizedDescriptionKey: "接口未返回可用模型列表，请手动填写模型名"])
+        }
+        if session === URLSession.shared {
+            AICompanionModelsCache.shared.store(sorted, for: cacheKey)
         }
         return sorted
     }
@@ -402,17 +410,51 @@ extension AIReadingCompanionStore {
 
         var parser = AICompanionSSEParser()
         var reply = ""
+        var pendingDelta = ""
+        let clock = ContinuousClock()
+        var lastEmit: ContinuousClock.Instant? = nil
+        let coalesceInterval: Duration = .milliseconds(33)
+
         for try await line in bytes.lines {
             try Task.checkCancellation()
             let delta = parser.consume(line: line)
             if let delta, !delta.isEmpty {
                 reply += delta
-                onDelta(delta)
+                pendingDelta += delta
+                let now = clock.now
+                if lastEmit == nil || (now - lastEmit!) >= coalesceInterval {
+                    onDelta(pendingDelta)
+                    pendingDelta.removeAll(keepingCapacity: true)
+                    lastEmit = now
+                }
             }
             if parser.isDone { break }
+        }
+        if !pendingDelta.isEmpty {
+            onDelta(pendingDelta)
         }
 
         guard !reply.isEmpty else { throw AICompanionStreamError.emptyStream }
         return reply
+    }
+}
+
+@MainActor
+private final class AICompanionModelsCache {
+    static let shared = AICompanionModelsCache()
+    private let ttl: TimeInterval = 300
+    private var storage: [String: (models: [String], expiresAt: Date)] = [:]
+
+    func models(for key: String) -> [String]? {
+        guard let entry = storage[key] else { return nil }
+        if entry.expiresAt <= Date() {
+            storage.removeValue(forKey: key)
+            return nil
+        }
+        return entry.models
+    }
+
+    func store(_ models: [String], for key: String) {
+        storage[key] = (models, Date().addingTimeInterval(ttl))
     }
 }

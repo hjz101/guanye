@@ -67,6 +67,17 @@ extension LegadoRuleEngine {
         }
     }
 
+    private static let structuredBlockTags: Set<String> = [
+        "h1", "h2", "h3", "h4", "h5", "h6",
+        "p", "div", "li", "blockquote", "pre",
+        "section", "article", "header", "footer", "tr", "dt", "dd"
+    ]
+
+    private static let terminalAttributeTokens: Set<String> = [
+        "text", "textnodes", "owntext", "html", "outerhtml", "all",
+        "href", "src", "data-src", "data-original", "title", "alt", "content", "value"
+    ]
+
     static func extractStructuredPlainText(from root: Element, removingSelectors: String = "script, style") throws -> String {
         guard let clone = root.copy() as? Element else {
             return try root.text().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,19 +86,13 @@ extension LegadoRuleEngine {
             _ = try? clone.select(removingSelectors).remove()
         }
 
-        let blockTags: Set<String> = [
-            "h1", "h2", "h3", "h4", "h5", "h6",
-            "p", "div", "li", "blockquote", "pre",
-            "section", "article", "header", "footer", "tr", "dt", "dd"
-        ]
+        let blockTags = Self.structuredBlockTags
         var paragraphs: [String] = []
         var buffer = ""
 
         func flushBuffer() {
-            let collapsed = buffer
-                .replacingOccurrences(of: "\u{00A0}", with: " ")
-                .replacingOccurrences(of: #"[ \t\r\n]+"#, with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !buffer.isEmpty else { return }
+            let collapsed = Self.collapseWhitespace(buffer)
             if !collapsed.isEmpty {
                 paragraphs.append(collapsed)
             }
@@ -124,17 +129,33 @@ extension LegadoRuleEngine {
         return try clone.text().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static func collapseWhitespace(_ input: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(input.unicodeScalars.count)
+        var pendingSpace = false
+        for scalar in input.unicodeScalars {
+            if scalar == " " || scalar == "\t" || scalar == "\r" || scalar == "\n" || scalar == "\u{00A0}" {
+                if !scalars.isEmpty {
+                    pendingSpace = true
+                }
+            } else {
+                if pendingSpace {
+                    scalars.append(" ")
+                    pendingSpace = false
+                }
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func extractCleanText(from element: Element) throws -> String {
         try Self.extractStructuredPlainText(from: element, removingSelectors: "script, style")
     }
 
     private func isTerminalAttributeToken(_ token: String) -> Bool {
         let lower = token.lowercased()
-        let known: Set<String> = [
-            "text", "textnodes", "owntext", "html", "outerhtml", "all",
-            "href", "src", "data-src", "data-original", "title", "alt", "content", "value"
-        ]
-        if known.contains(lower) { return true }
+        if Self.terminalAttributeTokens.contains(lower) { return true }
         return !token.contains(".") && !token.contains("#") && !token.contains("[") && !token.contains(" ") && !token.contains(">") && !token.contains(":") && !token.contains("!")
     }
 
@@ -285,7 +306,9 @@ extension LegadoRuleEngine {
         if path.hasSuffix("/text()") {
             attribute = "text"
             path = String(path.dropLast("/text()".count))
-        } else if let attrRange = path.range(of: #"/(@[a-zA-Z0-9_\-]+)$"#, options: .regularExpression) {
+        } else if let regex = Self.xpathTrailingAttrRegex,
+                  let match = regex.firstMatch(in: path, range: NSRange(location: 0, length: (path as NSString).length)),
+                  let attrRange = Range(match.range, in: path) {
             let attrSegment = String(path[attrRange])
             attribute = String(attrSegment.dropFirst(2))
             path = String(path[..<attrRange.lowerBound])
@@ -306,6 +329,7 @@ extension LegadoRuleEngine {
         return (cssGroups.joined(separator: " "), attribute)
     }
 
+    private static let xpathTrailingAttrRegex = try? NSRegularExpression(pattern: #"/(@[a-zA-Z0-9_\-]+)$"#)
     private static let xpathContainsAttrRegex = try? NSRegularExpression(pattern: #"\[contains\(@([a-zA-Z0-9_\-]+)\s*,\s*['"]([^'"]+)['"]\)\]"#)
     private static let xpathExactAttrRegex = try? NSRegularExpression(pattern: #"\[@([a-zA-Z0-9_\-]+)=['"]([^'"]+)['"]\]"#)
     private static let xpathIndexRegex = try? NSRegularExpression(pattern: #"\[(\d+)\]"#)

@@ -83,6 +83,22 @@ final class OfflineDownloadManager {
         pump()
     }
 
+    @discardableResult
+    func retryAllFailed() -> Int {
+        var retried = 0
+        for index in tasks.indices {
+            if case .failed = tasks[index].state {
+                tasks[index].state = .queued
+                tasks[index].bytesDownloaded = 0
+                retried += 1
+            }
+        }
+        if retried > 0 {
+            pump()
+        }
+        return retried
+    }
+
     func cancelDownloads(for bookID: UUID) {
         let doomedIDs = Set(tasks.filter { $0.bookID == bookID && !$0.state.isTerminal }.map(\.id))
         for id in doomedIDs {

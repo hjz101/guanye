@@ -36,6 +36,7 @@ final class CoverImageCache: @unchecked Sendable {
     private let flights = SharedMediaFlights<UIImage?>()
     private let disk: MediaDiskStore
     private var memoryWarningObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
 
     let cacheDirectory: URL
 
@@ -56,11 +57,21 @@ final class CoverImageCache: @unchecked Sendable {
         ) { [weak self] _ in
             self?.trimMemoryCache()
         }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.trimMemoryCache()
+        }
     }
 
     deinit {
         if let memoryWarningObserver {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
         }
     }
 

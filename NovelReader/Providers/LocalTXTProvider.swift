@@ -94,9 +94,15 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
 
         let rawData = try Data(contentsOf: sourceURL)
         let decoded = try Self.decodeText(from: rawData)
-        let normalized = decoded
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        // Avoid two full-book String allocations when the TXT already uses LF line endings.
+        let normalized: String
+        if decoded.contains("\r") {
+            normalized = decoded
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+        } else {
+            normalized = decoded
+        }
 
         _ = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
         let targetURL = LocalFileStorage.normalizedTXTURL(for: bookID, root: storageRoot)
@@ -120,9 +126,14 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         )
     }
 
+    private static let defaultHeadingRegex = try? NSRegularExpression(
+        pattern: defaultHeadingPattern,
+        options: [.anchorsMatchLines, .caseInsensitive]
+    )
+
     /// Splits normalized UTF-8 text into byte-indexed ChapterMeta entries.
     static func splitChapters(utf8Text: String, fallbackChunkBytes: Int = 24_000) -> [ChapterMeta] {
-        let regex = try? NSRegularExpression(pattern: defaultHeadingPattern, options: [.anchorsMatchLines, .caseInsensitive])
+        let regex = defaultHeadingRegex
 
         let utf8View = utf8Text.utf8
         let totalBytes = utf8View.count

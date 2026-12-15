@@ -18,6 +18,13 @@ struct OfflineDownloadCenterView: View {
         manager.tasks.filter { $0.state.isTerminal == false }.count
     }
 
+    private var failedCount: Int {
+        manager.tasks.filter {
+            if case .failed = $0.state { return true }
+            return false
+        }.count
+    }
+
     var body: some View {
         StudyCanvasBackgroundView(palette: palette)
             .ignoresSafeArea()
@@ -93,6 +100,26 @@ struct OfflineDownloadCenterView: View {
                 }
                 .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 .disabled(activeCount == 0 && !manager.isPaused)
+
+                if failedCount > 0 {
+                    Button {
+                        let count = manager.retryAllFailed()
+                        if count > 0 {
+                            statusMessage = "已重新加入 \(count) 项失败任务"
+                        }
+                    } label: {
+                        Label("重试失败 (\(failedCount))", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .liquidGlassSurface(palette, in: Capsule(), interactive: true, tintOverride: palette.accent.opacity(0.12))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(appPrivacyLocked)
+                }
+
+                Spacer(minLength: 4)
 
                 Button("清除已完成") { manager.clearCompleted() }
                     .font(.caption)
@@ -191,7 +218,7 @@ struct OfflineDownloadCenterView: View {
         case .succeeded:
             Label("完成", systemImage: "checkmark.circle.fill").font(.caption2).foregroundStyle(palette.accent)
         case .failed(let message):
-            Text("失败：\(message)").font(.caption2).foregroundStyle(palette.accent).lineLimit(1)
+            Text("失败：\(message)").font(.caption2).foregroundStyle(palette.destructiveInk).lineLimit(1)
         }
     }
 

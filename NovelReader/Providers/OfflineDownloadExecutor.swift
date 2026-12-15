@@ -184,9 +184,33 @@ final class OfflineDownloadExecutor {
             }
             try validate()
             guard !images.isEmpty else { throw BookProviderError.parseError("漫画章节没有图片") }
-            for image in images {
-                try validate()
-                _ = try await MangaImageCache.shared.fetchImage(image, beforeCommit: validate)
+            let totalImages = images.count
+            let taskID = task.id
+            let maxPageConcurrency = 4
+            var nextIndex = 0
+            var completedImages = 0
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                func enqueueNext() {
+                    guard nextIndex < totalImages else { return }
+                    let image = images[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        try await validate()
+                        _ = try await MangaImageCache.shared.fetchImage(image, beforeCommit: validate)
+                    }
+                }
+                for _ in 0..<min(maxPageConcurrency, totalImages) {
+                    enqueueNext()
+                }
+                for try await _ in group {
+                    try validate()
+                    completedImages += 1
+                    OfflineDownloadManager.shared.reportProgress(
+                        id: taskID,
+                        fraction: Double(completedImages) / Double(totalImages)
+                    )
+                    enqueueNext()
+                }
             }
             try validate()
             MangaImageCache.shared.register(images, for: id)

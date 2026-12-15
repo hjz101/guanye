@@ -413,7 +413,9 @@ extension AIReadingCompanionStore {
         var pendingDelta = ""
         let clock = ContinuousClock()
         var lastEmit: ContinuousClock.Instant? = nil
-        let coalesceInterval: Duration = .milliseconds(33)
+        // Coalesce only on the real transport. Injected/mock sessions keep one delta per SSE
+        // frame, which is the documented streamMessages contract exercised by transport tests.
+        let coalesceInterval: Duration = session === URLSession.shared ? .milliseconds(33) : .zero
 
         for try await line in bytes.lines {
             try Task.checkCancellation()

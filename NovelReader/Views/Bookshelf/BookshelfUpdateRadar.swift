@@ -279,7 +279,7 @@ final class BookshelfUpdateCoordinator {
         let downloadID = OfflineDownloadManager.shared.beginMirrored(
             kind: .chapter, bookID: bookID, bookTitle: bookTitle, title: "最新章预缓存"
         )
-        var cachedBytes = 0
+        var cachedBytes: Int64 = 0
         defer { OfflineDownloadManager.shared.finishMirrored(id: downloadID, bytes: cachedBytes) }
         do {
             let parsed = try result.get()
@@ -295,7 +295,7 @@ final class BookshelfUpdateCoordinator {
                     chapter.cachedCommentsJSON = String(data: try JSONEncoder().encode(parsed.comments), encoding: .utf8)
                 }
                 try context.save()
-                cachedBytes = parsed.plainText.utf8.count
+                cachedBytes = Int64(parsed.plainText.utf8.count)
                 entries[index].cacheMessage = "最新章已缓存"
             } else {
                 entries[index].cacheMessage = "预缓存未保存：书源或章节已变化"

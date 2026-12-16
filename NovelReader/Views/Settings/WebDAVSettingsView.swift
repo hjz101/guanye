@@ -1,6 +1,8 @@
 import SwiftData
 import SwiftUI
 
+/// WebDAV cloud sync settings — redesigned per Scheme 4H:
+/// Warm-terracotta glass hero card + 2×2 Bento control grid + floating Liquid Glass dual-action dock.
 struct WebDAVSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
@@ -9,136 +11,472 @@ struct WebDAVSettingsView: View {
 
     @State private var configStore = WebDAVConfigStore.shared
     @State private var isBusy = false
+    @State private var activeAction: String?
     @State private var statusMessage: String?
+    @State private var lastTestPassed: Bool?
+    @State private var showAccountSheet = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    private var serverHostSummary: String {
+        let raw = configStore.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: raw), let host = url.host, !host.isEmpty {
+            return host
+        }
+        return raw.isEmpty ? "点击配置服务器" : raw
+    }
+
+    private var folderSummary: String {
+        let trimmed = configStore.remoteFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "/NovelReader" : "/\(trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/")))"
+    }
+
+    private var testSubtitle: String {
+        if activeAction == "test" && isBusy { return "正在检测…" }
+        if let lastTestPassed {
+            return lastTestPassed ? "连接通畅" : "连接异常"
+        }
+        return configStore.isCredentialsReady ? "点击验证连通" : "待填写凭据"
+    }
+
     var body: some View {
-        Form {
-            Section {
-                TextField("服务器地址（如坚果云 https://dav.jianguoyun.com/dav/）", text: $configStore.serverURL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                heroCloudCard
+                bentoActionGrid
 
-                TextField("账号 / 邮箱", text: $configStore.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-
-                SecureField("应用密码（存于系统钥匙串）", text: $configStore.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                CredentialStatusView(state: configStore.credentialState, palette: palette, retry: configStore.retryCredential)
-
-                TextField("远程备份目录", text: $configStore.remoteFolder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } header: {
-                Text("WebDAV 账户")
-            } footer: {
-                Text("兼容坚果云、群晖 NAS、Nextcloud 等标准 WebDAV 服务。密码仅加密保存在本机系统钥匙串中。")
+                if isBusy || statusMessage != nil || !configStore.lastAutoSyncStatus.isEmpty {
+                    statusFeedbackCard
+                }
             }
-            .listRowBackground(palette.cardSurface)
-
-            Section {
-                Toggle(isOn: $configStore.autoSyncEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("自动静默同步阅读进度")
-                            .font(.subheadline)
-                        Text("离开阅读器或切后台时自动备份进度与书签（30 秒节流）")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("自动同步")
-            }
-            .listRowBackground(palette.cardSurface)
-
-            Section("云端同步操作") {
-                NavigationLink("待恢复的 TXT 定位", destination: PendingTXTRecoveryView())
-                Button {
-                    Task { await runTest() }
-                } label: {
-                    Label("测试连接", systemImage: "antenna.radiowaves.left.and.right")
-                }
-                .disabled(isBusy)
-
-                Button {
-                    Task { await runBackup() }
-                } label: {
-                    Label("立即备份到云端", systemImage: "icloud.and.arrow.up")
-                }
-                .disabled(isBusy)
-
-                Button {
-                    Task { await runRestore() }
-                } label: {
-                    Label("从云端恢复并合并", systemImage: "icloud.and.arrow.down")
-                }
-                .disabled(isBusy)
-            }
-            .listRowBackground(palette.cardSurface)
-
-            if isBusy || statusMessage != nil || configStore.lastBackupDate != nil {
-                Section("状态") {
-                    if isBusy {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("正在与 WebDAV 通信...")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let statusMessage {
-                        Text(statusMessage)
-                            .font(.footnote)
-                            .foregroundStyle(palette.inkSecondary)
-                    }
-                    if let last = configStore.lastBackupDate {
-                        LabeledContent("上次备份", value: last.formatted(date: .abbreviated, time: .shortened))
-                    }
-                    if !configStore.lastAutoSyncStatus.isEmpty {
-                        Text(configStore.lastAutoSyncStatus)
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                }
-                .listRowBackground(palette.cardSurface)
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 96)
         }
         .tint(palette.accent)
-        .scrollContentBackground(.hidden)
         .studyCanvas(palette)
         .navigationTitle("WebDAV 备份同步")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .safeAreaInset(edge: .bottom) {
+            floatingBottomActionDock
+        }
+        .sheet(isPresented: $showAccountSheet) {
+            accountConfigSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .onSubmit { configStore.flushCredentials() }
         .onDisappear { configStore.flushCredentials() }
     }
 
+    // MARK: - 4H Warm-Terracotta Gradient Hero Card
+
+    private var heroCloudCard: some View {
+        ZStack(alignment: .trailing) {
+            // Subtle stylized cloud + books graphic on trailing edge
+            ZStack {
+                Image(systemName: "cloud.fill")
+                    .font(.system(size: 74, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.22))
+                Image(systemName: "books.vertical.fill")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .offset(y: 6)
+            }
+            .padding(.trailing, 18)
+
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("WebDAV 云端书房")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(Color.white)
+                    Text("同步目录：\(folderSummary)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }
+
+                HStack(spacing: 8) {
+                    Label("钥匙串加密保护", systemImage: "lock.shield.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.20), in: Capsule())
+
+                    if let last = configStore.lastBackupDate {
+                        Text("上次 \(last.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color.white.opacity(0.88))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 126)
+        .background(
+            LinearGradient(
+                colors: [
+                    palette.accent,
+                    palette.accent.opacity(0.80)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
+        )
+        .shadow(color: palette.accent.opacity(0.22), radius: 12, y: 6)
+    }
+
+    // MARK: - 2x2 Bento Grid
+
+    private var bentoActionGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+            spacing: 12
+        ) {
+            // 1. Account & Server Configuration
+            Button {
+                showAccountSheet = true
+            } label: {
+                bentoTile(
+                    icon: "server.rack",
+                    iconTint: palette.accent,
+                    title: "账户服务器",
+                    subtitle: serverHostSummary,
+                    trailingBadge: configStore.isCredentialsReady ? "已配置" : "去配置"
+                )
+            }
+            .buttonStyle(StudyCardPressStyle())
+
+            // 2. Test Connection
+            Button {
+                Task { await runTest() }
+            } label: {
+                bentoTile(
+                    icon: "antenna.radiowaves.left.and.right",
+                    iconTint: lastTestPassed == true ? .green : (lastTestPassed == false ? .red : palette.accent),
+                    title: "测试连接",
+                    subtitle: testSubtitle,
+                    isSpinning: isBusy && activeAction == "test"
+                )
+            }
+            .buttonStyle(StudyCardPressStyle())
+            .disabled(isBusy)
+
+            // 3. Auto Silent Sync Toggle Tile
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(configStore.autoSyncEnabled ? palette.accent : palette.inkMuted)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            (configStore.autoSyncEnabled ? palette.accent : palette.inkMuted).opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    Spacer()
+                    Toggle("", isOn: $configStore.autoSyncEnabled)
+                        .labelsHidden()
+                        .tint(palette.accent)
+                }
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("自动静默同步")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(configStore.autoSyncEnabled ? "切后台自动备份（30s）" : "已关闭自动备份")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+            .studyCard(palette, cornerRadius: 18, showOrnament: false)
+
+            // 4. Pending TXT Recovery
+            NavigationLink(destination: PendingTXTRecoveryView()) {
+                bentoTile(
+                    icon: "bookmark.fill",
+                    iconTint: palette.accent,
+                    title: "TXT 定位恢复",
+                    subtitle: "查看待恢复记录",
+                    showChevron: true
+                )
+            }
+            .buttonStyle(StudyCardPressStyle())
+        }
+    }
+
+    private func bentoTile(
+        icon: String,
+        iconTint: Color,
+        title: String,
+        subtitle: String,
+        trailingBadge: String? = nil,
+        isSpinning: Bool = false,
+        showChevron: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(iconTint)
+                    .frame(width: 34, height: 34)
+                    .background(iconTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Spacer()
+                if isSpinning {
+                    ProgressView().scaleEffect(0.8)
+                } else if let trailingBadge {
+                    Text(trailingBadge)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(palette.accent.opacity(0.11), in: Capsule())
+                } else if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+    }
+
+    // MARK: - Status Feedback Card
+
+    private var statusFeedbackCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if isBusy {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在与 WebDAV 通信…")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                }
+            }
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.footnote)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !configStore.lastAutoSyncStatus.isEmpty {
+                Text("自动同步：\(configStore.lastAutoSyncStatus)")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studyCard(palette, cornerRadius: 16, showOrnament: false)
+    }
+
+    // MARK: - Floating Liquid Glass Bottom Action Dock
+
+    private var floatingBottomActionDock: some View {
+        HStack(spacing: 10) {
+            Button {
+                Task { await runBackup() }
+            } label: {
+                Label("立即备份", systemImage: "icloud.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(palette.primaryButtonBg, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            Button {
+                Task { await runRestore() }
+            } label: {
+                Label("云端恢复", systemImage: "icloud.and.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(palette.cardElevated, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+        }
+        .padding(8)
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - Account Configuration Sheet
+
+    private var accountConfigSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Quick provider presets
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("常用服务商快捷填入")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkSecondary)
+
+                        HStack(spacing: 8) {
+                            providerPresetButton("坚果云", url: "https://dav.jianguoyun.com/dav/")
+                            providerPresetButton("群晖 NAS", url: "https://nas.example.com:5006/")
+                            providerPresetButton("Nextcloud", url: "https://cloud.example.com/remote.php/dav/files/")
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        fieldRow("服务器地址") {
+                            TextField("https://dav.jianguoyun.com/dav/", text: $configStore.serverURL)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+
+                        Divider().opacity(0.25)
+
+                        fieldRow("账号 / 邮箱") {
+                            TextField("账号或邮箱地址", text: $configStore.username)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+
+                        Divider().opacity(0.25)
+
+                        fieldRow("应用密码") {
+                            SecureField("存于本机系统钥匙串", text: $configStore.password)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+
+                        CredentialStatusView(state: configStore.credentialState, palette: palette, retry: configStore.retryCredential)
+
+                        Divider().opacity(0.25)
+
+                        fieldRow("远程备份目录") {
+                            TextField("NovelReader", text: $configStore.remoteFolder)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                    }
+                    .padding(14)
+                    .studyCard(palette, cornerRadius: 18, showOrnament: false)
+
+                    Text("兼容坚果云、群晖 NAS、Nextcloud 等标准 WebDAV 服务。密码仅加密保存在本机系统钥匙串中。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .padding(.horizontal, 4)
+                }
+                .padding(16)
+            }
+            .studyCanvas(palette)
+            .navigationTitle("WebDAV 账户配置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") {
+                        configStore.flushCredentials()
+                        showAccountSheet = false
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accent)
+                }
+            }
+        }
+    }
+
+    private func providerPresetButton(_ title: String, url: String) -> some View {
+        Button {
+            configStore.serverURL = url
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(palette.cardSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func fieldRow<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+            field()
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    // MARK: - Sync Actions
+
     private func runTest() async {
+        configStore.flushCredentials()
         isBusy = true
+        activeAction = "test"
         statusMessage = nil
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            activeAction = nil
+        }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
             statusMessage = try await service.testConnection()
+            lastTestPassed = true
         } catch {
+            lastTestPassed = false
             statusMessage = "测试失败：\(error.localizedDescription)"
         }
     }
 
     private func runBackup() async {
+        configStore.flushCredentials()
         isBusy = true
+        activeAction = "backup"
         statusMessage = nil
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            activeAction = nil
+        }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
             let payload = try await service.uploadCurrentSnapshot(from: modelContext)
             configStore.lastBackupDate = .now
+            lastTestPassed = true
             statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注与划线、\(payload.readingSessions.count) 条阅读记录、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。本地书籍原文件需另行保存。"
         } catch {
             statusMessage = "备份失败：\(error.localizedDescription)"
@@ -146,12 +484,18 @@ struct WebDAVSettingsView: View {
     }
 
     private func runRestore() async {
+        configStore.flushCredentials()
         isBusy = true
+        activeAction = "restore"
         statusMessage = nil
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            activeAction = nil
+        }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
             let summary = try await service.restoreBackup(into: modelContext)
+            lastTestPassed = true
             statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注与划线、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
             if !summary.localBooksRequiringImport.isEmpty {
                 statusMessage = (statusMessage ?? "") + " 以下本地书籍需重新导入原文件：" + summary.localBooksRequiringImport.joined(separator: "、") + "。"

@@ -1,10 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// Dedicated standalone section for 「语境排版」 (Contextual Typesetting):
-/// manages WeChat-style Liquid Glass dialogue bubbles and all 5 contextual paragraph cards
-/// separately from word-level Highlight Rules.
+/// Dedicated standalone section for 「语境排版」 (Contextual Typesetting) — redesigned per Scheme 3F:
+/// Live mini-book preview with Day/Night switcher + native segmented tabs ("对话样式" | "段落与热评"),
+/// visual dual-card dialogue style selector with curated ink color swatches, and clean paragraph toggles.
 struct ContextualTypesettingView: View {
+    private enum EditorTab: String, CaseIterable, Identifiable {
+        case dialogue = "对话样式"
+        case paragraphs = "段落与热评"
+
+        var id: String { rawValue }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderSettingsStore.self) private var settings
@@ -13,6 +20,8 @@ struct ContextualTypesettingView: View {
     var isSheet: Bool = false
 
     @State private var store = ContextualTypesettingStore.shared
+    @State private var selectedTab: EditorTab = .dialogue
+    @State private var previewDarkOverride: Bool? = nil
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -38,6 +47,37 @@ struct ContextualTypesettingView: View {
         store.resolvedImmersiveEffects(themePaper: activeThemePaper)
     }
 
+    private var previewIsDark: Bool {
+        previewDarkOverride ?? settings.effectiveIsDark
+    }
+
+    private var previewPaperColor: Color {
+        if let override = previewDarkOverride {
+            return override
+                ? Color(red: 0.11, green: 0.11, blue: 0.12)
+                : Color(red: 0.97, green: 0.95, blue: 0.90)
+        }
+        return settings.effectiveBackgroundColor
+    }
+
+    private var previewInkColor: Color {
+        if let override = previewDarkOverride {
+            return override
+                ? Color(red: 0.87, green: 0.85, blue: 0.81)
+                : Color(red: 0.18, green: 0.15, blue: 0.12)
+        }
+        return settings.effectiveTextColor
+    }
+
+    private let curatedSwatches: [(name: String, hex: String)] = [
+        ("陶土", "#A84A1E"),
+        ("墨褐", "#4A3A2E"),
+        ("琥珀", "#B57B3A"),
+        ("青瓷", "#3D7E6E"),
+        ("黛蓝", "#3A5F8A"),
+        ("竹青", "#4D9A55")
+    ]
+
     var body: some View {
         Group {
             if isSheet {
@@ -54,9 +94,16 @@ struct ContextualTypesettingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 livePreviewCard
-                quickPresetsStrip
-                dialogueSectionCard
-                contextualBlocksCard
+                tabSegmentedControl
+
+                if selectedTab == .dialogue {
+                    dialogueVisualPickerCard
+                    dialogueColorSwatchCard
+                } else {
+                    quickPresetsStrip
+                    contextualBlocksCard
+                }
+
                 themeSyncFooterCard
             }
             .padding(.horizontal, 16)
@@ -65,6 +112,7 @@ struct ContextualTypesettingView: View {
         .studyCanvas(palette)
         .navigationTitle("语境排版")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .toolbar {
             if isSheet {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -76,29 +124,43 @@ struct ContextualTypesettingView: View {
         }
     }
 
-    // MARK: - Live Liquid Glass Preview Card
+    // MARK: - 3F Live Book Preview Card with Day/Night Toggle
 
     private var livePreviewCard: some View {
-        let isDark = settings.effectiveIsDark
-        let paperColor = settings.effectiveBackgroundColor
-        let inkColor = settings.effectiveTextColor
+        let isDark = previewIsDark
+        let paperColor = previewPaperColor
+        let inkColor = previewInkColor
         let fx = effectiveEffects
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Text("实时排版预览")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkSecondary)
-                Spacer()
+
                 Text(store.statusBadgeText(themePaper: activeThemePaper))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(palette.accent.opacity(0.12), in: Capsule())
+
+                Spacer()
+
+                // Compact Day / Night preview switcher
+                HStack(spacing: 2) {
+                    previewModeChip(label: "日", active: !isDark) {
+                        withAnimation(AppMotion.snappy) { previewDarkOverride = false }
+                    }
+                    previewModeChip(label: "夜", active: isDark) {
+                        withAnimation(AppMotion.snappy) { previewDarkOverride = true }
+                    }
+                }
+                .padding(2)
+                .background(palette.cardElevated, in: Capsule())
             }
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 if fx.sceneTransitionDividersEnabled {
                     ReaderSceneTransitionPillView(
                         label: "三日后 · 临安行在",
@@ -130,9 +192,8 @@ struct ContextualTypesettingView: View {
                             .foregroundStyle(inkColor)
                     }
                 } else {
-                    // Non-bubble styles (currently only `.textColor`) render as plain tinted prose.
                     Text("“此事关乎大局，还望三思。”")
-                        .font(.bookSerif(size: 13))
+                        .font(.bookSerif(size: 13.5))
                         .foregroundStyle(
                             effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent
                         )
@@ -173,7 +234,7 @@ struct ContextualTypesettingView: View {
                         )
                     )
             }
-            .padding(12)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(paperColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
@@ -182,10 +243,237 @@ struct ContextualTypesettingView: View {
             )
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
     }
 
-    // MARK: - One-Tap Presets
+    private func previewModeChip(label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(active ? palette.primaryButtonFg : palette.inkSecondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(active ? palette.primaryButtonBg : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Segmented Control
+
+    private var tabSegmentedControl: some View {
+        HStack(spacing: 6) {
+            ForEach(EditorTab.allCases) { tab in
+                let selected = (selectedTab == tab)
+                Button {
+                    withAnimation(AppMotion.snappy) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    Text(tab.rawValue)
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            selected ? palette.primaryButtonBg : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .studyCard(palette, cornerRadius: 16, showOrnament: false)
+    }
+
+    // MARK: - Tab 1: Visual Dual-Card Dialogue Picker + Ink Swatches
+
+    private var dialogueVisualPickerCard: some View {
+        let isGlassBubbles = (effectiveDialogueStyle == .liquidGlassBubbles)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ForEach(DialogueHighlightStyle.allCases) { style in
+                    let selected = (effectiveDialogueStyle == style)
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            store.beginOverrideIfNeeded(from: activeThemePaper)
+                            store.dialogueHighlightStyle = style
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            // Miniature visual schematic
+                            dialogueStyleThumbnail(style: style)
+                                .frame(height: 68)
+                                .frame(maxWidth: .infinity)
+                                .padding(10)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(style.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                }
+                                Text(style == .liquidGlassBubbles ? "左右气泡 · 剧场对话" : "高亮着色 · 沉浸纯读")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+                        .padding(12)
+                        .background(
+                            selected ? palette.accent.opacity(0.08) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(selected ? palette.accent : palette.cardBorder, lineWidth: selected ? 1.5 : 0.8)
+                        )
+                    }
+                    .buttonStyle(StudyCardPressStyle())
+                }
+            }
+
+            if isGlassBubbles {
+                Divider().opacity(0.25)
+                Toggle("气泡内隐藏首尾引号", isOn: Binding(
+                    get: { effectiveStripQuotes },
+                    set: { newVal in
+                        store.beginOverrideIfNeeded(from: activeThemePaper)
+                        store.dialogueBubbleStripQuotes = newVal
+                    }
+                ))
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+                .tint(palette.accent)
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
+    }
+
+    @ViewBuilder
+    private func dialogueStyleThumbnail(style: DialogueHighlightStyle) -> some View {
+        let tint = effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent
+        if style == .liquidGlassBubbles {
+            VStack(spacing: 7) {
+                HStack {
+                    Spacer(minLength: 20)
+                    Capsule()
+                        .fill(tint.opacity(0.85))
+                        .frame(height: 15)
+                }
+                HStack {
+                    Capsule()
+                        .fill(palette.inkMuted.opacity(0.28))
+                        .frame(height: 15)
+                    Spacer(minLength: 24)
+                }
+                HStack {
+                    Spacer(minLength: 30)
+                    Capsule()
+                        .fill(tint.opacity(0.65))
+                        .frame(height: 15)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                Capsule()
+                    .fill(tint.opacity(0.88))
+                    .frame(width: 96, height: 8)
+                Capsule()
+                    .fill(palette.inkMuted.opacity(0.32))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 7)
+                Capsule()
+                    .fill(tint.opacity(0.65))
+                    .frame(width: 78, height: 8)
+                Capsule()
+                    .fill(palette.inkMuted.opacity(0.24))
+                    .frame(width: 110, height: 7)
+            }
+        }
+    }
+
+    private var dialogueColorSwatchCard: some View {
+        let isGlassBubbles = (effectiveDialogueStyle == .liquidGlassBubbles)
+        let colorBinding = Binding<Color>(
+            get: {
+                if let hex = effectiveDialogueColorHex, let ui = UIColor(hexString: hex) {
+                    return Color(uiColor: ui)
+                }
+                return isGlassBubbles ? Color(red: 0.32, green: 0.84, blue: 0.38) : palette.accent
+            },
+            set: { newColor in
+                store.beginOverrideIfNeeded(from: activeThemePaper)
+                store.dialogueColorHex = UIColor(newColor).hexString
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(isGlassBubbles ? "右侧气泡玻璃染色" : "对话高亮颜色")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                if effectiveDialogueColorHex != nil {
+                    Button("恢复默认") {
+                        withAnimation(AppMotion.snappy) {
+                            store.beginOverrideIfNeeded(from: activeThemePaper)
+                            store.dialogueColorHex = nil
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 10) {
+                ForEach(curatedSwatches, id: \.hex) { swatch in
+                    let isSelected = effectiveDialogueColorHex?.uppercased() == swatch.hex.uppercased()
+                    let swatchColor = UIColor(hexString: swatch.hex).map(Color.init(uiColor:)) ?? palette.accent
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            store.beginOverrideIfNeeded(from: activeThemePaper)
+                            store.dialogueColorHex = swatch.hex
+                        }
+                    } label: {
+                        Circle()
+                            .fill(swatchColor)
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(0.9), lineWidth: isSelected ? 2.2 : 0)
+                                    .padding(2)
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(swatchColor, lineWidth: isSelected ? 2 : 0)
+                                    .padding(-2)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(swatch.name)
+                }
+
+                Spacer(minLength: 4)
+
+                ColorPicker("", selection: colorBinding, supportsOpacity: false)
+                    .labelsHidden()
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
+    }
+
+    // MARK: - Tab 2: Quick Presets & Contextual Paragraph Toggles
 
     private var quickPresetsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -256,99 +544,8 @@ struct ContextualTypesettingView: View {
         }
     }
 
-    // MARK: - Section 1: Dialogue Style
-
-    private var dialogueSectionCard: some View {
-        let isGlassBubbles = (effectiveDialogueStyle == .liquidGlassBubbles)
-        let colorBinding = Binding<Color>(
-            get: {
-                if let hex = effectiveDialogueColorHex, let ui = UIColor(hexString: hex) {
-                    return Color(uiColor: ui)
-                }
-                return isGlassBubbles ? Color(red: 0.32, green: 0.84, blue: 0.38) : palette.accent
-            },
-            set: { newColor in
-                store.beginOverrideIfNeeded(from: activeThemePaper)
-                store.dialogueColorHex = UIColor(newColor).hexString
-            }
-        )
-
-        return VStack(alignment: .leading, spacing: 11) {
-            Text("人物对话样式")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
-
-            HStack(spacing: 8) {
-                ForEach(DialogueHighlightStyle.allCases) { style in
-                    let selected = (effectiveDialogueStyle == style)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            store.beginOverrideIfNeeded(from: activeThemePaper)
-                            store.dialogueHighlightStyle = style
-                        }
-                    } label: {
-                        Text(style.displayName)
-                            .font(.caption.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(
-                                selected ? palette.accent.opacity(0.14) : palette.cardElevated,
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.2)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if isGlassBubbles {
-                Toggle("气泡内隐藏首尾引号", isOn: Binding(
-                    get: { effectiveStripQuotes },
-                    set: { newVal in
-                        store.beginOverrideIfNeeded(from: activeThemePaper)
-                        store.dialogueBubbleStripQuotes = newVal
-                    }
-                ))
-                .font(.subheadline)
-                .foregroundStyle(palette.inkPrimary)
-                .tint(palette.accent)
-            }
-
-            HStack(spacing: 8) {
-                ColorPicker(
-                    isGlassBubbles ? "右侧气泡玻璃染色" : "对话高亮颜色",
-                    selection: colorBinding,
-                    supportsOpacity: false
-                )
-                .font(.subheadline)
-                .foregroundStyle(palette.inkPrimary)
-
-                if effectiveDialogueColorHex != nil {
-                    Button("默认") {
-                        store.beginOverrideIfNeeded(from: activeThemePaper)
-                        store.dialogueColorHex = nil
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.inkSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(palette.cardElevated, in: Capsule())
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(14)
-        .studyCard(palette, cornerRadius: 18)
-    }
-
-    // MARK: - Section 2: Contextual Glass Cards & Glow Bar
-
     private var contextualBlocksCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             Text("段落文体与热评视觉")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.inkPrimary)
@@ -360,7 +557,7 @@ struct ContextualTypesettingView: View {
                 isOn: effectBinding(\.thoughtBubblesEnabled)
             )
 
-            Divider().opacity(0.28).padding(.leading, 40)
+            Divider().opacity(0.22).padding(.leading, 42)
 
             effectToggleRow(
                 icon: "rectangle.inset.filled.and.person.filled",
@@ -369,7 +566,7 @@ struct ContextualTypesettingView: View {
                 isOn: effectBinding(\.systemAndLetterCardsEnabled)
             )
 
-            Divider().opacity(0.28).padding(.leading, 40)
+            Divider().opacity(0.22).padding(.leading, 42)
 
             effectToggleRow(
                 icon: "scroll",
@@ -378,7 +575,7 @@ struct ContextualTypesettingView: View {
                 isOn: effectBinding(\.poetryCardsEnabled)
             )
 
-            Divider().opacity(0.28).padding(.leading, 40)
+            Divider().opacity(0.22).padding(.leading, 42)
 
             effectToggleRow(
                 icon: "film",
@@ -387,7 +584,7 @@ struct ContextualTypesettingView: View {
                 isOn: effectBinding(\.sceneTransitionDividersEnabled)
             )
 
-            Divider().opacity(0.28).padding(.leading, 40)
+            Divider().opacity(0.22).padding(.leading, 42)
 
             effectToggleRow(
                 icon: "flame",
@@ -397,7 +594,7 @@ struct ContextualTypesettingView: View {
             )
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
     }
 
     private func effectBinding(_ keyPath: WritableKeyPath<ImmersiveReadingEffectsConfig, Bool>) -> Binding<Bool> {
@@ -422,10 +619,10 @@ struct ContextualTypesettingView: View {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(isOn.wrappedValue ? palette.accent : palette.inkMuted)
-                .frame(width: 30, height: 30)
+                .frame(width: 32, height: 32)
                 .background(
                     (isOn.wrappedValue ? palette.accent : palette.inkMuted).opacity(0.11),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
@@ -473,6 +670,6 @@ struct ContextualTypesettingView: View {
             }
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 16)
+        .studyCard(palette, cornerRadius: 16, showOrnament: false)
     }
 }

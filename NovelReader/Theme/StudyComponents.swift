@@ -269,7 +269,12 @@ extension View {
     /// native `.glassEffect` Liquid Glass surface whenever a custom wallpaper is active,
     /// plus optional `SettingsCardThemeConfig` tint, image, CSS, and SVG ornament overrides.
     @ViewBuilder
-    func studyCard(_ palette: AppSkinPalette, cornerRadius: CGFloat? = nil, elevated: Bool = false) -> some View {
+    func studyCard(
+        _ palette: AppSkinPalette,
+        cornerRadius: CGFloat? = nil,
+        elevated: Bool = false,
+        showOrnament: Bool = true
+    ) -> some View {
         let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
         let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
         let radius = compiled.cssBorderRadius ?? baseRadius
@@ -327,18 +332,20 @@ extension View {
             }
         }
         .overlay {
-            if compiled.ornamentCSSBlock != nil {
-                ThemedCardCSSOrnamentView(compiled: compiled)
+            if showOrnament {
+                if compiled.ornamentCSSBlock != nil {
+                    ThemedCardCSSOrnamentView(compiled: compiled)
+                        .clipShape(shape)
+                        .allowsHitTesting(false)
+                } else if let svg = compiled.decorationSVG {
+                    ThemedCardSVGOrnamentView(
+                        svgXML: svg,
+                        position: compiled.decorationPosition,
+                        palette: palette
+                    )
                     .clipShape(shape)
                     .allowsHitTesting(false)
-            } else if let svg = compiled.decorationSVG {
-                ThemedCardSVGOrnamentView(
-                    svgXML: svg,
-                    position: compiled.decorationPosition,
-                    palette: palette
-                )
-                .clipShape(shape)
-                .allowsHitTesting(false)
+                }
             }
         }
         .overlay {

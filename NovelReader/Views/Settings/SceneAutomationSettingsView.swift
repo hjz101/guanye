@@ -1,103 +1,285 @@
 import SwiftUI
 
 /// Settings screen for scheduled Day/Night scene automation (theme pack, paper theme,
-/// and bookshelf showcase layout + fullscreen mode).
+/// and bookshelf showcase layout + fullscreen mode) — redesigned per Scheme 2A:
+/// 24-hour day/night visual timeline + native segmented single-card editor.
 struct SceneAutomationSettingsView: View {
+    private enum PeriodTab: String, CaseIterable, Identifiable {
+        case day = "日间场景"
+        case night = "夜间场景"
+
+        var id: String { rawValue }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
     @Environment(ReaderSettingsStore.self) private var settings
 
     @State private var store = SceneAutomationStore.shared
+    @State private var selectedTab: PeriodTab = .day
     @State private var appliedBanner: String?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    private var currentHourFraction: Double {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let h = Double(comps.hour ?? 12)
+        let m = Double(comps.minute ?? 0)
+        return min(max((h + m / 60.0) / 24.0, 0), 1)
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 enableCard
 
                 if store.isEnabled {
-                    sceneConfigCard(
-                        title: "日间场景",
-                        icon: "sun.max.fill",
-                        startHour: $store.dayStartHour,
-                        themePackID: $store.dayThemePackID,
-                        readerTheme: $store.dayReaderTheme,
-                        shelfLayout: $store.dayShelfLayout,
-                        shelfFullscreen: $store.dayShelfFullscreen
-                    )
+                    timelineVisualCard
+                    periodSegmentedControl
 
-                    sceneConfigCard(
-                        title: "夜间场景",
-                        icon: "moon.stars.fill",
-                        startHour: $store.nightStartHour,
-                        themePackID: $store.nightThemePackID,
-                        readerTheme: $store.nightReaderTheme,
-                        shelfLayout: $store.nightShelfLayout,
-                        shelfFullscreen: $store.nightShelfFullscreen
-                    )
+                    if selectedTab == .day {
+                        sceneConfigCard(
+                            title: "日间场景配置",
+                            icon: "sun.max.fill",
+                            tint: Color.orange,
+                            startHour: $store.dayStartHour,
+                            themePackID: $store.dayThemePackID,
+                            readerTheme: $store.dayReaderTheme,
+                            shelfLayout: $store.dayShelfLayout,
+                            shelfFullscreen: $store.dayShelfFullscreen
+                        )
+                    } else {
+                        sceneConfigCard(
+                            title: "夜间场景配置",
+                            icon: "moon.stars.fill",
+                            tint: Color.indigo,
+                            startHour: $store.nightStartHour,
+                            themePackID: $store.nightThemePackID,
+                            readerTheme: $store.nightReaderTheme,
+                            shelfLayout: $store.nightShelfLayout,
+                            shelfFullscreen: $store.nightShelfFullscreen
+                        )
+                    }
 
                     if let appliedBanner {
-                        Text(appliedBanner)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 4)
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(palette.accent)
+                            Text(appliedBanner)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.accent)
+                        }
+                        .padding(.horizontal, 6)
                     }
 
                     Button {
                         store.applyIfNeeded(themeManager: themeManager, settings: settings, force: true)
                         let periodLabel = store.currentPeriod() == .day ? "日间场景" : "夜间场景"
-                        appliedBanner = "已立即应用当前时段：\(periodLabel)"
+                        withAnimation(AppMotion.snappy) {
+                            appliedBanner = "已立即应用当前时段：\(periodLabel)"
+                        }
                     } label: {
                         Label("立即按当前时段生效", systemImage: "sparkles")
                             .frame(maxWidth: .infinity, minHeight: 46)
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                    .padding(.top, 2)
                 }
             }
-            .padding(18)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
         .groupedStudyCanvas(palette)
         .navigationTitle("场景化自动换肤与布局")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onAppear {
+            selectedTab = (store.currentPeriod() == .day) ? .day : .night
+        }
     }
 
+    // MARK: - Enable Toggle Card
+
     private var enableCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: $store.isEnabled) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("开启昼夜自动场景切换")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                    Text("按设定时段自动切换明暗主题空间、阅读纸张配色与书架展区布局")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                }
+        Toggle(isOn: $store.isEnabled.animation(AppMotion.snappy)) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("开启昼夜自动场景切换")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text("按设定时段自动切换明暗主题空间、阅读纸张配色与书架展区布局")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
             }
-            .tint(palette.accent)
+        }
+        .tint(palette.accent)
+        .padding(16)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
+    }
+
+    // MARK: - 24h Day/Night Visual Timeline Card (2A Hero)
+
+    private var timelineVisualCard: some View {
+        let isCurrentlyDay = (store.currentPeriod() == .day)
+        let dayStart = max(0, min(23, store.dayStartHour))
+        let nightStart = max(0, min(23, store.nightStartHour))
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("24 小时昼夜时间轴", systemImage: "clock.arrow.2.circlepath")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: isCurrentlyDay ? "sun.max.fill" : "moon.stars.fill")
+                        .font(.caption2)
+                    Text(isCurrentlyDay ? "当前：日间" : "当前：夜间")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(palette.accent.opacity(0.12), in: Capsule())
+            }
+
+            // Segmented 24h bar
+            GeometryReader { geo in
+                let width = geo.size.width
+                let dayFrac = CGFloat(dayStart) / 24.0
+                let nightFrac = CGFloat(nightStart) / 24.0
+                let nowX = max(5, min(width - 5, width * CGFloat(currentHourFraction)))
+
+                ZStack(alignment: .leading) {
+                    // Night base track
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.indigo.opacity(palette.isDarkAppearance ? 0.55 : 0.30),
+                                    Color.indigo.opacity(palette.isDarkAppearance ? 0.38 : 0.20)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(height: 14)
+
+                    // Day highlight span(s)
+                    if dayStart < nightStart {
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.orange.opacity(0.85), palette.accent],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(8, width * (nightFrac - dayFrac)), height: 14)
+                            .offset(x: width * dayFrac)
+                    } else if dayStart > nightStart {
+                        // Wraps across midnight
+                        Capsule()
+                            .fill(palette.accent.opacity(0.88))
+                            .frame(width: max(8, width * (1.0 - dayFrac)), height: 14)
+                            .offset(x: width * dayFrac)
+                        Capsule()
+                            .fill(Color.orange.opacity(0.85))
+                            .frame(width: max(8, width * nightFrac), height: 14)
+                    }
+
+                    // Live "now" indicator needle
+                    Capsule()
+                        .fill(palette.inkPrimary)
+                        .frame(width: 3, height: 22)
+                        .overlay(
+                            Circle()
+                                .fill(palette.accent)
+                                .frame(width: 7, height: 7)
+                                .offset(y: -11)
+                        )
+                        .offset(x: nowX - 1.5)
+                }
+                .frame(height: 24)
+            }
+            .frame(height: 24)
+
+            // Time markers & summary pills
+            HStack {
+                Text("00:00")
+                Spacer()
+                Label(String(format: "日间 %02d:00", dayStart), systemImage: "sun.max.fill")
+                    .foregroundStyle(Color.orange)
+                Spacer()
+                Label(String(format: "夜间 %02d:00", nightStart), systemImage: "moon.stars.fill")
+                    .foregroundStyle(Color.indigo)
+                Spacer()
+                Text("24:00")
+            }
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(palette.inkMuted)
         }
         .padding(16)
-        .groupedStudyCard(palette)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
     }
+
+    // MARK: - Segmented Switcher
+
+    private var periodSegmentedControl: some View {
+        HStack(spacing: 6) {
+            ForEach(PeriodTab.allCases) { tab in
+                let selected = (selectedTab == tab)
+                Button {
+                    withAnimation(AppMotion.snappy) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab == .day ? "sun.max.fill" : "moon.stars.fill")
+                            .font(.caption.weight(.semibold))
+                        Text(tab.rawValue)
+                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                    }
+                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        selected ? palette.primaryButtonBg : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .studyCard(palette, cornerRadius: 16, showOrnament: false)
+    }
+
+    // MARK: - Focused Single-Period Editor Card
 
     private func sceneConfigCard(
         title: String,
         icon: String,
+        tint: Color,
         startHour: Binding<Int>,
         themePackID: Binding<String>,
         readerTheme: Binding<ReaderTheme>,
         shelfLayout: Binding<BookshelfLayoutMode>,
         shelfFullscreen: Binding<Bool>
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label(title, systemImage: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.accent)
+                HStack(spacing: 8) {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 30, height: 30)
+                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                }
                 Spacer()
                 Picker("开始时间", selection: startHour) {
                     ForEach(0..<24, id: \.self) { hour in
@@ -105,16 +287,12 @@ struct SceneAutomationSettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .tint(palette.inkPrimary)
+                .tint(palette.accent)
             }
 
-            Divider().opacity(0.3)
+            Divider().opacity(0.25)
 
-            HStack {
-                Text("主题空间")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
+            configRow(icon: "paintpalette", label: "主题空间") {
                 Picker("主题空间", selection: themePackID) {
                     Text("保持当前主题").tag("")
                     ForEach(themeManager.allPacks) { pack in
@@ -125,11 +303,9 @@ struct SceneAutomationSettingsView: View {
                 .tint(palette.accent)
             }
 
-            HStack {
-                Text("阅读纸张")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
+            Divider().opacity(0.18).padding(.leading, 34)
+
+            configRow(icon: "doc.richtext", label: "阅读纸张") {
                 Picker("阅读纸张", selection: readerTheme) {
                     ForEach(ReaderTheme.allCases, id: \.self) { theme in
                         Text(theme.displayName).tag(theme)
@@ -139,11 +315,9 @@ struct SceneAutomationSettingsView: View {
                 .tint(palette.accent)
             }
 
-            HStack {
-                Text("书架展区")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
+            Divider().opacity(0.18).padding(.leading, 34)
+
+            configRow(icon: "books.vertical", label: "书架展区") {
                 Picker("书架展区", selection: shelfLayout) {
                     ForEach(BookshelfLayoutMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
@@ -154,13 +328,47 @@ struct SceneAutomationSettingsView: View {
             }
 
             if shelfLayout.wrappedValue.isInteractiveShowcase {
-                Toggle("全屏沉浸展区（隐藏下方藏书网格）", isOn: shelfFullscreen)
-                    .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .tint(palette.accent)
+                Divider().opacity(0.18).padding(.leading, 34)
+
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("全屏沉浸展区")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("隐藏下方藏书网格，突出互动展区")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Toggle("", isOn: shelfFullscreen)
+                        .labelsHidden()
+                        .tint(palette.accent)
+                }
             }
         }
         .padding(16)
-        .groupedStudyCard(palette)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
+    }
+
+    private func configRow<Control: View>(
+        icon: String,
+        label: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkMuted)
+                .frame(width: 24)
+            Text(label)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(palette.inkPrimary)
+            Spacer()
+            control()
+        }
     }
 }

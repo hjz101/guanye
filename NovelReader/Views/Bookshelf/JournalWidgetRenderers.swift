@@ -564,8 +564,14 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 164), configuration: config)
         wv.isOpaque = false
         wv.backgroundColor = .clear
+        wv.insetsLayoutMarginsFromSafeArea = false
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.isScrollEnabled = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
+        wv.scrollView.contentInset = .zero
+        wv.scrollView.scrollIndicatorInsets = .zero
+        wv.scrollView.contentOffset = .zero
         wv.isUserInteractionEnabled = false
         wv.navigationDelegate = self
         self.webView = wv
@@ -602,14 +608,17 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         }
 
         let container: UIView
+        let safeTop = max(targetWindow.safeAreaInsets.top, 88)
         if let existing = hostContainer {
             container = existing
         } else {
-            let view = UIView(frame: CGRect(x: 0, y: 0, width: 420, height: 420))
+            // Place below top safe area so WebKit never inherits Dynamic Island / status-bar safeAreaInsets.
+            let view = UIView(frame: CGRect(x: 0, y: safeTop, width: 420, height: 420))
             view.backgroundColor = .clear
             view.alpha = 0.01
             view.isUserInteractionEnabled = false
             view.accessibilityElementsHidden = true
+            view.insetsLayoutMarginsFromSafeArea = false
             view.clipsToBounds = false
             hostContainer = view
             container = view
@@ -618,6 +627,9 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         if container.superview !== targetWindow {
             container.removeFromSuperview()
             targetWindow.insertSubview(container, at: 0)
+        }
+        if container.frame.origin.y < safeTop {
+            container.frame.origin.y = safeTop
         }
         if wv.superview !== container {
             wv.removeFromSuperview()
@@ -635,10 +647,12 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         let wv = await ensureWebView()
         wv.overrideUserInterfaceStyle = request.isDark ? .dark : .light
         wv.frame = CGRect(origin: .zero, size: request.size)
-        hostContainer?.frame = CGRect(origin: .zero, size: CGSize(
-            width: max(request.size.width, 420),
-            height: max(request.size.height, 420)
-        ))
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.scrollView.contentInset = .zero
+        wv.scrollView.scrollIndicatorInsets = .zero
+        wv.scrollView.contentOffset = .zero
+        let safeTop = max(hostContainer?.superview?.safeAreaInsets.top ?? 0, 88)
+        hostContainer?.frame = CGRect(x: 0, y: safeTop, width: max(request.size.width, 420), height: max(request.size.height, 420))
         wv.setNeedsLayout()
         wv.layoutIfNeeded()
 
@@ -661,6 +675,8 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
 
         // Allow one layout & paint pass so CSS flex/grid & SVG finish rendering
         try? await Task.sleep(for: .milliseconds(50))
+        wv.scrollView.contentInset = .zero
+        wv.scrollView.contentOffset = .zero
         wv.layoutIfNeeded()
 
         if let snap = await captureSnapshot(from: wv, size: request.size, afterScreenUpdates: true, timeoutSeconds: 3.5) {
@@ -724,7 +740,7 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         <html lang="zh-CN">
         <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">
         <style>
           :root {

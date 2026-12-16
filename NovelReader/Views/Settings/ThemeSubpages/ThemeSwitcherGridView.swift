@@ -16,6 +16,8 @@ struct ThemeSwitcherGridView: View {
 
     @State private var searchText = ""
     @State private var editingDarkSlot = false
+    @State private var isManaging = false
+    @State private var packPendingDelete: ThemePack?
     @State private var statusBanner: String?
 
     private var palette: AppSkinPalette {
@@ -77,8 +79,19 @@ struct ThemeSwitcherGridView: View {
         .searchable(text: $searchText, prompt: "搜索主题名称或风格")
         .navigationTitle("主题切换")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !themeManager.customPacks.isEmpty {
+                    Button(isManaging ? "完成" : "管理") {
+                        withAnimation(AppMotion.snappy) {
+                            isManaging.toggle()
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.accent)
+                }
+
                 Menu {
                     Button("从照片提取主题", systemImage: "photo.badge.plus", action: onCreateFromWallpaper)
                     Button("导入主题文件 (.qtheme / .red / .qitheme)", systemImage: "square.and.arrow.down", action: onImportFiles)
@@ -88,6 +101,30 @@ struct ThemeSwitcherGridView: View {
                         .foregroundStyle(palette.accent)
                 }
             }
+        }
+        .alert(
+            "删除自定义主题？",
+            isPresented: Binding(
+                get: { packPendingDelete != nil },
+                set: { if !$0 { packPendingDelete = nil } }
+            ),
+            presenting: packPendingDelete
+        ) { pack in
+            Button("取消", role: .cancel) { packPendingDelete = nil }
+            Button("删除", role: .destructive) {
+                if themeManager.deletePack(pack.id) {
+                    statusBanner = "已删除主题「\(pack.name)」"
+                    onDeletePack(pack)
+                    if themeManager.customPacks.isEmpty {
+                        isManaging = false
+                    }
+                } else {
+                    statusBanner = themeManager.storageError ?? "删除主题失败"
+                }
+                packPendingDelete = nil
+            }
+        } message: { pack in
+            Text("主题「\(pack.name)」将被移除，已收录进素材库的壁纸与图标不会受影响。")
         }
         .onAppear {
             editingDarkSlot = (colorScheme == .dark)
@@ -143,7 +180,11 @@ struct ThemeSwitcherGridView: View {
         let isPinned = themeManager.isPackPinned(pack.id)
 
         return Button {
-            selectPack(pack)
+            if isManaging && !pack.isBuiltIn {
+                packPendingDelete = pack
+            } else {
+                selectPack(pack)
+            }
         } label: {
             VStack(spacing: 6) {
                 ZStack {
@@ -182,6 +223,14 @@ struct ThemeSwitcherGridView: View {
                             lineWidth: isSelected ? 2.4 : 0.8
                         )
                         .frame(height: 50)
+
+                    if isManaging && !pack.isBuiltIn {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(palette.primaryButtonFg, palette.destructiveInk)
+                            .padding(3)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
 
                     if isReaderBound || isPinned {
                         HStack(spacing: 3) {
@@ -231,7 +280,7 @@ struct ThemeSwitcherGridView: View {
             Button("导出排版预设 (.qipreset)", systemImage: "textformat.size") { onExportPreset(pack) }
             if !pack.isBuiltIn {
                 Divider()
-                Button("删除主题", systemImage: "trash", role: .destructive) { onDeletePack(pack) }
+                Button("删除主题", systemImage: "trash", role: .destructive) { packPendingDelete = pack }
             }
         }
     }

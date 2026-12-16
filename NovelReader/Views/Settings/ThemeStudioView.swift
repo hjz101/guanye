@@ -279,7 +279,11 @@ struct ThemeStudioView: View {
                     onImportFiles: { presentThemeFilePicker() },
                     onExportPack: { pack in exportPack(pack) },
                     onExportPreset: { pack in exportTypographyPreset(pack) },
-                    onDeletePack: { pack in packPendingDelete = pack }
+                    onDeletePack: { _ in
+                        storageBytes = themeManager.assetStorageBytes()
+                        expandedCardPackID = nil
+                        centeredPackID = focusedPack.id
+                    }
                 )
             } label: {
                 ThemeDirectoryNavRow(

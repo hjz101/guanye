@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import NovelReader
@@ -179,5 +180,32 @@ struct JournalWidgetTests {
             #expect(unwrapped.size.width >= 120)
             #expect(unwrapped.size.height >= 100)
         }
+
+        // Regression guard: offscreen WKWebView must NOT inherit Dynamic Island / status-bar top safeAreaInsets.
+        let bleedImage = try #require(await HTMLWidgetSnapshotEngine.shared.render(HTMLWidgetSnapshotEngine.RenderRequest(
+            widgetID: "widget.test.topbleed",
+            htmlTemplate: "<div class=\"fill\"></div>",
+            cssTemplate: ".fill{width:100%;height:100%;background:#E02424;}",
+            snapshot: snapshot,
+            size: CGSize(width: 320, height: 164),
+            isDark: false,
+            accentHex: "#E02424", inkHex: "#111111", inkSecondaryHex: "#666666", borderHex: "#DDDDDD", scale: 2
+        )))
+        let cg = try #require(bleedImage.cgImage)
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmap = CGContext(
+            data: &rgba,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        // Sample near the very top edge (y = 4px in top-down UIKit coordinates) where a 59pt inset would leave blank space.
+        bitmap?.draw(cg, in: CGRect(x: -20, y: -(cg.height - 5), width: cg.width, height: cg.height))
+        #expect(rgba[3] > 200, "Top edge of HTML widget snapshot must not be blank/transparent (alpha=\(rgba[3]))")
+        #expect(rgba[0] > 180 && rgba[1] < 90, "Top edge must render widget fill flush to y=0 (rgba=\(rgba))")
     }
 }

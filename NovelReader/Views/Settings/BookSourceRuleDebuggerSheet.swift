@@ -29,6 +29,8 @@ struct BookSourceRuleDebuggerSheet: View {
     @State private var fetchedChapters: [ChapterMeta] = []
     @State private var selectedChapterIndex = 0
     @State private var copiedToast = false
+    @State private var showRuleHelp = false
+    @State private var showCookieInspector = false
 
     private let quickKeywords = ["诡秘", "斗破", "凡人", "剑来", "庆余年"]
 
@@ -127,7 +129,21 @@ struct BookSourceRuleDebuggerSheet: View {
                         dismiss()
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showRuleHelp = true
+                    } label: {
+                        Image(systemName: "book.pages")
+                    }
+                    .accessibilityLabel("书源规则速查")
+
+                    Button {
+                        showCookieInspector = true
+                    } label: {
+                        Image(systemName: "key.horizontal")
+                    }
+                    .accessibilityLabel("Cookie 检查与备份")
+
                     Button {
                         UIPasteboard.general.string = buildDiagnosticReport()
                         copiedToast = true
@@ -135,11 +151,17 @@ struct BookSourceRuleDebuggerSheet: View {
                             copiedToast = false
                         }
                     } label: {
-                        Label(copiedToast ? "已复制" : "复制报告", systemImage: copiedToast ? "checkmark" : "doc.on.doc")
-                            .font(.caption.weight(.semibold))
+                        Image(systemName: copiedToast ? "checkmark" : "doc.on.doc")
                     }
                     .disabled(searchState == .idle)
+                    .accessibilityLabel("复制调试报告")
                 }
+            }
+            .sheet(isPresented: $showRuleHelp) {
+                BookSourceRuleHelpSheet()
+            }
+            .sheet(isPresented: $showCookieInspector) {
+                BookSourceCookieInspectorSheet(sourceName: record.name, sourceURL: record.sourceURL)
             }
             .onDisappear {
                 debugTask?.cancel()

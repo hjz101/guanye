@@ -302,6 +302,37 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         lock.withLock { recordsLocked(sourceKey).compactMap(\.cookie) }
     }
 
+    func clearAllCookies(sourceKey: String?) {
+        lock.withLock { saveLocked([], sourceKey: sourceKey) }
+    }
+
+    func exportCookiesJSON(sourceKey: String?) -> String {
+        let records = lock.withLock { recordsLocked(sourceKey) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(records),
+              let json = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return json
+    }
+
+    @discardableResult
+    func importCookiesJSON(_ json: String, sourceKey: String?) -> Int {
+        guard let data = json.data(using: .utf8) else { return 0 }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode([CookieRecord].self, from: data) else {
+            return 0
+        }
+        let now = Date()
+        let valid = decoded.filter { $0.hasValidDomain && ($0.expires.map { $0 > now } ?? true) }
+        guard !valid.isEmpty else { return 0 }
+        lock.withLock { mergeLocked(valid, sourceKey: sourceKey, fromScript: false) }
+        return valid.count
+    }
+
     func setCookie(_ cookieString: String, for urlString: String, sourceKey: String? = nil) {
         guard let url = Self.normalizedCookieURL(from: urlString) else { return }
         let parts = cookieString.components(separatedBy: ";")

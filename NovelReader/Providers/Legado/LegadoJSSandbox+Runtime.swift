@@ -484,6 +484,40 @@ extension LegadoJSSandbox {
                 return (try? engine.evaluateList(rule: rule, in: content)) ?? []
             }
 
+            let queryTTFFn: @convention(block) (JSValue?) -> [String: Any] = { fontArg in
+                let ttf: LegadoQueryTTF? = {
+                    guard let fontArg, !fontArg.isUndefined, !fontArg.isNull else { return nil }
+                    if let nums = fontArg.toObject() as? [NSNumber], !nums.isEmpty {
+                        let bytes = nums.map { UInt8(truncatingIfNeeded: $0.intValue) }
+                        return LegadoQueryTTF(data: Data(bytes))
+                    }
+                    let str = LegadoJSSandbox.jsValueToString(fontArg)
+                    return LegadoQueryTTF(base64: str)
+                }()
+                let getGlyfByUnicodeFn: @convention(block) (Int) -> String = { unicode in
+                    ttf?.getGlyf(byUnicode: unicode) ?? ""
+                }
+                let getUnicodeByGlyfFn: @convention(block) (String) -> Int = { glyf in
+                    ttf?.getUnicode(byGlyf: glyf) ?? 0
+                }
+                let getGlyfByCharFn: @convention(block) (String) -> String = { chStr in
+                    guard let ch = chStr.first else { return "" }
+                    return ttf?.getGlyf(for: ch) ?? ""
+                }
+                let getCharByGlyfFn: @convention(block) (String) -> String = { glyf in
+                    guard let ch = ttf?.getCharacter(byGlyf: glyf) else { return "" }
+                    return String(ch)
+                }
+                return [
+                    "isValid": ttf != nil,
+                    "glyphCount": ttf?.glyphCount ?? 0,
+                    "getGlyfByUnicode": getGlyfByUnicodeFn,
+                    "getUnicodeByGlyf": getUnicodeByGlyfFn,
+                    "getGlyfByChar": getGlyfByCharFn,
+                    "getCharByGlyf": getCharByGlyfFn
+                ]
+            }
+
             let javaObj: [String: Any] = [
                 "setContent": setContentFn,
                 "getString": getStringFn,
@@ -523,6 +557,7 @@ extension LegadoJSSandbox {
                 "showBrowser": showBrowserFn,
                 "startBrowserAwait": startBrowserAwaitFn,
                 "getVerificationCode": getVerificationCodeFn,
+                "queryTTF": queryTTFFn,
                 "refreshExplore": refreshExploreFn,
                 "reLoginView": reLoginViewFn,
                 "refreshContent": noopFn,

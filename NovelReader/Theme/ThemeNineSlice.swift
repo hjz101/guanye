@@ -247,6 +247,7 @@ struct CardNineSliceEditorSheet: View {
             ScrollView {
                 VStack(spacing: 16) {
                     // Enable toggle & image pickers
+                    AnyView(
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("启用卡片九宫格背景", isOn: $config.isEnabled)
                             .font(.subheadline.weight(.semibold))
@@ -290,8 +291,10 @@ struct CardNineSliceEditorSheet: View {
                     }
                     .padding(14)
                     .studyCard(palette)
+                    )
 
                     // Live stretch preview card
+                    AnyView(
                     VStack(alignment: .leading, spacing: 8) {
                         Text("拉伸效果预览")
                             .font(.caption.weight(.semibold))
@@ -323,8 +326,10 @@ struct CardNineSliceEditorSheet: View {
                                 .strokeBorder(palette.cardBorder, lineWidth: 0.8)
                         )
                     }
+                    )
 
                     // Mode selector
+                    AnyView(
                     VStack(alignment: .leading, spacing: 10) {
                         Text("铺展模式")
                             .font(.caption.weight(.semibold))
@@ -338,8 +343,10 @@ struct CardNineSliceEditorSheet: View {
                     }
                     .padding(14)
                     .studyCard(palette)
+                    )
 
                     // Opacity & Slice Inset Sliders
+                    AnyView(
                     VStack(spacing: 14) {
                         sliderRow(title: "背景不透明度", value: $config.opacity, range: 0.05...1.0, format: "%.0f%%", multiplier: 100)
 
@@ -355,6 +362,7 @@ struct CardNineSliceEditorSheet: View {
                     }
                     .padding(14)
                     .studyCard(palette)
+                    )
                 }
                 .padding(18)
             }

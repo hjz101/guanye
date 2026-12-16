@@ -22,7 +22,7 @@ struct PreparedExternalImport: Sendable {
 
 enum AppFileImport {
     private static let zipAuxiliaryExtensions: Set<String> = [
-        "qtheme", "red", "qitheme", "qipreset", "json", "guanyesplash", "guanyeloader", "guanyewidget", "ttf", "otf", "ttc"
+        "qtheme", "qthemeset", "red", "qitheme", "qipreset", "styles", "json", "guanyesplash", "guanyeloader", "guanyewidget", "ttf", "otf", "ttc"
     ]
     private static let zipDocumentBookExtensions: Set<String> = [
         "txt", "epub", "pdf", "cbz"
@@ -415,6 +415,24 @@ enum AppFileImport {
                 return "已导入完整主题包「\(result.pack.name)」（含 \(extras)）"
             }
             return "已导入并启用主题包「\(result.pack.name)」"
+
+        case "qthemeset":
+            let importedPacks = try ThemeCollectionArchiveService.importCollection(from: localURL, assetStore: themeManager.assetStore)
+            var added = 0
+            for pack in importedPacks.reversed() {
+                if themeManager.updatePack(pack, pruneOrphans: false) {
+                    added += 1
+                }
+            }
+            if let first = importedPacks.first {
+                themeManager.selectPack(first.id)
+                settings.appSkin = first.baseSkin
+            }
+            return added > 0 ? "已导入主题合集包（共 \(added) 套主题）" : "合集包内未发现可导入的主题"
+
+        case "styles":
+            let saved = try ExternalStylesImporter.importIntoLibrary(from: localURL, assetStore: themeManager.assetStore)
+            return "已导入样式预设（共 \(saved.count) 条至主题素材库）"
 
         case "guanyesplash":
             let item = try LaunchAnimationStore.shared.importFile(from: localURL)

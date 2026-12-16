@@ -32,7 +32,10 @@ struct SwiftUIStackSafetyTests {
             ("WebArticleImportSheet", MemoryLayout<WebArticleImportSheet.Body>.size),
             ("BookSourceAIDiagnosticSheet", MemoryLayout<BookSourceAIDiagnosticSheet.Body>.size),
             ("TTSTheaterAndOfflineSheet", MemoryLayout<TTSTheaterAndOfflineSheet.Body>.size),
-            ("SpoilerFreeRecallSheet", MemoryLayout<SpoilerFreeRecallSheet.Body>.size)
+            ("SpoilerFreeRecallSheet", MemoryLayout<SpoilerFreeRecallSheet.Body>.size),
+            ("ThemeEditorView", MemoryLayout<ThemeEditorView.Body>.size),
+            ("CardNineSliceEditorSheet", MemoryLayout<CardNineSliceEditorSheet.Body>.size),
+            ("ChapterTitleVisualDesignerSheet", MemoryLayout<ChapterTitleVisualDesignerSheet.Body>.size)
         ]
 
         for (name, bytes) in sizes.sorted(by: { $0.1 > $1.1 }) {

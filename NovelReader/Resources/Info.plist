@@ -44,9 +44,23 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.novelreader.qtheme</string>
+				<string>com.novelreader.qthemeset</string>
 				<string>com.novelreader.splash</string>
 				<string>com.novelreader.loader</string>
 				<string>com.novelreader.widget</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>外部阅读主题与样式包（.red / .qitheme / .qipreset / .styles）</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.novelreader.external.red</string>
+				<string>com.novelreader.external.qitheme</string>
+				<string>com.novelreader.external.qipreset</string>
+				<string>com.novelreader.external.styles</string>
 			</array>
 		</dict>
 	</array>
@@ -89,6 +103,24 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>qtheme</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.qthemeset</string>
+			<key>UTTypeDescription</key>
+			<string>观页批量主题集合包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qthemeset</string>
 				</array>
 			</dict>
 		</dict>
@@ -143,6 +175,81 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>guanyewidget</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.external.red</string>
+			<key>UTTypeDescription</key>
+			<string>Red 阅读主题包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>red</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.external.qitheme</string>
+			<key>UTTypeDescription</key>
+			<string>Leaflow 主题包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qitheme</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.external.qipreset</string>
+			<key>UTTypeDescription</key>
+			<string>阅读排版预设包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qipreset</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.external.styles</string>
+			<key>UTTypeDescription</key>
+			<string>阅读章节标题样式包</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.plain-text</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>styles</string>
 				</array>
 			</dict>
 		</dict>

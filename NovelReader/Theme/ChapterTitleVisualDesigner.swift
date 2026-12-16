@@ -481,7 +481,7 @@ struct ChapterTitleVisualDesignerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                interactivePreviewStage
+                AnyView(interactivePreviewStage)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 10)
@@ -506,17 +506,17 @@ struct ChapterTitleVisualDesignerSheet: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        presetStripSection
-                        typographyControlsSection
-                        dividerAndOrnamentSection
-                        cardAndColorSection
-                        compiledCSSPreviewSection
+                        AnyView(presetStripSection)
+                        AnyView(typographyControlsSection)
+                        AnyView(dividerAndOrnamentSection)
+                        AnyView(cardAndColorSection)
+                        AnyView(compiledCSSPreviewSection)
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 20)
                 }
 
-                actionBar
+                AnyView(actionBar)
             }
             .studyCanvas(palette)
             .navigationTitle("可视化章节标题设计器")
@@ -639,7 +639,7 @@ struct ChapterTitleVisualDesignerSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(p.canvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(p.canvasTop, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(palette.cardBorder, lineWidth: 0.8)
@@ -956,7 +956,7 @@ struct ChapterTitleVisualDesignerSheet: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
         }
-        .background(palette.canvas)
+        .background(palette.canvasTop)
     }
 
     private func sliderRow<Control: View>(

@@ -89,7 +89,7 @@ struct ThemeStudioView: View {
     }
 
     var body: some View {
-        AnyView(
+        let baseContent = AnyView(
             VStack(spacing: 12) {
                 // 1. Compact Sub-Header: Scope (Global | Reader) + Appearance Mode Menu
                 ThemeStudioSubHeader(
@@ -275,7 +275,6 @@ struct ThemeStudioView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
         }
-        )
         .animation(AppMotion.snappy, value: statusBanner)
         .animation(AppMotion.snappy, value: selectedScope)
         .groupedStudyCanvas(palette)
@@ -312,6 +311,8 @@ struct ThemeStudioView: View {
             let bytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value
             if !Task.isCancelled { storageBytes = bytes }
         }
+        )
+        return baseContent
         .sheet(item: $editorPresentation.pack, onDismiss: {
             finishEditing()
         }) { pack in

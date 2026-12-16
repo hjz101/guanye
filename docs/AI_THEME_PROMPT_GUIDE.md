@@ -1,6 +1,6 @@
 # 观页（NovelReader）全量自定义主题 AI 生成提示词指南
 
-> 本文档严格对照 **观页 v0.2.0** 的 `ThemePack` (Schema v4)、`ReaderCSSStyleSheet`、`ReaderSVGRenderer`、`ThemeIconSlot` (40 槽位)、`AmbientSoundStore`、`ThemeArchiveService` (`.qtheme`)、`.guanyesplash`、`.guanyeloader` 源码编写。
+> 本文档严格对照 **观页 v0.2.0+** 的 `ThemePack` (**Schema v5**)、`ThemeSurfaceTokens`、`ThemeNineSlice`、`ReaderCSSStyleSheet`、`ReaderSVGRenderer`、`ThemeIconSlot` (40 槽位 + 4 态 Tab 图标)、`AmbientSoundStore`、`ThemeArchiveService` (`.qtheme` / `.qthemeset` / `.qipreset`)、`ExternalThemeImportAdapter` (`.red` / `.qitheme`)、`.guanyesplash`、`.guanyeloader` 源码编写。
 > 你可以直接**复制「一、开箱即用 AI 提示词」**发给任意大模型（ChatGPT / Claude / Gemini），也可以把**整份文档作为附件/上下文**丢给 AI，让它一次性输出可直接导入观页的全量自定义主题。
 
 ---
@@ -17,10 +17,11 @@
 [在这里写你的主题风格描述，例如：江南烟雨青瓷风，浅色像宣纸与天青釉，深色像深夜竹林墨色，配极简水墨角花与古籍感章节标题]
 
 【严格输出要求】
-1. 必须输出 **1 份完整合法的 `theme.json`**（`version: 4`，`isBuiltIn: false`），并**全量填写**以下全部区块，不得省略：
-   - 基础信息：`id` (UUID), `version` (4), `name`, `tagline`, `isBuiltIn` (false), `baseSkin`
-   - `chrome`：浅色/深色双模全套配色（`accentHex`/`darkAccentHex`、`canvasTintHex`/`darkCanvasTintHex`、`cardSurfaceHex`/`darkCardSurfaceHex`、`inkPrimaryHex`/`darkInkPrimaryHex`、`cardBorderHex`/`darkCardBorderHex`）、液态玻璃材质（`glassStyle`/`glassTintHex`/`darkGlassTintHex`/`glassTintOpacity`）、圆角与透明度（`cardCornerRadius`/`cardOpacity`）、标题字体风格（`titleFontStyle`）、列表密度（`listDensity`）
-   - `chrome.settingsCard`：设置页与二级卡片主题化（`iconBadgeStyle`、`titleColorHex`、`subtitleColorHex`、`cardTintHex`、`cardOpacity`、`borderColorHex`、`borderWidth`、`decorationSVG`、`decorationPosition`、`customCSS`）
+1. 必须输出 **1 份完整合法的 `theme.json`**（`version: 5`，`isBuiltIn: false`），并**全量填写**以下全部区块，不得省略：
+   - 基础信息：`id` (UUID), `version` (5), `name`, `tagline`, `isBuiltIn` (false), `baseSkin`
+   - `surfaceTokens`（Schema v5 语义层级）：4 层液态玻璃日夜令牌（`canvasTint` / `glassTint` / `cardSurface` / `cardBorder` 的 `{ "light", "dark" }` 对）+ 顶部高光边（`specularHighlightEnabled` / `specularRimIntensity`）
+   - `chrome`：浅色/深色双模全套配色（`accentHex`/`darkAccentHex`、`canvasTintHex`/`darkCanvasTintHex`、`cardSurfaceHex`/`darkCardSurfaceHex`、`inkPrimaryHex`/`darkInkPrimaryHex`、`cardBorderHex`/`darkCardBorderHex`）、液态玻璃材质（`glassStyle`/`glassTintHex`/`darkGlassTintHex`/`glassTintOpacity`）、圆角与透明度（`cardCornerRadius`/`cardOpacity`）、标题字体风格（`titleFontStyle`）、列表密度（`listDensity`）、可选按 Tab 独立壁纸（`tabWallpaperOverrides`）与默认封面池（`defaultCoverLightFilenames`/`defaultCoverDarkFilenames`/`forceDefaultCover`）
+   - `chrome.settingsCard`：设置页与二级卡片主题化（`iconBadgeStyle`、`titleColorHex`、`subtitleColorHex`、`cardTintHex`、`cardOpacity`、`borderColorHex`、`borderWidth`、`nineSlice` 九宫格底图、`decorationSVG`、`decorationPosition`、`customCSS`）
    - `readerPaper`：正文浅/深双模纸色与字色（`linkPaperColors: true`）、内置纸纹（`texture`/`textureIntensity`）、对话专属色（`dialogueColorHex`）、听书朗读高亮（`ttsHighlightStyle`/`ttsHighlightHex`）
    - `chapterTitle` + `chapterTitleCSS`：章节标题兜底配置（含 `splitChapterNumber`、`dropCapEnabled`）+ 完整 CSS/SVG 样式（含 `.chapter-kicker`、`.chapter-title`、浅/深双模 `@media (prefers-color-scheme: dark)`）
    - `commentStyle` + `commentBubbleCSS` + `godCommentCSS`：段评气泡（含自由尺寸与文字偏移：`bubbleScale`/`bubbleWidth`/`bubbleHeight`/`bubbleTextSize`/`bubbleTextOffsetX`/`bubbleTextOffsetY`/`bubbleBaselineOffset`）、神评卡片兜底配置、**章末「本章说」液态玻璃热评栏 `commentStyle.chapterBar`**（`isEnabled`/`style`/`previewCount`/`cornerRadius`/`fillOpacity`/`fillColorHex`/`borderColorHex`/`borderWidth`/`accentColorHex`/`textColorHex`/`showAuthorAndLikes`/`headerTitle`/`decorationSVG`/`customCSS`）+ 完整 CSS/SVG 样式（含 `.comment-bubble`、`.god-comment`、`.god-comment-tag`、`.god-comment-text` 与深色适配，支持 `width`/`height`/`text-offset-x`/`text-offset-y`/`transform`）
@@ -45,18 +46,19 @@
 
 ---
 
-## 二、`theme.json` 全量字段与枚举规范（Schema v4）
+## 二、`theme.json` 全量字段与枚举规范（Schema v5）
 
 顶层结构：
 
 | 字段 | 类型 | 必填 | 默认/说明 |
 | :--- | :--- | :---: | :--- |
 | `id` | `String` | 建议填 | UUID 字符串，导入时会自动分配新 ID |
-| `version` | `Int` | 是 | 固定填 `4` |
+| `version` | `Int` | 是 | 固定填 `5`（完全向后兼容 v4） |
 | `name` | `String` | 是 | 主题名称（建议 2–10 字） |
 | `tagline` | `String` | 是 | 一句话副标题（建议 8–18 字） |
 | `isBuiltIn` | `Bool` | 是 | 固定填 `false` |
 | `baseSkin` | `Enum` | 是 | 基础骨架：`"pureGlass"`（原生清朗）/ `"mistCeladon"`（青岚琉璃）/ `"midnightPrism"`（静谧深海） |
+| `surfaceTokens` | `Object?` | 建议填 | **Schema v5 新增**：4 层液态玻璃日夜语义令牌与顶部高光边（见 2.1.1，省略时自动从 `chrome` 派生） |
 | `chrome` | `Object` | 是 | 全局界面、液态玻璃、壁纸与设置栏目卡片配置 |
 | `readerPaper` | `Object` | 是 | 阅读器纸张、纹理、正文双模配色、对话色与朗读高亮 |
 | `chapterTitle` | `Object` | 是 | 章节标题结构化配置（`splitChapterNumber`/`dropCapEnabled` 等即使启用 CSS 也生效） |
@@ -99,6 +101,21 @@
 | `titleFontStyle` | `Enum` | `"systemModern"` \| `"bookSerif"` \| `"rounded"` | 全局页面大标题字体（现代无衬线 / 书房宋体 / 圆润柔和） |
 | `listDensity` | `Enum` | `"compact"` \| `"standard"` \| `"airy"` | 列表行高疏密（紧凑 / 标准 / 舒展） |
 | `settingsCard` | `Object` | 见 2.2 | 设置一级栏目与二级卡片专属样式 |
+| `defaultCoverLightFilenames` | `[String]` | 可选，默认 `[]` | 浅色默认封面池（放 `assets/`，按书名 FNV-1a 哈希稳定分配） |
+| `defaultCoverDarkFilenames` | `[String]` | 可选，默认 `[]` | 深色默认封面池（留空自动回退浅色池） |
+| `forceDefaultCover` | `Bool` | 可选，默认 `false` | 为 `true` 时强制用主题封面池覆盖书架原封面 |
+| `tabWallpaperOverrides` | `Map` | 可选，默认 `{}` | 按 Tab 独立壁纸字典（Key 支持 `"bookshelf"` / `"discover"` / `"journal"` / `"settings"` / `"search"`；值含 `lightImageFilename`、`darkImageFilename`、`blur`、`overlayOpacity`） |
+
+#### 2.1.1 `surfaceTokens`（Schema v5 液态玻璃语义令牌，可选）
+
+| 字段 | 类型 | 取值范围 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `canvasTint` | `{ light, dark }?` | `#RRGGBB` 或 `null` | Level 0 画布底层日夜染色 |
+| `glassTint` | `{ light, dark }?` | `#RRGGBB` 或 `null` | Level 1 液态玻璃层日夜染色 |
+| `cardSurface` | `{ light, dark }?` | `#RRGGBB` 或 `null` | Level 2 浮起卡片层日夜底色 |
+| `cardBorder` | `{ light, dark }?` | `#RRGGBB` 或 `null` | Level 2 卡片描边日夜色 |
+| `specularHighlightEnabled` | `Bool` | `true` / `false` | 是否开启 Level 3 卡片顶部光学高光边（默认 `true`） |
+| `specularRimIntensity` | `Double` | `0.0` – `1.0` | 顶部高光边强度（默认 `0.28`） |
 
 ---
 
@@ -115,6 +132,7 @@
 | `borderWidth` | `Double` | `0.0` – `3.0` | 卡片边框线宽 pt（默认 `0.8`） |
 | `backgroundImageFilename` | `String?` | 文件名或 `null` | 卡片底纹图片名（打包 `.qtheme` 时放在 `assets/` 下自动重映射；纯单 JSON 建议留 `null` 并优先用 `decorationSVG` + `customCSS`） |
 | `backgroundImageOpacity` | `Double` | `0.05` – `0.75` | 卡片底纹不透明度（默认 `0.24`） |
+| `nineSlice` | `Object?` | 可选，Schema v5 | 卡片九宫格/拉伸底图：`isEnabled`、`lightImageFilename`、`darkImageFilename`、`mode`（`"nineSlice"` \| `"stretch"` \| `"cover"`）、`sliceInsets`（`{ top, left, bottom, right }`，`0`–`512`）、`opacity`（`0.05`–`1.0`） |
 | `decorationSVG` | `String?` | 内联 `<svg ...>` | 卡片角花/顶边装饰矢量图，支持 `{{accent}}` / `var(--accent)` |
 | `decorationPosition` | `Enum` | `"topTrailing"` \| `"bottomTrailing"` \| `"topLeading"` \| `"headerStrip"` | 装饰位置（右上 / 右下 / 左上 / 顶边） |
 | `customCSS` | `String?` | 轻量盒模型 CSS | 支持裸声明、`.card`、`.settings-card` 及 `.dark` / `@media (prefers-color-scheme: dark)`（背景渐变、边框、圆角、阴影、SVG 底纹） |
@@ -245,11 +263,15 @@
 {
   "symbolName": "book.closed.fill",
   "imageFilename": null,
+  "selectedImageFilename": null,
+  "darkImageFilename": null,
+  "darkSelectedImageFilename": null,
   "useOriginalColors": false
 }
 ```
-- **纯 JSON 主题**：只填 `symbolName`（必须是 iOS 官方真实存在的 SF Symbols 名称，严禁杜撰不存在的符号如 `compass`/`anchor`/`scroll`；若填错观页会自动兜底回退为默认图标），`imageFilename` 填 `null`。
+- **纯 JSON 主题**：只填 `symbolName`（必须是 iOS 官方真实存在的 SF Symbols 名称，严禁杜撰不存在的符号如 `compass`/`anchor`/`scroll`；若填错观页会自动兜底回退为默认图标），图片字段填 `null` 或省略。
 - **`.qtheme` ZIP 主题**：可把自定义透明 PNG 放到 `assets/icon_xxx.png`，填 `"imageFilename": "icon_xxx.png"`；彩色贴纸图标设 `"useOriginalColors": true`，单色剪影跟随主题强调色设 `false`。
+  - **4 态 Tab 图标（Schema v5 新增）**：底部导航栏 5 个槽位支持额外配置 `selectedImageFilename`（浅色选中）、`darkImageFilename`（深色未选）、`darkSelectedImageFilename`（深色选中），未填时按 `darkSelected → dark → selected → default` 自动优雅回退。
   - **画布尺寸建议**：底部导航栏自定义 PNG 图标渲染尺寸为 `27×27pt`（搜索球 `30×30pt`），设置行图标为 `28×28pt`。建议输出 `128×128px` 或 `256×256px` 透明背景正方形 PNG，且**主体图案占画布 80%–90%**（切勿留过大透明白边，否则图标会显小）。
 
 ### 全部 40 个精确 Key（按分组）
@@ -317,8 +339,8 @@
 
 - **文字排版**：`color`、`font-size`（支持 `px`/`pt`/`em`/`%`，允许范围 `6`–`54pt`）、`font-weight`（`100`–`900` / `normal` / `medium` / `semibold` / `bold`）、`font-style`（`italic` / `normal`）、`font-family`（`serif`/`songti`/`宋体`、`kaiti`/`楷体`、`fangsong`/`仿宋`、`sans-serif`/`heiti`/`pingfang`/`黑体`、`monospace`）、`letter-spacing`、`line-height`、`text-align`（`left`/`center`/`right`）、`opacity`、`vertical-align`（`super`/`sub`/`baseline`）
 - **背景与渐变**：`background`、`background-color`、`linear-gradient(角度deg, 色1, 色2)`
-- **矢量底图与九宫格**：
-  - `background-image: url("data:image/svg+xml,<svg ...>...</svg>");`（也支持 `;utf8,` 或 `;base64,`）
+- **矢量与栅格底图、九宫格**：
+  - `background-image: url("data:image/svg+xml,<svg ...>...</svg>");`（支持 `;utf8,` 或 `;base64,`）以及内嵌 Base64 栅格图 `data:image/png;base64,...` / `jpeg` / `webp`（单条 ≤ `8 MB`）
   - `background-size`: `cover` / `contain` / `auto` / `100% 100%` / `stretch` / 显式宽高（如 `160px 14px`）
   - `background-position`: `left`/`center`/`right` + `top`/`center`/`bottom`
   - `background-repeat`: `no-repeat` / `repeat` / `repeat-x` / `repeat-y`
@@ -417,7 +439,7 @@
 
 ```text
 我的主题.qtheme（标准 ZIP 压缩包）
-├── theme.json                 # 必填：主题完整配置（Schema v4）
+├── theme.json                 # 必填：主题完整配置（Schema v5，兼容 v4）
 ├── assets/                    # 可选：双模壁纸、底纹与自定义 PNG 图标
 │   ├── bg_light.jpg           # 对应 chrome.backgroundImageFilename
 │   ├── bg_dark.jpg            # 对应 chrome.darkBackgroundImageFilename
@@ -446,7 +468,7 @@
 
 ### 6.2 导入观页的 3 种方式
 
-1. **导入一体包 `.qtheme` / `.zip`（推荐）**：通过系统「文件」App 分享到观页、Wi-Fi 传书、书架「+ → 从文件导入」或「外观与主题 → 导入主题文件」均可直接导入 `.qtheme` 或 `.zip`（自动还原主题 + 绑定启动/加载动画 + 绑定伴读白噪音 + 导入手帐小组件 + 注册字体）。
+1. **导入一体包 `.qtheme` / `.qthemeset` / `.zip` 及外部格式（推荐）**：通过系统「文件」App 分享到观页、Wi-Fi 传书、书架「+ → 从文件导入」或「外观与主题 → 导入主题文件」均可直接导入 `.qtheme`（单套一体包）、`.qthemeset`（批量主题集合）、`.zip`，以及一键直转外部格式 **`.red`**（Red 阅读主题）、**`.qitheme`**（Leaflow 主题包）、**`.qipreset`**（排版预设）、**`.styles`** / **`.css`**（章节标题样式）。
 2. **直接粘贴 JSON（最快）**：直接复制 AI 输出的 `theme.json`（含 Markdown ```` ```json ```` 代码块或前后说明文字也会自动提取）→「外观与主题 → 导入 → 粘贴主题口令 / JSON」；粘贴 `.guanyesplash` / `.guanyeloader` JSON 同样自动识别。
 3. **单文件兼容**：仍支持单独导入 `.json`、`.guanyesplash`、`.guanyeloader`、`.guanyewidget`、`.ttf/.otf` 与自定义白噪音音频文件。
 
@@ -459,11 +481,19 @@
 ```json
 {
   "id": "8F3C2E10-4A7B-4D1E-9F2A-112233445566",
-  "version": 4,
+  "version": 5,
   "name": "烟雨青瓷",
   "tagline": "天青釉色、宣纸纤维与水墨角花",
   "isBuiltIn": false,
   "baseSkin": "mistCeladon",
+  "surfaceTokens": {
+    "canvasTint": { "light": "#F3F8F6", "dark": "#0B1312" },
+    "glassTint": { "light": "#0F766E", "dark": "#2DD4BF" },
+    "cardSurface": { "light": "#FFFFFF", "dark": "#13201E" },
+    "cardBorder": { "light": "#D2E4DE", "dark": "#213834" },
+    "specularHighlightEnabled": true,
+    "specularRimIntensity": 0.28
+  },
   "chrome": {
     "accentHex": "#0F766E",
     "darkAccentHex": "#5EEAD4",

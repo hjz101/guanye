@@ -109,7 +109,7 @@ final class ThemeFusionPhase1Tests: XCTestCase {
         pack.chrome.defaultCoverLightFilenames = ["cov_l1.png", "cov_l2.png"]
         pack.chrome.defaultCoverDarkFilenames = ["cov_d1.png"]
 
-        let refs = pack.assetReferences
+        let refs = pack.referencedAssetFilenames
         XCTAssertTrue(refs.contains("ns_light.png"))
         XCTAssertTrue(refs.contains("ns_dark.png"))
         XCTAssertTrue(refs.contains("cov_l1.png"))
@@ -117,8 +117,7 @@ final class ThemeFusionPhase1Tests: XCTestCase {
         XCTAssertTrue(refs.contains("cov_d1.png"))
 
         let remapped = pack.remappingAssetFilenames { name, _ in
-            guard let name else { return nil }
-            return "mapped_\(name)"
+            "mapped_\(name)"
         }
         XCTAssertEqual(remapped.chrome.settingsCard.nineSlice?.lightImageFilename, "mapped_ns_light.png")
         XCTAssertEqual(remapped.chrome.settingsCard.nineSlice?.darkImageFilename, "mapped_ns_dark.png")

@@ -125,12 +125,14 @@ struct BookDetailView: View {
     }
 
     var body: some View {
+        let content = AnyView(
         ZStack {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // Hero Detail Card
+                    AnyView(
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .top, spacing: 16) {
                             detailCover
@@ -311,8 +313,10 @@ struct BookDetailView: View {
                     .studyCard(palette, cornerRadius: 24)
                     .animation(AppMotion.snappy, value: shelfFeedback)
                     .animation(AppMotion.snappy, value: existingBook != nil)
+                    )
 
                     // Interactive TOC Preview Card
+                    AnyView(
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 10) {
                             Text("目录预览（共 \(chapters.count) 章）")
@@ -443,6 +447,7 @@ struct BookDetailView: View {
                     }
                     .padding(18)
                     .studyCard(palette, cornerRadius: 22)
+                    )
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
@@ -468,6 +473,8 @@ struct BookDetailView: View {
             tocLoadTask?.cancel()
             tocLoadTask = nil
         }
+        )
+        return content
         .fullScreenCover(item: $readerBook) { book in
             ReaderView(book: book)
                 .id(book.id)

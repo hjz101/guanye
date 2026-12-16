@@ -1,7 +1,7 @@
 # 「观页」全局主题编辑与转换规范（历史归档 · Schema v2）
 
 > [!IMPORTANT]
-> 本文档为旧版 Schema v2 归档参考。当前 **观页 v0.2.0** 请直接阅读最新版全量指南：[AI_THEME_PROMPT_GUIDE.md](./AI_THEME_PROMPT_GUIDE.md)（Schema v4，含 40 图标槽位、章末玻璃热评栏、段评气泡自由尺寸/偏移、CSS/SVG 渲染引擎、`.qtheme` 伴读白噪音与动效一体包）。
+> 本文档为旧版 Schema v2 归档参考。当前 **观页 v0.2.0+** 请直接阅读最新版全量指南：[AI_THEME_PROMPT_GUIDE.md](./AI_THEME_PROMPT_GUIDE.md)（Schema v5，确立 **CSS 为优先、SVG 为辅** 原则，含 **68 个全站图标槽位**、角花与图标底座 CSS、顶部混色光晕、章末玻璃热评栏、手帐小组件与 `.qtheme` 一体包规范）。
 
 > 本文档面向 **人类作者** 与 **AI 助手**（ChatGPT / Claude / Gemini 等）。将本文档作为上下文发给任意 AI，即可：
 > 1. **从零生成**可直接导入「观页」使用的全局主题 JSON 或 `.qtheme` 主题包；

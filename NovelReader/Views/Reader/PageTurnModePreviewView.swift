@@ -115,6 +115,7 @@ struct PageTurnModePreviewStage: View {
             default:
                 let duration: Double = switch mode {
                 case .fade: 0.55
+                case .inkSpread: 0.78
                 case .customCurl, .curl, .flip3D: 0.72
                 default: 0.60
                 }
@@ -205,6 +206,28 @@ struct PageTurnModePreviewStage: View {
                 edgeShadow(vertical: false, thickness: 18, intensity: shadowIntensity)
                     .frame(width: 18, height: h)
                     .position(x: cutX + 9, y: h * 0.5)
+            }
+
+        case .inkSpread:
+            let maxR = hypot(w, h) * 1.05
+            let feather: CGFloat = 22
+            let radius = max(0.01, (maxR + feather) * p)
+            let innerStop = max(0, min(0.95, (radius - feather) / max(radius, 0.01)))
+            ZStack {
+                miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
+                miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
+                    .mask {
+                        RadialGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white, location: innerStop),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            center: UnitPoint(x: 0.76, y: 0.58),
+                            startRadius: 0,
+                            endRadius: radius
+                        )
+                    }
             }
 
         case .fade:

@@ -92,6 +92,7 @@ extension InteractiveReaderPageContainerController {
         let location = gesture.location(in: tapView)
         let width = tapView.bounds.width
         guard width > 0 else { return }
+        lastInteractionPoint = location
 
         if activeTransition == nil, let onSelectCommentAnchor = state.onSelectCommentAnchor, let currentVC {
             let pointInPage = currentVC.view.convert(location, from: tapView)
@@ -182,6 +183,7 @@ extension InteractiveReaderPageContainerController {
         case .began:
             didTriggerBookEndOnCurrentPan = false
             didCommitInstantPanTurn = false
+            lastInteractionPoint = gesture.location(in: view)
             if let active = activeTransition {
                 // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
                 pendingPageIndex = nil

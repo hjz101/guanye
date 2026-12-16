@@ -67,6 +67,7 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case curl
     case depth
     case wipe
+    case inkSpread
     case fade
     case flip3D
     case slide
@@ -85,6 +86,7 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
         case .curl: return "仿真"
         case .depth: return "景深叠页"
         case .wipe: return "宣纸揭页"
+        case .inkSpread: return "水墨晕染"
         case .fade: return "纸墨淡入"
         case .flip3D: return "3D翻折"
         case .slide: return "平移"
@@ -103,6 +105,7 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
         case .curl: return "系统原生双面仿真卷页"
         case .depth: return "前页滑出，底层新页微微放大浮现"
         case .wipe: return "双页静止不位移，竖向纸缘揭开新页"
+        case .inkSpread: return "从落点以水墨涟漪柔和晕开，壁纸静止不动"
         case .fade: return "纸张与壁纸静止，文字柔化渐隐切换"
         case .flip3D: return "绕左侧书脊轻透视翻折书页"
         case .slide: return "经典左右平滑推送"
@@ -121,6 +124,7 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
         case .curl: return "book.pages.fill"
         case .depth: return "square.stack.3d.down.right"
         case .wipe: return "rectangle.split.2x1"
+        case .inkSpread: return "drop.halffull"
         case .fade: return "aqi.medium"
         case .flip3D: return "book.closed"
         case .slide: return "arrow.left.arrow.right"
@@ -137,7 +141,7 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .curl, .slide, .vertical:
             return false
-        case .cover, .customCurl, .depth, .wipe, .fade, .flip3D,
+        case .cover, .customCurl, .depth, .wipe, .inkSpread, .fade, .flip3D,
              .verticalCover, .verticalSlide, .eInkFlash, .none:
             return true
         }

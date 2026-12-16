@@ -85,6 +85,23 @@ extension InteractiveReaderPageContainerController {
             view.layer.addSublayer(shadow)
             transition.shadowLayer = shadow
 
+        case .inkSpread:
+            let origin = InkSpreadGeometry.normalizedOrigin(
+                from: lastInteractionPoint,
+                in: bounds.size,
+                isForward: direction == .forward
+            )
+            lastInteractionPoint = nil
+            view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
+            let inkView = InkSpreadTransitionView(
+                frame: bounds,
+                oldView: currentVC.view,
+                newView: incomingVC.view,
+                origin: origin
+            )
+            view.insertSubview(inkView, aboveSubview: currentVC.view)
+            transition.inkSpreadView = inkView
+
         case .fade:
             view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
             incomingVC.view.alpha = 0
@@ -246,6 +263,9 @@ extension InteractiveReaderPageContainerController {
             transition.clipContainer?.frame = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
             updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi) * 0.85)
 
+        case .inkSpread:
+            transition.inkSpreadView?.render(progress: p)
+
         case .fade:
             // Keep the outgoing page fully opaque underneath while fading the incoming page 0 -> 1
             // on top so total composited opacity stays 100% (eliminating mid-fade brightness dip
@@ -360,6 +380,7 @@ extension InteractiveReaderPageContainerController {
             transition.flipShadeView?.removeFromSuperview()
             transition.curlBackContainer?.removeFromSuperview()
             transition.clipContainer?.removeFromSuperview()
+            transition.inkSpreadView?.removeFromSuperview()
             transition.targetVC.willMove(toParent: nil)
             transition.targetVC.view.removeFromSuperview()
             transition.targetVC.removeFromParent()
@@ -450,6 +471,7 @@ extension InteractiveReaderPageContainerController {
         transition.dimView?.removeFromSuperview()
         transition.flipShadeView?.removeFromSuperview()
         transition.curlBackContainer?.removeFromSuperview()
+        transition.inkSpreadView?.removeFromSuperview()
 
         let oldVC = currentVC
         let targetVC = transition.targetVC
@@ -550,6 +572,7 @@ extension InteractiveReaderPageContainerController {
         switch mode {
         case .fade: return 0.30
         case .wipe: return 0.36
+        case .inkSpread: return 0.42
         case .customCurl: return 0.42
         case .flip3D: return 0.44
         case .cover, .depth, .verticalCover, .verticalSlide: return 0.34

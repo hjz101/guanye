@@ -31,4 +31,30 @@ final class PageTurnModesAuditFixesTests: XCTestCase {
             at: leftEdge, in: size, mode: .curl, tapZones: classic, tapPagingLayout: .standard
         ))
     }
+
+    func testInkSpreadModeMetadataAndOriginGeometry() {
+        XCTAssertTrue(PageTurnMode.inkSpread.usesCustomInteractiveContainer)
+        XCTAssertFalse(PageTurnMode.inkSpread.isVerticalPaged)
+        XCTAssertEqual(PageTurnMode.inkSpread.displayName, "水墨晕染")
+
+        let size = CGSize(width: 400, height: 800)
+        // Explicit tap point normalizes and clamps inside [0.04, 0.96]
+        let tapOrigin = InkSpreadGeometry.normalizedOrigin(from: CGPoint(x: 300, y: 400), in: size, isForward: true)
+        XCTAssertEqual(tapOrigin.x, 0.75, accuracy: 0.001)
+        XCTAssertEqual(tapOrigin.y, 0.50, accuracy: 0.001)
+
+        let clampedOrigin = InkSpreadGeometry.normalizedOrigin(from: CGPoint(x: 420, y: -10), in: size, isForward: true)
+        XCTAssertEqual(clampedOrigin.x, 0.96, accuracy: 0.001)
+        XCTAssertEqual(clampedOrigin.y, 0.04, accuracy: 0.001)
+
+        // Programmatic fallback uses natural reading thumb corners
+        let fallbackForward = InkSpreadGeometry.normalizedOrigin(from: nil, in: size, isForward: true)
+        XCTAssertEqual(fallbackForward.x, 0.82, accuracy: 0.001)
+        let fallbackReverse = InkSpreadGeometry.normalizedOrigin(from: nil, in: size, isForward: false)
+        XCTAssertEqual(fallbackReverse.x, 0.18, accuracy: 0.001)
+
+        // Corner distance from center of square (aspect 1.0) is sqrt(0.5)
+        let dist = InkSpreadGeometry.maxCornerDistance(from: CGPoint(x: 0.5, y: 0.5), aspect: 1.0)
+        XCTAssertEqual(dist, hypot(0.5, 0.5), accuracy: 0.0001)
+    }
 }

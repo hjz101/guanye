@@ -79,6 +79,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         var curlHighlightLayer: CAGradientLayer?
         var clipContainer: UIView?
         var clippedView: UIView?
+        var inkSpreadView: InkSpreadTransitionView?
         var isAnimatingToEnd: Bool = false
         var animStartProgress: CGFloat = 0
         var animTargetProgress: CGFloat = 1
@@ -113,6 +114,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     var doubleTapRecognizer: UITapGestureRecognizer?
     var didTriggerBookEndOnCurrentPan: Bool = false
     var didCommitInstantPanTurn: Bool = false
+    var lastInteractionPoint: CGPoint?
 
     var isTransitioning: Bool { activeTransition != nil }
 

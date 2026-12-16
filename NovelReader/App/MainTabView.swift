@@ -162,6 +162,7 @@ struct MainTabView: View {
     @Environment(TTSPlayer.self) private var ttsPlayer
 
     @State private var uiBridge = LegadoUIBridge.shared
+    @State private var urlRelay = ExternalURLRelay.shared
     @State private var launchAnimationStore = LaunchAnimationStore.shared
     @State private var activeLaunchAnimation: LaunchAnimationItem?
     @State private var didPlayColdLaunch = false
@@ -254,24 +255,29 @@ struct MainTabView: View {
                         }
                     }
                 }
+                .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $audioReaderBook) { book in
                 ReaderView(book: book)
                     .id(book.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
+                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $deepLinkMangaBook) { book in
                 MangaReaderView(book: book)
                     .environment(\.appPrivacyLocked, privacyLocked)
+                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $deepLinkVideoBook) { book in
                 VideoPlayerView(book: book)
                     .environment(\.appPrivacyLocked, privacyLocked)
+                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $localSearchTarget) { target in
                 ReaderView(book: target.book, localSearchTarget: target.readingTarget)
                     .id(target.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
+                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .sheet(isPresented: Binding(
                 get: { webArticleImportURL != nil },
@@ -296,8 +302,8 @@ struct MainTabView: View {
             .sheet(isPresented: $showDeepLinkVocabulary) {
                 VocabularySheet(initialText: "", contextSentence: "", bookTitle: "")
             }
-            .onOpenURL { url in
-                handleIncomingURL(url)
+            .onChange(of: urlRelay.revision) { _, _ in
+                drainExternalURLRelay()
             }
             .onContinueUserActivity(CSSearchableItemActionType) { activity in
                 guard let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
@@ -313,13 +319,29 @@ struct MainTabView: View {
                 drainPendingAppIntentRoutes()
             }
             .onAppear {
+                drainExternalURLRelay()
+                drainPendingInboxFiles()
                 drainPendingAppIntentRoutes()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
+                    drainExternalURLRelay()
+                    drainPendingInboxFiles()
                     drainPendingAppIntentRoutes()
                 }
             }
+    }
+
+    private func drainExternalURLRelay() {
+        for url in urlRelay.drain() {
+            handleIncomingURL(url)
+        }
+    }
+
+    private func drainPendingInboxFiles() {
+        for url in AppFileImport.pendingInboxFileURLs() {
+            handleIncomingURL(url)
+        }
     }
 
     private func drainPendingAppIntentRoutes() {
@@ -339,6 +361,9 @@ struct MainTabView: View {
             didPlayColdLaunch = true
             if url.isFileURL {
                 AppDiagnosticLog.shared.info(.app, "收到外部文件导入：\(url.lastPathComponent)")
+                if !settings.appLockEnabled || !privacyLocked {
+                    ExternalImportFeedbackStore.shared.begin(fileName: url.lastPathComponent)
+                }
             }
         }
         ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
@@ -442,6 +467,9 @@ struct MainTabView: View {
                     triggerLaunchAnimationIfNeeded(isWarmResume: true)
                 }
             }
+        }
+        .overlay(alignment: .top) {
+            ExternalImportBannerView()
         }
         .overlay(alignment: .bottom) {
             if uiBridge.suppressToastOverlayCount == 0, let toast = uiBridge.toastMessage {
@@ -561,6 +589,9 @@ struct MainTabView: View {
                 .animation(AppMotion.snappy, value: selectedTab)
             }
         }
+        .overlay(alignment: .top) {
+            ExternalImportBannerView()
+        }
         .overlay(alignment: .bottom) {
             let dockHidden = dockVisibility.isHidden(for: selectedTab)
             Group {
@@ -641,12 +672,15 @@ struct MainTabView: View {
                 localSearchTarget = pending
             }
             ingress.resume(
+                onBeginFile: { fileURL in
+                    ExternalImportFeedbackStore.shared.begin(fileName: fileURL.lastPathComponent)
+                },
                 prepare: { try await AppFileImport.prepareExternal($0) },
                 commit: { try commitIncomingFile($0, prepared: $1) },
                 navigate: handleDeepLinkURL,
                 reportFailure: { message in
                     AppDiagnosticLog.shared.error(.app, message)
-                    uiBridge.showToast(message, long: true)
+                    ExternalImportFeedbackStore.shared.fail(message: message)
                 }
             )
         } else if authenticate, lockManager.isLocked, scenePhase == .active {
@@ -776,13 +810,16 @@ struct MainTabView: View {
             originalURL: url,
             themeManager: themeManager,
             settings: settings,
-            modelContext: modelContext
+            modelContext: modelContext,
+            ttsConfig: ttsPlayer.engineConfig
         )
         if outcome.importedBooksCount > 0 {
             selectedTab = .bookshelf
+        } else if outcome.category == .widget && settings.tabBarFourPlusOneEnabled {
+            selectedTab = .journal
         }
-        AppDiagnosticLog.shared.info(.app, "外部文件导入完成：\(outcome.message)")
-        uiBridge.showToast(outcome.message, long: true)
+        AppDiagnosticLog.shared.info(.app, "外部文件导入完成[\(outcome.category.badgeTitle)]：\(outcome.message)")
+        ExternalImportFeedbackStore.shared.succeed(category: outcome.category, message: outcome.message)
     }
 
     private func submitSearch() {

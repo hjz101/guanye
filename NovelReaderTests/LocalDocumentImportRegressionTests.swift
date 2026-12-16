@@ -311,4 +311,93 @@ final class LocalDocumentImportRegressionTests: XCTestCase {
         defer { LocalFileStorage.deleteBookFiles(for: importedComic.id) }
         XCTAssertTrue(importedComic.isMangaBook)
     }
+
+    @MainActor
+    func testExternalImportAutoDetectsTXTSourcesMangledExtensionsAndStyleAssets() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "auto-detect-import.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let themeManager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("themes"))
+        let settings = ReaderSettingsStore(defaults: defaults)
+        let container = try ModelContainer(
+            for: Book.self, Chapter.self, BookSourceRecord.self, ReplaceRule.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+
+        // 1. `.txt` file containing Legado book source JSON must auto-detect as Book Source (NOT a novel!)
+        let txtSourceURL = root.appendingPathComponent("番茄书源合集.txt")
+        let txtSourceJSON = #"[{"bookSourceName":"TXT自动识别书源","bookSourceUrl":"https://txt-src.example.com","bookSourceType":0,"enabled":true}]"#
+        try Data(txtSourceJSON.utf8).write(to: txtSourceURL)
+
+        let preparedTXTSrc = try await AppFileImport.prepareExternal(txtSourceURL)
+        let txtSrcOutcome = try AppFileImport.commitPreparedExternal(
+            preparedTXTSrc,
+            originalURL: txtSourceURL,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertEqual(txtSrcOutcome.category, .bookSource)
+        XCTAssertEqual(txtSrcOutcome.importedBooksCount, 0)
+        let fetchedSources = try context.fetch(FetchDescriptor<BookSourceRecord>())
+        XCTAssertTrue(fetchedSources.contains(where: { $0.name == "TXT自动识别书源" }))
+        XCTAssertTrue(try context.fetch(FetchDescriptor<Book>()).isEmpty)
+
+        // 2. Real `.txt` novel must still import as a book into bookshelf
+        let novelURL = root.appendingPathComponent("青莲剑歌.txt")
+        try Data("第一章 剑出青莲\n长风破浪会有时，直挂云帆济沧海。".utf8).write(to: novelURL)
+        let preparedNovel = try await AppFileImport.prepareExternal(novelURL)
+        let novelOutcome = try AppFileImport.commitPreparedExternal(
+            preparedNovel,
+            originalURL: novelURL,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertEqual(novelOutcome.category, .book)
+        XCTAssertEqual(novelOutcome.importedBooksCount, 1)
+        let importedBook = try XCTUnwrap(try context.fetch(FetchDescriptor<Book>()).first(where: { $0.title == "青莲剑歌" }))
+        defer { LocalFileStorage.deleteBookFiles(for: importedBook.id) }
+
+        // 3. Mangled extension (`.qtheme.1` / `.bin`) containing theme JSON must still auto-detect as Theme
+        let mangledThemeURL = root.appendingPathComponent("星夜主题.bin")
+        let themeJSON = ##"{"id":"mangled-theme","version":5,"name":"无后缀星夜","tagline":"魔数识别","isBuiltIn":false,"baseSkin":"pureGlass","chrome":{"accentHex":"#2B8AE8"}}"##
+        try Data(themeJSON.utf8).write(to: mangledThemeURL)
+        let preparedMangled = try await AppFileImport.prepareExternal(mangledThemeURL)
+        let mangledOutcome = try AppFileImport.commitPreparedExternal(
+            preparedMangled,
+            originalURL: mangledThemeURL,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertEqual(mangledOutcome.category, .theme)
+        XCTAssertTrue(themeManager.customPacks.contains(where: { $0.name == "无后缀星夜" }))
+
+        // 4. Standalone `.svg` file auto-imports into Theme Asset Library
+        let svgURL = root.appendingPathComponent("云朵角标.svg")
+        try Data("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='10' fill='var(--accent)'/></svg>".utf8).write(to: svgURL)
+        let preparedSVG = try await AppFileImport.prepareExternal(svgURL)
+        let svgOutcome = try AppFileImport.commitPreparedExternal(
+            preparedSVG,
+            originalURL: svgURL,
+            themeManager: themeManager,
+            settings: settings,
+            modelContext: context
+        )
+        XCTAssertEqual(svgOutcome.category, .styleAsset)
+
+        // 5. ExternalURLRelay enqueue/drain round-trip
+        let relay = ExternalURLRelay()
+        XCTAssertEqual(relay.revision, 0)
+        relay.enqueue(novelURL)
+        XCTAssertEqual(relay.revision, 1)
+        XCTAssertEqual(relay.drain(), [novelURL])
+        XCTAssertTrue(relay.drain().isEmpty)
+    }
 }

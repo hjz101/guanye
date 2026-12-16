@@ -61,6 +61,8 @@
 				<string>com.novelreader.external.qitheme</string>
 				<string>com.novelreader.external.qipreset</string>
 				<string>com.novelreader.external.styles</string>
+				<string>public.css</string>
+				<string>public.svg-image</string>
 			</array>
 		</dict>
 	</array>

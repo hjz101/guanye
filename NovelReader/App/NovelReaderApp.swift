@@ -277,6 +277,9 @@ struct NovelReaderApp: App {
                 .environment(eyeCare)
                 .environment(ttsPlayer)
                 .preferredColorScheme(themeManager.effectivePreferredColorScheme)
+                .onOpenURL { url in
+                    ExternalURLRelay.shared.enqueue(url)
+                }
         }
         .modelContainer(sharedModelContainer)
         .onChange(of: scenePhase, initial: true) { _, phase in

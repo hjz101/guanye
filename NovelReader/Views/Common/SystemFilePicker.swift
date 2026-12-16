@@ -128,7 +128,8 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
         var coordinatorError: NSError?
         var copyResult: Result<URL, Error>?
         let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+        // Use default reading options (`[]`) first so iCloud Drive / FileProvider items download on demand.
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinatorError) { coordinatedURL in
             do {
                 if fm.fileExists(atPath: destURL.path) {
                     try fm.removeItem(at: destURL)
@@ -142,6 +143,27 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
                 copyResult = .success(destURL)
             } catch {
                 copyResult = .failure(error)
+            }
+        }
+
+        if coordinatorError != nil || copyResult == nil {
+            var fallbackError: NSError?
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &fallbackError) { coordinatedURL in
+                do {
+                    if fm.fileExists(atPath: destURL.path) {
+                        try fm.removeItem(at: destURL)
+                    }
+                    let bytes = try Data(contentsOf: coordinatedURL)
+                    try bytes.write(to: destURL, options: .atomic)
+                    copyResult = .success(destURL)
+                } catch {
+                    copyResult = .failure(error)
+                }
+            }
+            if case .success = copyResult {
+                coordinatorError = nil
+            } else if let fallbackError, coordinatorError == nil {
+                coordinatorError = fallbackError
             }
         }
 

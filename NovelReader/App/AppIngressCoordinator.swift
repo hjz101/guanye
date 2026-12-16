@@ -25,6 +25,29 @@ final class ScopedIngressFile: @unchecked Sendable {
     deinit { release() }
 }
 
+/// Process-wide URL relay written directly by `WindowGroup.onOpenURL` so cold-launch and
+/// modal-presented Open-In deliveries are never lost behind nested sheets or `AnyView` wrappers.
+@Observable
+@MainActor
+final class ExternalURLRelay {
+    static let shared = ExternalURLRelay()
+
+    private(set) var revision: Int = 0
+    private var queuedURLs: [URL] = []
+
+    func enqueue(_ url: URL) {
+        queuedURLs.append(url)
+        revision &+= 1
+    }
+
+    func drain() -> [URL] {
+        guard !queuedURLs.isEmpty else { return [] }
+        let items = queuedURLs
+        queuedURLs.removeAll()
+        return items
+    }
+}
+
 /// The root URL entry point and the post-await commit share this MainActor gate.
 /// A prepared result stays queued through re-locking, so import files are not created twice.
 @Observable
@@ -76,6 +99,7 @@ final class AppIngressCoordinator<Prepared: Sendable> {
 
     @discardableResult
     func resume(
+        onBeginFile: (@MainActor (URL) -> Void)? = nil,
         prepare: @escaping @MainActor (URL) async throws -> Prepared,
         commit: @escaping @MainActor (URL, Prepared) throws -> Void,
         navigate: @escaping @MainActor (URL) -> Void,
@@ -96,6 +120,7 @@ final class AppIngressCoordinator<Prepared: Sendable> {
                 }
                 guard !self.isLocked, let entry = self.files.first else { return }
                 if entry.result == nil {
+                    onBeginFile?(entry.url)
                     do { entry.result = .success(try await prepare(entry.url)) }
                     catch { entry.result = .failure(error) }
                 }

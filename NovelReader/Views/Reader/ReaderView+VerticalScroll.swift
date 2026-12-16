@@ -20,19 +20,27 @@ extension ReaderView {
             .opacity(bubbleAlpha)
         let bubbleBorder = (cStyle.bubbleBorderHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? accentColor.opacity(0.55))
             .opacity(bubbleAlpha)
-        let paraAnchors = settings.showInlineComments ? vm.chapterComments.paragraphAnchorsByIndex : [:]
-        let godAnchors = settings.showInlineComments ? vm.chapterComments.godCommentsByParagraphIndex : [:]
-        let maxChapterParaComments = paraAnchors.values.map(\.count).max() ?? 0
-        let renderToken = vm.renderToken
         let scrollAnchor = vm.scrollAnchor
-        let useLazyStack = vm.verticalStyling.paragraphs.count > 48
+        let streamChapters = vm.verticalStreamChapters
+        let headChapterIndex = vm.verticalHeadSegment?.chapterIndex ?? vm.currentChapterIndex
+        let paperBg = settings.effectiveBackgroundColor
+
         @ViewBuilder
-        func chapterStackContent() -> some View {
-            Color.clear.frame(height: 1).id("vertical-chapter-top")
+        func chapterSectionContent(segment: ReaderViewModel.VerticalScrollChapterSegment, isHead: Bool, isLastLoaded: Bool) -> some View {
+            let paraAnchors = settings.showInlineComments ? segment.comments.paragraphAnchorsByIndex : [:]
+            let godAnchors = settings.showInlineComments ? segment.comments.godCommentsByParagraphIndex : [:]
+            let maxChapterParaComments = paraAnchors.values.map(\.count).max() ?? 0
+            let preloadThreshold = max(0, segment.paragraphs.count - 6)
+
+            if isHead {
+                Color.clear.frame(height: 1).id("vertical-chapter-top")
+            } else {
+                Color.clear.frame(height: 1).id("vertical-chapter-top-\(segment.chapterIndex)")
+            }
 
             // CSS + SVG Driven Chapter Title Header
             ReaderCSSChapterTitleView(
-                rawTitle: vm.currentChapterTitle,
+                rawTitle: segment.title,
                 splitChapterNumber: titleStyle.splitChapterNumber,
                 titleBlock: css.chapterTitle,
                 kickerBlock: css.chapterKicker,
@@ -43,12 +51,14 @@ extension ReaderView {
                 secondaryInk: cfg.resolvedSecondaryUIColor,
                 paper: cfg.resolvedBackgroundUIColor
             )
-            .padding(.top, max(12, 16 + css.chapterTitle.margin.top))
+            .padding(.top, max(isHead ? 12 : 24, (isHead ? 16 : 26) + css.chapterTitle.margin.top))
             .padding(.bottom, max(6, css.chapterTitle.margin.bottom - settings.paragraphSpacing))
 
-            ForEach(vm.verticalStyling.paragraphs) { paragraph in
+            ForEach(segment.paragraphs) { paragraph in
                 verticalParagraphRow(
                     paragraph: paragraph,
+                    segment: segment,
+                    isHeadSegment: isHead,
                     vm: vm,
                     cfg: cfg,
                     css: css,
@@ -63,21 +73,32 @@ extension ReaderView {
                     maxChapterParaComments: maxChapterParaComments,
                     gods: godAnchors[paragraph.id] ?? []
                 )
-                .id("para-\(paragraph.id)")
+                .id(isHead ? "para-\(paragraph.id)" : "ch-\(segment.chapterIndex)-para-\(paragraph.id)")
+                .onAppear {
+                    if isLastLoaded && paragraph.id >= preloadThreshold && vm.hasMoreVerticalChaptersToAppend {
+                        Task { await vm.appendNextVerticalChapterIfNeeded() }
+                    }
+                }
             }
 
             // Completion is visibility of the actual body end, not paragraph creation
             // or chapter loading. The captured render identity rejects stale callbacks.
             Color.clear.frame(height: 1)
-                .id(renderToken)
+                .id(segment.renderToken)
                 .onScrollVisibilityChange(threshold: 1) { visible in
-                    if visible { vm.markVerticalChapterEndVisible(renderToken: renderToken) }
+                    guard visible else { return }
+                    if segment.chapterIndex == vm.currentChapterIndex {
+                        vm.markVerticalChapterEndVisible(renderToken: vm.renderToken)
+                    }
+                    if isLastLoaded && vm.hasMoreVerticalChaptersToAppend {
+                        Task { await vm.appendNextVerticalChapterIfNeeded() }
+                    }
                 }
 
             // Chapter-level 本章说 customizable glass bar with inline hot comment previews
-            let chapterAnchor = vm.chapterCommentAnchor()
-            let localChapterNotes = vm.localNotes(for: -1).map(\.content)
-            let hotPreviews = vm.chapterComments.hotCommentPreviews(
+            let chapterAnchor = vm.chapterCommentAnchor(for: segment)
+            let localChapterNotes = segment.localNotes.filter { $0.paragraphIndex == -1 }.map(\.content)
+            let hotPreviews = segment.comments.hotCommentPreviews(
                 limit: cStyle.chapterBar.previewCount,
                 localNotes: localChapterNotes
             )
@@ -86,59 +107,39 @@ extension ReaderView {
                 totalCount: chapterAnchor.count,
                 previews: hotPreviews,
                 palette: palette,
-                paperColor: settings.effectiveBackgroundColor,
+                paperColor: paperBg,
                 inkColor: settings.effectiveTextColor,
                 isDark: settings.effectiveIsDark
             ) {
+                vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                 activeCommentSelection = vm.commentSelection(for: chapterAnchor)
             }
             .padding(.top, 14)
 
-            HStack(spacing: 14) {
-                Button {
-                    Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
-                } label: {
-                    Text("上一章")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(vm.currentChapterIndex == 0 ? palette.inkMuted : palette.inkPrimary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .studyCard(palette, cornerRadius: 14)
-                }
-                .buttonStyle(.plain)
-                .disabled(vm.currentChapterIndex == 0)
-
-                Button {
-                    if vm.hasNextChapter {
-                        Task { await vm.goToNextChapter() }
-                    } else {
-                        showCompletionCard = true
-                    }
-                } label: {
-                    Text(vm.hasNextChapter ? "继续下一章 ›" : "已读至末章 · 阅读纪念卡 ›")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(vm.hasNextChapter ? palette.primaryButtonFg : palette.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(
-                            vm.hasNextChapter ? palette.accent : palette.accent.opacity(0.12),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
+            // Clean, breathable inter-chapter hairline divider (replaces clunky prev/next buttons)
+            if segment.chapterIndex + 1 < vm.chapters.count {
+                verticalInterChapterDivider(completedChapterNumber: segment.chapterIndex + 1)
             }
-            .padding(.vertical, 20)
         }
 
         return ScrollViewReader { proxy in
             ScrollView {
-                (useLazyStack
-                    ? AnyView(LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() })
-                    : AnyView(VStack(alignment: .leading, spacing: settings.paragraphSpacing) { chapterStackContent() }))
+                LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+                    ForEach(Array(streamChapters.enumerated()), id: \.element.id) { idx, segment in
+                        chapterSectionContent(
+                            segment: segment,
+                            isHead: segment.chapterIndex == headChapterIndex,
+                            isLastLoaded: idx == streamChapters.count - 1
+                        )
+                    }
+
+                    // Stream tail status: seamless auto-stitching indicator, inline retry on error, or book-end card
+                    verticalStreamFooter(vm: vm)
+                }
                 .padding(.leading, CGFloat(settings.leftMargin))
                 .padding(.trailing, CGFloat(settings.rightMargin))
-                .padding(.top, CGFloat(settings.topMargin))
-                .padding(.bottom, CGFloat(settings.bottomMargin))
+                .padding(.top, max(18, CGFloat(settings.topMargin)))
+                .padding(.bottom, max(28, CGFloat(settings.bottomMargin)))
             }
             .scrollPosition($verticalScrollPosition)
             .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
@@ -158,7 +159,7 @@ extension ReaderView {
                     teleprompter.scheduleResumeAfterTouch(delaySeconds: 1.2)
                 }
             }
-            .id(vm.currentChapterIndex)
+            .id(vm.verticalStreamResetToken)
             .onChange(of: scrollAnchor) { _, anchor in
                 scrollVerticalToAnchor(proxy, vm: vm, anchor: anchor)
             }
@@ -169,15 +170,15 @@ extension ReaderView {
                     let metrics = verticalScrollMetricsBox.value
                     let maxY = metrics.maxScrollableY
                     let targetY = metrics.contentOffsetY + dy
+                    if maxY > 20 && targetY >= maxY - 120 && vm.hasMoreVerticalChaptersToAppend && !teleprompterAdvanceInFlight {
+                        teleprompterAdvanceInFlight = true
+                        Task { @MainActor in
+                            await vm.appendNextVerticalChapterIfNeeded()
+                            teleprompterAdvanceInFlight = false
+                        }
+                    }
                     if maxY > 20 && targetY >= maxY {
-                        if teleprompter.autoNextChapter && vm.hasNextChapter && !teleprompterAdvanceInFlight {
-                            teleprompterAdvanceInFlight = true
-                            Task { @MainActor in
-                                await vm.goToNextChapter()
-                                verticalScrollPosition.scrollTo(y: 0)
-                                teleprompterAdvanceInFlight = false
-                            }
-                        } else if !vm.hasNextChapter {
+                        if !vm.hasMoreVerticalChaptersToAppend {
                             teleprompter.stop()
                         }
                     } else {
@@ -187,14 +188,36 @@ extension ReaderView {
             }
             .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
                 if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
+                    let targetID = vm.currentChapterIndex == headChapterIndex
+                        ? "para-\(bodyIdx)"
+                        : "ch-\(vm.currentChapterIndex)-para-\(bodyIdx)"
                     withAnimation(.easeInOut(duration: 0.3)) {
-                        proxy.scrollTo("para-\(bodyIdx)", anchor: .center)
+                        proxy.scrollTo(targetID, anchor: .center)
                     }
                 }
             }
             .contentShape(Rectangle())
             .onTapGesture {
                 toggleOrDismissHUD()
+            }
+            // Soft top & bottom edge-fade veils keep scrolling prose from colliding harshly with corner theme artwork.
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [paperBg.opacity(0.92), paperBg.opacity(0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 24)
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [paperBg.opacity(0), paperBg.opacity(0.90)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 28)
+                .allowsHitTesting(false)
             }
             .overlay(alignment: .bottomTrailing) {
                 if teleprompter.isActive {
@@ -206,6 +229,76 @@ extension ReaderView {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+        }
+    }
+
+    private func verticalInterChapterDivider(completedChapterNumber: Int) -> some View {
+        HStack(spacing: 12) {
+            Rectangle()
+                .fill(settings.effectiveTextColor.opacity(0.14))
+                .frame(height: 0.5)
+            Text("第 \(completedChapterNumber) 章 完")
+                .font(.caption2.weight(.medium).monospacedDigit())
+                .foregroundStyle(settings.effectiveTextColor.opacity(0.45))
+                .fixedSize()
+            Rectangle()
+                .fill(settings.effectiveTextColor.opacity(0.14))
+                .frame(height: 0.5)
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder
+    private func verticalStreamFooter(vm: ReaderViewModel) -> some View {
+        if vm.hasMoreVerticalChaptersToAppend {
+            switch vm.verticalNextLoadState {
+            case .loading:
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(palette.accent)
+                    Text("正在无缝衔接下一章…")
+                        .font(.caption)
+                        .foregroundStyle(settings.effectiveTextColor.opacity(0.55))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.vertical, 8)
+            case .failed:
+                Button {
+                    Task { await vm.appendNextVerticalChapterIfNeeded(forceRetry: true) }
+                } label: {
+                    Label("下一章加载失败 · 点击重试", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(palette.accent.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            case .idle:
+                Color.clear
+                    .frame(height: 24)
+                    .onAppear {
+                        Task { await vm.appendNextVerticalChapterIfNeeded() }
+                    }
+            }
+        } else if !vm.chapters.isEmpty {
+            Button {
+                showCompletionCard = true
+            } label: {
+                Text("已读至末章 · 查看阅读纪念卡 ›")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 44)
+                    .background(palette.accent.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
         }
     }
 
@@ -250,6 +343,8 @@ extension ReaderView {
     @ViewBuilder
     private func verticalParagraphRow(
         paragraph: ReaderParagraphStyler.Paragraph,
+        segment: ReaderViewModel.VerticalScrollChapterSegment,
+        isHeadSegment: Bool,
         vm: ReaderViewModel,
         cfg: ReaderTypographyConfig,
         css: ResolvedReaderCSS,
@@ -265,10 +360,11 @@ extension ReaderView {
         gods: [CommentAnchor]
     ) -> some View {
         let idx = paragraph.id
-        let renderToken = vm.renderToken
+        let renderToken = segment.renderToken
         let para = paragraph.rawText
-        let isTTSSpoken = (activeTTSSpokenParagraphIndex(for: vm) == idx)
-        let userHiColor: Color? = vm.paragraphHighlights[idx]
+        let isCurrentChapter = (segment.chapterIndex == vm.currentChapterIndex)
+        let isTTSSpoken = isCurrentChapter && (activeTTSSpokenParagraphIndex(for: vm) == idx)
+        let userHiColor: Color? = segment.highlights[idx]
             .flatMap { UIColor(hexString: $0) }
             .map { Color(uiColor: $0) }
         let showTTSPill = isTTSSpoken && cfg.ttsHighlightStyle == .tintPill
@@ -292,119 +388,154 @@ extension ReaderView {
             }
             return min(1.0, max(0.32, Double(anchor.count) / Double(max(5, maxChapterParaComments))))
         }()
+        let activeInlineAnchor: CommentAnchor? = {
+            guard let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) else { return nil }
+            return anchor
+        }()
+        let inlineBubbleRender: ReaderCSSCommentBubbleImageCache.BubbleRenderResult? = activeInlineAnchor.map { active in
+            ReaderCSSCommentBubbleImageCache.shared.bubbleImage(
+                count: active.count,
+                block: css.commentBubble,
+                baseFont: baseUIFont,
+                accent: cfg.resolvedAccentUIColor,
+                ink: cfg.resolvedTextUIColor,
+                secondaryInk: cfg.resolvedSecondaryUIColor,
+                paper: cfg.resolvedBackgroundUIColor
+            )
+        }
 
-        let paragraphText = Text(paragraph.styledText)
-            .onScrollVisibilityChange(threshold: 1) { visible in
-                if visible, vm.renderToken == renderToken, !vm.isPrivacyLocked {
-                    vm.markAIParagraphVisible(idx, text: para)
-                }
-            }
-            .onScrollVisibilityChange(threshold: 0.01) { visible in
-                guard !vm.isPrivacyLocked,
-                      let firstVisible = verticalParagraphVisibility.update(
-                        paragraphIndex: idx, isVisible: visible,
-                        renderToken: renderToken, currentRenderToken: vm.renderToken
-                      ), vm.pendingVerticalScrollAnchor == nil else { return }
-                vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
-            }
-            .onDisappear {
-                _ = verticalParagraphVisibility.update(
-                    paragraphIndex: idx, isVisible: false,
-                    renderToken: renderToken, currentRenderToken: vm.renderToken
-                )
-            }
-            .font(bodyFont)
-            .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
-            .foregroundStyle(settings.effectiveTextColor)
-            .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
-            .padding(.trailing, hasTint ? 6 : 0)
-            .padding(.vertical, hasTint ? 3 : 0)
-            .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(alignment: .leading) {
-                if showTTSLeftBar {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(ttsAccent.opacity(0.88))
-                        .frame(width: 3)
-                        .padding(.vertical, 2)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if showTTSUnderline {
-                    Rectangle()
-                        .fill(ttsAccent.opacity(0.82))
-                        .frame(height: 1.8)
-                        .padding(.horizontal, 2)
-                } else if let userHiColor {
-                    Rectangle()
-                        .fill(userHiColor.opacity(0.68))
-                        .frame(height: 1.4)
-                        .padding(.horizontal, 4)
-                }
-            }
-            .contextMenu {
-                Button {
-                    startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                    showQuickToast("已开始本页高亮跟读")
-                } label: {
-                    Label("本页高亮跟读", systemImage: "waveform")
-                }
-                Button {
-                    startTTSForCurrentChapter(vm: vm, startingAt: idx + (vm.currentChapterTitle.isEmpty ? 0 : 1))
-                    showAudioPlayer = true
-                } label: {
-                    Label("打开听书播放器", systemImage: "headphones")
-                }
-                Button {
-                    openCharacterQuickLookup(for: para, vm: vm)
-                } label: {
-                    Label("速查本段人物", systemImage: "person.text.rectangle")
-                }
-                Menu("多色划线高亮") {
-                    ForEach(HighlightInkColor.allCases) { ink in
-                        Button(ink.displayName) {
-                            vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
-                            showQuickToast("已更新「\(ink.displayName)」划线")
-                        }
+        func applyParagraphDecoration<V: View>(_ base: V) -> some View {
+            base
+                .onScrollVisibilityChange(threshold: 1) { visible in
+                    guard visible, !vm.isPrivacyLocked else { return }
+                    if segment.chapterIndex != vm.currentChapterIndex {
+                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                    }
+                    if isHeadSegment, vm.renderToken == renderToken {
+                        vm.markAIParagraphVisible(idx, text: para)
                     }
                 }
-                Button {
-                    vocabularySeedTerm = String(para.prefix(40))
-                    vocabularySeedContext = para
-                    showVocabularySheet = true
-                } label: {
-                    Label("翻译并收入生词本", systemImage: "character.book.closed")
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    guard !vm.isPrivacyLocked else { return }
+                    if visible && segment.chapterIndex != vm.currentChapterIndex {
+                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                    }
+                    guard isHeadSegment,
+                          let firstVisible = verticalParagraphVisibility.update(
+                            paragraphIndex: idx, isVisible: visible,
+                            renderToken: renderToken, currentRenderToken: vm.renderToken
+                          ), vm.pendingVerticalScrollAnchor == nil else { return }
+                    vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
                 }
-                Button {
-                    quoteCardParagraph = SelectedParagraph(index: idx, text: para)
-                } label: {
-                    Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                .onDisappear {
+                    guard isHeadSegment else { return }
+                    _ = verticalParagraphVisibility.update(
+                        paragraphIndex: idx, isVisible: false,
+                        renderToken: renderToken, currentRenderToken: vm.renderToken
+                    )
                 }
-                Button {
-                    activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
-                } label: {
-                    Label("写段评 / 查看批注", systemImage: "text.bubble")
+                .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
+                .padding(.trailing, hasTint ? 6 : 0)
+                .padding(.vertical, hasTint ? 3 : 0)
+                .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(alignment: .leading) {
+                    if showTTSLeftBar {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(ttsAccent.opacity(0.88))
+                            .frame(width: 3)
+                            .padding(.vertical, 2)
+                    }
                 }
-                Button {
-                    UIPasteboard.general.string = para
-                    showQuickToast("已复制该段正文")
-                } label: {
-                    Label("复制本段", systemImage: "doc.on.doc")
+                .overlay(alignment: .bottom) {
+                    if showTTSUnderline {
+                        Rectangle()
+                            .fill(ttsAccent.opacity(0.82))
+                            .frame(height: 1.8)
+                            .padding(.horizontal, 2)
+                    } else if let userHiColor {
+                        Rectangle()
+                            .fill(userHiColor.opacity(0.68))
+                            .frame(height: 1.4)
+                            .padding(.horizontal, 4)
+                    }
                 }
-                Button {
-                    vm.addQuickReplaceRule(for: para)
-                    showQuickToast("已加入正文净化规则")
-                } label: {
-                    Label("一键净化此句", systemImage: "wand.and.stars")
+                .contextMenu {
+                    Button {
+                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                        startTTSForCurrentChapter(vm: vm, startingAt: idx + (segment.title.isEmpty ? 0 : 1))
+                        showQuickToast("已开始本页高亮跟读")
+                    } label: {
+                        Label("本页高亮跟读", systemImage: "waveform")
+                    }
+                    Button {
+                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                        startTTSForCurrentChapter(vm: vm, startingAt: idx + (segment.title.isEmpty ? 0 : 1))
+                        showAudioPlayer = true
+                    } label: {
+                        Label("打开听书播放器", systemImage: "headphones")
+                    }
+                    Button {
+                        openCharacterQuickLookup(for: para, vm: vm)
+                    } label: {
+                        Label("速查本段人物", systemImage: "person.text.rectangle")
+                    }
+                    Menu("多色划线高亮") {
+                        ForEach(HighlightInkColor.allCases) { ink in
+                            Button(ink.displayName) {
+                                vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                                vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
+                                showQuickToast("已更新「\(ink.displayName)」划线")
+                            }
+                        }
+                    }
+                    Button {
+                        vocabularySeedTerm = String(para.prefix(40))
+                        vocabularySeedContext = para
+                        showVocabularySheet = true
+                    } label: {
+                        Label("翻译并收入生词本", systemImage: "character.book.closed")
+                    }
+                    Button {
+                        quoteCardParagraph = SelectedParagraph(index: idx, text: para)
+                    } label: {
+                        Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                    }
+                    Button {
+                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                        activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
+                    } label: {
+                        Label("写段评 / 查看批注", systemImage: "text.bubble")
+                    }
+                    Button {
+                        UIPasteboard.general.string = para
+                        showQuickToast("已复制该段正文")
+                    } label: {
+                        Label("复制本段", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        vm.addQuickReplaceRule(for: para)
+                        showQuickToast("已加入正文净化规则")
+                    } label: {
+                        Label("一键净化此句", systemImage: "wand.and.stars")
+                    }
                 }
-            }
+        }
+
+        let paragraphText = applyParagraphDecoration(
+            Text(paragraph.styledText)
+                .font(bodyFont)
+                .tracking(cfg.letterSpacing)
+                .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+                .foregroundStyle(settings.effectiveTextColor)
+        )
 
         VStack(alignment: .leading, spacing: 6) {
             Group {
                 switch paragraph.immersiveBlock {
                 case .dialogueBubble(let bubbleSide, _):
                     HStack(alignment: .bottom, spacing: 6) {
-                        if bubbleSide == .right, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        if bubbleSide == .right, let activeInlineAnchor {
+                            verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                         ReaderDialogueGlassBubbleView(
                             side: bubbleSide,
@@ -413,22 +544,23 @@ extension ReaderView {
                         ) {
                             paragraphText
                         }
-                        if bubbleSide == .left, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        if bubbleSide == .left, let activeInlineAnchor {
+                            verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                     }
                 case .mixedDialogue(let bubbleSide, _):
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(paragraph.styledSegments) { seg in
                             let isLastSeg = (seg.id == paragraph.styledSegments.last?.id)
-                            let segText = Text(seg.styledText)
-                                .font(bodyFont)
-                                .lineSpacing(seg.isDialogueBubble ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
-                                .foregroundStyle(settings.effectiveTextColor)
                             if seg.isDialogueBubble {
+                                let segText = Text(seg.styledText)
+                                    .font(bodyFont)
+                                    .tracking(cfg.letterSpacing)
+                                    .lineSpacing(max(2, settings.lineSpacing * 0.85))
+                                    .foregroundStyle(settings.effectiveTextColor)
                                 HStack(alignment: .bottom, spacing: 6) {
-                                    if isLastSeg, bubbleSide == .right, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                                        verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                                    if isLastSeg, bubbleSide == .right, let activeInlineAnchor {
+                                        verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                                     }
                                     ReaderDialogueGlassBubbleView(
                                         side: bubbleSide,
@@ -437,28 +569,45 @@ extension ReaderView {
                                     ) {
                                         segText
                                     }
-                                    if isLastSeg, bubbleSide == .left, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                                        verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                                    if isLastSeg, bubbleSide == .left, let activeInlineAnchor {
+                                        verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                                     }
                                 }
                             } else {
-                                HStack(alignment: .bottom, spacing: 6) {
-                                    segText
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    if isLastSeg, let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                                        verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
-                                    }
-                                }
+                                VerticalInlineBubbleParagraphView(
+                                    styledText: seg.styledText,
+                                    bodyFont: bodyFont,
+                                    baseUIFont: baseUIFont,
+                                    lineSpacing: settings.lineSpacing,
+                                    letterSpacing: cfg.letterSpacing,
+                                    textColor: settings.effectiveTextColor,
+                                    bubbleRender: isLastSeg ? inlineBubbleRender : nil,
+                                    onTapBubble: isLastSeg ? activeInlineAnchor.map { active in
+                                        {
+                                            vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                                            activeCommentSelection = vm.commentSelection(for: active)
+                                        }
+                                    } : nil,
+                                    onTapBody: { toggleOrDismissHUD() }
+                                )
                             }
                         }
                     }
                     .onScrollVisibilityChange(threshold: 1) { visible in
-                        if visible, vm.renderToken == renderToken, !vm.isPrivacyLocked {
+                        guard visible, !vm.isPrivacyLocked else { return }
+                        if segment.chapterIndex != vm.currentChapterIndex {
+                            vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                        }
+                        if isHeadSegment, vm.renderToken == renderToken {
                             vm.markAIParagraphVisible(idx, text: para)
                         }
                     }
                     .onScrollVisibilityChange(threshold: 0.01) { visible in
-                        guard !vm.isPrivacyLocked,
+                        guard !vm.isPrivacyLocked else { return }
+                        if visible && segment.chapterIndex != vm.currentChapterIndex {
+                            vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                        }
+                        guard isHeadSegment,
                               let firstVisible = verticalParagraphVisibility.update(
                                 paragraphIndex: idx, isVisible: visible,
                                 renderToken: renderToken, currentRenderToken: vm.renderToken
@@ -466,6 +615,7 @@ extension ReaderView {
                         vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
                     }
                     .onDisappear {
+                        guard isHeadSegment else { return }
                         _ = verticalParagraphVisibility.update(
                             paragraphIndex: idx, isVisible: false,
                             renderToken: renderToken, currentRenderToken: vm.renderToken
@@ -476,8 +626,8 @@ extension ReaderView {
                         ReaderThoughtGlassBubbleView(isDark: settings.effectiveIsDark, accent: palette.accent) {
                             paragraphText
                         }
-                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        if let activeInlineAnchor {
+                            verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                     }
                 case .systemHUDCard:
@@ -485,8 +635,8 @@ extension ReaderView {
                         ReaderSystemHUDGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
                             paragraphText
                         }
-                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        if let activeInlineAnchor {
+                            verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                     }
                 case .letterCard:
@@ -494,8 +644,8 @@ extension ReaderView {
                         ReaderLetterGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
                             paragraphText
                         }
-                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
+                        if let activeInlineAnchor {
+                            verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                     }
                 case .poetryCard:
@@ -510,12 +660,24 @@ extension ReaderView {
                         inkColor: settings.effectiveTextColor
                     )
                 case nil:
-                    HStack(alignment: .bottom, spacing: 6) {
-                        paragraphText
-                        if let anchor, anchor.count >= max(1, cStyle.minHotCommentCount) {
-                            verticalCommentBubbleButton(anchor: anchor, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
-                        }
-                    }
+                    applyParagraphDecoration(
+                        VerticalInlineBubbleParagraphView(
+                            styledText: paragraph.styledText,
+                            bodyFont: bodyFont,
+                            baseUIFont: baseUIFont,
+                            lineSpacing: settings.lineSpacing,
+                            letterSpacing: cfg.letterSpacing,
+                            textColor: settings.effectiveTextColor,
+                            bubbleRender: inlineBubbleRender,
+                            onTapBubble: activeInlineAnchor.map { active in
+                                {
+                                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                                    activeCommentSelection = vm.commentSelection(for: active)
+                                }
+                            },
+                            onTapBody: { toggleOrDismissHUD() }
+                        )
+                    )
                 }
             }
             .modifier(ReaderHotParagraphGlowBarModifier(intensity: hotGlowIntensity, accent: palette.accent, isDark: settings.effectiveIsDark))
@@ -523,6 +685,7 @@ extension ReaderView {
             if !gods.isEmpty {
                 ForEach(gods) { god in
                     Button {
+                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                         activeCommentSelection = vm.commentSelection(for: god)
                     } label: {
                         ReaderCSSGodCommentCardView(
@@ -545,12 +708,14 @@ extension ReaderView {
 
     private func verticalCommentBubbleButton(
         anchor: CommentAnchor,
+        segmentIndex: Int,
         vm: ReaderViewModel,
         css: ResolvedReaderCSS,
         baseUIFont: UIFont,
         cfg: ReaderTypographyConfig
     ) -> some View {
         Button {
+            vm.activateScrolledVerticalChapter(to: segmentIndex)
             activeCommentSelection = vm.commentSelection(for: anchor)
         } label: {
             ReaderCSSCommentBubbleView(

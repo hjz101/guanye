@@ -116,6 +116,8 @@ extension ReaderViewModel {
         fullAttributedText = attr
         if settings.effectivePageTurnMode(for: book.id) == .vertical {
             verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
+            syncVerticalHeadSegmentFromCurrentState()
+            restyleVerticalStreamForTypographyChange()
         }
         pageSlices = slices
 
@@ -141,6 +143,7 @@ extension ReaderViewModel {
     func ensureVerticalStylingCurrent() {
         guard !currentChapterText.isEmpty else { return }
         verticalStyling.update(text: currentChapterText, config: activeTypographyConfig, accent: settings.readerPalette.accent)
+        syncVerticalHeadSegmentFromCurrentState()
     }
 
     func beginApplyingVerticalScrollAnchor(_ anchor: ScrollAnchor) -> Bool {

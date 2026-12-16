@@ -60,11 +60,32 @@ final class ReaderViewModel {
         let startsNewViewport: Bool
     }
 
+    struct VerticalScrollChapterSegment: Identifiable {
+        let chapterIndex: Int
+        let chapterID: UUID
+        let title: String
+        let rawText: String
+        let displayText: String
+        let paragraphs: [ReaderParagraphStyler.Paragraph]
+        let baseComments: ChapterCommentsBundle
+        let comments: ChapterCommentsBundle
+        let localNotes: [LocalReaderNote]
+        let highlights: [Int: String]
+        let renderToken: UUID
+        var id: String { "\(chapterIndex)-\(chapterID.uuidString)" }
+    }
+
+    enum VerticalStreamLoadState: Equatable {
+        case idle
+        case loading
+        case failed(String)
+    }
+
     let book: Book
     let modelContext: ModelContext
     let settings: ReaderSettingsStore
     let apiConfigSnapshot: CustomAPISettingsSnapshot
-    private let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
+    let chapterResolver: (@MainActor (Chapter) async throws -> ParsedStructuredChapter)?
     let chapterListResolver: (@MainActor () async throws -> [ChapterMeta])?
     private let privacyStateProvider: (@MainActor () -> (isLocked: Bool, generation: UInt64))?
     let now: () -> Date
@@ -94,6 +115,10 @@ final class ReaderViewModel {
     var fullAttributedText: NSAttributedString = NSAttributedString()
     var activeTypographyConfig: ReaderTypographyConfig
     let verticalStyling = ReaderParagraphStyler()
+    var verticalHeadSegment: VerticalScrollChapterSegment? = nil
+    var verticalTailSegments: [VerticalScrollChapterSegment] = []
+    var verticalNextLoadState: VerticalStreamLoadState = .idle
+    var verticalStreamResetToken: UUID = UUID()
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
     private(set) var scrollAnchor: ScrollAnchor?
@@ -157,6 +182,7 @@ final class ReaderViewModel {
     var preloadTask: Task<Void, Never>?
     var typographyTask: Task<Void, Never>?
     var batchCacheTask: Task<Void, Never>?
+    @ObservationIgnored var verticalAppendTask: Task<Void, Never>?
     @ObservationIgnored var activeChapterLoadCancel: (() -> Void)?
     @ObservationIgnored var chapterLoadTimeoutSeconds: Double = 20
 
@@ -194,6 +220,9 @@ final class ReaderViewModel {
         preloadTask?.cancel()
         preloadTask = nil
         typographyTask?.cancel()
+        verticalAppendTask?.cancel()
+        verticalAppendTask = nil
+        verticalNextLoadState = .idle
         isChapterLoadInFlight = false
         isLoading = false
         errorMessage = nil
@@ -285,6 +314,12 @@ final class ReaderViewModel {
         preloadTask?.cancel()
         preloadTask = nil
         typographyTask?.cancel()
+        verticalAppendTask?.cancel()
+        verticalAppendTask = nil
+        verticalHeadSegment = nil
+        verticalTailSegments = []
+        verticalNextLoadState = .idle
+        verticalStreamResetToken = UUID()
         cancelBatchCache()
         isChapterLoadInFlight = false
         isLoading = false
@@ -336,6 +371,10 @@ final class ReaderViewModel {
         preloadTask?.cancel()
         preloadTask = nil
         typographyTask?.cancel()
+        verticalAppendTask?.cancel()
+        verticalAppendTask = nil
+        verticalTailSegments = []
+        verticalNextLoadState = .idle
         progressSaveTask?.cancel()
         cancelBatchCache()
         isChapterLoadInFlight = false
@@ -692,7 +731,7 @@ final class ReaderViewModel {
             let slices = layout.slices
             let page = layout.pageIndex
             activeTypographyConfig = config
-            if settings.effectivePageTurnMode == .vertical {
+            if settings.effectivePageTurnMode(for: book.id) == .vertical {
                 verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
             }
             let startsNewViewport = renderedChapterIndex != index
@@ -714,6 +753,26 @@ final class ReaderViewModel {
             lastPaginatedViewportSize = effectiveSize
             visibleAIParagraphs.removeAll()
             renderToken = UUID()
+            verticalAppendTask?.cancel()
+            verticalAppendTask = nil
+            verticalTailSegments = []
+            verticalNextLoadState = .idle
+            verticalHeadSegment = VerticalScrollChapterSegment(
+                chapterIndex: index,
+                chapterID: chapterID,
+                title: title,
+                rawText: cleaned,
+                displayText: text,
+                paragraphs: verticalStyling.paragraphs,
+                baseComments: layout.baseComments,
+                comments: layout.mergedComments,
+                localNotes: localState.notes,
+                highlights: localState.highlights,
+                renderToken: renderToken
+            )
+            if startsNewViewport {
+                verticalStreamResetToken = UUID()
+            }
             publishScrollAnchor(charOffset: layout.scrollCharOffset,
                                 startsNewViewport: startsNewViewport)
             isChapterLoadInFlight = false

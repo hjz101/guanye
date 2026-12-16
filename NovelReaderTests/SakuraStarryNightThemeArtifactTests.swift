@@ -47,7 +47,13 @@ struct SakuraStarryNightThemeArtifactTests {
         #expect(imported.pack.chrome.defaultCoverDarkFilenames.count == 1)
         #expect(imported.pack.readerPaper.backgroundImageFilename != nil)
         #expect(imported.pack.readerPaper.darkBackgroundImageFilename != nil)
-        #expect(imported.pack.iconOverrides.count >= 40)
+        #expect(imported.pack.chrome.canvasGlowIntensity > 0)
+        #expect(imported.pack.chrome.settingsCard.ornamentCSS != nil)
+        #expect(imported.pack.chrome.settingsCard.iconBadgeCSS != nil)
+        #expect(imported.pack.chrome.settingsCard.decorationSVG == nil)
+        #expect(imported.pack.commentStyle.chapterBar.customCSS != nil)
+        #expect(imported.pack.commentStyle.chapterBar.decorationSVG == nil)
+        #expect(imported.pack.iconOverrides.count == ThemeIconSlot.allCases.count)
         #expect(imported.pack.referencedAssetFilenames.count == 26)
         #expect(imported.pack.referencedAssetFilenames.allSatisfy { assetStore.image(named: $0) != nil })
 
@@ -69,20 +75,24 @@ struct SakuraStarryNightThemeArtifactTests {
             }
         }
 
-        // Verify dual-mode chapter title raster emblems & vector cat-ear comment bubble SVG parse cleanly.
+        // Verify dual-mode chapter title emblems, transparent PNG cat-ear bubbles & god-comment stickers parse cleanly.
         let lightCSS = imported.pack.resolvedReaderCSS(isDark: false)
         let darkCSS = imported.pack.resolvedReaderCSS(isDark: true)
         #expect(lightCSS.chapterTitle.backgroundImageData != nil)
         #expect(darkCSS.chapterTitle.backgroundImageData != nil)
         #expect(lightCSS.chapterTitle.backgroundImageData != darkCSS.chapterTitle.backgroundImageData)
-        #expect(lightCSS.commentBubble.backgroundSVGXML != nil)
-        #expect(darkCSS.commentBubble.backgroundSVGXML != nil)
+        #expect(lightCSS.commentBubble.backgroundImageData != nil)
+        #expect(darkCSS.commentBubble.backgroundImageData != nil)
+        #expect(lightCSS.commentBubble.backgroundImageData != darkCSS.commentBubble.backgroundImageData)
+        #expect(lightCSS.godComment.backgroundImageData != nil)
+        #expect(darkCSS.godComment.backgroundImageData != nil)
 
-        // Verify bundled font + splash + loader + ambient + widget.
+        // Verify bundled font + splash + customSticker loader + ambient + widget.
         #expect(!imported.importedFontNames.isEmpty)
         #expect(imported.pack.typographyPreset?.customFontPostScriptName == "Huiwen-mincho")
         #expect(imported.importedSplashName == "樱雪星夜启幕")
-        #expect(imported.importedLoaderName == "樱雪星芒加载")
+        #expect(imported.importedLoaderName == "樱猫捧书加载")
+        #expect(loadingStore.customItems.first(where: { $0.name == "樱猫捧书加载" })?.kind == .customSticker)
         #expect(imported.importedAmbientName != nil)
         #expect(imported.importedWidgetNames.contains("樱雪阅读手账"))
     }

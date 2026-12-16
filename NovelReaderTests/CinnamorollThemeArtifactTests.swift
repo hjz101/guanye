@@ -44,7 +44,13 @@ struct CinnamorollThemeArtifactTests {
         #expect(imported.pack.chrome.defaultCoverDarkFilenames.count == 1)
         #expect(imported.pack.readerPaper.backgroundImageFilename != nil)
         #expect(imported.pack.readerPaper.darkBackgroundImageFilename != nil)
-        #expect(imported.pack.iconOverrides.count >= 40)
+        #expect(imported.pack.chrome.canvasGlowIntensity > 0)
+        #expect(imported.pack.chrome.settingsCard.ornamentCSS != nil)
+        #expect(imported.pack.chrome.settingsCard.iconBadgeCSS != nil)
+        #expect(imported.pack.chrome.settingsCard.decorationSVG == nil)
+        #expect(imported.pack.commentStyle.chapterBar.customCSS != nil)
+        #expect(imported.pack.commentStyle.chapterBar.decorationSVG == nil)
+        #expect(imported.pack.iconOverrides.count == ThemeIconSlot.allCases.count)
         #expect(imported.pack.referencedAssetFilenames.count == 26)
         #expect(imported.pack.referencedAssetFilenames.allSatisfy { assetStore.image(named: $0) != nil })
 
@@ -66,6 +72,8 @@ struct CinnamorollThemeArtifactTests {
         #expect(lightCSS.chapterTitle.backgroundImageData != nil)
         #expect(lightCSS.commentBubble.backgroundImageData != nil)
         #expect(darkCSS.commentBubble.backgroundImageData != nil)
+        #expect(lightCSS.godComment.backgroundImageData != nil)
+        #expect(darkCSS.godComment.backgroundImageData != nil)
 
         #expect(imported.importedSplashName == "云朵礼盒启幕")
         #expect(imported.importedLoaderName == "玉桂狗爱心加载")

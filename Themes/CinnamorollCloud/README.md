@@ -4,7 +4,7 @@
 
 ## 素材与适配一览
 
-- `theme.json`：Schema v5 全量配置，包含 `surfaceTokens`、`chrome`、`settingsCard`、`readerPaper`、`chapterTitle` + `chapterTitleCSS`（内嵌礼盒玉桂狗标题图）、`commentStyle` + `commentBubbleCSS`（浅/深双模玉桂狗气泡）、`godCommentCSS`、`chapterBar`、`headerFooter`、`typographyPreset` 与全部 40 个 `iconOverrides`。
+- `theme.json`：Schema v5 全量配置（对齐最新 `AI_THEME_PROMPT_GUIDE.md`），包含 `surfaceTokens`、`chrome`（含 `canvasGlowIntensity`）、`settingsCard`（透明 PNG 日/夜贴纸角花 `ornamentCSS` + 柔光 `iconBadgeCSS`）、`readerPaper`、`chapterTitleCSS`（内嵌礼盒玉桂狗标题图）、`commentBubbleCSS`（浅/深双模玉桂狗气泡）、`godCommentCSS` 与 `chapterBar.customCSS`（右下角透明玉桂狗角标贴纸）、`headerFooter`、`typographyPreset` 与全部 **69 个全站 `iconOverrides`**。
 - `assets/bg_light.jpg` / `bg_dark.jpg`：浅色延续原主题奶油柔蓝壁纸；深色按同构图补全生成星夜深蓝玉桂狗壁纸。
 - `assets/paper_light.jpg` / `paper_dark.jpg`：浅色保留晴空云朵水彩纸；深色在原夜读云朵图基础上重校至高对比深海夜空色调，确保深色正文对比度 > 12:1。
 - `assets/cover_light_1.jpg` / `cover_dark_1.jpg`：补全浅/深双模默认书架封面池。

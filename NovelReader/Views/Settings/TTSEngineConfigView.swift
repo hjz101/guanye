@@ -1,9 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Unified Voice Engine & Audio API configuration view used both:
-/// - In-place as a sheet from `AudiobookPlayerView` ("音色 / 引擎")
-/// - From `SettingsView` ("听书引擎与 AI 语音")
+/// Unified Voice Engine & Audio API configuration hub (Plan C: 2-Column Bento + Native 2-Level Directory).
+/// Used both in-place as a sheet from `AudiobookPlayerView` ("音色 / 引擎") and pushed from `SettingsView`.
+/// Left radio circles switch the active engine explicitly; tapping a row drills into its dedicated Level-2
+/// subpage without ever resetting the currently active voice engine.
 struct TTSEngineConfigView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
@@ -12,46 +13,24 @@ struct TTSEngineConfigView: View {
 
     var isSheet: Bool = false
 
-    @State var browsingEngine: TTSEngineKind?
-    @State var isTesting = false
-    @State var testStatusMessage: String?
+    @State private var isTesting = false
+    @State private var testStatusMessage: String?
     @State private var testSucceeded = false
-    @State var isLoadingEdgeVoices = false
-    @State var edgeLoadMessage: String?
-    @State var showLegadoImport = false
-    @State var legadoImportText = ""
-    @State var legadoImportFeedback: String?
-    @State var customSaveFeedback: String?
-    @State var customSaveIsError = false
+    @State private var showLegadoImportSheet = false
 
-    @Namespace private var engineNamespace
-
-    var palette: AppSkinPalette {
+    private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    var config: TTSEngineConfigStore {
+    private var config: TTSEngineConfigStore {
         player.engineConfig
-    }
-
-    /// Separate browsing tab so inspecting System/Edge/AI/Custom never resets `config.activeEngine`.
-    var displayedEngine: TTSEngineKind {
-        browsingEngine ?? config.activeEngine
-    }
-
-    func activateDisplayedEngine(_ kind: TTSEngineKind) {
-        if config.activeEngine != kind {
-            config.activeEngine = kind
-        }
-        browsingEngine = kind
-        player.applyEngineSettingsChange()
     }
 
     var body: some View {
         Group {
             if isSheet {
                 NavigationStack {
-                    contentScroll
+                    level1Scroll
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("完成") {
@@ -63,19 +42,426 @@ struct TTSEngineConfigView: View {
                         }
                 }
             } else {
-                contentScroll
+                level1Scroll
             }
         }
     }
 
-    private var contentScroll: AnyView {
+    private var level1Scroll: AnyView {
         AnyView(
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    AnyView(enginePickerBar)
-                    AnyView(testAndFallbackCard)
+                    AnyView(bentoOverviewRow)
 
-                    switch displayedEngine {
+                    if let msg = testStatusMessage {
+                        AnyView(statusBanner(msg))
+                    }
+
+                    AnyView(engineDirectorySection)
+                    AnyView(quickToolsSection)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 34)
+            }
+            .groupedStudyCanvas(palette)
+            .navigationTitle("听书引擎与音色")
+            .navigationBarTitleDisplayMode(.inline)
+            .hidesMainDock()
+            .onDisappear { config.flushCredentials() }
+            .sheet(isPresented: $showLegadoImportSheet) {
+                LegadoHttpTTSImportSheet(palette: palette)
+            }
+        )
+    }
+
+    // MARK: - Top 2-Column Bento Overview
+
+    private var bentoOverviewRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            // Left Bento: Active Engine & One-Tap Audition
+            VStack(alignment: .leading, spacing: 10) {
+                TTSWaveformView(
+                    isPlaying: isTesting || player.isPlaying,
+                    color: palette.accent,
+                    height: 18
+                )
+                .frame(height: 20)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("当前启用引擎")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.accent.opacity(0.9))
+                    Text(player.selectedVoiceDisplayName)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+
+                Spacer(minLength: 2)
+
+                Button {
+                    runActiveEnginePreview()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isTesting {
+                            ProgressView()
+                                .tint(palette.primaryButtonFg)
+                                .scaleEffect(0.72)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.caption2.weight(.bold))
+                        }
+                        Text(isTesting ? "试听中..." : "点击试听")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 34)
+                    .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(StudyCardPressStyle())
+                .disabled(isTesting)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                    .fill(palette.accent.opacity(colorScheme == .dark ? 0.14 : 0.08))
+            )
+            .groupedStudyCard(palette)
+
+            // Right Bento: Safeguards & Quick Status Toggles
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(height: 20)
+
+                Text("朗读保障")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            config.autoFallbackToSystem.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text("断网回退")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer(minLength: 4)
+                            Text(config.autoFallbackToSystem ? "开" : "关")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(config.autoFallbackToSystem ? palette.accent : palette.inkMuted)
+                        }
+                        .frame(minHeight: 34)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().opacity(0.28)
+
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            config.dualVoiceEnabled.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text("双声线")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer(minLength: 4)
+                            Text(config.dualVoiceEnabled ? "开" : "关")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(config.dualVoiceEnabled ? palette.accent : palette.inkMuted)
+                        }
+                        .frame(minHeight: 34)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
+            .groupedStudyCard(palette)
+        }
+    }
+
+    private func statusBanner(_ msg: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(testSucceeded ? palette.accent : palette.destructiveInk)
+                .padding(.top, 2)
+            Text(msg)
+                .font(.caption)
+                .foregroundStyle(palette.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(AppMotion.snappy) { testStatusMessage = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.inkMuted)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .groupedStudyCard(palette)
+    }
+
+    // MARK: - Grouped 4-Engine Directory
+
+    private var engineDirectorySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("选择语音引擎")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.leading, 6)
+
+            VStack(spacing: 0) {
+                ForEach(Array(TTSEngineKind.allCases.enumerated()), id: \.element.id) { idx, kind in
+                    if idx > 0 {
+                        Divider().opacity(0.28).padding(.leading, 56)
+                    }
+                    engineDirectoryRow(for: kind)
+                }
+            }
+            .groupedStudyCard(palette)
+
+            Text("轻点左侧圆点切换当前启用引擎；点右侧条目进入专属配置页，浏览不会重置正在使用的接口。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+                .padding(.horizontal, 6)
+        }
+    }
+
+    private func engineDirectoryRow(for kind: TTSEngineKind) -> some View {
+        let isActive = (config.activeEngine == kind)
+        let summary = engineSummary(for: kind)
+
+        return HStack(spacing: 4) {
+            // Left: Explicit radio activation button (44×44 hit target)
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(AppMotion.snappy) {
+                    config.activeEngine = kind
+                    testStatusMessage = nil
+                }
+                player.applyEngineSettingsChange()
+            } label: {
+                Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 21, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? palette.accent : palette.inkMuted.opacity(0.75))
+                    .frame(width: 44, height: 56)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("启用\(kind.displayName)")
+
+            // Right: Drill-down to dedicated Level-2 config page without changing activeEngine
+            NavigationLink {
+                TTSEngineDetailSubpage(engine: kind)
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(engineTitle(for: kind))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.settingsTitleColor)
+                            .lineLimit(1)
+                        Text(engineSubtitle(for: kind))
+                            .font(.caption)
+                            .foregroundStyle(palette.settingsSubtitleColor)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Text(summary)
+                        .font(.caption.weight(isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? palette.accent : palette.settingsSubtitleColor)
+                        .lineLimit(1)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.settingsSubtitleColor.opacity(0.7))
+                }
+                .padding(.trailing, 14)
+                .frame(minHeight: 62)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.99))
+        }
+        .padding(.leading, 4)
+    }
+
+    private func engineTitle(for kind: TTSEngineKind) -> String {
+        switch kind {
+        case .system: return "系统离线语音"
+        case .edgeTTS: return "微软 Edge 神经语音"
+        case .openAICompat: return "AI 语音接口"
+        case .customHTTP: return "自定义音频接口"
+        }
+    }
+
+    private func engineSubtitle(for kind: TTSEngineKind) -> String {
+        switch kind {
+        case .system: return "完全离线 · 零流量"
+        case .edgeTTS: return "免费免 Key · \(config.edgeVoices.count) 精选音色"
+        case .openAICompat: return "OpenAI / 硅基流动 / CosyVoice"
+        case .customHTTP: return "兼容 Legado httpTTS 模板"
+        }
+    }
+
+    private func engineSummary(for kind: TTSEngineKind) -> String {
+        switch kind {
+        case .system:
+            let name = player.selectedSystemVoiceName
+            return name == "系统默认中文" ? "默认中文" : name
+        case .edgeTTS:
+            if let preset = config.edgeVoices.first(where: { $0.id == config.edgeVoiceID }) {
+                return preset.displayName
+            }
+            return "默认"
+        case .openAICompat:
+            if config.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return "未配置"
+            }
+            let tail = config.openAIVoice.components(separatedBy: ":").last ?? config.openAIVoice
+            let clean = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? "已配置" : clean
+        case .customHTTP:
+            let count = config.savedCustomHTTPProfiles.count
+            if count > 0 {
+                return "已存 \(count) 个"
+            }
+            return config.customHTTP.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "未配置"
+                : "1 个草稿"
+        }
+    }
+
+    // MARK: - Grouped Quick Tools
+
+    private var quickToolsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("快捷工具")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.leading, 6)
+
+            VStack(spacing: 0) {
+                Toggle(isOn: Binding(
+                    get: { config.dualVoiceEnabled },
+                    set: { config.dualVoiceEnabled = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("双声线广播剧")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.settingsTitleColor)
+                        Text("旁白与引号对话自动分音色")
+                            .font(.caption)
+                            .foregroundStyle(palette.settingsSubtitleColor)
+                    }
+                }
+                .tint(palette.accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                Divider().opacity(0.28).padding(.leading, 14)
+
+                Button {
+                    showLegadoImportSheet = true
+                } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("一键导入 Legado httpTTS 接口")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.settingsTitleColor)
+                            Text("粘贴 JSON 或从文件批量导入，不覆盖已有接口")
+                                .font(.caption)
+                                .foregroundStyle(palette.settingsSubtitleColor)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.settingsSubtitleColor.opacity(0.7))
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 58)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.99))
+            }
+            .groupedStudyCard(palette)
+        }
+    }
+
+    private func runActiveEnginePreview() {
+        isTesting = true
+        testStatusMessage = nil
+        Task {
+            do {
+                let msg = try await player.previewActiveEngine()
+                testSucceeded = true
+                testStatusMessage = msg
+            } catch {
+                testSucceeded = false
+                testStatusMessage = error.localizedDescription
+            }
+            isTesting = false
+        }
+    }
+}
+
+// MARK: - Level 2: Dedicated Per-Engine Configuration Subpage
+
+struct TTSEngineDetailSubpage: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) var themeManager
+    @Environment(TTSPlayer.self) var player
+
+    let engine: TTSEngineKind
+
+    @State var isTesting = false
+    @State var testStatusMessage: String?
+    @State var testSucceeded = false
+    @State var isLoadingEdgeVoices = false
+    @State var edgeLoadMessage: String?
+    @State var showLegadoImportSheet = false
+    @State var showCustomEditorSheet = false
+    @State var customSaveFeedback: String?
+
+    var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    var config: TTSEngineConfigStore {
+        player.engineConfig
+    }
+
+    func activateThisEngine() {
+        if config.activeEngine != engine {
+            config.activeEngine = engine
+        }
+        player.applyEngineSettingsChange()
+    }
+
+    var body: some View {
+        AnyView(
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    AnyView(engineActionHeaderCard)
+
+                    switch engine {
                     case .system:
                         AnyView(systemVoiceSection)
                         AnyView(dualVoiceSection)
@@ -89,83 +475,35 @@ struct TTSEngineConfigView: View {
                         AnyView(customHTTPSection)
                     }
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 34)
             }
-            .studyCanvas(palette)
-            .navigationTitle("听书引擎与音色")
+            .groupedStudyCanvas(palette)
+            .navigationTitle(engine.displayName)
             .navigationBarTitleDisplayMode(.inline)
-            .hidesMainDock()
-            .onAppear {
-                if browsingEngine == nil {
-                    browsingEngine = config.activeEngine
-                }
-            }
             .onSubmit { config.flushCredentials() }
             .onDisappear { config.flushCredentials() }
+            .sheet(isPresented: $showLegadoImportSheet) {
+                LegadoHttpTTSImportSheet(palette: palette)
+            }
+            .sheet(isPresented: $showCustomEditorSheet) {
+                CustomHTTPEndpointEditorSheet(
+                    palette: palette,
+                    onSaved: { message in
+                        customSaveFeedback = message
+                        activateThisEngine()
+                    }
+                )
+            }
         )
     }
 
-    // MARK: - 4-Engine Segmented Selector
+    private var engineActionHeaderCard: some View {
+        let isActive = (config.activeEngine == engine)
 
-    private var enginePickerBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(TTSEngineKind.allCases) { kind in
-                    let isSelected = (displayedEngine == kind)
-                    let isActive = (config.activeEngine == kind)
-                    Button {
-                        if displayedEngine == .openAICompat && kind != .openAICompat {
-                            config.flushCredentials()
-                        }
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                            browsingEngine = kind
-                            testStatusMessage = nil
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            if isActive {
-                                Circle()
-                                    .fill(palette.accent)
-                                    .frame(width: 5.5, height: 5.5)
-                            }
-                            Text(kind.shortName)
-                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8.5)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(palette.cardSurface)
-                                    .shadow(color: palette.shelfShadow.opacity(0.55), radius: 4, y: 2)
-                                    .matchedGeometryEffect(id: "ttsEngineTab", in: engineNamespace)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(4)
-            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: 0.6)
-            )
-
-            Text("\(displayedEngine.displayName) · \(displayedEngine.tagline)")
-                .font(.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .padding(.horizontal, 4)
-        }
-    }
-
-    // MARK: - Preview & Fallback Card
-
-    private var testAndFallbackCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button {
                     runEnginePreview()
@@ -179,52 +517,48 @@ struct TTSEngineConfigView: View {
                             Image(systemName: "play.fill")
                                 .font(.caption.weight(.bold))
                         }
-                        Text(isTesting ? "合成试听中..." : (displayedEngine == config.activeEngine ? "试听当前音色" : "试听此引擎"))
+                        Text(isTesting ? "合成试听中..." : "试听此引擎")
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(palette.primaryButtonFg)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
+                    .padding(.horizontal, 15)
+                    .frame(minHeight: 38)
                     .background(palette.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(isTesting)
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                if displayedEngine != config.activeEngine {
+                if isActive {
+                    Label("当前使用中", systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 11)
+                        .frame(minHeight: 34)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                } else {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            activateDisplayedEngine(displayedEngine)
+                        withAnimation(AppMotion.snappy) {
+                            activateThisEngine()
                         }
                     } label: {
                         Text("设为当前引擎")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.accent)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .frame(minHeight: 34)
                             .background(palette.accent.opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                } else {
-                    Text(player.selectedVoiceDisplayName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
                 }
-            }
-
-            if displayedEngine != config.activeEngine {
-                Text("当前生效：\(player.selectedVoiceDisplayName)（切换标签预览不会重置正在使用的语音接口）")
-                    .font(.caption2)
-                    .foregroundStyle(palette.inkMuted)
             }
 
             if let msg = testStatusMessage {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(testSucceeded ? palette.accent : .orange)
+                        .foregroundStyle(testSucceeded ? palette.accent : palette.destructiveInk)
                     Text(msg)
                         .font(.caption)
                         .foregroundStyle(palette.inkPrimary)
@@ -236,8 +570,8 @@ struct TTSEngineConfigView: View {
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            if displayedEngine != .system {
-                Divider().opacity(0.35)
+            if engine != .system {
+                Divider().opacity(0.28)
                 Toggle(isOn: Binding(
                     get: { config.autoFallbackToSystem },
                     set: { config.autoFallbackToSystem = $0 }
@@ -255,7 +589,7 @@ struct TTSEngineConfigView: View {
             }
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .groupedStudyCard(palette)
     }
 
     // MARK: - 1. System Offline Voices
@@ -272,11 +606,11 @@ struct TTSEngineConfigView: View {
                     isSelected: player.selectedVoiceIdentifier.isEmpty
                 ) {
                     player.selectedVoiceIdentifier = ""
-                    activateDisplayedEngine(.system)
+                    activateThisEngine()
                 }
 
                 ForEach(player.availableVoices) { voice in
-                    Divider().opacity(0.3).padding(.leading, 14)
+                    Divider().opacity(0.28).padding(.leading, 14)
                     systemVoiceRow(
                         title: voice.name,
                         subtitle: voice.language,
@@ -284,11 +618,11 @@ struct TTSEngineConfigView: View {
                         isSelected: player.selectedVoiceIdentifier == voice.id
                     ) {
                         player.selectedVoiceIdentifier = voice.id
-                        activateDisplayedEngine(.system)
+                        activateThisEngine()
                     }
                 }
             }
-            .studyCard(palette, cornerRadius: 18)
+            .groupedStudyCard(palette)
 
             Text("提示：可在 iOS「设置 → 辅助功能 → 朗读内容 → 声音 → 中文」中免费下载「增强 / 高级」离线语音包。")
                 .font(.caption)
@@ -335,17 +669,17 @@ struct TTSEngineConfigView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
+            .frame(minHeight: 50)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-
     func sectionTitle(_ text: String) -> some View {
         Text(text)
-            .font(.bookSerif(size: 15.5, weight: .semibold))
+            .font(.caption.weight(.semibold))
             .foregroundStyle(palette.inkSecondary)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
     }
 
     func labeledField(
@@ -368,10 +702,10 @@ struct TTSEngineConfigView: View {
         }
     }
 
-    private func runEnginePreview() {
+    func runEnginePreview() {
         isTesting = true
         testStatusMessage = nil
-        let targetEngine = displayedEngine
+        let targetEngine = engine
         Task {
             do {
                 let msg = try await player.previewActiveEngine(engineOverride: targetEngine)
@@ -382,32 +716,6 @@ struct TTSEngineConfigView: View {
                 testStatusMessage = error.localizedDescription
             }
             isTesting = false
-        }
-    }
-
-    func importCustomHTTPFromFile() {
-        SystemFilePicker.present(contentTypes: [.json, .plainText, .data], allowsMultipleSelection: true) { urls in
-            guard !urls.isEmpty else { return }
-            var totalImported = 0
-            var lastRaw = ""
-            for url in urls {
-                guard let data = try? Data(contentsOf: url),
-                      let raw = String(data: data, encoding: .utf8) else {
-                    continue
-                }
-                lastRaw = raw
-                totalImported += config.importLegadoHttpTTSProfiles(raw).count
-            }
-            if !lastRaw.isEmpty {
-                legadoImportText = lastRaw
-            }
-            if totalImported == 0 {
-                legadoImportFeedback = "所选文件内未发现有效的 httpTTS 配置"
-            } else {
-                legadoImportFeedback = "已从 \(urls.count) 个文件导入并保存 \(totalImported) 个接口"
-                customSaveFeedback = nil
-                player.applyEngineSettingsChange()
-            }
         }
     }
 

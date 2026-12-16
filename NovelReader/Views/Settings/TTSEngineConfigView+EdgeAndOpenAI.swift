@@ -1,6 +1,6 @@
 import SwiftUI
 
-extension TTSEngineConfigView {
+extension TTSEngineDetailSubpage {
     // MARK: - 2. Microsoft Edge TTS Neural Voices
 
     var edgeTTSSection: some View {
@@ -39,7 +39,7 @@ extension TTSEngineConfigView {
                     let selected = (config.edgeVoiceID == voice.id)
                     Button {
                         config.edgeVoiceID = voice.id
-                        activateDisplayedEngine(.edgeTTS)
+                        activateThisEngine()
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
@@ -160,7 +160,7 @@ extension TTSEngineConfigView {
                                 let picked = config.openAIVoice == v
                                 Button {
                                     config.openAIVoice = v
-                                    activateDisplayedEngine(.openAICompat)
+                                    activateThisEngine()
                                 } label: {
                                     Text(short)
                                         .font(.caption2.monospaced().weight(.medium))
@@ -289,7 +289,7 @@ extension TTSEngineConfigView {
 
     /// One flat list per engine: an empty id means "same as narration", which is always offered.
     private var dialogueVoiceChoices: [DialogueVoiceChoice] {
-        switch displayedEngine {
+        switch engine {
         case .system:
             var choices = [DialogueVoiceChoice(id: "", title: "跟随旁白音色", badge: nil)]
             choices.append(contentsOf: player.availableVoices.map {
@@ -318,7 +318,7 @@ extension TTSEngineConfigView {
     }
 
     private var dialogueVoiceIdentifier: String {
-        switch displayedEngine {
+        switch engine {
         case .system: return config.systemDialogueVoiceID
         case .edgeTTS: return config.edgeDialogueVoiceID
         case .openAICompat: return config.openAIDialogueVoice
@@ -327,7 +327,7 @@ extension TTSEngineConfigView {
     }
 
     private func setDialogueVoice(_ id: String) {
-        switch displayedEngine {
+        switch engine {
         case .system: config.systemDialogueVoiceID = id
         case .edgeTTS: config.edgeDialogueVoiceID = id
         case .openAICompat: config.openAIDialogueVoice = id

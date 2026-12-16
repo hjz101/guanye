@@ -200,25 +200,6 @@ extension ReaderView {
             .onTapGesture {
                 toggleOrDismissHUD()
             }
-            // Soft top & bottom edge-fade veils keep scrolling prose from colliding harshly with corner theme artwork.
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [paperBg.opacity(0.92), paperBg.opacity(0)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 24)
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                LinearGradient(
-                    colors: [paperBg.opacity(0), paperBg.opacity(0.90)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 28)
-                .allowsHitTesting(false)
-            }
             .overlay(alignment: .bottomTrailing) {
                 if teleprompter.isActive {
                     TeleprompterControlPill(scroller: teleprompter, palette: palette) {

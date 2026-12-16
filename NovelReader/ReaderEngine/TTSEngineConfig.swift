@@ -241,8 +241,12 @@ final class TTSEngineConfigStore {
     }
 
     var snapshot: TTSEngineConfigSnapshot {
+        snapshot(forEngine: nil)
+    }
+
+    func snapshot(forEngine engineOverride: TTSEngineKind?) -> TTSEngineConfigSnapshot {
         TTSEngineConfigSnapshot(
-            activeEngine: activeEngine,
+            activeEngine: engineOverride ?? activeEngine,
             edgeVoiceID: edgeVoiceID,
             openAIBaseURL: openAIBaseURL,
             openAIAPIKey: openAIAPIKey,
@@ -260,8 +264,8 @@ final class TTSEngineConfigStore {
         )
     }
 
-    var activeVoiceShortLabel: String {
-        switch activeEngine {
+    func voiceShortLabel(for engine: TTSEngineKind) -> String {
+        switch engine {
         case .system:
             return "系统"
         case .edgeTTS:
@@ -277,6 +281,10 @@ final class TTSEngineConfigStore {
             let name = customHTTP.name.trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? "自定义接口" : name
         }
+    }
+
+    var activeVoiceShortLabel: String {
+        voiceShortLabel(for: activeEngine)
     }
 
     func applyOpenAIPreset(_ preset: OpenAITTSPreset) {

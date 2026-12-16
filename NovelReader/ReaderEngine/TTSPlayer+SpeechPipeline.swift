@@ -5,14 +5,17 @@ import SwiftData
 extension TTSPlayer {
     /// Uses its own synthesizer and waits for preview completion so cancellation owns
     /// the entire preview lifetime, including already-buffered remote audio.
-    func previewActiveEngine(sampleText: String = "你好，这是观页书房的语音试听效果，祝你阅读愉快。") async throws -> String {
+    func previewActiveEngine(
+        sampleText: String = "你好，这是观页书房的语音试听效果，祝你阅读愉快。",
+        engineOverride: TTSEngineKind? = nil
+    ) async throws -> String {
         guard !isPrivacyLocked else { throw CancellationError() }
         finishPreview(result: .failure(CancellationError()), restorePlayback: false)
         let token = UUID()
         previewToken = token
         suspendMainOutput()
         let startTime = environment.now()
-        let snapshot = engineConfig.snapshot
+        let snapshot = engineConfig.snapshot(forEngine: engineOverride)
         do {
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()

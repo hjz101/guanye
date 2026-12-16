@@ -124,7 +124,7 @@ extension TTSEngineConfigView {
                                         customSaveFeedback = nil
                                         testStatusMessage = nil
                                     }
-                                    player.applyEngineSettingsChange()
+                                    activateDisplayedEngine(.customHTTP)
                                 } label: {
                                     HStack(spacing: 10) {
                                         VStack(alignment: .leading, spacing: 3) {
@@ -348,7 +348,7 @@ extension TTSEngineConfigView {
                             customSaveFeedback = res.isNew
                                 ? "已保存新接口「\(res.profile.name)」"
                                 : "已更新接口「\(res.profile.name)」"
-                            player.applyEngineSettingsChange()
+                            activateDisplayedEngine(.customHTTP)
                         } else {
                             customSaveIsError = true
                             customSaveFeedback = "请先填写 URL 模板后再保存"

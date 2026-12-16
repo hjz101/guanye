@@ -12,6 +12,7 @@ struct TTSEngineConfigView: View {
 
     var isSheet: Bool = false
 
+    @State var browsingEngine: TTSEngineKind?
     @State var isTesting = false
     @State var testStatusMessage: String?
     @State private var testSucceeded = false
@@ -31,6 +32,19 @@ struct TTSEngineConfigView: View {
 
     var config: TTSEngineConfigStore {
         player.engineConfig
+    }
+
+    /// Separate browsing tab so inspecting System/Edge/AI/Custom never resets `config.activeEngine`.
+    var displayedEngine: TTSEngineKind {
+        browsingEngine ?? config.activeEngine
+    }
+
+    func activateDisplayedEngine(_ kind: TTSEngineKind) {
+        if config.activeEngine != kind {
+            config.activeEngine = kind
+        }
+        browsingEngine = kind
+        player.applyEngineSettingsChange()
     }
 
     var body: some View {
@@ -61,7 +75,7 @@ struct TTSEngineConfigView: View {
                     AnyView(enginePickerBar)
                     AnyView(testAndFallbackCard)
 
-                    switch config.activeEngine {
+                    switch displayedEngine {
                     case .system:
                         AnyView(systemVoiceSection)
                         AnyView(dualVoiceSection)
@@ -83,6 +97,11 @@ struct TTSEngineConfigView: View {
             .navigationTitle("听书引擎与音色")
             .navigationBarTitleDisplayMode(.inline)
             .hidesMainDock()
+            .onAppear {
+                if browsingEngine == nil {
+                    browsingEngine = config.activeEngine
+                }
+            }
             .onSubmit { config.flushCredentials() }
             .onDisappear { config.flushCredentials() }
         )
@@ -94,27 +113,37 @@ struct TTSEngineConfigView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 ForEach(TTSEngineKind.allCases) { kind in
-                    let isSelected = (config.activeEngine == kind)
+                    let isSelected = (displayedEngine == kind)
+                    let isActive = (config.activeEngine == kind)
                     Button {
+                        if displayedEngine == .openAICompat && kind != .openAICompat {
+                            config.flushCredentials()
+                        }
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                            config.activeEngine = kind
+                            browsingEngine = kind
                             testStatusMessage = nil
                         }
-                        player.applyEngineSettingsChange()
                     } label: {
-                        Text(kind.shortName)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8.5)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(palette.cardSurface)
-                                        .shadow(color: palette.shelfShadow.opacity(0.55), radius: 4, y: 2)
-                                        .matchedGeometryEffect(id: "ttsEngineTab", in: engineNamespace)
-                                }
+                        HStack(spacing: 4) {
+                            if isActive {
+                                Circle()
+                                    .fill(palette.accent)
+                                    .frame(width: 5.5, height: 5.5)
                             }
+                            Text(kind.shortName)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8.5)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(palette.cardSurface)
+                                    .shadow(color: palette.shelfShadow.opacity(0.55), radius: 4, y: 2)
+                                    .matchedGeometryEffect(id: "ttsEngineTab", in: engineNamespace)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                 }
@@ -126,7 +155,7 @@ struct TTSEngineConfigView: View {
                     .strokeBorder(palette.cardBorder, lineWidth: 0.6)
             )
 
-            Text("\(config.activeEngine.displayName) · \(config.activeEngine.tagline)")
+            Text("\(displayedEngine.displayName) · \(displayedEngine.tagline)")
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .padding(.horizontal, 4)
@@ -150,7 +179,7 @@ struct TTSEngineConfigView: View {
                             Image(systemName: "play.fill")
                                 .font(.caption.weight(.bold))
                         }
-                        Text(isTesting ? "合成试听中..." : "试听当前音色")
+                        Text(isTesting ? "合成试听中..." : (displayedEngine == config.activeEngine ? "试听当前音色" : "试听此引擎"))
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(palette.primaryButtonFg)
@@ -163,10 +192,32 @@ struct TTSEngineConfigView: View {
 
                 Spacer()
 
-                Text(player.selectedVoiceDisplayName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
+                if displayedEngine != config.activeEngine {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            activateDisplayedEngine(displayedEngine)
+                        }
+                    } label: {
+                        Text("设为当前引擎")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(player.selectedVoiceDisplayName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            if displayedEngine != config.activeEngine {
+                Text("当前生效：\(player.selectedVoiceDisplayName)（切换标签预览不会重置正在使用的语音接口）")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
             }
 
             if let msg = testStatusMessage {
@@ -185,7 +236,7 @@ struct TTSEngineConfigView: View {
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            if config.activeEngine != .system {
+            if displayedEngine != .system {
                 Divider().opacity(0.35)
                 Toggle(isOn: Binding(
                     get: { config.autoFallbackToSystem },
@@ -221,6 +272,7 @@ struct TTSEngineConfigView: View {
                     isSelected: player.selectedVoiceIdentifier.isEmpty
                 ) {
                     player.selectedVoiceIdentifier = ""
+                    activateDisplayedEngine(.system)
                 }
 
                 ForEach(player.availableVoices) { voice in
@@ -232,6 +284,7 @@ struct TTSEngineConfigView: View {
                         isSelected: player.selectedVoiceIdentifier == voice.id
                     ) {
                         player.selectedVoiceIdentifier = voice.id
+                        activateDisplayedEngine(.system)
                     }
                 }
             }
@@ -318,9 +371,10 @@ struct TTSEngineConfigView: View {
     private func runEnginePreview() {
         isTesting = true
         testStatusMessage = nil
+        let targetEngine = displayedEngine
         Task {
             do {
-                let msg = try await player.previewActiveEngine()
+                let msg = try await player.previewActiveEngine(engineOverride: targetEngine)
                 testSucceeded = true
                 testStatusMessage = msg
             } catch {

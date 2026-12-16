@@ -39,7 +39,7 @@ extension TTSEngineConfigView {
                     let selected = (config.edgeVoiceID == voice.id)
                     Button {
                         config.edgeVoiceID = voice.id
-                        player.applyEngineSettingsChange()
+                        activateDisplayedEngine(.edgeTTS)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
@@ -95,7 +95,9 @@ extension TTSEngineConfigView {
                         let isActive = config.openAIBaseURL == preset.baseURL && config.openAIModel == preset.model
                         Button {
                             config.applyOpenAIPreset(preset)
-                            player.applyEngineSettingsChange()
+                            if config.activeEngine == .openAICompat {
+                                player.applyEngineSettingsChange()
+                            }
                         } label: {
                             Text(preset.title)
                                 .font(.caption.weight(.semibold))
@@ -158,7 +160,7 @@ extension TTSEngineConfigView {
                                 let picked = config.openAIVoice == v
                                 Button {
                                     config.openAIVoice = v
-                                    player.applyEngineSettingsChange()
+                                    activateDisplayedEngine(.openAICompat)
                                 } label: {
                                     Text(short)
                                         .font(.caption2.monospaced().weight(.medium))
@@ -287,7 +289,7 @@ extension TTSEngineConfigView {
 
     /// One flat list per engine: an empty id means "same as narration", which is always offered.
     private var dialogueVoiceChoices: [DialogueVoiceChoice] {
-        switch config.activeEngine {
+        switch displayedEngine {
         case .system:
             var choices = [DialogueVoiceChoice(id: "", title: "跟随旁白音色", badge: nil)]
             choices.append(contentsOf: player.availableVoices.map {
@@ -316,7 +318,7 @@ extension TTSEngineConfigView {
     }
 
     private var dialogueVoiceIdentifier: String {
-        switch config.activeEngine {
+        switch displayedEngine {
         case .system: return config.systemDialogueVoiceID
         case .edgeTTS: return config.edgeDialogueVoiceID
         case .openAICompat: return config.openAIDialogueVoice
@@ -325,7 +327,7 @@ extension TTSEngineConfigView {
     }
 
     private func setDialogueVoice(_ id: String) {
-        switch config.activeEngine {
+        switch displayedEngine {
         case .system: config.systemDialogueVoiceID = id
         case .edgeTTS: config.edgeDialogueVoiceID = id
         case .openAICompat: config.openAIDialogueVoice = id

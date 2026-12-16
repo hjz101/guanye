@@ -529,7 +529,8 @@ struct SettingsView: View {
                     title: "章节缓存",
                     badge: settings.chapterPreloadBadgeText,
                     accentBadge: settings.chapterPreloadCount > 0,
-                    trailingIcon: "chevron.up.chevron.down"
+                    trailingIcon: "chevron.up.chevron.down",
+                    insideMenu: true
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
@@ -803,6 +804,7 @@ private struct SettingsCompactRow: View {
     var accentBadge: Bool = false
     var destructiveBadge: Bool = false
     var trailingIcon: String = "chevron.right"
+    var insideMenu: Bool = false
 
     init(
         palette: AppSkinPalette,
@@ -811,7 +813,8 @@ private struct SettingsCompactRow: View {
         badge: String? = nil,
         accentBadge: Bool = false,
         destructiveBadge: Bool = false,
-        trailingIcon: String = "chevron.right"
+        trailingIcon: String = "chevron.right",
+        insideMenu: Bool = false
     ) {
         self.palette = palette
         self.icon = slot.defaultSymbol
@@ -821,6 +824,7 @@ private struct SettingsCompactRow: View {
         self.accentBadge = accentBadge
         self.destructiveBadge = destructiveBadge
         self.trailingIcon = trailingIcon
+        self.insideMenu = insideMenu
     }
 
     init(
@@ -830,7 +834,8 @@ private struct SettingsCompactRow: View {
         badge: String? = nil,
         accentBadge: Bool = false,
         destructiveBadge: Bool = false,
-        trailingIcon: String = "chevron.right"
+        trailingIcon: String = "chevron.right",
+        insideMenu: Bool = false
     ) {
         self.palette = palette
         self.icon = systemImage
@@ -840,12 +845,13 @@ private struct SettingsCompactRow: View {
         self.accentBadge = accentBadge
         self.destructiveBadge = destructiveBadge
         self.trailingIcon = trailingIcon
+        self.insideMenu = insideMenu
     }
 
     var body: some View {
         HStack(spacing: 12) {
             if let iconSlot {
-                SettingsThemedIconBadge(slot: iconSlot, palette: palette)
+                SettingsThemedIconBadge(slot: iconSlot, palette: palette, insideMenu: insideMenu)
             } else {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))

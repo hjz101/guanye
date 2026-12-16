@@ -410,6 +410,9 @@ struct SettingsThemedIconBadge: View {
     let slot: ThemeIconSlot
     let palette: AppSkinPalette
     var explicitPack: ThemePack? = nil
+    /// Inside SwiftUI `Menu` labels on iOS 26+, native `.glassEffect` gets lifted to the full Menu bounds
+    /// and floats as an empty centered circle. Use a local frosted circle in that context.
+    var insideMenu: Bool = false
 
     private var activePack: ThemePack {
         explicitPack ?? themeManager.effectivePack(for: colorScheme)
@@ -443,11 +446,28 @@ struct SettingsThemedIconBadge: View {
                         .frame(width: 30, height: 30)
                         .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 case .glassCircle:
-                    Image(systemName: symbolName)
+                    let icon = Image(systemName: symbolName)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(palette.accent)
                         .frame(width: 30, height: 30)
-                        .liquidGlassSurface(palette, in: Circle())
+                    if insideMenu {
+                        icon
+                            .background {
+                                Circle()
+                                    .fill(.ultraThinMaterial)
+                                    .overlay {
+                                        Circle().fill(palette.cardSurface.opacity(0.32))
+                                    }
+                            }
+                            .overlay(
+                                Circle().strokeBorder(
+                                    palette.isDarkAppearance ? Color.white.opacity(0.18) : Color.white.opacity(0.75),
+                                    lineWidth: 0.75
+                                )
+                            )
+                    } else {
+                        icon.liquidGlassSurface(palette, in: Circle())
+                    }
                 case .outline:
                     Image(systemName: symbolName)
                         .font(.system(size: 14, weight: .semibold))

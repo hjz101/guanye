@@ -108,7 +108,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
             store: store,
             session: session,
             sourceKey: source.bookSourceUrl,
-            enabledCookieJar: source.enabledCookieJar
+            enabledCookieJar: source.enabledCookieJar,
+            concurrentRate: source.concurrentRate
         )
 
         let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
@@ -281,7 +282,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
             store: store,
             session: session,
             sourceKey: source.bookSourceUrl,
-            enabledCookieJar: source.enabledCookieJar
+            enabledCookieJar: source.enabledCookieJar,
+            concurrentRate: source.concurrentRate
         )
 
         guard let rule = Self.effectiveExploreRule(explore: source.ruleExplore, search: source.ruleSearch) else {
@@ -375,7 +377,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 store: store,
                 session: session,
                 sourceKey: source.bookSourceUrl,
-                enabledCookieJar: source.enabledCookieJar
+                enabledCookieJar: source.enabledCookieJar,
+                concurrentRate: source.concurrentRate
             )
             let infoEngine = LegadoRuleEngine(config: LegadoJSContextConfig(
                 source: source,
@@ -428,7 +431,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 store: store,
                 session: session,
                 sourceKey: source.bookSourceUrl,
-                enabledCookieJar: source.enabledCookieJar
+                enabledCookieJar: source.enabledCookieJar,
+                concurrentRate: source.concurrentRate
             )
             htmlBody = tocResp.body
             finalURL = tocResp.finalURL
@@ -515,7 +519,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
                                 store: capturedStore,
                                 session: capturedSession,
                                 sourceKey: capturedSource.bookSourceUrl,
-                                enabledCookieJar: capturedSource.enabledCookieJar
+                                enabledCookieJar: capturedSource.enabledCookieJar,
+                                concurrentRate: capturedSource.concurrentRate
                             )
                         } catch {
                             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
@@ -692,7 +697,10 @@ struct LegadoProvider: BookContentProvider, Sendable {
             store: store,
             session: session,
             sourceKey: source.bookSourceUrl,
-            enabledCookieJar: source.enabledCookieJar
+            enabledCookieJar: source.enabledCookieJar,
+            concurrentRate: source.concurrentRate,
+            forceWebView: ruleContent.webView == true,
+            overrideWebJs: ruleContent.webJs
         )
 
         let bookSnapshot = LegadoJSBookSnapshot(
@@ -753,7 +761,10 @@ struct LegadoProvider: BookContentProvider, Sendable {
                         store: store,
                         session: session,
                         sourceKey: source.bookSourceUrl,
-                        enabledCookieJar: source.enabledCookieJar
+                        enabledCookieJar: source.enabledCookieJar,
+                        concurrentRate: source.concurrentRate,
+                        forceWebView: ruleContent.webView == true,
+                        overrideWebJs: ruleContent.webJs
                     )
                 } catch {
                     if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }

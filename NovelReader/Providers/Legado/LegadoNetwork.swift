@@ -37,6 +37,27 @@ enum LegadoNetwork {
         let body: String?
         let charset: String?
         let headers: [String: String]?
+        let webView: Bool
+        let webJs: String?
+        let webViewDelayTime: Int?
+
+        init(
+            method: String? = nil,
+            body: String? = nil,
+            charset: String? = nil,
+            headers: [String: String]? = nil,
+            webView: Bool = false,
+            webJs: String? = nil,
+            webViewDelayTime: Int? = nil
+        ) {
+            self.method = method
+            self.body = body
+            self.charset = charset
+            self.headers = headers
+            self.webView = webView
+            self.webJs = webJs
+            self.webViewDelayTime = webViewDelayTime
+        }
     }
 
     static func fetch(
@@ -48,7 +69,10 @@ enum LegadoNetwork {
         store: LegadoRuntimeStore = .shared,
         session: URLSession = LegadoNetwork.session,
         sourceKey: String,
-        enabledCookieJar: Bool
+        enabledCookieJar: Bool,
+        concurrentRate: String? = nil,
+        forceWebView: Bool = false,
+        overrideWebJs: String? = nil
     ) async throws -> LegadoHTTPResponse {
         try Task.checkCancellation()
         let (rawURL, option) = parseURLSpec(urlSpec)
@@ -58,6 +82,8 @@ enum LegadoNetwork {
             let hexPayload = decodeDataURLToHex(rawURL)
             return LegadoHTTPResponse(finalURL: rawURL, body: hexPayload, statusCode: 200, headers: [:])
         }
+
+        try await LegadoConcurrentRateLimiter.shared.waitIfNeeded(sourceKey: sourceKey, concurrentRate: concurrentRate)
 
         let prepared = try buildURLRequest(
             rawURL: rawURL,
@@ -71,6 +97,17 @@ enum LegadoNetwork {
             enabledCookieJar: enabledCookieJar
         )
         let request = prepared.request
+        if forceWebView || option?.webView == true {
+            let js = overrideWebJs ?? option?.webJs
+            return try await LegadoBackstageWebView.fetch(
+                request: request,
+                webJs: js,
+                delayMs: option?.webViewDelayTime ?? 0,
+                sourceKey: sourceKey,
+                enabledCookieJar: enabledCookieJar,
+                store: store
+            )
+        }
         let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
         let (data, response) = try await ProviderRequestLifetime.data(for: request, session: session, delegate: delegate)
         if data.count > maxResponseBytes {
@@ -110,7 +147,8 @@ enum LegadoNetwork {
         store: LegadoRuntimeStore = .shared,
         session: URLSession = LegadoNetwork.session,
         sourceKey: String,
-        enabledCookieJar: Bool
+        enabledCookieJar: Bool,
+        concurrentRate: String? = nil
     ) throws -> LegadoHTTPResponse {
         let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 45)
         try execution.check()
@@ -120,6 +158,8 @@ enum LegadoNetwork {
             let hexPayload = decodeDataURLToHex(rawURL)
             return LegadoHTTPResponse(finalURL: rawURL, body: hexPayload, statusCode: 200, headers: [:])
         }
+
+        try LegadoConcurrentRateLimiter.shared.waitIfNeededSync(sourceKey: sourceKey, concurrentRate: concurrentRate)
 
         let prepared = try buildURLRequest(
             rawURL: rawURL,
@@ -134,6 +174,39 @@ enum LegadoNetwork {
         )
         var request = prepared.request
         request.timeoutInterval = min(request.timeoutInterval, execution.remaining)
+
+        if option?.webView == true && !Thread.isMainThread {
+            final class WebViewSyncBox: @unchecked Sendable {
+                var response: LegadoHTTPResponse?
+                var error: Error?
+            }
+            let box = WebViewSyncBox()
+            let semaphore = DispatchSemaphore(value: 0)
+            let reqCopy = request
+            let webJs = option?.webJs
+            let delayMs = option?.webViewDelayTime ?? 0
+            let timeout = max(5.0, min(execution.remaining, 20.0))
+            Task { @MainActor in
+                do {
+                    box.response = try await LegadoBackstageWebView.fetch(
+                        request: reqCopy,
+                        webJs: webJs,
+                        delayMs: delayMs,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: enabledCookieJar,
+                        store: store,
+                        timeoutSeconds: timeout
+                    )
+                } catch {
+                    box.error = error
+                }
+                semaphore.signal()
+            }
+            try execution.wait(semaphore, maximum: 25)
+            if let err = box.error { throw err }
+            if let resp = box.response { return resp }
+            throw BookProviderError.networkError("后台 WebView 未返回响应")
+        }
 
         final class SyncResultBox: @unchecked Sendable {
             var data: Data?
@@ -385,8 +458,20 @@ enum LegadoNetwork {
                           let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
                     headersMap = hDict.mapValues { "\($0)" }
                 }
+                let webViewFlag: Bool = {
+                    if let b = json["webView"] as? Bool { return b }
+                    if let i = json["webView"] as? Int { return i != 0 }
+                    if let s = json["webView"] as? String { return s.lowercased() == "true" || s == "1" }
+                    return false
+                }()
+                let webJs = json["webJs"] as? String
+                let webViewDelayTime: Int? = {
+                    if let i = json["webViewDelayTime"] as? Int { return i }
+                    if let s = json["webViewDelayTime"] as? String { return Int(s) }
+                    return nil
+                }()
                 let urlPart = String(trimmed[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
-                return (urlPart, RequestOption(method: method, body: bodyStr, charset: charset, headers: headersMap))
+                return (urlPart, RequestOption(method: method, body: bodyStr, charset: charset, headers: headersMap, webView: webViewFlag, webJs: webJs, webViewDelayTime: webViewDelayTime))
             }
             let nextStart = trimmed.index(after: idx)
             candidateIndex = trimmed.range(of: ",{", range: nextStart..<trimmed.endIndex)?.lowerBound

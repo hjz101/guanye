@@ -50,7 +50,8 @@ extension LegadoJSSandbox {
                         store: config.store,
                         session: config.session,
                         sourceKey: sourceKey,
-                        enabledCookieJar: config.source?.enabledCookieJar ?? false
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false,
+                        concurrentRate: config.source?.concurrentRate
                     )
                     return resp.body
                 } catch {
@@ -70,7 +71,8 @@ extension LegadoJSSandbox {
                         store: config.store,
                         session: config.session,
                         sourceKey: sourceKey,
-                        enabledCookieJar: config.source?.enabledCookieJar ?? false
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false,
+                        concurrentRate: config.source?.concurrentRate
                     )
                     let bodyFn: @convention(block) () -> String = { resp.body }
                     let urlFn: @convention(block) () -> String = { resp.finalURL }
@@ -339,6 +341,35 @@ extension LegadoJSSandbox {
                 let urlFn: @convention(block) () -> String = { result.url }
                 return ["body": bodyFn, "url": urlFn]
             }
+            let getVerificationCodeFn: @convention(block) (String) -> String = { imageUrl in
+                let trimmed = imageUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, !Thread.isMainThread else { return "" }
+                let box = LegadoVerificationWait()
+                let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 180)
+                let srcName = config.source?.bookSourceName ?? ""
+                let cookieJar = config.source?.enabledCookieJar ?? false
+                Task { @MainActor in
+                    guard !box.isComplete, (try? execution.check()) != nil else { return }
+                    LegadoUIBridge.shared.requestVerificationCode(
+                        requestID: box.requestID,
+                        imageURL: trimmed,
+                        sourceName: srcName,
+                        sourceKey: sourceKey,
+                        baseUrl: config.baseUrl,
+                        sourceHeaderJSON: sourceHeader,
+                        enabledCookieJar: cookieJar,
+                        store: config.store
+                    ) { code in
+                        box.complete(code)
+                    }
+                }
+                do { try execution.wait(box.semaphore, maximum: 180) }
+                catch {
+                    box.complete("")
+                    Task { @MainActor in LegadoUIBridge.shared.cancelVerificationRequest(box.requestID) }
+                }
+                return box.value
+            }
             let noopFn: @convention(block) () -> Void = {}
             let suppressRefreshBridge = config.suppressExploreRefreshBridge
             let refreshExploreFn: @convention(block) () -> Void = {
@@ -491,6 +522,7 @@ extension LegadoJSSandbox {
                 "showReadingBrowser": startBrowserFn,
                 "showBrowser": showBrowserFn,
                 "startBrowserAwait": startBrowserAwaitFn,
+                "getVerificationCode": getVerificationCodeFn,
                 "refreshExplore": refreshExploreFn,
                 "reLoginView": reLoginViewFn,
                 "refreshContent": noopFn,

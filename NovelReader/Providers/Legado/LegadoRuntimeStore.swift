@@ -496,6 +496,7 @@ final class LegadoUIBridge {
     var suppressExploreCacheInvalidationCount: Int = 0
     var recentLogs: [String] = []
     var activeBrowserRequest: LegadoBrowserRequest?
+    var activeVerificationRequest: LegadoVerificationCodeRequest?
     private(set) var exploreRefreshTokens: [String: UUID] = [:]
     private(set) var loginRefreshTokens: [String: UUID] = [:]
 
@@ -515,6 +516,8 @@ final class LegadoUIBridge {
     private var toastDismissTask: Task<Void, Never>?
     private var browserCompletion: ((LegadoBrowserResult) -> Void)?
     private var activeBrowserRequestID: UUID?
+    private var verificationCompletion: ((String) -> Void)?
+    private var activeVerificationRequestID: UUID?
 
     func showToast(_ message: String, long: Bool = false) {
         let cleaned = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -587,5 +590,47 @@ final class LegadoUIBridge {
         activeBrowserRequestID = nil
         activeBrowserRequest = nil
         cb?(result)
+    }
+
+    @discardableResult
+    func requestVerificationCode(
+        requestID: UUID = UUID(),
+        imageURL: String,
+        sourceName: String,
+        sourceKey: String,
+        baseUrl: String,
+        sourceHeaderJSON: String?,
+        enabledCookieJar: Bool,
+        store: LegadoRuntimeStore = .shared,
+        onComplete: @escaping (String) -> Void
+    ) -> UUID {
+        let previousCompletion = verificationCompletion
+        verificationCompletion = onComplete
+        activeVerificationRequestID = requestID
+        activeVerificationRequest = LegadoVerificationCodeRequest(
+            id: requestID,
+            imageURL: imageURL,
+            sourceName: sourceName,
+            sourceKey: sourceKey,
+            baseUrl: baseUrl,
+            sourceHeaderJSON: sourceHeaderJSON,
+            enabledCookieJar: enabledCookieJar,
+            store: store
+        )
+        previousCompletion?("")
+        return requestID
+    }
+
+    func cancelVerificationRequest(_ requestID: UUID) {
+        finishVerification(requestID: requestID, code: "")
+    }
+
+    func finishVerification(requestID: UUID, code: String) {
+        guard activeVerificationRequestID == requestID else { return }
+        let cb = verificationCompletion
+        verificationCompletion = nil
+        activeVerificationRequestID = nil
+        activeVerificationRequest = nil
+        cb?(code)
     }
 }

@@ -238,6 +238,11 @@ struct MainTabView: View {
                     uiBridge.finishBrowser(requestID: req.id, result: result)
                 }
             }
+            .sheet(item: $uiBridge.activeVerificationRequest) { req in
+                LegadoVerificationCodeSheet(request: req, palette: palette) { code in
+                    uiBridge.finishVerification(requestID: req.id, code: code)
+                }
+            }
             .fullScreenCover(isPresented: $showAudioPlayer) {
                 AudiobookPlayerView {
                     let targetBook = ttsPlayer.activeBook

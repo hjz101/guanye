@@ -11,6 +11,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     var customOrder: Int?
     var enabled: Bool
     var enabledCookieJar: Bool
+    var concurrentRate: String?
     var header: String?
     var jsLib: String?
     var loginUrl: String?
@@ -70,7 +71,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType, customOrder
-        case enabled, enabledCookieJar, header, jsLib, loginUrl, loginUi
+        case enabled, enabledCookieJar, concurrentRate, header, jsLib, loginUrl, loginUi
         case searchUrl, exploreUrl, bookUrlPattern
         case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent
     }
@@ -84,6 +85,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         customOrder: Int? = nil,
         enabled: Bool = true,
         enabledCookieJar: Bool = false,
+        concurrentRate: String? = nil,
         header: String? = nil,
         jsLib: String? = nil,
         loginUrl: String? = nil,
@@ -105,6 +107,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.customOrder = customOrder
         self.enabled = enabled
         self.enabledCookieJar = enabledCookieJar
+        self.concurrentRate = concurrentRate
         self.header = header
         self.jsLib = jsLib
         self.loginUrl = loginUrl
@@ -129,6 +132,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.customOrder = Self.decodeLenientInt(c, forKey: .customOrder)
         self.enabled = Self.decodeLenientBool(c, forKey: .enabled) ?? true
         self.enabledCookieJar = Self.decodeLenientBool(c, forKey: .enabledCookieJar) ?? false
+        self.concurrentRate = try? c.decodeIfPresent(String.self, forKey: .concurrentRate)
         self.header = try? c.decodeIfPresent(String.self, forKey: .header)
         self.jsLib = try? c.decodeIfPresent(String.self, forKey: .jsLib)
         self.loginUrl = try? c.decodeIfPresent(String.self, forKey: .loginUrl)

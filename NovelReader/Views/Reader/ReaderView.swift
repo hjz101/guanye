@@ -767,7 +767,9 @@ struct ReaderView: View {
                     .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
                     .background(bgFill)
                     .clipped()
-                    .id(activeTurnMode.usesCustomInteractiveContainer ? "customInteractive" : activeTurnMode.rawValue)
+                    .id(activeTurnMode.usesCustomInteractiveContainer
+                        ? "customInteractive"
+                        : "\(activeTurnMode.rawValue)-\(hasWallpaper ? "wp" : "solid")")
                 }
                 .ignoresSafeArea()
             }

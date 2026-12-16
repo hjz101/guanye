@@ -110,6 +110,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     var transitionEpoch: UInt64 = 0
     var notifyOnCompletion: Bool = true
     var panRecognizer: UIPanGestureRecognizer?
+    var doubleTapRecognizer: UITapGestureRecognizer?
+    var didTriggerBookEndOnCurrentPan: Bool = false
+    var didCommitInstantPanTurn: Bool = false
 
     var isTransitioning: Bool { activeTransition != nil }
 
@@ -140,10 +143,12 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
-        // Single tap must wait for the double tap, otherwise the first tap turns the page before
-        // the word-selection gesture gets a chance to win.
+        doubleTap.delegate = self
+        // Single tap waits for double tap only where `gestureRecognizer(_:shouldReceive:)` accepts
+        // the touch (non-paging zones), eliminating ~280ms latency on paging taps.
         tap.require(toFail: doubleTap)
         view.addGestureRecognizer(doubleTap)
+        doubleTapRecognizer = doubleTap
     }
 
     override func viewDidLayoutSubviews() {

@@ -247,7 +247,10 @@ extension InteractiveReaderPageContainerController {
             updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi) * 0.85)
 
         case .fade:
-            currentView.alpha = 1 - p
+            // Keep the outgoing page fully opaque underneath while fading the incoming page 0 -> 1
+            // on top so total composited opacity stays 100% (eliminating mid-fade brightness dip
+            // and wallpaper ghosting).
+            currentView.alpha = 1.0
             targetView.alpha = p
 
         case .customCurl:

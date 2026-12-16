@@ -47,8 +47,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
+        let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
         let options: [UIPageViewController.OptionsKey: Any]? = transitionStyle == .scroll
-            ? [.interPageSpacing: 12]
+            ? [.interPageSpacing: hasWallpaper ? 0 : 12]
             : [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
 
         let pvc = ReaderHostPageViewController(
@@ -67,11 +68,21 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.dataSource = context.coordinator
         pvc.delegate = context.coordinator
         pvc.isDoubleSided = (transitionStyle == .pageCurl)
-        let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
         let containerBg = hasWallpaper ? UIColor.clear : config.resolvedBackgroundUIColor
         pvc.view.backgroundColor = containerBg
         pvc.view.isOpaque = !hasWallpaper
         pvc.view.clipsToBounds = true
+
+        if transitionStyle == .scroll {
+            for subview in pvc.view.subviews {
+                if let scrollView = subview as? UIScrollView {
+                    scrollView.panGestureRecognizer.addTarget(
+                        context.coordinator,
+                        action: #selector(Coordinator.handleScrollModePan(_:))
+                    )
+                }
+            }
+        }
 
         var panGestures: [UIGestureRecognizer] = []
         for recognizer in pvc.gestureRecognizers {
@@ -99,9 +110,11 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
 
         let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
-        // Let the double-tap win before a single tap turns the page.
+        doubleTap.delegate = context.coordinator
+        // Single tap waits for double tap only outside dedicated page-turn zones.
         tap.require(toFail: doubleTap)
         pvc.view.addGestureRecognizer(doubleTap)
+        context.coordinator.doubleTapRecognizer = doubleTap
 
         context.coordinator.pageViewController = pvc
         let initialVC = context.coordinator.makePageVC(at: currentPageIndex)
@@ -138,9 +151,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
         var parent: ReaderPageViewControllerRepresentable
         weak var pageViewController: UIPageViewController?
+        weak var doubleTapRecognizer: UITapGestureRecognizer?
         var lastRenderToken = UUID()
         var lastDisplayedPage = 0
         var lastObservedSwiftUIPage: Int?
@@ -150,6 +164,54 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         private var emittedPagesQueue: [Int] = []
         private var queuedTapDirection: UIPageViewController.NavigationDirection?
         private var requestedBoundaryRenderToken: UUID?
+        private var lastSwipeBookEndTime: CFTimeInterval = 0
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === doubleTapRecognizer,
+                  let hostView = pageViewController?.view else { return true }
+            if parent.hasActiveTextSelection { return false }
+            let location = touch.location(in: hostView)
+            let mode: PageTurnMode = parent.transitionStyle == .pageCurl ? .curl : .slide
+            return ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
+                at: location,
+                in: hostView.bounds.size,
+                mode: mode,
+                tapZones: parent.tapZones,
+                tapPagingLayout: parent.tapPagingLayout
+            )
+        }
+
+        private func notifySwipeBookEndIfNeeded() {
+            let now = CACurrentMediaTime()
+            guard now - lastSwipeBookEndTime > 0.85 else { return }
+            lastSwipeBookEndTime = now
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            parent.onReachBookEnd?()
+        }
+
+        @objc func handleScrollModePan(_ gesture: UIPanGestureRecognizer) {
+            guard parent.transitionStyle == .scroll,
+                  !parent.hasActiveTextSelection,
+                  !parent.hasNextChapter,
+                  let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController,
+                  currentVC.boundaryRole == .current,
+                  currentVC.pageIndex + 1 >= parent.slices.count,
+                  let hostView = pageViewController?.view else { return }
+            let translationX = gesture.translation(in: hostView).x
+            let velocityX = gesture.velocity(in: hostView).x
+            switch gesture.state {
+            case .changed:
+                if -translationX >= 48 {
+                    notifySwipeBookEndIfNeeded()
+                }
+            case .ended:
+                if -translationX > 28 || -velocityX > 300 {
+                    notifySwipeBookEndIfNeeded()
+                }
+            default:
+                break
+            }
+        }
 
         func recordDesiredNavigation(page: Int, token: UUID) {
             pendingNavigation = (page, token)
@@ -471,8 +533,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         return makeBackVC(for: frontVC, boundaryRole: .current)
                     } else if parent.hasNextChapter {
                         return makeBackVC(for: frontVC, boundaryRole: .nextChapter)
+                    } else {
+                        notifySwipeBookEndIfNeeded()
+                        return nil
                     }
-                    return nil
                 }
                 if let backVC = viewController as? ReaderPageBackViewController {
                     if backVC.boundaryRole == .previousChapter {

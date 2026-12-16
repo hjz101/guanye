@@ -20,12 +20,15 @@ struct ThemeEditorView: View {
     @State var readerPhotoItem: PhotosPickerItem?
     @State var readerDarkPhotoItem: PhotosPickerItem?
     @State var settingsCardPhotoItem: PhotosPickerItem?
+    @State var defaultCoverLightPhotoItem: PhotosPickerItem?
+    @State var defaultCoverDarkPhotoItem: PhotosPickerItem?
     @State var editingIconSlot: ThemeIconSlot?
     @State var assetPickerRequest: AssetPickerRequest?
     @State private var photoError: String?
     @State var feedbackNotice: String?
     @State private var showFullscreenPreview = false
     @State private var showRemixSheet = false
+    @State var showNineSliceEditor = false
     @State private var isComparingBefore = false
 
     enum CanvasMode: String, CaseIterable, Identifiable {
@@ -175,11 +178,33 @@ struct ThemeEditorView: View {
         .onChange(of: settingsCardPhotoItem) { _, item in
             importPhoto(item, target: .settingsCard)
         }
+        .onChange(of: defaultCoverLightPhotoItem) { _, item in
+            importDefaultCoverPhoto(item, isDark: false)
+        }
+        .onChange(of: defaultCoverDarkPhotoItem) { _, item in
+            importDefaultCoverPhoto(item, isDark: true)
+        }
         .fullScreenCover(isPresented: $showFullscreenPreview) {
             ThemeFullscreenReaderPreview(
                 pack: session.draft,
                 initialIsDark: previewIsDark
             )
+        }
+        .sheet(isPresented: $showNineSliceEditor) {
+            let binding = Binding<CardNineSliceConfig>(
+                get: { session.draft.chrome.settingsCard.nineSlice ?? CardNineSliceConfig() },
+                set: { newVal in
+                    session.draft.chrome.settingsCard.nineSlice = newVal.hasAnyImage || newVal.isEnabled ? newVal : nil
+                }
+            )
+            CardNineSliceEditorSheet(
+                config: binding,
+                palette: editorChromePalette,
+                assetStore: themeManager.assetStore,
+                onCreatedAsset: { session.recordCreatedAsset($0) }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $editingIconSlot) { slot in
             IconSlotPickerSheet(
@@ -722,6 +747,29 @@ struct ThemeEditorView: View {
         photoError = nil
         session.importPhoto(target: target, assetStore: themeManager.assetStore) {
             try await item.loadTransferable(type: Data.self)
+        }
+    }
+
+    private func importDefaultCoverPhoto(_ item: PhotosPickerItem?, isDark: Bool) {
+        guard let item else { return }
+        photoError = nil
+        Task { @MainActor in
+            defer {
+                if isDark { defaultCoverDarkPhotoItem = nil } else { defaultCoverLightPhotoItem = nil }
+            }
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else { return }
+                let saved = try themeManager.assetStore.saveImage(from: data)
+                session.recordCreatedAsset(saved)
+                if isDark {
+                    session.draft.chrome.defaultCoverDarkFilenames.append(saved)
+                } else {
+                    session.draft.chrome.defaultCoverLightFilenames.append(saved)
+                }
+                feedbackNotice = isDark ? "已添加深色默认封面" : "已添加浅色默认封面"
+            } catch {
+                photoError = "默认封面导入失败：\(error.localizedDescription)"
+            }
         }
     }
 

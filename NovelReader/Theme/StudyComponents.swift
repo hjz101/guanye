@@ -241,7 +241,11 @@ extension View {
             if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
                 self
                     .background {
-                        if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                        if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                            CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                .clipShape(shape)
+                                .allowsHitTesting(false)
+                        } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
                             ThemeAssetThumbnailView(
                                 filename: bgName,
                                 assetStore: ThemeAssetStore.shared,
@@ -264,7 +268,11 @@ extension View {
                 self.background {
                     ZStack {
                         shape.fill((compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(compiled.effectiveOpacity))
-                        if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                        if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                            CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                .clipShape(shape)
+                                .allowsHitTesting(false)
+                        } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
                             ThemeAssetThumbnailView(
                                 filename: bgName,
                                 assetStore: ThemeAssetStore.shared,

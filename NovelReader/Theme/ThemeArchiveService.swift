@@ -199,7 +199,8 @@ enum ThemeArchiveService {
     }
 
     /// Imports a unified `.qtheme` archive including optional bundled splash/loading animations,
-    /// journal widgets, and custom fonts. Fully backward compatible with legacy `.qtheme` and plain `.json`.
+    /// journal widgets, and custom fonts. Also seamlessly imports `.red` (Red Reader) and
+    /// Leaflow `.qitheme` / `.qipreset` archives via `ExternalThemeImportAdapter`.
     @MainActor
     static func importArchiveBundle(
         from fileURL: URL,
@@ -211,11 +212,28 @@ enum ThemeArchiveService {
         fontDirectory: URL? = nil,
         fontDefaults: UserDefaults = .standard
     ) throws -> ThemeArchiveImportResult {
+        if ExternalThemeImportAdapter.isRedThemeFile(fileURL) {
+            return try ExternalThemeImportAdapter.importRedArchive(
+                from: fileURL,
+                assetStore: assetStore,
+                launchStore: launchStore
+            )
+        }
         let extracted = try extractThemePack(from: fileURL, assetStore: assetStore, keepExtractedDirectory: true)
         defer {
             if let tempDir = extracted.extractDir {
                 try? FileManager.default.removeItem(at: tempDir)
             }
+        }
+        if let leaflowRoot = extracted.leaflowRootDir, let extractDir = extracted.extractDir {
+            return try ExternalThemeImportAdapter.importLeaflowExtractedDirectory(
+                rootDir: leaflowRoot,
+                extractDir: extractDir,
+                assetStore: assetStore,
+                launchStore: launchStore,
+                fontDirectory: fontDirectory,
+                fontDefaults: fontDefaults
+            )
         }
 
         var pack = extracted.pack
@@ -371,6 +389,7 @@ enum ThemeArchiveService {
         let pack: ThemePack
         let extractDir: URL?
         let bundleRoot: URL?
+        let leaflowRootDir: URL?
     }
 
     private static func extractThemePack(
@@ -400,7 +419,7 @@ enum ThemeArchiveService {
             let rawData = try Data(contentsOf: fileURL)
             let decoded = try JSONDecoder().decode(ThemePack.self, from: rawData)
             let sanitized = sanitizeImportedPack(decoded, remapAsset: { _, _ in nil })
-            return ExtractedThemeArchive(pack: sanitized, extractDir: nil, bundleRoot: nil)
+            return ExtractedThemeArchive(pack: sanitized, extractDir: nil, bundleRoot: nil, leaflowRootDir: nil)
         }
 
         let extractDir = fm.temporaryDirectory.appendingPathComponent("qtheme_import_\(UUID().uuidString)", isDirectory: true)
@@ -415,7 +434,7 @@ enum ThemeArchiveService {
         // Stream-extract while enforcing real decompressed byte limits, compression ratio, symlink & path-traversal checks.
         try safelyExtractArchive(at: fileURL, to: extractDir)
 
-        // Prefer a root `theme.json`; if absent, recursively locate a nested manifest.
+        // Prefer a root `theme.json`; if absent, check nested `theme.json`, then Leaflow `manifest.json`.
         let manifestURL: URL
         let bundleRoot: URL
         let directManifest = extractDir.appendingPathComponent("theme.json")
@@ -425,6 +444,18 @@ enum ThemeArchiveService {
         } else if let nested = findThemeManifest(in: extractDir) {
             manifestURL = nested
             bundleRoot = nested.deletingLastPathComponent()
+        } else if let leaflowManifest = findLeaflowManifest(in: extractDir) {
+            let leaflowRoot = leaflowManifest.deletingLastPathComponent()
+            if keepExtractedDirectory {
+                shouldCleanupExtractDir = false
+                return ExtractedThemeArchive(
+                    pack: ThemePack.minimalDefault,
+                    extractDir: extractDir,
+                    bundleRoot: nil,
+                    leaflowRootDir: leaflowRoot
+                )
+            }
+            throw NSError(domain: "ThemeArchiveService", code: 1, userInfo: [NSLocalizedDescriptionKey: "请使用完整主题包导入器导入 .qitheme / .qipreset 主题包"])
         } else {
             throw NSError(domain: "ThemeArchiveService", code: 1, userInfo: [NSLocalizedDescriptionKey: "主题包缺少 theme.json 清单文件"])
         }
@@ -453,9 +484,9 @@ enum ThemeArchiveService {
         let pack = sanitizeImportedPack(decoded, remapAsset: importAsset)
         if keepExtractedDirectory {
             shouldCleanupExtractDir = false
-            return ExtractedThemeArchive(pack: pack, extractDir: extractDir, bundleRoot: bundleRoot)
+            return ExtractedThemeArchive(pack: pack, extractDir: extractDir, bundleRoot: bundleRoot, leaflowRootDir: nil)
         }
-        return ExtractedThemeArchive(pack: pack, extractDir: nil, bundleRoot: nil)
+        return ExtractedThemeArchive(pack: pack, extractDir: nil, bundleRoot: nil, leaflowRootDir: nil)
     }
 
     private static func isSafeRegularFile(_ candidate: URL, inside extractDir: URL) -> Bool {
@@ -599,6 +630,22 @@ enum ThemeArchiveService {
         }
         for case let url as URL in enumerator {
             if url.lastPathComponent.lowercased() == "theme.json" {
+                return url
+            }
+        }
+        return nil
+    }
+
+    private static func findLeaflowManifest(in root: URL) -> URL? {
+        let direct = root.appendingPathComponent("manifest.json")
+        if FileManager.default.fileExists(atPath: direct.path) {
+            return direct
+        }
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
+            return nil
+        }
+        for case let url as URL in enumerator {
+            if url.lastPathComponent.lowercased() == "manifest.json" {
                 return url
             }
         }

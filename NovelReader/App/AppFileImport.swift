@@ -22,7 +22,7 @@ struct PreparedExternalImport: Sendable {
 
 enum AppFileImport {
     private static let zipAuxiliaryExtensions: Set<String> = [
-        "qtheme", "json", "guanyesplash", "guanyeloader", "guanyewidget", "ttf", "otf", "ttc"
+        "qtheme", "red", "qitheme", "qipreset", "json", "guanyesplash", "guanyeloader", "guanyewidget", "ttf", "otf", "ttc"
     ]
     private static let zipDocumentBookExtensions: Set<String> = [
         "txt", "epub", "pdf", "cbz"
@@ -402,7 +402,7 @@ enum AppFileImport {
                 modelContext: modelContext
             )
 
-        case "qtheme":
+        case "qtheme", "red", "qitheme", "qipreset":
             let result = try themeManager.importPackArchiveBundle(from: localURL)
             if !result.importedFontNames.isEmpty {
                 settings.refreshImportedFonts()
@@ -598,10 +598,14 @@ enum AppFileImport {
         let fallbackExt = URL(fileURLWithPath: fallbackName).pathExtension.lowercased()
         if !fallbackExt.isEmpty { return fallbackExt }
 
-        // Sniff ZIP or JSON magic bytes when filename lost its extension during sharing
+        // Sniff RED\x04, ZIP, or JSON magic bytes when filename lost its extension during sharing
         if let handle = try? FileHandle(forReadingFrom: localURL) {
             defer { try? handle.close() }
             if let head = try? handle.read(upToCount: 64) {
+                if head.count >= 4
+                    && head[0] == 0x52 && head[1] == 0x45 && head[2] == 0x44 && head[3] == 0x04 {
+                    return "red"
+                }
                 if head.count >= 4 && head[0] == 0x50 && head[1] == 0x4B {
                     return "zip"
                 }

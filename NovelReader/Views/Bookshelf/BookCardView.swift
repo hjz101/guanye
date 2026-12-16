@@ -10,6 +10,20 @@ struct HardcoverBookView: View {
     var cornerRadius: CGFloat = 8
     var showShadow: Bool = true
 
+    @Environment(\.colorScheme) private var colorScheme
+    private let themeManager = ThemeManager.shared
+
+    private var themeChrome: ChromeThemeConfig {
+        themeManager.effectivePack(for: colorScheme).chrome
+    }
+
+    private var themeDefaultCoverFilename: String? {
+        themeChrome.resolvedDefaultCoverFilename(
+            forBookKey: book.id.uuidString,
+            isDark: colorScheme == .dark
+        )
+    }
+
     var body: some View {
         ZStack(alignment: .trailing) {
             // Stacked paper page-edge depth peeking out on the right side
@@ -98,7 +112,11 @@ struct HardcoverBookView: View {
 
     @ViewBuilder
     private var coverContent: some View {
-        if let localRel = book.coverLocalPath, !localRel.isEmpty {
+        if themeChrome.forceDefaultCover,
+           let defaultFilename = themeDefaultCoverFilename,
+           let img = themeManager.assetStore.image(named: defaultFilename) {
+            themeDefaultCoverView(img)
+        } else if let localRel = book.coverLocalPath, !localRel.isEmpty {
             CachedLocalCoverImage(
                 bookID: book.id,
                 relativePath: localRel,
@@ -123,7 +141,47 @@ struct HardcoverBookView: View {
 
     @ViewBuilder
     private var clothEditionCover: some View {
-        modernEditorialCover
+        if let defaultFilename = themeDefaultCoverFilename,
+           let img = themeManager.assetStore.image(named: defaultFilename) {
+            themeDefaultCoverView(img)
+        } else {
+            modernEditorialCover
+        }
+    }
+
+    private func themeDefaultCoverView(_ img: UIImage) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Image(uiImage: img)
+                .resizable()
+                .scaledToFill()
+
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    AppSkinPalette.covers.shade.opacity(0.68)
+                ],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(book.title)
+                    .font(.bookSerif(size: 12.5, weight: .bold))
+                    .foregroundStyle(AppSkinPalette.covers.highlight)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if !book.author.isEmpty {
+                    Text(book.author)
+                        .font(.system(size: 9))
+                        .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.82))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .padding(.leading, 4)
+        }
     }
 
     private var modernEditorialCover: some View {

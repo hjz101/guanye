@@ -666,7 +666,8 @@ enum SettingsCardDecorationPosition: String, CaseIterable, Identifiable, Codable
 
 /// Themeable card appearance applied across Settings Level-1 rows and secondary subpage cards:
 /// supports custom icon frame style, title/subtitle colors, tint & opacity, border, optional
-/// decorative background image, SVG corner/header ornament, and lightweight CSS box overrides.
+/// decorative background image, nine-slice resizable background, SVG corner/header ornament,
+/// and lightweight CSS box overrides.
 struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
     var iconBadgeStyle: SettingsIconBadgeStyle
     var titleColorHex: String?
@@ -677,6 +678,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
     var borderWidth: Double
     var backgroundImageFilename: String?
     var backgroundImageOpacity: Double
+    var nineSlice: CardNineSliceConfig?
     var decorationSVG: String?
     var decorationPosition: SettingsCardDecorationPosition
     var customCSS: String?
@@ -691,6 +693,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         borderWidth: Double = 0.8,
         backgroundImageFilename: String? = nil,
         backgroundImageOpacity: Double = 0.24,
+        nineSlice: CardNineSliceConfig? = nil,
         decorationSVG: String? = nil,
         decorationPosition: SettingsCardDecorationPosition = .topTrailing,
         customCSS: String? = nil
@@ -704,6 +707,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         self.borderWidth = borderWidth
         self.backgroundImageFilename = backgroundImageFilename
         self.backgroundImageOpacity = backgroundImageOpacity
+        self.nineSlice = nineSlice
         self.decorationSVG = decorationSVG
         self.decorationPosition = decorationPosition
         self.customCSS = customCSS
@@ -720,6 +724,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         borderWidth = clampedThemeDouble(c, key: .borderWidth, fallback: 0.8, min: 0.0, max: 3.0)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
         backgroundImageOpacity = clampedThemeDouble(c, key: .backgroundImageOpacity, fallback: 0.24, min: 0.05, max: 0.75)
+        nineSlice = try? c.decodeIfPresent(CardNineSliceConfig.self, forKey: .nineSlice)
         decorationSVG = try c.decodeIfPresent(String.self, forKey: .decorationSVG)
         decorationPosition = decodeLenientEnum(SettingsCardDecorationPosition.self, c, key: .decorationPosition, fallback: .topTrailing)
         customCSS = try c.decodeIfPresent(String.self, forKey: .customCSS)
@@ -731,6 +736,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
             || borderColorHex != nil
             || abs(borderWidth - 0.8) > 0.05
             || (backgroundImageFilename?.isEmpty == false)
+            || (nineSlice?.isEnabled == true && nineSlice?.hasAnyImage == true)
             || (decorationSVG?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             || (customCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
@@ -775,6 +781,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var titleFontStyle: ThemeTitleFontStyle
     var listDensity: ThemeListDensity
     var settingsCard: SettingsCardThemeConfig
+    var defaultCoverLightFilenames: [String]
+    var defaultCoverDarkFilenames: [String]
+    var forceDefaultCover: Bool
 
     init(
         accentHex: String? = nil,
@@ -799,7 +808,10 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         glassTintOpacity: Double = 0.0,
         titleFontStyle: ThemeTitleFontStyle = .systemModern,
         listDensity: ThemeListDensity = .standard,
-        settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
+        settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig(),
+        defaultCoverLightFilenames: [String] = [],
+        defaultCoverDarkFilenames: [String] = [],
+        forceDefaultCover: Bool = false
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
@@ -824,6 +836,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.titleFontStyle = titleFontStyle
         self.listDensity = listDensity
         self.settingsCard = settingsCard
+        self.defaultCoverLightFilenames = defaultCoverLightFilenames
+        self.defaultCoverDarkFilenames = defaultCoverDarkFilenames
+        self.forceDefaultCover = forceDefaultCover
     }
 
     init(from decoder: Decoder) throws {
@@ -851,6 +866,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         titleFontStyle = decodeLenientEnum(ThemeTitleFontStyle.self, c, key: .titleFontStyle, fallback: .systemModern)
         listDensity = decodeLenientEnum(ThemeListDensity.self, c, key: .listDensity, fallback: .standard)
         settingsCard = try c.decodeIfPresent(SettingsCardThemeConfig.self, forKey: .settingsCard) ?? SettingsCardThemeConfig()
+        defaultCoverLightFilenames = (try? c.decodeIfPresent([String].self, forKey: .defaultCoverLightFilenames)) ?? []
+        defaultCoverDarkFilenames = (try? c.decodeIfPresent([String].self, forKey: .defaultCoverDarkFilenames)) ?? []
+        forceDefaultCover = (try? c.decodeIfPresent(Bool.self, forKey: .forceDefaultCover)) ?? false
     }
 
     func resolvedBackgroundImageFilename(isDark: Bool) -> String? {
@@ -861,6 +879,32 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
             return lightImg
         }
         return nil
+    }
+
+    /// Deterministically picks a default cover image from the theme's light/dark cover pool
+    /// using FNV-1a 64-bit hashing on `bookKey` so each book keeps a stable cover across launches.
+    func resolvedDefaultCoverFilename(forBookKey bookKey: String, isDark: Bool) -> String? {
+        let darkPool = defaultCoverDarkFilenames.filter { !$0.isEmpty }
+        let lightPool = defaultCoverLightFilenames.filter { !$0.isEmpty }
+        let pool: [String]
+        if isDark && !darkPool.isEmpty {
+            pool = darkPool
+        } else if !lightPool.isEmpty {
+            pool = lightPool
+        } else if !darkPool.isEmpty {
+            pool = darkPool
+        } else {
+            return nil
+        }
+        guard !pool.isEmpty else { return nil }
+        if pool.count == 1 { return pool[0] }
+        var hash: UInt64 = 14695981039346656037
+        for byte in bookKey.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        let index = Int(hash % UInt64(pool.count))
+        return pool[index]
     }
 
     static let `default` = ChromeThemeConfig()

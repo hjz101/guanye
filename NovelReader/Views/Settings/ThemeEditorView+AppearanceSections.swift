@@ -374,8 +374,122 @@ extension ThemeEditorView {
             .padding(12)
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            // 5. Optional Theme-Bound Ambient Soundscape (bundled in `.qtheme`)
+            // 5. Bookshelf Default Cover Pool (Multi-image deterministic hash)
+            defaultCoverPoolCard
+
+            // 6. Optional Theme-Bound Ambient Soundscape (bundled in `.qtheme`)
             ThemeAmbientBindingCard(packID: session.draft.id, palette: editorChromePalette)
+        }
+    }
+
+    private var defaultCoverPoolCard: some View {
+        let lightPool = session.draft.chrome.defaultCoverLightFilenames
+        let darkPool = session.draft.chrome.defaultCoverDarkFilenames
+        let p = editorChromePalette
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("书架默认封面池（多图固定分配）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(p.inkPrimary)
+                    Text("按书目稳定哈希分配封面，支持浅/深色独立池")
+                        .font(.caption2)
+                        .foregroundStyle(p.inkMuted)
+                }
+                Spacer()
+                if !lightPool.isEmpty || !darkPool.isEmpty {
+                    Button("清空") {
+                        session.draft.chrome.defaultCoverLightFilenames.removeAll()
+                        session.draft.chrome.defaultCoverDarkFilenames.removeAll()
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(p.destructiveInk)
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Toggle("强制替换所有书籍原有封面", isOn: $session.draft.chrome.forceDefaultCover)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(p.inkPrimary)
+                .tint(p.accent)
+
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $defaultCoverLightPhotoItem, matching: .images) {
+                    Label("添加浅色封面 (\(lightPool.count))", systemImage: "sun.max")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(p.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(p.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                PhotosPicker(selection: $defaultCoverDarkPhotoItem, matching: .images) {
+                    Label("添加深色封面 (\(darkPool.count))", systemImage: "moon")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(p.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(p.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+
+            if !lightPool.isEmpty {
+                defaultCoverThumbnailStrip(title: "浅色封面池", filenames: lightPool, isDark: false)
+            }
+            if !darkPool.isEmpty {
+                defaultCoverThumbnailStrip(title: "深色封面池", filenames: darkPool, isDark: true)
+            }
+        }
+        .padding(12)
+        .background(p.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func defaultCoverThumbnailStrip(title: String, filenames: [String], isDark: Bool) -> some View {
+        let p = editorChromePalette
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(p.inkMuted)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(filenames.enumerated()), id: \.offset) { idx, name in
+                        ZStack(alignment: .topTrailing) {
+                            if let img = themeManager.assetStore.image(named: name) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 46, height: 64)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            } else {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(p.cardElevated)
+                                    .frame(width: 46, height: 64)
+                            }
+
+                            Button {
+                                if isDark {
+                                    if idx < session.draft.chrome.defaultCoverDarkFilenames.count {
+                                        session.draft.chrome.defaultCoverDarkFilenames.remove(at: idx)
+                                    }
+                                } else {
+                                    if idx < session.draft.chrome.defaultCoverLightFilenames.count {
+                                        session.draft.chrome.defaultCoverLightFilenames.remove(at: idx)
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(p.destructiveInk)
+                                    .background(p.cardSurface, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 4, y: -4)
+                        }
+                        .padding(.top, 4)
+                        .padding(.trailing, 4)
+                    }
+                }
+            }
         }
     }
 
@@ -984,6 +1098,43 @@ extension ThemeEditorView {
                             .tint(editorChromePalette.accent)
                     }
                 }
+
+                Divider().opacity(0.28)
+
+                Button {
+                    showNineSliceEditor = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "square.grid.3x3")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(editorChromePalette.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("九宫格拉伸背景（.9 切片）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(editorChromePalette.inkPrimary)
+                            Text("四角保真不畸变，可自由拖拽调整切片边距")
+                                .font(.caption2)
+                                .foregroundStyle(editorChromePalette.inkMuted)
+                        }
+                        Spacer()
+                        let nsActive = cardCfg.nineSlice?.isEnabled == true && cardCfg.nineSlice?.hasAnyImage == true
+                        Text(nsActive ? "已启用" : "配置")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(nsActive ? editorChromePalette.accent : editorChromePalette.inkSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                nsActive ? editorChromePalette.accent.opacity(0.14) : editorChromePalette.cardElevated,
+                                in: Capsule()
+                            )
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(12)
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

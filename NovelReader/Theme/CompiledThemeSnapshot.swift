@@ -18,6 +18,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
     let decorationPosition: SettingsCardDecorationPosition
     let backgroundImageFilename: String?
     let backgroundImageOpacity: Double
+    let nineSlice: CardNineSliceConfig?
     /// Schema v5 specular rim tokens; stored here so `AppSkinPalette` stays pointer-sized.
     let specularHighlightEnabled: Bool
     let specularRimIntensity: Double
@@ -33,6 +34,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         decorationPosition: SettingsCardDecorationPosition,
         backgroundImageFilename: String?,
         backgroundImageOpacity: Double,
+        nineSlice: CardNineSliceConfig? = nil,
         specularHighlightEnabled: Bool = true,
         specularRimIntensity: Double = 0.28
     ) {
@@ -46,6 +48,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         self.decorationPosition = decorationPosition
         self.backgroundImageFilename = backgroundImageFilename
         self.backgroundImageOpacity = backgroundImageOpacity
+        self.nineSlice = nineSlice
         self.specularHighlightEnabled = specularHighlightEnabled
         self.specularRimIntensity = specularRimIntensity
     }
@@ -125,6 +128,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
             decorationPosition: sc.decorationPosition,
             backgroundImageFilename: sc.backgroundImageFilename,
             backgroundImageOpacity: sc.backgroundImageOpacity,
+            nineSlice: sc.nineSlice,
             specularHighlightEnabled: specularHighlightEnabled,
             specularRimIntensity: specularRimIntensity
         )

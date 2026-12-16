@@ -110,6 +110,10 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         case globalLightWallpaper
         case globalDarkWallpaper
         case settingsCardTexture
+        case settingsCardNineSliceLight
+        case settingsCardNineSliceDark
+        case defaultCoverLight(index: Int)
+        case defaultCoverDark(index: Int)
         case readerLightWallpaper
         case readerDarkWallpaper
         case icon(slotKey: String)
@@ -121,9 +125,10 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
 
         var assetKind: ThemeAssetKind {
             switch self {
-            case .globalLightWallpaper, .globalDarkWallpaper, .readerLightWallpaper, .readerDarkWallpaper:
+            case .globalLightWallpaper, .globalDarkWallpaper, .readerLightWallpaper, .readerDarkWallpaper,
+                 .defaultCoverLight, .defaultCoverDark:
                 return .wallpaper
-            case .settingsCardTexture:
+            case .settingsCardTexture, .settingsCardNineSliceLight, .settingsCardNineSliceDark:
                 return .texture
             case .icon:
                 return .icon
@@ -135,6 +140,10 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             case .globalLightWallpaper: return "全局浅色壁纸"
             case .globalDarkWallpaper: return "全局深色壁纸"
             case .settingsCardTexture: return "栏目卡片底纹"
+            case .settingsCardNineSliceLight: return "卡片九宫格浅色背景"
+            case .settingsCardNineSliceDark: return "卡片九宫格深色背景"
+            case .defaultCoverLight(let index): return "默认浅色封面 #\(index + 1)"
+            case .defaultCoverDark(let index): return "默认深色封面 #\(index + 1)"
             case .readerLightWallpaper: return "阅读日间壁纸"
             case .readerDarkWallpaper: return "阅读夜间壁纸"
             case .icon(let slotKey):
@@ -159,6 +168,18 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         }
         if let scbg = chrome.settingsCard.backgroundImageFilename, !scbg.isEmpty {
             refs.append(AssetReference(slot: .settingsCardTexture, filename: scbg))
+        }
+        if let nsLight = chrome.settingsCard.nineSlice?.lightImageFilename, !nsLight.isEmpty {
+            refs.append(AssetReference(slot: .settingsCardNineSliceLight, filename: nsLight))
+        }
+        if let nsDark = chrome.settingsCard.nineSlice?.darkImageFilename, !nsDark.isEmpty {
+            refs.append(AssetReference(slot: .settingsCardNineSliceDark, filename: nsDark))
+        }
+        for (idx, cover) in (chrome.defaultCoverLightFilenames ?? []).enumerated() where !cover.isEmpty {
+            refs.append(AssetReference(slot: .defaultCoverLight(index: idx), filename: cover))
+        }
+        for (idx, cover) in (chrome.defaultCoverDarkFilenames ?? []).enumerated() where !cover.isEmpty {
+            refs.append(AssetReference(slot: .defaultCoverDark(index: idx), filename: cover))
         }
         if let pbg = readerPaper.backgroundImageFilename, !pbg.isEmpty {
             refs.append(AssetReference(slot: .readerLightWallpaper, filename: pbg))
@@ -193,6 +214,23 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         copy.chrome.backgroundImageFilename = mapField(chrome.backgroundImageFilename, .globalLightWallpaper)
         copy.chrome.darkBackgroundImageFilename = mapField(chrome.darkBackgroundImageFilename, .globalDarkWallpaper)
         copy.chrome.settingsCard.backgroundImageFilename = mapField(chrome.settingsCard.backgroundImageFilename, .settingsCardTexture)
+        if var ns = copy.chrome.settingsCard.nineSlice {
+            ns.lightImageFilename = mapField(ns.lightImageFilename, .settingsCardNineSliceLight)
+            ns.darkImageFilename = mapField(ns.darkImageFilename, .settingsCardNineSliceDark)
+            copy.chrome.settingsCard.nineSlice = ns
+        }
+        if let lightCovers = chrome.defaultCoverLightFilenames {
+            let mapped = lightCovers.enumerated().compactMap { idx, name in
+                mapField(name, .defaultCoverLight(index: idx))
+            }
+            copy.chrome.defaultCoverLightFilenames = mapped.isEmpty ? nil : mapped
+        }
+        if let darkCovers = chrome.defaultCoverDarkFilenames {
+            let mapped = darkCovers.enumerated().compactMap { idx, name in
+                mapField(name, .defaultCoverDark(index: idx))
+            }
+            copy.chrome.defaultCoverDarkFilenames = mapped.isEmpty ? nil : mapped
+        }
         copy.readerPaper.backgroundImageFilename = mapField(readerPaper.backgroundImageFilename, .readerLightWallpaper)
         copy.readerPaper.darkBackgroundImageFilename = mapField(readerPaper.darkBackgroundImageFilename, .readerDarkWallpaper)
 

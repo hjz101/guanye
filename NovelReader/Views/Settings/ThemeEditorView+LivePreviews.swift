@@ -776,7 +776,7 @@ extension ThemeEditorView {
     }
 }
 
-// MARK: - Subtle Direct-Tap Hotspot Frame Modifier
+// MARK: - Clean Direct-Tap Focus Ring (Zero Wireframe Noise on Inactive Elements)
 
 private extension View {
     func hotspotHighlight(
@@ -787,21 +787,23 @@ private extension View {
     ) -> some View {
         self
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        active ? accent : accent.opacity(0.24),
-                        style: StrokeStyle(lineWidth: active ? 1.4 : 0.7, dash: active ? [] : [4, 3])
+                        active ? accent.opacity(0.9) : Color.clear,
+                        lineWidth: active ? 1.6 : 0
                     )
+                    .shadow(color: active ? accent.opacity(0.28) : .clear, radius: active ? 6 : 0)
             )
             .overlay(alignment: .topTrailing) {
                 if active {
                     Text(tag)
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.primaryButtonFg)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
                         .background(accent, in: Capsule())
-                        .offset(x: -2, y: -7)
+                        .offset(x: -4, y: -8)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
     }

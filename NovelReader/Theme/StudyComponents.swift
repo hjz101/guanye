@@ -165,22 +165,24 @@ struct StudyCanvasBackgroundView: View {
     @Environment(\.dockOwnerTab) private var ownerTab
     @Environment(\.colorScheme) private var colorScheme
 
-    private var resolvedBackdrop: (filename: String?, blur: Double, overlayOpacity: Double) {
+    private var resolvedBackdrop: (filename: String?, blur: Double, overlayOpacity: Double, glowIntensity: Double) {
+        let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
         if let tabKey = ownerTab?.rawValue {
-            let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
             if let tabOverride = chrome.tabWallpaperOverrides[tabKey],
                let tabFile = tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance) {
                 return (
                     filename: tabFile,
                     blur: tabOverride.blur ?? Double(palette.backgroundBlur),
-                    overlayOpacity: tabOverride.overlayOpacity ?? palette.backgroundOverlayOpacity
+                    overlayOpacity: tabOverride.overlayOpacity ?? palette.backgroundOverlayOpacity,
+                    glowIntensity: chrome.canvasGlowIntensity
                 )
             }
         }
         return (
             filename: palette.resolvedBackgroundImageFilename,
             blur: Double(palette.backgroundBlur),
-            overlayOpacity: palette.backgroundOverlayOpacity
+            overlayOpacity: palette.backgroundOverlayOpacity,
+            glowIntensity: chrome.canvasGlowIntensity
         )
     }
 
@@ -188,6 +190,20 @@ struct StudyCanvasBackgroundView: View {
         let backdrop = resolvedBackdrop
         ZStack {
             palette.canvasTop
+
+            if backdrop.glowIntensity > 0.01 {
+                RadialGradient(
+                    colors: [
+                        palette.accent.opacity(backdrop.glowIntensity * (palette.isDarkAppearance ? 0.28 : 0.22)),
+                        palette.accent.opacity(backdrop.glowIntensity * 0.06),
+                        Color.clear
+                    ],
+                    center: .topTrailing,
+                    startRadius: 16,
+                    endRadius: 420
+                )
+                .allowsHitTesting(false)
+            }
 
             if let filename = backdrop.filename, !filename.isEmpty {
                 ThemeBlurredBackdropView(

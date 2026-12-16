@@ -13,6 +13,7 @@ struct ThemeEditorView: View {
     @State private var previewAppearance: ColorScheme?
     @State var activeModule: EditorDeckModule?
     @State var isDeckExpanded = false
+    @State private var isInspectorCollapsed = false
     @FocusState var isCodeEditorFocused: Bool
 
     @State var globalPhotoItem: PhotosPickerItem?
@@ -38,6 +39,20 @@ struct ThemeEditorView: View {
         case settings = "设置"
         case icons = "图标"
         var id: String { rawValue }
+
+        /// Modules spatially visible on this canvas stage (dual-path selector).
+        var scopedModules: [EditorDeckModule] {
+            switch self {
+            case .reader:
+                return [.typography, .chapterTitle, .commentBubble, .godComment, .chapterBar, .paperAndWallpaper, .headerFooter]
+            case .bookshelf:
+                return [.colorsAndGlass, .paperAndWallpaper, .settingsCards, .icons]
+            case .settings:
+                return [.settingsCards, .colorsAndGlass, .paperAndWallpaper]
+            case .icons:
+                return [.icons, .colorsAndGlass]
+            }
+        }
     }
 
     /// Preserved public entry section enum for callers & rendering tests.
@@ -149,6 +164,7 @@ struct ThemeEditorView: View {
     func jumpToModule(_ module: EditorDeckModule, preferredCanvas: CanvasMode? = nil) {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             activeModule = module
+            isInspectorCollapsed = false
             if let preferredCanvas {
                 canvasMode = preferredCanvas
             }
@@ -272,24 +288,32 @@ struct ThemeEditorView: View {
     private var themeEditorCanvasStage: some View {
         GeometryReader { geo in
             let compactCanvasHeight: CGFloat = 104
-            let splitCanvasHeight = min(max(geo.size.height * 0.43, 210), 340)
-            let canvasHeight = isDeckExpanded ? compactCanvasHeight : splitCanvasHeight
+            let splitCanvasHeight = min(max(geo.size.height * 0.44, 220), 360)
+            let fullCanvasHeight = max(280, geo.size.height - 134)
+            let canvasHeight: CGFloat = isInspectorCollapsed
+                ? fullCanvasHeight
+                : (isDeckExpanded ? compactCanvasHeight : splitCanvasHeight)
+            let stageModules = canvasMode.scopedModules
 
             VStack(spacing: 0) {
+                // Top Stage Bar: 4-Stage Canvas Switcher + Press-and-Hold Compare + Day/Night + Fullscreen
                 HStack(spacing: 6) {
                     HStack(spacing: 2) {
                         ForEach(CanvasMode.allCases) { mode in
                             let selected = (canvasMode == mode)
                             Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                                     canvasMode = mode
+                                    if !mode.scopedModules.contains(currentModule) {
+                                        activeModule = mode.scopedModules.first
+                                    }
                                     if isDeckExpanded { isDeckExpanded = false }
                                 }
                             } label: {
                                 Text(mode.rawValue)
                                     .font(.caption.weight(selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkSecondary)
-                                    .padding(.horizontal, 9)
+                                    .padding(.horizontal, 10)
                                     .frame(minHeight: 32)
                                     .contentShape(Capsule())
                                     .background(selected ? editorChromePalette.cardSurface : .clear, in: Capsule())
@@ -306,7 +330,7 @@ struct ThemeEditorView: View {
                         HStack(spacing: 3) {
                             Image(systemName: isComparingBefore ? "eye.fill" : "rectangle.lefthalf.inset.filled.arrow.left")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text(isComparingBefore ? "原貌中" : "对比")
+                            Text(isComparingBefore ? "原貌中" : "按住对比")
                                 .font(.caption2.weight(.semibold))
                         }
                         .foregroundStyle(isComparingBefore ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
@@ -366,10 +390,12 @@ struct ThemeEditorView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 8)
 
+                // Interactive Direct-Manipulation Canvas
                 AnyView(activeCanvasPreview)
                     .frame(height: canvasHeight)
                     .padding(.horizontal, 14)
                     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isInspectorCollapsed)
                     .animation(.easeInOut(duration: 0.22), value: effectivePreviewScheme)
                     .animation(.easeInOut(duration: 0.18), value: isComparingBefore)
 
@@ -408,12 +434,13 @@ struct ThemeEditorView: View {
                     .padding(.top, 6)
                 }
 
-                VStack(spacing: 6) {
+                // Dual-Path Stage-Scoped Inspector Drawer (Single Focused Element — No 10-Card Swipe Maze)
+                VStack(spacing: 8) {
                     HStack(spacing: 8) {
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
-                                    ForEach(EditorDeckModule.allCases) { mod in
+                                    ForEach(stageModules) { mod in
                                         let selected = (currentModule == mod)
                                         Button {
                                             jumpToModule(mod)
@@ -448,13 +475,21 @@ struct ThemeEditorView: View {
                             }
                         }
 
+                        // Collapse / Expand Inspector Sheet Detent Button
                         Button {
                             if isCodeEditorFocused { isCodeEditorFocused = false }
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                isDeckExpanded.toggle()
+                                if isInspectorCollapsed {
+                                    isInspectorCollapsed = false
+                                    isDeckExpanded = false
+                                } else if isDeckExpanded {
+                                    isDeckExpanded = false
+                                } else {
+                                    isInspectorCollapsed = true
+                                }
                             }
                         } label: {
-                            Image(systemName: isDeckExpanded ? "chevron.down" : "chevron.up")
+                            Image(systemName: isInspectorCollapsed ? "chevron.up" : "chevron.down")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(editorChromePalette.inkSecondary)
                                 .frame(width: 30, height: 30)
@@ -462,27 +497,18 @@ struct ThemeEditorView: View {
                         }
                         .buttonStyle(.plain)
                         .padding(.trailing, 14)
-                        .accessibilityLabel(isDeckExpanded ? "还原双屏高度" : "展开编辑台")
+                        .accessibilityLabel(isInspectorCollapsed ? "展开属性检查器" : "收起属性检查器")
                     }
                     .padding(.top, 8)
 
-                    let deckCardWidth = max(280, geo.size.width - 36)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
-                            ForEach(EditorDeckModule.allCases) { mod in
-                                AnyView(deckCard(for: mod))
-                                    .frame(width: deckCardWidth)
-                                    .id(mod)
-                            }
-                        }
-                        .scrollTargetLayout()
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 10)
+                    if !isInspectorCollapsed {
+                        AnyView(deckCard(for: currentModule))
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 10)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    .scrollTargetBehavior(.viewAligned)
-                    .scrollPosition(id: $activeModule)
                 }
-                .frame(maxHeight: .infinity)
+                .frame(maxHeight: isInspectorCollapsed ? nil : .infinity)
             }
         }
         .studyCanvas(editorChromePalette)
@@ -549,15 +575,12 @@ struct ThemeEditorView: View {
     // MARK: - Deck Card Shell
 
     private func deckCard(for module: EditorDeckModule) -> some View {
-        let idx = (EditorDeckModule.allCases.firstIndex(of: module) ?? 0) + 1
-        let total = EditorDeckModule.allCases.count
-
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: module.icon)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(editorChromePalette.accent)
-                Text("\(idx)/\(total) \(module.rawValue)")
+                Text(module.rawValue)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(editorChromePalette.inkPrimary)
                 Spacer()

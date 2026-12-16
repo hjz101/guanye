@@ -741,6 +741,54 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
             || (customCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 
+    /// Mutually-exclusive high-level background mode so glass, tiled texture, and nine-slice never fight.
+    enum VisualBackgroundMode: String, CaseIterable, Identifiable, Sendable {
+        case glass
+        case texture
+        case nineSlice
+
+        var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .glass: return "纯色玻璃"
+            case .texture: return "底纹图片"
+            case .nineSlice: return "九宫格 .9"
+            }
+        }
+    }
+
+    var visualBackgroundMode: VisualBackgroundMode {
+        if nineSlice?.isEnabled == true {
+            return .nineSlice
+        }
+        if let bg = backgroundImageFilename, !bg.isEmpty {
+            return .texture
+        }
+        return .glass
+    }
+
+    mutating func setVisualBackgroundMode(_ mode: VisualBackgroundMode) {
+        switch mode {
+        case .glass:
+            backgroundImageFilename = nil
+            if var ns = nineSlice {
+                ns.isEnabled = false
+                nineSlice = ns
+            }
+        case .texture:
+            if var ns = nineSlice {
+                ns.isEnabled = false
+                nineSlice = ns
+            }
+        case .nineSlice:
+            backgroundImageFilename = nil
+            var ns = nineSlice ?? CardNineSliceConfig(isEnabled: true)
+            ns.isEnabled = true
+            nineSlice = ns
+        }
+    }
+
     static let starterCornerSVGs: [(name: String, xml: String)] = [
         (
             "星芒角花",
@@ -831,6 +879,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var defaultCoverDarkFilenames: [String]
     var forceDefaultCover: Bool
     var tabWallpaperOverrides: [String: TabWallpaperOverride]
+    /// Optional ambient top-edge radial accent glow (`0.0...1.0`, default `0.0`) for wallpaper-free color mixing.
+    var canvasGlowIntensity: Double
 
     init(
         accentHex: String? = nil,
@@ -859,7 +909,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         defaultCoverLightFilenames: [String] = [],
         defaultCoverDarkFilenames: [String] = [],
         forceDefaultCover: Bool = false,
-        tabWallpaperOverrides: [String: TabWallpaperOverride] = [:]
+        tabWallpaperOverrides: [String: TabWallpaperOverride] = [:],
+        canvasGlowIntensity: Double = 0.0
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
@@ -888,6 +939,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.defaultCoverDarkFilenames = defaultCoverDarkFilenames
         self.forceDefaultCover = forceDefaultCover
         self.tabWallpaperOverrides = tabWallpaperOverrides
+        self.canvasGlowIntensity = min(max(canvasGlowIntensity, 0.0), 1.0)
     }
 
     init(from decoder: Decoder) throws {
@@ -919,6 +971,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         defaultCoverDarkFilenames = (try? c.decodeIfPresent([String].self, forKey: .defaultCoverDarkFilenames)) ?? []
         forceDefaultCover = (try? c.decodeIfPresent(Bool.self, forKey: .forceDefaultCover)) ?? false
         tabWallpaperOverrides = (try? c.decodeIfPresent([String: TabWallpaperOverride].self, forKey: .tabWallpaperOverrides)) ?? [:]
+        canvasGlowIntensity = clampedThemePercentage(c, key: .canvasGlowIntensity, fallback: 0.0)
     }
 
     func resolvedBackgroundImageFilename(isDark: Bool) -> String? {

@@ -1,0 +1,290 @@
+import PhotosUI
+import SwiftUI
+
+/// Dedicated Page Background subpage: global wallpaper, per-Tab wallpaper overrides,
+/// blur/scrim controls, and Leaflow-inspired ambient color glow mixer.
+struct ThemePageBackgroundView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
+
+    private enum TabScope: String, CaseIterable, Identifiable {
+        case global = "global"
+        case bookshelf = "bookshelf"
+        case discover = "discover"
+        case journal = "journal"
+        case settings = "settings"
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .global: return "全局"
+            case .bookshelf: return "书架"
+            case .discover: return "发现"
+            case .journal: return "手账"
+            case .settings: return "设置"
+            }
+        }
+    }
+
+    @State private var scope: TabScope = .global
+    @State private var lightPhotoItem: PhotosPickerItem?
+    @State private var darkPhotoItem: PhotosPickerItem?
+    @State private var notice: String?
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var activePack: ThemePack {
+        themeManager.effectivePack(for: colorScheme)
+    }
+
+    private var currentLightFilename: String? {
+        scope == .global
+            ? activePack.chrome.backgroundImageFilename
+            : activePack.chrome.tabWallpaperOverrides[scope.rawValue]?.lightImageFilename
+    }
+
+    private var currentDarkFilename: String? {
+        scope == .global
+            ? activePack.chrome.darkBackgroundImageFilename
+            : activePack.chrome.tabWallpaperOverrides[scope.rawValue]?.darkImageFilename
+    }
+
+    private var currentBlur: Double {
+        scope == .global
+            ? activePack.chrome.backgroundBlur
+            : (activePack.chrome.tabWallpaperOverrides[scope.rawValue]?.blur ?? activePack.chrome.backgroundBlur)
+    }
+
+    private var currentOverlay: Double {
+        scope == .global
+            ? activePack.chrome.backgroundOverlayOpacity
+            : (activePack.chrome.tabWallpaperOverrides[scope.rawValue]?.overlayOpacity ?? activePack.chrome.backgroundOverlayOpacity)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if let notice {
+                    Text(notice)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .groupedStudyCard(palette)
+                }
+
+                AnyView(liveBackdropPreview)
+                AnyView(scopeAndImageCard)
+                AnyView(slidersCard)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+        }
+        .groupedStudyCanvas(palette)
+        .navigationTitle("页面壁纸与混色光晕")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: lightPhotoItem) { _, item in importPhoto(item, isDark: false) }
+        .onChange(of: darkPhotoItem) { _, item in importPhoto(item, isDark: true) }
+    }
+
+    private var liveBackdropPreview: some View {
+        let resolvedFile = colorScheme == .dark
+            ? (currentDarkFilename ?? currentLightFilename ?? activePack.chrome.resolvedBackgroundImageFilename(isDark: true))
+            : (currentLightFilename ?? activePack.chrome.resolvedBackgroundImageFilename(isDark: false))
+
+        return ZStack(alignment: .bottomLeading) {
+            palette.canvasTop
+
+            if activePack.chrome.canvasGlowIntensity > 0.01 {
+                RadialGradient(
+                    colors: [
+                        palette.accent.opacity(activePack.chrome.canvasGlowIntensity * (colorScheme == .dark ? 0.34 : 0.28)),
+                        Color.clear
+                    ],
+                    center: .topTrailing,
+                    startRadius: 12,
+                    endRadius: 240
+                )
+            }
+
+            if let resolvedFile, !resolvedFile.isEmpty {
+                ThemeBlurredBackdropView(
+                    filename: resolvedFile,
+                    blurRadius: currentBlur,
+                    assetStore: themeManager.assetStore
+                )
+                palette.canvasTop.opacity(currentOverlay)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(scope == .global ? "全局默认背景" : "\(scope.label)页独立背景")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .liquidGlassSurface(palette, in: Capsule())
+                Text("支持浅/深双模壁纸、按 Tab 独立覆盖与顶部混色光晕")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkPrimary)
+            }
+            .padding(14)
+        }
+        .frame(height: 156)
+        .clipShape(RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                .strokeBorder(palette.cardBorder, lineWidth: 0.8)
+        )
+    }
+
+    private var scopeAndImageCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("生效范围")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+
+            Picker("生效范围", selection: $scope) {
+                ForEach(TabScope.allCases) { item in
+                    Text(item.label).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $lightPhotoItem, matching: .images) {
+                    Label(currentLightFilename == nil ? "选浅色壁纸" : "换浅色壁纸", systemImage: "sun.max")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+
+                PhotosPicker(selection: $darkPhotoItem, matching: .images) {
+                    Label(currentDarkFilename == nil ? "选深色壁纸" : "换深色壁纸", systemImage: "moon")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+            }
+
+            if currentLightFilename != nil || currentDarkFilename != nil {
+                Button(scope == .global ? "清除全局壁纸" : "清除\(scope.label)独立覆盖（恢复跟随全局）") {
+                    ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                        if scope == .global {
+                            pack.chrome.backgroundImageFilename = nil
+                            pack.chrome.darkBackgroundImageFilename = nil
+                        } else {
+                            pack.chrome.tabWallpaperOverrides.removeValue(forKey: scope.rawValue)
+                        }
+                    }
+                    notice = scope == .global ? "已清除全局壁纸" : "已恢复\(scope.label)页跟随全局壁纸"
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.destructiveInk)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .groupedStudyCard(palette)
+    }
+
+    private var slidersCard: some View {
+        let glowBinding = Binding<Double>(
+            get: { activePack.chrome.canvasGlowIntensity },
+            set: { newVal in
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    pack.chrome.canvasGlowIntensity = newVal
+                }
+            }
+        )
+        let blurBinding = Binding<Double>(
+            get: { currentBlur },
+            set: { newVal in
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    if scope == .global {
+                        pack.chrome.backgroundBlur = newVal
+                    } else {
+                        var ov = pack.chrome.tabWallpaperOverrides[scope.rawValue] ?? TabWallpaperOverride()
+                        ov.blur = newVal
+                        pack.chrome.tabWallpaperOverrides[scope.rawValue] = ov
+                    }
+                }
+            }
+        )
+        let overlayBinding = Binding<Double>(
+            get: { currentOverlay },
+            set: { newVal in
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    if scope == .global {
+                        pack.chrome.backgroundOverlayOpacity = newVal
+                    } else {
+                        var ov = pack.chrome.tabWallpaperOverrides[scope.rawValue] ?? TabWallpaperOverride()
+                        ov.overlayOpacity = newVal
+                        pack.chrome.tabWallpaperOverrides[scope.rawValue] = ov
+                    }
+                }
+            }
+        )
+
+        return VStack(spacing: 14) {
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "顶部混色光晕（零图也通透）",
+                valueText: "\(Int((activePack.chrome.canvasGlowIntensity * 100).rounded()))%",
+                value: glowBinding,
+                range: 0...1
+            )
+            Divider().opacity(0.28)
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "壁纸高斯模糊",
+                valueText: "\(Int(currentBlur.rounded())) pt",
+                value: blurBinding,
+                range: 0...32
+            )
+            Divider().opacity(0.28)
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "可读性遮罩浓度",
+                valueText: "\(Int((currentOverlay * 100).rounded()))%",
+                value: overlayBinding,
+                range: 0...0.95
+            )
+        }
+        .padding(14)
+        .groupedStudyCard(palette)
+    }
+
+    private func importPhoto(_ item: PhotosPickerItem?, isDark: Bool) {
+        guard let item else { return }
+        Task { @MainActor in
+            defer {
+                if isDark { darkPhotoItem = nil } else { lightPhotoItem = nil }
+            }
+            guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty,
+                  let saved = try? themeManager.assetStore.saveImage(from: data) else { return }
+            ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                if scope == .global {
+                    if isDark {
+                        pack.chrome.darkBackgroundImageFilename = saved
+                    } else {
+                        pack.chrome.backgroundImageFilename = saved
+                    }
+                } else {
+                    var ov = pack.chrome.tabWallpaperOverrides[scope.rawValue] ?? TabWallpaperOverride()
+                    if isDark {
+                        ov.darkImageFilename = saved
+                    } else {
+                        ov.lightImageFilename = saved
+                    }
+                    pack.chrome.tabWallpaperOverrides[scope.rawValue] = ov
+                }
+            }
+            notice = "已更新\(scope.label)\(isDark ? "深色" : "浅色")壁纸"
+        }
+    }
+}

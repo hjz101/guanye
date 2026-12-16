@@ -1298,4 +1298,35 @@ struct ThemePackTests {
             _ = try loaderStore.importAnimatedImageData(bogus, fileExtension: "gif", name: "坏图")
         }
     }
+
+    @Test func cardVisualBackgroundModeMutualExclusionAndCanvasGlowDecode() throws {
+        var card = SettingsCardThemeConfig()
+        #expect(card.visualBackgroundMode == .glass)
+
+        card.backgroundImageFilename = "tile.png"
+        #expect(card.visualBackgroundMode == .texture)
+
+        card.setVisualBackgroundMode(.nineSlice)
+        #expect(card.visualBackgroundMode == .nineSlice)
+        #expect(card.backgroundImageFilename == nil)
+        #expect(card.nineSlice?.isEnabled == true)
+
+        card.setVisualBackgroundMode(.texture)
+        #expect(card.nineSlice?.isEnabled == false)
+
+        card.setVisualBackgroundMode(.glass)
+        #expect(card.visualBackgroundMode == .glass)
+        #expect(card.backgroundImageFilename == nil)
+        #expect(card.nineSlice?.isEnabled == false)
+
+        // Legacy Schema v5 JSON omitting canvasGlowIntensity defaults cleanly to 0.0
+        let legacyJSON = #"{"id":"legacy-v5","name":"旧包","baseSkin":"pureGlass","chrome":{"cardCornerRadius":16}}"#
+        let decoded = try JSONDecoder().decode(ThemePack.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.chrome.canvasGlowIntensity == 0.0)
+
+        // Out-of-range canvasGlowIntensity clamps to [0, 1]
+        let clampedJSON = #"{"id":"glow-v5","name":"光晕","baseSkin":"pureGlass","chrome":{"canvasGlowIntensity":3.5}}"#
+        let decodedGlow = try JSONDecoder().decode(ThemePack.self, from: Data(clampedJSON.utf8))
+        #expect(decodedGlow.chrome.canvasGlowIntensity == 1.0)
+    }
 }

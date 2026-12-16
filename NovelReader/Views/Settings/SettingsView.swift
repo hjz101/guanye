@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Plan 1 Settings Layout: Bento Dashboard (Journal 7-Day Mini Chart + Visual Theme & Asset Library Tiles)
-/// followed by direct Level-1 single-line grouped entries (zero Level-2 middlemen).
+/// Settings Dashboard: Journal 7-Day Mini Chart + unified Appearance & Theme Entry
+/// followed by direct Level-1 single-line grouped entries.
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(CustomAPIConfigStore.self) private var apiConfig
@@ -10,7 +10,6 @@ struct SettingsView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
     @State private var eyeCare = EyeCareSettingsStore.shared
-    @State private var launchAnimationStore = LaunchAnimationStore.shared
     @Query private var bookSources: [BookSourceRecord]
     @Query private var replaceRules: [ReplaceRule]
     @Query private var readingSessions: [ReadingSession]
@@ -68,11 +67,6 @@ struct SettingsView: View {
 
     private var enabledReplaceCount: Int {
         replaceRules.filter(\.isEnabled).count
-    }
-
-    private var libraryAssets: [ThemeLibraryAsset] {
-        _ = themeManager.assetLibraryRevision
-        return themeManager.assetStore.libraryAssets(kind: nil, includeBuiltInSVG: true)
     }
 
     var body: some View {
@@ -210,22 +204,13 @@ struct SettingsView: View {
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.98))
 
-                // 3. Bento 2-Column Visual Tiles: Appearance Theme + Asset Library
-                HStack(spacing: 12) {
-                    NavigationLink {
-                        ThemeStudioView()
-                    } label: {
-                        themeBentoTile
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
-
-                    NavigationLink {
-                        ThemeAssetLibraryView()
-                    } label: {
-                        assetLibraryBentoTile
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
+                // 3. Unified Appearance & Theme Hero Card (consolidating Theme Studio, Asset Library & Launch Animations)
+                NavigationLink {
+                    ThemeStudioView()
+                } label: {
+                    themeBentoTile
                 }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.982))
             }
         )
     }
@@ -319,21 +304,6 @@ struct SettingsView: View {
                     title: "昼夜自动换肤与布局",
                     badge: SceneAutomationStore.shared.statusBadgeText,
                     accentBadge: SceneAutomationStore.shared.isEnabled
-                )
-            }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-            Divider().opacity(0.28).padding(.leading, 44)
-
-            NavigationLink {
-                LaunchAnimationSettingsView()
-            } label: {
-                SettingsCompactRow(
-                    palette: palette,
-                    slot: .settingsLaunchAnimation,
-                    title: "启动与加载动画",
-                    badge: launchAnimationStore.statusBadgeText(forThemePackID: activePack.id),
-                    accentBadge: launchAnimationStore.isEnabled
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
@@ -630,11 +600,7 @@ struct SettingsView: View {
         let packPalette = palette
         let bgFilename = pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("外观与主题")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.settingsTitleColor)
-
+        return HStack(spacing: 14) {
             ZStack {
                 LinearGradient(
                     colors: [
@@ -653,120 +619,50 @@ struct SettingsView: View {
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
                     }
+                } else {
+                    Image(systemName: "paintpalette.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(packPalette.accent)
                 }
             }
-            .frame(height: 60)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(width: 54, height: 54)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(palette.cardBorder, lineWidth: 0.6)
             )
 
-            HStack {
-                Text(pack.name)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.settingsSubtitleColor)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.settingsSubtitleColor.opacity(0.8))
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .groupedStudyCard(palette)
-    }
-
-    private var assetLibraryBentoTile: some View {
-        let assets = libraryAssets
-        let wallpapers = assets.filter { $0.kind == .wallpaper || $0.kind == .texture }
-        let icons = assets.filter { $0.kind == .icon }
-        let firstSVG = assets.first(where: { $0.kind == .svg })?.svgContent
-
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("主题素材库")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.settingsTitleColor)
-
-            HStack(spacing: 6) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(palette.accent.opacity(0.14))
-                    if let wp = wallpapers.first, let img = themeManager.assetStore.image(named: wp.filename) {
-                        GeometryReader { geo in
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
-                        }
-                    } else {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                    }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("外观与主题")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.settingsTitleColor)
+                    Text(pack.name)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.accent.opacity(0.14), in: Capsule())
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 60)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                Text(
+                    themeManager.autoSwitchDayNightPacks
+                    ? "日/夜双主题已启用 · 画布直改 · 素材与启动动画"
+                    : "主题切换 · 画布直改 · 素材库与启动动画"
                 )
-
-                VStack(spacing: 6) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.cardElevated)
-                        if let icon = icons.first, let img = themeManager.assetStore.image(named: icon.filename) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 18, height: 18)
-                        } else {
-                            Image(systemName: "app.grid")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(palette.accent)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(palette.cardBorder, lineWidth: 0.5)
-                    )
-
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.cardElevated)
-                        if let firstSVG {
-                            ThemeLibrarySVGPreview(svgXML: firstSVG, palette: palette, size: CGSize(width: 36, height: 16))
-                        } else {
-                            Image(systemName: "scribble.variable")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(palette.inkSecondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(palette.cardBorder, lineWidth: 0.5)
-                    )
-                }
-                .frame(width: 46, height: 60)
+                .font(.caption)
+                .foregroundStyle(palette.settingsSubtitleColor)
+                .lineLimit(1)
             }
 
-            HStack {
-                Text("\(assets.count) 项")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.inkMuted.opacity(0.8))
-            }
+            Spacer(minLength: 4)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(palette.settingsSubtitleColor.opacity(0.8))
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .groupedStudyCard(palette)
     }
@@ -795,7 +691,7 @@ struct SettingsView: View {
 
 // MARK: - Compact Single-Line Settings Row (Zero Verbose Subtitles)
 
-private struct SettingsCompactRow: View {
+struct SettingsCompactRow: View {
     let palette: AppSkinPalette
     let icon: String
     let iconSlot: ThemeIconSlot?

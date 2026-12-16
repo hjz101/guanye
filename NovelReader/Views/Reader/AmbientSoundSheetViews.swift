@@ -53,6 +53,12 @@ struct AmbientSoundSubpageView: View {
                 scrollContent
             }
         }
+        .onAppear {
+            soundPlayer.setControlPanelOpen(true, themePackID: activeThemePackID)
+        }
+        .onDisappear {
+            soundPlayer.setControlPanelOpen(false)
+        }
     }
 
     private var scrollContent: some View {
@@ -132,6 +138,12 @@ struct AmbientSoundSubpageView: View {
             Text("阅读页内自动播放，退出阅读页自动淡出；若后台听书运行中则继续伴奏并随睡眠定时同步淡出。")
                 .font(.caption2)
                 .foregroundStyle(palette.inkMuted)
+
+            if let playbackError = soundPlayer.lastPlaybackError {
+                Label(playbackError, systemImage: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(palette.destructiveInk)
+            }
         }
         .padding(14)
         .studyCard(palette, cornerRadius: 16)

@@ -92,8 +92,9 @@ enum ProceduralAmbientSynth {
             }
         }
 
-        // Seamless cosine crossfade of tail overflow back onto head
-        var pcm = [Int16](repeating: 0, count: totalSamples)
+        // Seamless cosine crossfade of tail overflow back onto head, then RMS-normalize to a warm, clearly audible bed
+        var blended = [Double](repeating: 0, count: totalSamples)
+        var sumSquares = 0.0
         for i in 0..<totalSamples {
             let sample: Double
             if i < crossfadeSamples {
@@ -104,7 +105,18 @@ enum ProceduralAmbientSynth {
             } else {
                 sample = raw[i]
             }
-            let softClipped = tanh(sample * 1.15) * 0.85
+            blended[i] = sample
+            sumSquares += sample * sample
+        }
+
+        let rms = sqrt(sumSquares / Double(max(totalSamples, 1)))
+        // Target ~0.22 RMS (~-13 dBFS) so even default 28% underlay volume is clearly audible without clipping.
+        let targetRMS = 0.22
+        let gain = rms > 1e-6 ? min(targetRMS / rms, 8.0) : 1.0
+
+        var pcm = [Int16](repeating: 0, count: totalSamples)
+        for i in 0..<totalSamples {
+            let softClipped = tanh(blended[i] * gain) * 0.92
             pcm[i] = Int16(max(-32767.0, min(32767.0, softClipped * 32767.0)))
         }
 
@@ -164,24 +176,34 @@ final class AmbientSoundPlayer {
 
     private(set) var isReaderActive: Bool = false
     private(set) var isTTSPlaying: Bool = false
+    private(set) var isControlPanelOpen: Bool = false
     private(set) var activeThemePackID: String? = nil
     private(set) var sleepFadeMultiplier: Float = 1.0
     private(set) var isAudiblyPlaying: Bool = false
     private(set) var currentlyPlayingSoundID: String? = nil
     private(set) var previewingSoundID: String? = nil
+    private(set) var lastPlaybackError: String? = nil
 
     private var player: AVAudioPlayer?
     private var synthCache: [AmbientSoundKind: Data] = [:]
     private var loadTask: Task<Void, Never>?
     private var fadeStopTask: Task<Void, Never>?
     private var previewStopTask: Task<Void, Never>?
+    nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
 
     init(store: AmbientSoundStore = .shared) {
         self.store = store
+        installAudioSessionInterruptionObserver()
+    }
+
+    deinit {
+        if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     var shouldPlay: Bool {
-        previewingSoundID != nil || (store.isEnabled && (isReaderActive || isTTSPlaying))
+        previewingSoundID != nil || (store.isEnabled && (isReaderActive || isTTSPlaying || isControlPanelOpen))
     }
 
     var resolvedActiveItem: AmbientSoundItem {
@@ -206,6 +228,17 @@ final class AmbientSoundPlayer {
         guard activeThemePackID != packID else { return }
         activeThemePackID = packID
         syncPlayback(fadeDuration: 0.35)
+    }
+
+    func setControlPanelOpen(_ open: Bool, themePackID: String? = nil) {
+        isControlPanelOpen = open
+        if let themePackID {
+            activeThemePackID = themePackID
+        }
+        if !open {
+            cancelPreview()
+        }
+        syncPlayback(fadeDuration: open ? 0.2 : 0.4)
     }
 
     func setTTSPlaybackActive(_ playing: Bool) {
@@ -286,14 +319,23 @@ final class AmbientSoundPlayer {
         }
 
         let target = resolvedActiveItem
+        let targetVolume = effectiveOutputVolume
         if currentlyPlayingSoundID == target.id, let existing = player {
             if !existing.isPlaying {
                 configureAudioSessionIfNeeded()
-                existing.volume = 0
-                existing.play()
+                existing.volume = fadeDuration > 0.05 ? max(0.02, targetVolume * 0.15) : targetVolume
+                existing.prepareToPlay()
+                if existing.play() {
+                    if fadeDuration > 0.05 {
+                        existing.setVolume(targetVolume, fadeDuration: fadeDuration)
+                    }
+                    lastPlaybackError = nil
+                    isAudiblyPlaying = true
+                }
+            } else {
+                existing.setVolume(targetVolume, fadeDuration: fadeDuration)
+                isAudiblyPlaying = true
             }
-            existing.setVolume(effectiveOutputVolume, fadeDuration: fadeDuration)
-            isAudiblyPlaying = true
             return
         }
 
@@ -303,6 +345,7 @@ final class AmbientSoundPlayer {
             let nextPlayer = await self.preparePlayer(for: target)
             guard !Task.isCancelled, self.shouldPlay, self.resolvedActiveItem.id == target.id else { return }
             guard let nextPlayer else {
+                self.lastPlaybackError = "音频解码失败：\(target.name)"
                 self.stopWithFade(duration: 0.2)
                 return
             }
@@ -311,14 +354,22 @@ final class AmbientSoundPlayer {
                 old.stop()
             }
             self.configureAudioSessionIfNeeded()
+            let outputVol = self.effectiveOutputVolume
             nextPlayer.numberOfLoops = -1
-            nextPlayer.volume = 0
+            // Avoid starting at 0.0 + immediate setVolume(fadeDuration:) which can stall silent on iOS AVAudioPlayer.
+            nextPlayer.volume = fadeDuration > 0.05 ? max(0.02, outputVol * 0.15) : outputVol
             nextPlayer.prepareToPlay()
             if nextPlayer.play() {
-                nextPlayer.setVolume(self.effectiveOutputVolume, fadeDuration: fadeDuration)
+                if fadeDuration > 0.05 {
+                    nextPlayer.setVolume(outputVol, fadeDuration: fadeDuration)
+                }
                 self.player = nextPlayer
                 self.currentlyPlayingSoundID = target.id
                 self.isAudiblyPlaying = true
+                self.lastPlaybackError = nil
+            } else {
+                self.lastPlaybackError = "音频会话未能启动播放"
+                AppDiagnosticLog.shared.warn(.audio, "伴读白噪音启动失败：AVAudioPlayer.play() 返回 false (\(target.name))")
             }
         }
     }
@@ -357,26 +408,72 @@ final class AmbientSoundPlayer {
         // When TTS/Audiobook is active, TTSPlayer owns the `.playback` session; leave it undisturbed.
         guard !isTTSPlaying else { return }
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        try? session.setActive(true, options: [])
+        do {
+            // Use `.playback` + `.mixWithOthers` so user-enabled white noise plays audibly even
+            // when the iPhone ringer/silent switch is muted, while still mixing cleanly with other audio.
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true, options: [])
+        } catch {
+            AppDiagnosticLog.shared.warn(.audio, "伴读白噪音激活音频会话失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func installAudioSessionInterruptionObserver() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            let rawOpts = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+            let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.isAudiblyPlaying = false
+                case .ended:
+                    if opts.contains(.shouldResume), self.shouldPlay {
+                        self.syncPlayback(fadeDuration: 0.25)
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
     }
 
     private func preparePlayer(for item: AmbientSoundItem) async -> AVAudioPlayer? {
         if item.isBuiltIn {
+            let wavData: Data?
             if let cached = synthCache[item.kind] {
-                return try? AVAudioPlayer(data: cached)
+                wavData = cached
+            } else {
+                let kind = item.kind
+                let generated: Data? = await Task.detached(priority: .userInitiated) {
+                    ProceduralAmbientSynth.synthesizeWAVData(for: kind)
+                }.value
+                if let generated {
+                    synthCache[kind] = generated
+                }
+                wavData = generated
             }
-            let kind = item.kind
-            let wavData: Data? = await Task.detached(priority: .userInitiated) {
-                ProceduralAmbientSynth.synthesizeWAVData(for: kind)
-            }.value
-            if let wavData {
-                synthCache[kind] = wavData
-                return try? AVAudioPlayer(data: wavData)
+            guard let wavData else { return nil }
+            do {
+                return try AVAudioPlayer(data: wavData, fileTypeHint: AVFileType.wav.rawValue)
+            } catch {
+                AppDiagnosticLog.shared.warn(.audio, "内置白噪音解码失败（\(item.name)）：\(error.localizedDescription)")
+                return nil
             }
-            return nil
         }
         guard let url = store.audioFileURL(for: item) else { return nil }
-        return try? AVAudioPlayer(contentsOf: url)
+        do {
+            return try AVAudioPlayer(contentsOf: url)
+        } catch {
+            AppDiagnosticLog.shared.warn(.audio, "自定义白噪音解码失败（\(item.name)）：\(error.localizedDescription)")
+            return nil
+        }
     }
 }

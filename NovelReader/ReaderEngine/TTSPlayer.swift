@@ -102,9 +102,8 @@ final class TTSPlayer: NSObject {
     }
 
     private func syncAmbientPlaybackState() {
-        let ambient = AmbientSoundPlayer.shared
-        guard ambient.store.isEnabled || ambient.isAudiblyPlaying else { return }
-        ambient.setTTSPlaybackActive(isActive && wantsPlayback && !isPaused)
+        // Always mirror live TTS playback state so enabling white noise mid-playback activates immediately.
+        AmbientSoundPlayer.shared.setTTSPlaybackActive(isActive && wantsPlayback && !isPaused)
     }
     private(set) var isPrivacyLocked = false
     private(set) var privacyGeneration: UInt64 = 0

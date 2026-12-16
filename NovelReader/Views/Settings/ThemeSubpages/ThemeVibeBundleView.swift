@@ -7,8 +7,10 @@ struct ThemeVibeBundleView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     @State private var launchStore = LaunchAnimationStore.shared
-    @State private var ambientStore = AmbientSoundStore.shared
+    @State private var soundPlayer = AmbientSoundPlayer.shared
     @State private var storageBytes: Int64 = 0
+
+    private var ambientStore: AmbientSoundStore { soundPlayer.store }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -33,6 +35,10 @@ struct ThemeVibeBundleView: View {
         .task {
             let store = themeManager.assetStore
             storageBytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value
+        }
+        .onDisappear {
+            soundPlayer.cancelPreview()
+            soundPlayer.syncPlayback(fadeDuration: 0.25)
         }
     }
 
@@ -72,10 +78,36 @@ struct ThemeVibeBundleView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
+                    Text("伴读白噪音总开关")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("开启后进入阅读页或听书时自动混音播放")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { ambientStore.isEnabled },
+                    set: { enabled in
+                        soundPlayer.setActiveThemePackID(activePack.id)
+                        soundPlayer.setEnabled(enabled)
+                        if enabled {
+                            soundPlayer.previewSound(ambientStore.resolvedSound(forThemePackID: activePack.id))
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .tint(palette.accent)
+            }
+
+            Divider().opacity(0.28)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("为「\(activePack.name)」绑定伴读白噪音")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
-                    Text("切到此主题时自动切换对应环境音（不强行打开总开关）")
+                    Text("切到此主题时自动切换对应环境音 · 点右侧喇叭可试听")
                         .font(.caption2)
                         .foregroundStyle(palette.inkSecondary)
                 }
@@ -83,11 +115,12 @@ struct ThemeVibeBundleView: View {
             }
 
             VStack(spacing: 8) {
-                ambientOptionRow(id: nil, title: "不绑定（跟随全局白噪音）", subtitle: "保持你手动选择的环境音", isSelected: boundID == nil)
+                ambientOptionRow(id: nil, item: nil, title: "不绑定（跟随全局白噪音）", subtitle: "保持你手动选择的环境音", isSelected: boundID == nil)
 
                 ForEach(ambientStore.allItems) { item in
                     ambientOptionRow(
                         id: item.id,
+                        item: item,
                         title: item.name,
                         subtitle: item.subtitle,
                         isSelected: boundID == item.id
@@ -99,35 +132,57 @@ struct ThemeVibeBundleView: View {
         .groupedStudyCard(palette)
     }
 
-    private func ambientOptionRow(id: String?, title: String, subtitle: String, isSelected: Bool) -> some View {
-        Button {
-            ambientStore.bindSound(id, forThemePackID: activePack.id)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.subheadline)
-                    .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(palette.inkPrimary)
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkSecondary)
+    private func ambientOptionRow(id: String?, item: AmbientSoundItem?, title: String, subtitle: String, isSelected: Bool) -> some View {
+        let isPreviewing = (item != nil && soundPlayer.previewingSoundID == item?.id)
+        return HStack(spacing: 10) {
+            Button {
+                ambientStore.bindSound(id, forThemePackID: activePack.id)
+                soundPlayer.syncPlayback(fadeDuration: 0.25)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline)
+                        .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    Spacer()
                 }
-                Spacer()
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                isSelected ? palette.accent.opacity(0.10) : palette.cardElevated,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isSelected ? palette.accent.opacity(0.45) : palette.cardBorder.opacity(0.4), lineWidth: 0.8)
-            )
+            .buttonStyle(.plain)
+
+            if let item {
+                Button {
+                    soundPlayer.previewSound(item)
+                } label: {
+                    Image(systemName: isPreviewing ? "stop.circle.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isPreviewing ? palette.primaryButtonFg : palette.accent)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            isPreviewing ? palette.accent : palette.accent.opacity(0.12),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPreviewing ? "停止试听" : "试听\(item.name)")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            isSelected ? palette.accent.opacity(0.10) : palette.cardElevated,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(isSelected ? palette.accent.opacity(0.45) : palette.cardBorder.opacity(0.4), lineWidth: 0.8)
+        )
     }
 }

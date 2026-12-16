@@ -148,11 +148,17 @@ extension TTSPlayer {
 
     func releaseAudioSessionIfIdle() {
         guard !wantsPlayback, previewToken == nil else { return }
+        // Keep the audio session alive if reading ambient white noise is still supposed to play.
+        if AmbientSoundPlayer.shared.shouldPlay {
+            AmbientSoundPlayer.shared.syncPlayback(fadeDuration: 0.2)
+            return
+        }
         audioSessionEpoch &+= 1
         let epoch = audioSessionEpoch
         Task { [weak self] in
             guard let self, self.audioSessionEpoch == epoch,
-                  !self.wantsPlayback, self.previewToken == nil else { return }
+                  !self.wantsPlayback, self.previewToken == nil,
+                  !AmbientSoundPlayer.shared.shouldPlay else { return }
             await self.environment.audioSession.deactivate()
         }
     }

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SwiftData
 import XCTest
@@ -95,7 +96,47 @@ final class NewReadingFeaturesTests: XCTestCase {
             XCTAssertGreaterThan(wav.count, 44)
             XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
             XCTAssertEqual(String(data: wav[8..<12], encoding: .ascii), "WAVE")
+
+            // Verify RMS normalization produces clearly audible signal (~0.18-0.24 RMS) and AVAudioPlayer decodes cleanly.
+            let sampleCount = (wav.count - 44) / 2
+            var sumSq = 0.0
+            wav.withUnsafeBytes { raw in
+                let pcm = raw.baseAddress!.advanced(by: 44).assumingMemoryBound(to: Int16.self)
+                for i in 0..<sampleCount {
+                    let s = Double(Int16(littleEndian: pcm[i])) / 32767.0
+                    sumSq += s * s
+                }
+            }
+            let rms = sqrt(sumSq / Double(max(sampleCount, 1)))
+            XCTAssertGreaterThan(rms, 0.12, "\(item.name) synthesized RMS too quiet: \(rms)")
+
+            let player = try AVAudioPlayer(data: wav, fileTypeHint: AVFileType.wav.rawValue)
+            XCTAssertGreaterThan(player.duration, 7.5)
         }
+    }
+
+    func testAmbientPlayerActivatesWhenEnabledDuringTTSOrControlPanel() throws {
+        let dir = try makeTempDir()
+        let defaults = makeIsolatedDefaults()
+        let store = AmbientSoundStore(defaults: defaults, directoryURL: dir)
+        let player = AmbientSoundPlayer(store: store)
+
+        // TTS starts before white noise is enabled -> enabling white noise must immediately activate playback.
+        player.setTTSPlaybackActive(true)
+        XCTAssertFalse(player.shouldPlay)
+        player.setEnabled(true)
+        XCTAssertTrue(player.shouldPlay)
+
+        // Stopping TTS outside reader stops ambient unless control panel is open.
+        player.setTTSPlaybackActive(false)
+        XCTAssertFalse(player.shouldPlay)
+
+        // Opening AmbientSoundSubpageView outside ReaderView while enabled plays immediately, stops on dismiss.
+        player.setControlPanelOpen(true)
+        XCTAssertTrue(player.shouldPlay)
+        player.setControlPanelOpen(false)
+        XCTAssertFalse(player.shouldPlay)
+        player.setEnabled(false)
     }
 
     func testAmbientStoreThemeBindingAndQThemeRoundTripWithoutAutoEnablingAudio() throws {

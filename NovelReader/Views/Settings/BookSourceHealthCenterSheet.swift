@@ -1,8 +1,9 @@
 import SwiftData
 import SwiftUI
 
-/// Dedicated Book Source Health Check Center: concurrent latency probing, Fast/Normal/Slow/Failed
-/// tier breakdown, one-tap disabling of dead sources, and priority sorting.
+/// Dedicated Book Source Health Check Center: configurable multi-stage validation
+/// (Search / Explore / TOC / Content), automatic invalid-group tagging, Fast/Normal/Slow/Failed
+/// tier breakdown, one-tap disabling of dead sources, and direct AI diagnostic repair.
 struct BookSourceHealthCenterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -11,13 +12,32 @@ struct BookSourceHealthCenterSheet: View {
 
     let sources: [BookSourceRecord]
 
+    private struct ProbeOutcome: Sendable {
+        let url: String
+        let latencyMs: Int?
+        let resultCount: Int
+        let errorReason: String?
+        let invalidTags: [BookSourceInvalidTag]
+        let debugSteps: [LegadoDebugStep]
+    }
+
+    private struct AIDiagnosisTarget: Identifiable {
+        let id = UUID()
+        let record: BookSourceRecord
+        let source: LegadoBookSource
+        let debugSteps: [LegadoDebugStep]
+    }
+
     @State private var healthStore = BookSourceHealthStore.shared
     @State private var selectedTier: BookSourceHealthRecord.Tier? = nil
+    @State private var showCheckOptions = false
     @State private var isProbing = false
     @State private var completedCount = 0
     @State private var totalCount = 0
     @State private var statusBanner: String? = nil
     @State private var probeTask: Task<Void, Never>? = nil
+    @State private var lastDebugStepsByURL: [String: [LegadoDebugStep]] = [:]
+    @State private var aiDiagnosisTarget: AIDiagnosisTarget? = nil
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -47,13 +67,14 @@ struct BookSourceHealthCenterSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     kpiStrip
+                    checkOptionsCard
                     actionBar
 
                     if isProbing {
                         VStack(alignment: .leading, spacing: 6) {
                             ProgressView(value: Double(completedCount), total: Double(max(1, totalCount)))
                                 .tint(palette.accent)
-                            Text("正在并发体检：\(completedCount) / \(totalCount) 条书源…")
+                            Text("正在全链路并发体检：\(completedCount) / \(totalCount) 条书源…")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(palette.inkSecondary)
                         }
@@ -92,6 +113,25 @@ struct BookSourceHealthCenterSheet: View {
                     }
                 }
             }
+            .sheet(item: $aiDiagnosisTarget) { target in
+                BookSourceAIDiagnosticSheet(
+                    mode: .diagnose(
+                        source: target.source,
+                        debugSteps: target.debugSteps,
+                        onApply: { patched in
+                            target.record.name = patched.bookSourceName
+                            target.record.groupName = BookSourceGroupTagHelper.applyingInvalidTags([], to: patched.bookSourceGroup ?? target.record.groupName)
+                            var cleanedPatched = patched
+                            cleanedPatched.bookSourceGroup = target.record.groupName.isEmpty ? nil : target.record.groupName
+                            target.record.rawJSON = cleanedPatched.toPrettyJSONString()
+                            target.record.enabled = true
+                            target.record.updatedAt = .now
+                            try? modelContext.save()
+                            statusBanner = "已应用 AI 修复补丁至「\(patched.bookSourceName)」，可重新体检验证。"
+                        }
+                    )
+                )
+            }
             .onDisappear { probeTask?.cancel() }
         }
     }
@@ -117,6 +157,87 @@ struct BookSourceHealthCenterSheet: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
         .studyCard(palette, cornerRadius: 14)
+    }
+
+    private var checkOptionsCard: some View {
+        DisclosureGroup(isExpanded: $showCheckOptions) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("测试词")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    TextField("默认：斗破", text: $healthStore.checkConfig.testKeyword)
+                        .font(.caption)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 36)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                HStack(spacing: 8) {
+                    stageTogglePill("搜索", isOn: $healthStore.checkConfig.checkSearch)
+                    stageTogglePill("发现", isOn: $healthStore.checkConfig.checkExplore)
+                    stageTogglePill("目录", isOn: $healthStore.checkConfig.checkToc)
+                    stageTogglePill("正文", isOn: $healthStore.checkConfig.checkContent)
+                }
+
+                Toggle("失败时自动写入失效分组标签（如「目录失效」）", isOn: $healthStore.checkConfig.autoTagInvalidGroups)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkPrimary)
+                    .tint(palette.accent)
+
+                HStack {
+                    Text("并发数：\(healthStore.checkConfig.clampedConcurrency)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Stepper("", value: $healthStore.checkConfig.concurrency, in: 1...12)
+                        .labelsHidden()
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                Text("体检项目与失效分组配置")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text(activeStagesSummary)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+        }
+        .tint(palette.accent)
+        .padding(12)
+        .studyCard(palette, cornerRadius: 14)
+    }
+
+    private var activeStagesSummary: String {
+        var parts: [String] = []
+        if healthStore.checkConfig.checkSearch { parts.append("搜索") }
+        if healthStore.checkConfig.checkExplore { parts.append("发现") }
+        if healthStore.checkConfig.checkToc { parts.append("目录") }
+        if healthStore.checkConfig.checkContent { parts.append("正文") }
+        return parts.isEmpty ? "搜索" : parts.joined(separator: "·")
+    }
+
+    private func stageTogglePill(_ title: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            Text(title)
+                .font(.caption.weight(isOn.wrappedValue ? .semibold : .regular))
+                .foregroundStyle(isOn.wrappedValue ? palette.primaryButtonFg : palette.inkPrimary)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(
+                    isOn.wrappedValue ? palette.accent : palette.cardElevated,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     private var actionBar: some View {
@@ -182,61 +303,95 @@ struct BookSourceHealthCenterSheet: View {
 
     private func sourceRow(_ source: BookSourceRecord) -> some View {
         let rec = healthStore.record(for: source.sourceURL)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(source.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(source.enabled ? palette.inkPrimary : palette.inkMuted)
-                        .lineLimit(1)
-                    if !source.enabled {
-                        Text("已停用")
-                            .font(.system(size: 9.5, weight: .medium))
+        let invalidTags = rec?.resolvedInvalidTags ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(source.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(source.enabled ? palette.inkPrimary : palette.inkMuted)
+                            .lineLimit(1)
+                        if !source.enabled {
+                            Text("已停用")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.cardElevated, in: Capsule())
+                        }
+                    }
+                    if let err = rec?.lastError, rec?.tier == .failed {
+                        Text(err)
+                            .font(.caption2)
                             .foregroundStyle(palette.inkMuted)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(palette.cardElevated, in: Capsule())
+                            .lineLimit(1)
+                    } else if let rec {
+                        Text("命中 \(rec.resultCount) 本 · 成功 \(rec.successCount) 次")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkSecondary)
+                    } else {
+                        Text("尚未体检")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
                     }
                 }
-                if let err = rec?.lastError, rec?.tier == .failed {
-                    Text(err)
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
-                        .lineLimit(1)
-                } else if let rec {
-                    Text("命中 \(rec.resultCount) 本 · 成功 \(rec.successCount) 次")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.inkSecondary)
-                } else {
-                    Text("尚未体检")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
+
+                Spacer(minLength: 6)
+
+                if let rec {
+                    Text(rec.latencyMs.map { "\(rec.tier.rawValue) \($0)ms" } ?? rec.tier.rawValue)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(rec.tier == .fast ? palette.primaryButtonFg : palette.inkPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            rec.tier == .fast ? palette.accent : palette.cardElevated,
+                            in: Capsule()
+                        )
                 }
+
+                Toggle("", isOn: Binding(
+                    get: { source.enabled },
+                    set: {
+                        source.enabled = $0
+                        try? modelContext.save()
+                    }
+                ))
+                .labelsHidden()
+                .tint(palette.accent)
             }
 
-            Spacer(minLength: 6)
-
-            if let rec {
-                Text(rec.latencyMs.map { "\(rec.tier.rawValue) \($0)ms" } ?? rec.tier.rawValue)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(rec.tier == .fast ? palette.primaryButtonFg : palette.inkPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        rec.tier == .fast ? palette.accent : palette.cardElevated,
-                        in: Capsule()
-                    )
-            }
-
-            Toggle("", isOn: Binding(
-                get: { source.enabled },
-                set: {
-                    source.enabled = $0
-                    try? modelContext.save()
+            if rec?.tier == .failed {
+                HStack(spacing: 6) {
+                    ForEach(invalidTags, id: \.self) { tag in
+                        Text(tag)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.destructiveInk)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(palette.destructiveInk.opacity(0.10), in: Capsule())
+                    }
+                    Spacer(minLength: 4)
+                    if let parsed = source.parsedSource {
+                        Button {
+                            aiDiagnosisTarget = AIDiagnosisTarget(
+                                record: source,
+                                source: parsed,
+                                debugSteps: lastDebugStepsByURL[source.sourceURL] ?? []
+                            )
+                        } label: {
+                            Label("AI 诊断修复", systemImage: "sparkles")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-            ))
-            .labelsHidden()
-            .tint(palette.accent)
+            }
         }
         .padding(12)
         .studyCard(palette, cornerRadius: 14)
@@ -244,6 +399,8 @@ struct BookSourceHealthCenterSheet: View {
 
     private func startFullHealthCheck() {
         probeTask?.cancel()
+        let config = healthStore.checkConfig
+        let recordByURL = Dictionary(uniqueKeysWithValues: sources.map { ($0.sourceURL, $0) })
         let workItems = sources.map { (url: $0.sourceURL, parsed: $0.parsedSource) }
         guard !workItems.isEmpty else { return }
 
@@ -253,53 +410,190 @@ struct BookSourceHealthCenterSheet: View {
         statusBanner = nil
 
         probeTask = Task {
-            let maxConcurrency = 6
+            let maxConcurrency = config.clampedConcurrency
             var nextIndex = 0
-            await withTaskGroup(of: (String, Int?, Int, String?).self) { group in
+            await withTaskGroup(of: ProbeOutcome.self) { group in
                 func enqueueNext() {
                     guard nextIndex < workItems.count else { return }
                     let item = workItems[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        await Self.probe(url: item.url, source: item.parsed)
+                        await Self.probe(url: item.url, source: item.parsed, config: config)
                     }
                 }
 
                 for _ in 0..<min(maxConcurrency, workItems.count) { enqueueNext() }
 
-                for await (url, ms, hits, error) in group {
+                for await outcome in group {
                     if Task.isCancelled { break }
-                    if let ms, error == nil {
-                        healthStore.recordSuccess(sourceURL: url, latencyMs: ms, resultCount: hits)
+                    lastDebugStepsByURL[outcome.url] = outcome.debugSteps
+                    if let ms = outcome.latencyMs, outcome.errorReason == nil {
+                        healthStore.recordSuccess(sourceURL: outcome.url, latencyMs: ms, resultCount: outcome.resultCount)
+                        if config.autoTagInvalidGroups, let rec = recordByURL[outcome.url] {
+                            applyInvalidTags([], to: rec)
+                        }
                     } else {
-                        healthStore.recordFailure(sourceURL: url, reason: error ?? "不可用")
+                        healthStore.recordFailure(
+                            sourceURL: outcome.url,
+                            reason: outcome.errorReason ?? "不可用",
+                            invalidTags: outcome.invalidTags
+                        )
+                        if config.autoTagInvalidGroups, let rec = recordByURL[outcome.url] {
+                            applyInvalidTags(outcome.invalidTags, to: rec)
+                        }
                     }
                     completedCount += 1
                     enqueueNext()
                 }
             }
             guard !Task.isCancelled else { return }
+            if config.autoTagInvalidGroups {
+                try? modelContext.save()
+            }
             isProbing = false
-            statusBanner = "体检完成：极速 \(count(for: .fast)) 条，正常 \(count(for: .normal)) 条，缓慢 \(count(for: .slow)) 条，失效 \(count(for: .failed)) 条。"
+            statusBanner = "全链路体检完成：极速 \(count(for: .fast)) 条，正常 \(count(for: .normal)) 条，缓慢 \(count(for: .slow)) 条，失效 \(count(for: .failed)) 条。"
         }
     }
 
-    private nonisolated static func probe(url: String, source: LegadoBookSource?) async -> (String, Int?, Int, String?) {
-        guard let source else { return (url, nil, 0, "JSON 解析失败") }
-        let keyword = (source.ruleSearch?.checkKeyWord?.trimmingCharacters(in: .whitespacesAndNewlines))
-            .flatMap { $0.isEmpty ? nil : $0 } ?? "斗破"
-        let start = ContinuousClock.now
-        do {
-            let items = try await LegadoProvider(source: source).search(keyword: keyword)
-            let dur = start.duration(to: .now)
-            let ms = max(1, Int((Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18) * 1000))
-            if items.isEmpty {
-                return (url, nil, 0, "搜索返回空结果")
-            }
-            return (url, ms, items.count, nil)
-        } catch {
-            return (url, nil, 0, error.localizedDescription)
+    private func applyInvalidTags(_ tags: [BookSourceInvalidTag], to record: BookSourceRecord) {
+        let updated = BookSourceGroupTagHelper.applyingInvalidTags(tags, to: record.groupName)
+        guard updated != record.groupName else { return }
+        record.groupName = updated
+        if var parsed = record.parsedSource {
+            parsed.bookSourceGroup = updated.isEmpty ? nil : updated
+            record.rawJSON = parsed.toPrettyJSONString()
         }
+    }
+
+    private nonisolated static func probe(
+        url: String,
+        source: LegadoBookSource?,
+        config: BookSourceCheckConfig
+    ) async -> ProbeOutcome {
+        guard let source else {
+            return ProbeOutcome(
+                url: url,
+                latencyMs: nil,
+                resultCount: 0,
+                errorReason: "JSON 解析失败",
+                invalidTags: [.jsonError],
+                debugSteps: []
+            )
+        }
+
+        let provider = LegadoProvider(source: source)
+        let keyword = (source.ruleSearch?.checkKeyWord?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 } ?? config.effectiveKeyword
+        let overallStart = ContinuousClock.now
+        var steps: [LegadoDebugStep] = []
+        var sampleBook: SearchBookResult?
+        var hitCount = 0
+
+        // 1. Optional Explore check
+        if config.checkExplore && source.hasExploreRules {
+            let stepStart = ContinuousClock.now
+            do {
+                let kinds = try await provider.fetchExploreKinds()
+                if let firstURLKind = kinds.first(where: { !$0.isHeader && !$0.url.isEmpty }) {
+                    let exploreItems = try await provider.explore(urlSpec: firstURLKind.url, page: 1)
+                    let durMs = elapsedMs(since: stepStart)
+                    if exploreItems.isEmpty {
+                        let reason = "发现页「\(firstURLKind.title)」返回空列表"
+                        steps.append(LegadoDebugStep(stage: "发现", success: false, summary: reason, detail: firstURLKind.url, durationMs: durMs))
+                        return ProbeOutcome(url: url, latencyMs: nil, resultCount: 0, errorReason: reason, invalidTags: [.exploreFailed], debugSteps: steps)
+                    }
+                    steps.append(LegadoDebugStep(stage: "发现", success: true, summary: "命中 \(exploreItems.count) 本", detail: firstURLKind.title, durationMs: durMs))
+                    if sampleBook == nil { sampleBook = exploreItems.first }
+                    hitCount = max(hitCount, exploreItems.count)
+                }
+            } catch {
+                let durMs = elapsedMs(since: stepStart)
+                let msg = error.localizedDescription
+                steps.append(LegadoDebugStep(stage: "发现", success: false, summary: msg, detail: "", durationMs: durMs))
+                let tags = BookSourceGroupTagHelper.classifyFailure(stage: .exploreFailed, errorMessage: msg)
+                return ProbeOutcome(url: url, latencyMs: nil, resultCount: 0, errorReason: "发现失败：\(msg)", invalidTags: tags, debugSteps: steps)
+            }
+        }
+
+        // 2. Search check (default on)
+        if config.checkSearch || sampleBook == nil {
+            let stepStart = ContinuousClock.now
+            do {
+                let items = try await provider.search(keyword: keyword)
+                let durMs = elapsedMs(since: stepStart)
+                if items.isEmpty {
+                    let reason = "搜索「\(keyword)」返回空结果"
+                    steps.append(LegadoDebugStep(stage: "搜索", success: false, summary: reason, detail: keyword, durationMs: durMs))
+                    return ProbeOutcome(url: url, latencyMs: nil, resultCount: 0, errorReason: reason, invalidTags: [.searchFailed], debugSteps: steps)
+                }
+                hitCount = items.count
+                sampleBook = items.first
+                steps.append(LegadoDebugStep(stage: "搜索", success: true, summary: "命中 \(items.count) 本", detail: items.first?.title ?? "", durationMs: durMs))
+            } catch {
+                let durMs = elapsedMs(since: stepStart)
+                let msg = error.localizedDescription
+                steps.append(LegadoDebugStep(stage: "搜索", success: false, summary: msg, detail: keyword, durationMs: durMs))
+                let tags = BookSourceGroupTagHelper.classifyFailure(stage: .searchFailed, errorMessage: msg)
+                return ProbeOutcome(url: url, latencyMs: nil, resultCount: 0, errorReason: "搜索失败：\(msg)", invalidTags: tags, debugSteps: steps)
+            }
+        }
+
+        // 3. TOC & optional Content check
+        if (config.checkToc || config.checkContent), let book = sampleBook {
+            let descriptor = BookDescriptor(
+                id: UUID(),
+                title: book.title,
+                bookURL: book.bookURL,
+                tocURL: book.tocURL
+            )
+            let tocStart = ContinuousClock.now
+            var firstChapter: ChapterMeta?
+            do {
+                let chapters = try await provider.fetchChapters(for: descriptor)
+                let durMs = elapsedMs(since: tocStart)
+                if chapters.isEmpty {
+                    let reason = "目录解析返回 0 章"
+                    steps.append(LegadoDebugStep(stage: "目录", success: false, summary: reason, detail: book.bookURL, durationMs: durMs))
+                    return ProbeOutcome(url: url, latencyMs: nil, resultCount: hitCount, errorReason: reason, invalidTags: [.tocFailed], debugSteps: steps)
+                }
+                firstChapter = chapters.first(where: { !$0.url.isEmpty }) ?? chapters.first
+                steps.append(LegadoDebugStep(stage: "目录", success: true, summary: "共 \(chapters.count) 章", detail: firstChapter?.title ?? "", durationMs: durMs))
+            } catch {
+                let durMs = elapsedMs(since: tocStart)
+                let msg = error.localizedDescription
+                steps.append(LegadoDebugStep(stage: "目录", success: false, summary: msg, detail: book.bookURL, durationMs: durMs))
+                let tags = BookSourceGroupTagHelper.classifyFailure(stage: .tocFailed, errorMessage: msg)
+                return ProbeOutcome(url: url, latencyMs: nil, resultCount: hitCount, errorReason: "目录失败：\(msg)", invalidTags: tags, debugSteps: steps)
+            }
+
+            if config.checkContent, !source.isAudioSource, !source.isVideoSource, let chapter = firstChapter {
+                let contentStart = ContinuousClock.now
+                do {
+                    let text = try await provider.fetchContent(for: descriptor, chapter: chapter)
+                    let durMs = elapsedMs(since: contentStart)
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let reason = "正文提取为空"
+                        steps.append(LegadoDebugStep(stage: "正文", success: false, summary: reason, detail: chapter.url, durationMs: durMs))
+                        return ProbeOutcome(url: url, latencyMs: nil, resultCount: hitCount, errorReason: reason, invalidTags: [.contentFailed], debugSteps: steps)
+                    }
+                    steps.append(LegadoDebugStep(stage: "正文", success: true, summary: "提取 \(text.count) 字", detail: String(text.prefix(80)), durationMs: durMs))
+                } catch {
+                    let durMs = elapsedMs(since: contentStart)
+                    let msg = error.localizedDescription
+                    steps.append(LegadoDebugStep(stage: "正文", success: false, summary: msg, detail: chapter.url, durationMs: durMs))
+                    let tags = BookSourceGroupTagHelper.classifyFailure(stage: .contentFailed, errorMessage: msg)
+                    return ProbeOutcome(url: url, latencyMs: nil, resultCount: hitCount, errorReason: "正文失败：\(msg)", invalidTags: tags, debugSteps: steps)
+                }
+            }
+        }
+
+        let totalMs = elapsedMs(since: overallStart)
+        return ProbeOutcome(url: url, latencyMs: totalMs, resultCount: hitCount, errorReason: nil, invalidTags: [], debugSteps: steps)
+    }
+
+    private nonisolated static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
+        let dur = start.duration(to: .now)
+        return max(1, Int((Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18) * 1000))
     }
 
     private func disableAllFailed() {

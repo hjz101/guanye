@@ -100,7 +100,7 @@ final class ThemeFusionPhase1Tests: XCTestCase {
     // MARK: - ThemePack Asset References & Remapping
 
     func testThemePackAssetReferencesIncludeNineSliceAndCoverPools() {
-        var pack = ThemePack.minimalDefault
+        var pack = ThemePack(name: "测试主题")
         pack.chrome.settingsCard.nineSlice = CardNineSliceConfig(
             isEnabled: true,
             lightImageFilename: "ns_light.png",

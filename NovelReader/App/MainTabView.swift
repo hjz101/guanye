@@ -843,7 +843,8 @@ private struct FloatingMorphTabDock: View {
                                             slot: tab.iconSlot,
                                             size: 20,
                                             weight: .semibold,
-                                            customImageSize: 26
+                                            customImageSize: 26,
+                                            isSelected: isSelected
                                         )
                                         Text(tab.title)
                                             .font(.caption.weight(.semibold))
@@ -857,7 +858,8 @@ private struct FloatingMorphTabDock: View {
                                             slot: tab.iconSlot,
                                             size: isFourPlusOne ? 20 : 21,
                                             weight: isSelected ? .semibold : .medium,
-                                            customImageSize: isFourPlusOne ? 27 : 28
+                                            customImageSize: isFourPlusOne ? 27 : 28,
+                                            isSelected: isSelected
                                         )
                                         .frame(height: 26)
                                         Text(tab.title)
@@ -899,7 +901,8 @@ private struct FloatingMorphTabDock: View {
                         slot: .tabSearch,
                         size: 22,
                         weight: .semibold,
-                        customImageSize: 30
+                        customImageSize: 30,
+                        isSelected: selectedTab == .search
                     )
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
                         .frame(width: 56, height: 56)

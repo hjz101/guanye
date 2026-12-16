@@ -145,6 +145,7 @@ final class ReaderSettingsStore {
         static let showFooterTimeAndBattery = "reader.showFooterTimeAndBattery"
         static let hideStatusBarWhileReading = "reader.hideStatusBarWhileReading"
         static let followThemePaperColors = "reader.followThemePaperColors"
+        static let applyThemeTypographyOnSwitch = "reader.applyThemeTypographyOnSwitch"
         static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
         static let chapterPreloadCount = "reader.chapterPreloadCount"
         static let discoverSourceOrder = "discover.sourceOrder.v1"
@@ -391,6 +392,10 @@ final class ReaderSettingsStore {
     var followThemePaperColors: Bool {
         didSet { defaults.set(followThemePaperColors, forKey: Keys.followThemePaperColors) }
     }
+    /// When true, switching themes also applies the theme's bundled `typographyPreset` (default false to protect user reading layout).
+    var applyThemeTypographyOnSwitch: Bool {
+        didSet { defaults.set(applyThemeTypographyOnSwitch, forKey: Keys.applyThemeTypographyOnSwitch) }
+    }
     var landscapeDualColumnEnabled: Bool {
         didSet { defaults.set(landscapeDualColumnEnabled, forKey: Keys.landscapeDualColumn) }
     }
@@ -516,6 +521,7 @@ final class ReaderSettingsStore {
         self.showFooterTimeAndBattery = defaults.object(forKey: Keys.showFooterTimeAndBattery) as? Bool ?? true
         self.hideStatusBarWhileReading = defaults.object(forKey: Keys.hideStatusBarWhileReading) as? Bool ?? true
         self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
+        self.applyThemeTypographyOnSwitch = defaults.object(forKey: Keys.applyThemeTypographyOnSwitch) as? Bool ?? false
         self.landscapeDualColumnEnabled = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
@@ -913,6 +919,11 @@ final class ReaderSettingsStore {
             verticalMarginBottom: bottomMargin,
             textAlignment: textAlignment == .left ? .leading : .justified
         )
+    }
+
+    func applyTypographyPresetIfAllowed(_ preset: ThemeTypographyPreset?) {
+        guard applyThemeTypographyOnSwitch, let preset else { return }
+        applyTypographyPreset(preset)
     }
 
     func applyTypographyPreset(_ preset: ThemeTypographyPreset) {

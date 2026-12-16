@@ -159,21 +159,43 @@ struct ThemeBlurredBackdropView: View {
 }
 
 /// Unified spotless canvas renderer supporting pure solid surfaces as well as optional
-/// custom dual-mode background wallpapers with blur & adaptive contrast scrim.
+/// custom dual-mode background wallpapers (with per-Tab overrides) with blur & adaptive contrast scrim.
 struct StudyCanvasBackgroundView: View {
     let palette: AppSkinPalette
+    @Environment(\.dockOwnerTab) private var ownerTab
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var resolvedBackdrop: (filename: String?, blur: Double, overlayOpacity: Double) {
+        if let tabKey = ownerTab?.rawValue {
+            let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
+            if let tabOverride = chrome.tabWallpaperOverrides[tabKey],
+               let tabFile = tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance) {
+                return (
+                    filename: tabFile,
+                    blur: tabOverride.blur ?? Double(palette.backgroundBlur),
+                    overlayOpacity: tabOverride.overlayOpacity ?? palette.backgroundOverlayOpacity
+                )
+            }
+        }
+        return (
+            filename: palette.resolvedBackgroundImageFilename,
+            blur: Double(palette.backgroundBlur),
+            overlayOpacity: palette.backgroundOverlayOpacity
+        )
+    }
 
     var body: some View {
+        let backdrop = resolvedBackdrop
         ZStack {
             palette.canvasTop
 
-            if let filename = palette.resolvedBackgroundImageFilename, !filename.isEmpty {
+            if let filename = backdrop.filename, !filename.isEmpty {
                 ThemeBlurredBackdropView(
                     filename: filename,
-                    blurRadius: Double(palette.backgroundBlur),
+                    blurRadius: backdrop.blur,
                     assetStore: ThemeAssetStore.shared
                 )
-                palette.canvasTop.opacity(palette.backgroundOverlayOpacity)
+                palette.canvasTop.opacity(backdrop.overlayOpacity)
             }
         }
     }

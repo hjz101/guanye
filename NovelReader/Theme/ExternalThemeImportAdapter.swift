@@ -155,19 +155,28 @@ enum ExternalThemeImportAdapter {
             if !covers.isEmpty { chrome.defaultCoverDarkFilenames = covers }
         }
 
-        // Navbar pack -> Tab icon overrides
+        // Navbar pack -> Tab icon overrides (normal + selected states)
         var iconOverrides: [String: ThemeIconOverride] = [:]
         if let navId = redTheme.light.navbarPackId,
            let navDir = resolveAssetSubdir(root: rootDir, category: "navbar_pack", id: navId) {
             for (redKey, slot) in redTabToIconSlot {
                 let normalURL = navDir.appendingPathComponent("\(redKey)_normal.png")
                 let selectedURL = navDir.appendingPathComponent("\(redKey)_selected.png")
-                let candidateURL = fm.fileExists(atPath: normalURL.path) ? normalURL : selectedURL
-                if let data = try? Data(contentsOf: candidateURL), !data.isEmpty,
-                   let saved = try? assetStore.saveIconImage(from: data) {
+                let savedNormal: String? = {
+                    guard fm.fileExists(atPath: normalURL.path),
+                          let data = try? Data(contentsOf: normalURL), !data.isEmpty else { return nil }
+                    return try? assetStore.saveIconImage(from: data)
+                }()
+                let savedSelected: String? = {
+                    guard fm.fileExists(atPath: selectedURL.path),
+                          let data = try? Data(contentsOf: selectedURL), !data.isEmpty else { return nil }
+                    return try? assetStore.saveIconImage(from: data)
+                }()
+                if savedNormal != nil || savedSelected != nil {
                     iconOverrides[slot.rawValue] = ThemeIconOverride(
                         symbolName: nil,
-                        imageFilename: saved,
+                        imageFilename: savedNormal ?? savedSelected,
+                        selectedImageFilename: savedSelected,
                         useOriginalColors: true
                     )
                 }

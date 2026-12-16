@@ -482,6 +482,12 @@ extension ThemeStudioView {
         }
 
         Button {
+            exportTypographyPreset(pack)
+        } label: {
+            Label("导出阅读排版预设 (.qipreset)", systemImage: "textformat.size")
+        }
+
+        Button {
             exportPoster(pack)
         } label: {
             Label("生成色卡预览海报", systemImage: "photo.artframe")
@@ -522,9 +528,7 @@ extension ThemeStudioView {
                     if pack.readerPaper.linkPaperColors {
                         settings.followThemePaperColors = true
                     }
-                    if let preset = pack.typographyPreset {
-                        settings.applyTypographyPreset(preset)
-                    }
+                    settings.applyTypographyPresetIfAllowed(pack.typographyPreset)
                 }
                 statusBanner = "已启用全局主题「\(pack.name)」"
 
@@ -533,9 +537,7 @@ extension ThemeStudioView {
                 if pack.readerPaper.linkPaperColors {
                     settings.followThemePaperColors = true
                 }
-                if let preset = pack.typographyPreset {
-                    settings.applyTypographyPreset(preset)
-                }
+                settings.applyTypographyPresetIfAllowed(pack.typographyPreset)
                 statusBanner = "已将阅读专属主题设为「\(pack.name)」"
             }
         }
@@ -594,6 +596,23 @@ extension ThemeStudioView {
             exportItem = ShareableURL(url: try themeManager.exportPackArchive(pack))
         } catch {
             statusBanner = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    func exportTypographyPreset(_ pack: ThemePack) {
+        do {
+            let typography = pack.typographyPreset ?? settings.currentTypographyPreset()
+            let url = try ThemeArchiveService.exportTypographyPreset(
+                name: pack.name,
+                typography: typography,
+                readerPaper: pack.readerPaper,
+                isDark: colorScheme == .dark,
+                assetStore: themeManager.assetStore
+            )
+            exportItem = ShareableURL(url: url)
+            statusBanner = "已导出「\(pack.name)」阅读排版预设 (.qipreset)"
+        } catch {
+            statusBanner = "排版预设导出失败：\(error.localizedDescription)"
         }
     }
 
@@ -1036,25 +1055,47 @@ struct ThemePreferencesMaintenanceView: View {
                     .studyCard(palette, cornerRadius: 14)
                 }
 
-                // 0. Bottom Tab Bar Mode (3+1 vs 4+1)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("4+1 底栏模式（显示阅读手账）")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text(settings.tabBarFourPlusOneEnabled
-                             ? "底栏显示 书架 · 发现 · 手账 · 设置 + 搜索"
-                             : "当前为 3+1 模式（书架 · 发现 · 设置 + 搜索）")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkMuted)
+                // 0. Bottom Tab Bar Mode (3+1 vs 4+1) & Theme Typography Switch
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("4+1 底栏模式（显示阅读手账）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(settings.tabBarFourPlusOneEnabled
+                                 ? "底栏显示 书架 · 发现 · 手账 · 设置 + 搜索"
+                                 : "当前为 3+1 模式（书架 · 发现 · 设置 + 搜索）")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { settings.tabBarFourPlusOneEnabled },
+                            set: { settings.tabBarFourPlusOneEnabled = $0 }
+                        ))
+                        .labelsHidden()
+                        .tint(palette.accent)
                     }
-                    Spacer(minLength: 8)
-                    Toggle("", isOn: Binding(
-                        get: { settings.tabBarFourPlusOneEnabled },
-                        set: { settings.tabBarFourPlusOneEnabled = $0 }
-                    ))
-                    .labelsHidden()
-                    .tint(palette.accent)
+
+                    Divider().opacity(0.3)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("切换主题时应用主题自带排版")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("关闭时切换主题仅更换配色与装饰，保留你的个人字号与行距")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { settings.applyThemeTypographyOnSwitch },
+                            set: { settings.applyThemeTypographyOnSwitch = $0 }
+                        ))
+                        .labelsHidden()
+                        .tint(palette.accent)
+                    }
                 }
                 .padding(16)
                 .studyCard(palette, cornerRadius: 18)

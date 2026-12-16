@@ -757,6 +757,52 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
     ]
 }
 
+/// Per-tab wallpaper override (falls back to global `ChromeThemeConfig` wallpaper when unset).
+struct TabWallpaperOverride: Codable, Hashable, Sendable {
+    var lightImageFilename: String?
+    var darkImageFilename: String?
+    var blur: Double?
+    var overlayOpacity: Double?
+
+    init(
+        lightImageFilename: String? = nil,
+        darkImageFilename: String? = nil,
+        blur: Double? = nil,
+        overlayOpacity: Double? = nil
+    ) {
+        self.lightImageFilename = lightImageFilename
+        self.darkImageFilename = darkImageFilename
+        self.blur = blur
+        self.overlayOpacity = overlayOpacity
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lightImageFilename = try c.decodeIfPresent(String.self, forKey: .lightImageFilename)
+        darkImageFilename = try c.decodeIfPresent(String.self, forKey: .darkImageFilename)
+        if let rawBlur = try? c.decodeIfPresent(Double.self, forKey: .blur), rawBlur.isFinite {
+            blur = min(max(rawBlur, 0), 100)
+        } else {
+            blur = nil
+        }
+        if let rawOpacity = try? c.decodeIfPresent(Double.self, forKey: .overlayOpacity), rawOpacity.isFinite {
+            overlayOpacity = min(max(rawOpacity, 0), 1)
+        } else {
+            overlayOpacity = nil
+        }
+    }
+
+    func resolvedImageFilename(isDark: Bool) -> String? {
+        if isDark, let dark = darkImageFilename, !dark.isEmpty { return dark }
+        if let light = lightImageFilename, !light.isEmpty { return light }
+        return nil
+    }
+
+    var hasAnyImage: Bool {
+        (lightImageFilename?.isEmpty == false) || (darkImageFilename?.isEmpty == false)
+    }
+}
+
 struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var accentHex: String?
     var canvasTintHex: String?
@@ -784,6 +830,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var defaultCoverLightFilenames: [String]
     var defaultCoverDarkFilenames: [String]
     var forceDefaultCover: Bool
+    var tabWallpaperOverrides: [String: TabWallpaperOverride]
 
     init(
         accentHex: String? = nil,
@@ -811,7 +858,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig(),
         defaultCoverLightFilenames: [String] = [],
         defaultCoverDarkFilenames: [String] = [],
-        forceDefaultCover: Bool = false
+        forceDefaultCover: Bool = false,
+        tabWallpaperOverrides: [String: TabWallpaperOverride] = [:]
     ) {
         self.accentHex = accentHex
         self.canvasTintHex = canvasTintHex
@@ -839,6 +887,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.defaultCoverLightFilenames = defaultCoverLightFilenames
         self.defaultCoverDarkFilenames = defaultCoverDarkFilenames
         self.forceDefaultCover = forceDefaultCover
+        self.tabWallpaperOverrides = tabWallpaperOverrides
     }
 
     init(from decoder: Decoder) throws {
@@ -869,6 +918,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         defaultCoverLightFilenames = (try? c.decodeIfPresent([String].self, forKey: .defaultCoverLightFilenames)) ?? []
         defaultCoverDarkFilenames = (try? c.decodeIfPresent([String].self, forKey: .defaultCoverDarkFilenames)) ?? []
         forceDefaultCover = (try? c.decodeIfPresent(Bool.self, forKey: .forceDefaultCover)) ?? false
+        tabWallpaperOverrides = (try? c.decodeIfPresent([String: TabWallpaperOverride].self, forKey: .tabWallpaperOverrides)) ?? [:]
     }
 
     func resolvedBackgroundImageFilename(isDark: Bool) -> String? {
@@ -879,6 +929,27 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
             return lightImg
         }
         return nil
+    }
+
+    /// Resolves the effective wallpaper (filename, blur, overlayOpacity) for a specific tab,
+    /// falling back to the global `ChromeThemeConfig` wallpaper when no override is defined.
+    func resolvedBackgroundImage(
+        forTabKey tabKey: String?,
+        isDark: Bool
+    ) -> (filename: String?, blur: Double, overlayOpacity: Double) {
+        if let tabKey, let override = tabWallpaperOverrides[tabKey],
+           let tabFile = override.resolvedImageFilename(isDark: isDark) {
+            return (
+                filename: tabFile,
+                blur: override.blur ?? backgroundBlur,
+                overlayOpacity: override.overlayOpacity ?? backgroundOverlayOpacity
+            )
+        }
+        return (
+            filename: resolvedBackgroundImageFilename(isDark: isDark),
+            blur: backgroundBlur,
+            overlayOpacity: backgroundOverlayOpacity
+        )
     }
 
     /// Deterministically picks a default cover image from the theme's light/dark cover pool
@@ -1191,15 +1262,73 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
     static let `default` = CommentStyleThemeConfig()
 }
 
-/// Forward-compatible icon slot override schema (activated in Phase 2 Icon Slot Engine).
+/// Forward-compatible icon slot override schema supporting 4-state bottom-tab icons
+/// (`default`, `selected`, `dark`, `darkSelected`) with automatic graceful fallback.
 struct ThemeIconOverride: Codable, Hashable, Sendable {
     var symbolName: String?
     var imageFilename: String?
+    var selectedImageFilename: String?
+    var darkImageFilename: String?
+    var darkSelectedImageFilename: String?
     var useOriginalColors: Bool
 
-    init(symbolName: String? = nil, imageFilename: String? = nil, useOriginalColors: Bool = false) {
+    init(
+        symbolName: String? = nil,
+        imageFilename: String? = nil,
+        selectedImageFilename: String? = nil,
+        darkImageFilename: String? = nil,
+        darkSelectedImageFilename: String? = nil,
+        useOriginalColors: Bool = false
+    ) {
         self.symbolName = symbolName
         self.imageFilename = imageFilename
+        self.selectedImageFilename = selectedImageFilename
+        self.darkImageFilename = darkImageFilename
+        self.darkSelectedImageFilename = darkSelectedImageFilename
         self.useOriginalColors = useOriginalColors
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        symbolName = try c.decodeIfPresent(String.self, forKey: .symbolName)
+        imageFilename = try c.decodeIfPresent(String.self, forKey: .imageFilename)
+        selectedImageFilename = try c.decodeIfPresent(String.self, forKey: .selectedImageFilename)
+        darkImageFilename = try c.decodeIfPresent(String.self, forKey: .darkImageFilename)
+        darkSelectedImageFilename = try c.decodeIfPresent(String.self, forKey: .darkSelectedImageFilename)
+        useOriginalColors = try c.decodeIfPresent(Bool.self, forKey: .useOriginalColors) ?? false
+    }
+
+    /// 4-state icon fallback:
+    /// - dark + selected: `darkSelected -> dark -> selected -> default`
+    /// - dark + normal:   `dark -> default`
+    /// - light + selected: `selected -> default`
+    /// - light + normal:  `default`
+    func resolvedImageFilename(isDark: Bool, isSelected: Bool) -> String? {
+        func nonEmpty(_ s: String?) -> String? {
+            guard let s, !s.isEmpty else { return nil }
+            return s
+        }
+        if isDark && isSelected {
+            return nonEmpty(darkSelectedImageFilename)
+                ?? nonEmpty(darkImageFilename)
+                ?? nonEmpty(selectedImageFilename)
+                ?? nonEmpty(imageFilename)
+        } else if isDark {
+            return nonEmpty(darkImageFilename) ?? nonEmpty(imageFilename)
+        } else if isSelected {
+            return nonEmpty(selectedImageFilename) ?? nonEmpty(imageFilename)
+        } else {
+            return nonEmpty(imageFilename)
+        }
+    }
+
+    var allImageFilenames: [String] {
+        [imageFilename, selectedImageFilename, darkImageFilename, darkSelectedImageFilename]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+    }
+
+    var hasAnyImage: Bool {
+        !allImageFilenames.isEmpty
     }
 }

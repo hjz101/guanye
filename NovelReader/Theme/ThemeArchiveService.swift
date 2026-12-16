@@ -178,14 +178,83 @@ enum ThemeArchiveService {
         return destURL
     }
 
-    /// Removes a `.qtheme` or `.qthemeset` produced by export after its share session ends.
+    /// Removes a `.qtheme`, `.qthemeset`, or `.qipreset` produced by export after its share session ends.
     static func cleanupExportedArchive(at url: URL) {
         let ext = url.pathExtension.lowercased()
-        guard ext == "qtheme" || ext == "qthemeset" else { return }
+        guard ext == "qtheme" || ext == "qthemeset" || ext == "qipreset" else { return }
         let tempRoot = LocalArchiveSafety.canonicalPath(for: FileManager.default.temporaryDirectory)
         let resolved = LocalArchiveSafety.canonicalPath(for: url)
         guard resolved.hasPrefix(tempRoot + "/") else { return }
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Exports a standalone Leaflow-compatible `.qipreset` reader typography + paper preset ZIP archive.
+    static func exportTypographyPreset(
+        name: String,
+        typography: ThemeTypographyPreset,
+        readerPaper: ReaderPaperThemeConfig,
+        isDark: Bool = false,
+        assetStore: ThemeAssetStore = .shared,
+        outputDirectory: URL? = nil
+    ) throws -> URL {
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("qipreset_export_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        var bgAssetFilename: String? = nil
+        if let rawBg = readerPaper.resolvedBackgroundImageFilename(isDark: isDark),
+           let sourceURL = assetStore.fileURL(for: rawBg),
+           fm.fileExists(atPath: sourceURL.path) {
+            let assetsDir = stagingDir.appendingPathComponent("assets", isDirectory: true)
+            try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+            let safeName = URL(fileURLWithPath: rawBg).lastPathComponent
+            try fm.copyItem(at: sourceURL, to: assetsDir.appendingPathComponent(safeName))
+            bgAssetFilename = safeName
+        }
+
+        let bgHex = isDark ? readerPaper.darkBackgroundHex : readerPaper.lightBackgroundHex
+        let textHex = isDark ? readerPaper.darkTextHex : readerPaper.lightTextHex
+
+        var presetDict: [String: Any] = [
+            "name": name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "阅读排版预设" : name,
+            "isDark": isDark,
+            "fontSize": typography.fontSize,
+            "lineSpacing": typography.lineSpacing,
+            "paragraphSpacing": typography.paragraphSpacing,
+            "leftPageMargin": typography.resolvedLeftMargin,
+            "rightPageMargin": typography.resolvedRightMargin,
+            "textIndent": typography.firstLineIndentEnabled ? 2 : 0,
+            "letterSpacing": typography.letterSpacing,
+            "topInsetExtra": typography.verticalMarginTop,
+            "bottomInsetExtra": typography.verticalMarginBottom,
+            "textAlignmentRaw": typography.textAlignment == .leading ? "left" : "justified"
+        ]
+        if let bgHex { presetDict["backgroundColorHex"] = bgHex }
+        if let textHex { presetDict["textColorHex"] = textHex }
+
+        var manifest: [String: Any] = [
+            "formatVersion": 1,
+            "preset": presetDict
+        ]
+        if let bgAssetFilename {
+            manifest["backgroundAssetFileName"] = bgAssetFilename
+        }
+
+        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        try manifestData.write(to: stagingDir.appendingPathComponent("manifest.json"), options: .atomic)
+
+        let safeTitle = name
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let shortUUID = UUID().uuidString.prefix(8)
+        let archiveName = "\(safeTitle.isEmpty ? "Preset" : safeTitle)_\(shortUUID).qipreset"
+        let destDir = outputDirectory ?? fm.temporaryDirectory
+        let destURL = destDir.appendingPathComponent(archiveName)
+
+        try fm.zipItem(at: stagingDir, to: destURL, shouldKeepParent: false)
+        return destURL
     }
 
     /// Imports either a `.qtheme` ZIP archive (`theme.json` + `assets/*`) or a standalone `.json` manifest
@@ -449,7 +518,7 @@ enum ThemeArchiveService {
             if keepExtractedDirectory {
                 shouldCleanupExtractDir = false
                 return ExtractedThemeArchive(
-                    pack: ThemePack.minimalDefault,
+                    pack: ThemePack(name: "导入主题"),
                     extractDir: extractDir,
                     bundleRoot: nil,
                     leaflowRootDir: leaflowRoot

@@ -370,6 +370,8 @@ struct ThemeSlotIconView: View {
     var customImageSize: CGFloat? = nil
     /// Optional dynamic state symbol (e.g. `bookmark.fill` or `sun.max.fill`) used when the slot is NOT customized.
     var fallbackSymbol: String? = nil
+    /// Whether the icon is currently in a selected state (used for 4-state bottom tab icons).
+    var isSelected: Bool = false
     /// Optional explicit pack override (used inside ThemeEditor previews).
     var explicitPack: ThemePack? = nil
 
@@ -383,7 +385,8 @@ struct ThemeSlotIconView: View {
 
     var body: some View {
         if let ov = activeOverride,
-           let img = ThemeAssetStore.shared.image(named: ov.imageFilename) {
+           let resolvedName = ov.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: isSelected),
+           let img = ThemeAssetStore.shared.image(named: resolvedName) {
             let imgSide = customImageSize ?? (size + 4)
             Image(uiImage: img)
                 .renderingMode(ov.useOriginalColors ? .original : .template)

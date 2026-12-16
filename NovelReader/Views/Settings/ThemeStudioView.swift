@@ -643,7 +643,7 @@ struct ThemeStudioToolbar: ToolbarContent {
                 }
                 Divider()
                 Button(action: onImportFiles) {
-                    Label("导入 .qtheme / .qthemeset / JSON", systemImage: "square.and.arrow.down")
+                    Label("导入主题包 (.qtheme / .red / .qitheme / .qipreset)", systemImage: "square.and.arrow.down")
                 }
                 if hasCustomPacks {
                     Button(action: onExportCollection) {

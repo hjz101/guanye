@@ -404,8 +404,9 @@ extension ReaderView {
             )
         }
 
-        func applyParagraphDecoration<V: View>(_ base: V) -> some View {
-            base
+        let applyParagraphDecoration: (AnyView) -> AnyView = { base in
+            AnyView(
+                base
                 .onScrollVisibilityChange(threshold: 1) { visible in
                     guard visible, !vm.isPrivacyLocked else { return }
                     if segment.chapterIndex != vm.currentChapterIndex {
@@ -519,14 +520,17 @@ extension ReaderView {
                         Label("一键净化此句", systemImage: "wand.and.stars")
                     }
                 }
+            )
         }
 
         let paragraphText = applyParagraphDecoration(
-            Text(paragraph.styledText)
-                .font(bodyFont)
-                .tracking(cfg.letterSpacing)
-                .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
-                .foregroundStyle(settings.effectiveTextColor)
+            AnyView(
+                Text(paragraph.styledText)
+                    .font(bodyFont)
+                    .tracking(cfg.letterSpacing)
+                    .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+                    .foregroundStyle(settings.effectiveTextColor)
+            )
         )
 
         VStack(alignment: .leading, spacing: 6) {
@@ -661,21 +665,23 @@ extension ReaderView {
                     )
                 case nil:
                     applyParagraphDecoration(
-                        VerticalInlineBubbleParagraphView(
-                            styledText: paragraph.styledText,
-                            bodyFont: bodyFont,
-                            baseUIFont: baseUIFont,
-                            lineSpacing: settings.lineSpacing,
-                            letterSpacing: cfg.letterSpacing,
-                            textColor: settings.effectiveTextColor,
-                            bubbleRender: inlineBubbleRender,
-                            onTapBubble: activeInlineAnchor.map { active in
-                                {
-                                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                                    activeCommentSelection = vm.commentSelection(for: active)
-                                }
-                            },
-                            onTapBody: { toggleOrDismissHUD() }
+                        AnyView(
+                            VerticalInlineBubbleParagraphView(
+                                styledText: paragraph.styledText,
+                                bodyFont: bodyFont,
+                                baseUIFont: baseUIFont,
+                                lineSpacing: settings.lineSpacing,
+                                letterSpacing: cfg.letterSpacing,
+                                textColor: settings.effectiveTextColor,
+                                bubbleRender: inlineBubbleRender,
+                                onTapBubble: activeInlineAnchor.map { active in
+                                    {
+                                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                                        activeCommentSelection = vm.commentSelection(for: active)
+                                    }
+                                },
+                                onTapBody: { toggleOrDismissHUD() }
+                            )
                         )
                     )
                 }

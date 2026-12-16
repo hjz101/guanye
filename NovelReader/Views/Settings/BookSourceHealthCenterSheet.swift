@@ -66,9 +66,9 @@ struct BookSourceHealthCenterSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    kpiStrip
-                    checkOptionsCard
-                    actionBar
+                    AnyView(kpiStrip)
+                    AnyView(checkOptionsCard)
+                    AnyView(actionBar)
 
                     if isProbing {
                         VStack(alignment: .leading, spacing: 6) {
@@ -92,11 +92,11 @@ struct BookSourceHealthCenterSheet: View {
                             .studyCard(palette, cornerRadius: 12)
                     }
 
-                    tierFilterBar
+                    AnyView(tierFilterBar)
 
                     LazyVStack(spacing: 10) {
                         ForEach(filteredSources) { source in
-                            sourceRow(source)
+                            AnyView(sourceRow(source))
                         }
                     }
                 }
@@ -543,6 +543,8 @@ struct BookSourceHealthCenterSheet: View {
             let descriptor = BookDescriptor(
                 id: UUID(),
                 title: book.title,
+                sourceType: .legadoSource,
+                sourceIdentifier: url,
                 bookURL: book.bookURL,
                 tocURL: book.tocURL
             )

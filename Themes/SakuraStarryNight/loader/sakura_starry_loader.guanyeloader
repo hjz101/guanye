@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "name": "樱雪星芒加载",
+  "author": "观页主题适配",
+  "kind": "htmlBundle",
+  "htmlContent": "<style>html,body{margin:0;width:100%;height:100%;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden}.wrap{width:84%;height:84%;position:relative;display:grid;place-items:center}.ring{width:100%;height:100%;animation:spin 4.6s linear infinite}.star{position:absolute;width:44%;height:44%;animation:pulse 1.5s ease-in-out infinite}@keyframes spin{to{transform:rotate(360deg)}}@keyframes pulse{0%,100%{transform:scale(.82);opacity:.65}50%{transform:scale(1.12);opacity:1}}</style><div class=\"wrap\"><svg class=\"ring\" viewBox=\"0 0 64 64\" fill=\"none\"><g transform=\"translate(32 32)\" fill=\"var(--accent)\" fill-opacity=\"0.22\" stroke=\"var(--accent)\" stroke-width=\"1.8\"><ellipse cx=\"0\" cy=\"-16\" rx=\"5.2\" ry=\"8.5\"/><ellipse cx=\"15.2\" cy=\"-4.9\" rx=\"5.2\" ry=\"8.5\" transform=\"rotate(72 15.2 -4.9)\"/><ellipse cx=\"9.4\" cy=\"12.9\" rx=\"5.2\" ry=\"8.5\" transform=\"rotate(144 9.4 12.9)\"/><ellipse cx=\"-9.4\" cy=\"12.9\" rx=\"5.2\" ry=\"8.5\" transform=\"rotate(216 -9.4 12.9)\"/><ellipse cx=\"-15.2\" cy=\"-4.9\" rx=\"5.2\" ry=\"8.5\" transform=\"rotate(288 -15.2 -4.9)\"/></g></svg><svg class=\"star\" viewBox=\"0 0 32 32\" fill=\"none\"><path d=\"M16 3 L19 13 L29 16 L19 19 L16 29 L13 19 L3 16 L13 13 Z\" fill=\"var(--accent)\"/></svg></div>"
+}

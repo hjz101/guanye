@@ -29,6 +29,7 @@ struct ThemeEditorView: View {
     @State private var showFullscreenPreview = false
     @State private var showRemixSheet = false
     @State var showNineSliceEditor = false
+    @State var showChapterTitleDesigner = false
     @State private var isComparingBefore = false
 
     enum CanvasMode: String, CaseIterable, Identifiable {
@@ -202,6 +203,27 @@ struct ThemeEditorView: View {
                 palette: editorChromePalette,
                 assetStore: themeManager.assetStore,
                 onCreatedAsset: { session.recordCreatedAsset($0) }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showChapterTitleDesigner) {
+            let snapshot = compiledDraftSnapshot
+            ChapterTitleVisualDesignerSheet(
+                themeName: session.draft.name,
+                sourcePackID: session.draft.id,
+                palette: editorChromePalette,
+                previewLightPalette: snapshot.appearance(for: .light).palette,
+                previewDarkPalette: snapshot.appearance(for: .dark).palette,
+                assetStore: themeManager.assetStore,
+                onSavedToLibrary: {
+                    themeManager.bumpAssetLibraryRevision()
+                },
+                onApply: { compiledCSS, splitNumber in
+                    session.draft.chapterTitleCSS = compiledCSS
+                    session.draft.chapterTitle.splitChapterNumber = splitNumber
+                    feedbackNotice = "已将可视化章节标题设计编译为原生 CSS 并应用"
+                }
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)

@@ -265,7 +265,27 @@ extension ThemeEditorView {
                 ("暗色", "\n.dark {\n  color: var(--ink);\n}")
             ]
         ) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    showChapterTitleDesigner = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("打开可视化章节标题设计器（所见即所得 · 编译为原生 CSS）")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(editorChromePalette.primaryButtonFg)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(editorChromePalette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
                 Toggle("章号与标题自动分行（如「第十二章」独立一行）", isOn: $session.draft.chapterTitle.splitChapterNumber)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(editorChromePalette.inkPrimary)

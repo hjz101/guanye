@@ -1,7 +1,8 @@
 import Foundation
 
-/// Builds a concise, up-to-date AI Theme Generation Prompt containing the exact Schema v5 `ThemePack`
-/// structure, CSS-first / SVG-auxiliary authoring rules, and verified CSS variable names.
+/// Builds an up-to-date AI Theme Generation Prompt containing the exact Schema v5 `ThemePack`
+/// structure, anti-plain-line visual rules (CSS skeleton + transparent theme PNG stickers / rich
+/// figurative theme SVG fallback), and verified CSS variable names.
 enum ThemeAIPromptHelper {
     static func buildGenerationPrompt(userStyleHint: String = "请根据我下面描述的风格") -> String {
         let skins = AppSkinKind.allCases.map(\.rawValue).joined(separator: " | ")
@@ -9,17 +10,23 @@ enum ThemeAIPromptHelper {
         let slotCount = ThemeIconSlot.allCases.count
 
         return """
-你现在是「观页（Guanye）」iOS 27 液态玻璃阅读器的主题设计师。\(userStyleHint)，为我设计一套完整的日夜双态主题，并**只输出一个合法 JSON 代码块**（可直接粘贴导入观页 App，无需注释与尾逗号）。
+你现在是「观页（Guanye）」iOS 27 液态玻璃阅读器的首席视觉美术与主题设计师。\(userStyleHint)，为我设计一套**高度贴合主题、日夜双态完整**的主题。
 
-## 核心规范（CSS 为优先，SVG 为辅）
-1. **以 CSS 为优先**：卡片盒模型（`.card`）、角花纹饰（`ornamentCSS` / `.card-ornament`）、图标底座（`iconBadgeCSS` / `.icon-badge`）、章节标题（`chapterTitleCSS`）、段评气泡（`commentBubbleCSS`）、神评卡片（`godCommentCSS`）全部优先用原生 CSS 实现（支持边框、双线、`linear-gradient`、`border-radius`、`box-shadow`、`::before`/`::after` 符号与 `.dark` / `@media (prefers-color-scheme: dark)`）。
-2. **SVG 仅作点缀辅助**：仅在纯 CSS 难以表达的异形曲线/纹饰时使用极简内联 SVG（≤ 4 KB，上限 32 KB，必须带 `viewBox`、禁 `<script>` 与外链），优先嵌入在 CSS 的 `background-image: url("data:image/svg+xml,...")` 中；注意 `ornamentCSS` 优先级高于 `decorationSVG`。
+## 视觉铁律（严禁普通线条敷衍！）
+1. **禁止简单线条应付**：卡片角花（`ornamentCSS`）、顶边装饰、章节标题（`chapterTitleCSS`）、段评气泡（`commentBubbleCSS`）、神评卡片（`godCommentCSS`）、手帐小组件、启幕启动动画与加载动画**一律禁止**只用普通直角折线、单调横线、空白圆圈或通用字符（如 `✦`）敷衍！所有装饰必须围绕我指定的主题形象/IP/意象定制。
+2. **分工原则（CSS 为骨架与动效 × 透明底 PNG 贴纸为主体插画 × 具象 SVG 为兜底）**：
+   - **若你支持生图/抠图/打包 `.qtheme` 压缩包（强烈推荐）**：请生成一整套统一画风的**真透明背景 PNG 贴纸（RGBA 透明通道，无白底/假棋盘格，主体占画布 80%–90%）**，并全部落地：
+     * 全站 \(slotCount) 个图标槽位中核心图标放 `assets/icon_*.png`（`useOriginalColors: true`）；
+     * `ornamentCSS` / `iconBadgeCSS` / `chapterTitleCSS` / `commentBubbleCSS`（浅深双模）/ `godCommentCSS` 均支持 `background-image: url("data:image/png;base64,..."); background-size: contain; background-repeat: no-repeat;`（气泡可配 `commentStyle.bubbleWidth`/`bubbleHeight`/`bubbleTextOffsetX`/`bubbleTextOffsetY` 精调数字居中）；
+     * 手帐小组件（`widgets/*.guanyewidget.json`）与启幕动画（`splash/*.guanyesplash`）均支持 `<img src="data:image/png;base64,...">` + CSS `@keyframes`；
+     * 加载动画（`loader/*.guanyeloader`）首选 `kind: "customSticker"`（透明 PNG `mediaBase64` + `stickerMotion: "bounce"|"pulse"|"spin"`）或 `animatedImage` 透明动图。
+   - **若当前仅为纯文本对话（无法输出 PNG）**：请用 **原生 CSS 负责盒模型/玻璃/排版/日夜切换 + 具象主题多层彩色内联 SVG**（画出呼应主题的云朵/樱花/萌宠/折扇/印章/船舵等真实物件，带多层填色与描边，单个 ≤ 12 KB，上限 32 KB，带 `viewBox`、禁 `<script>` 与外链），只输出一个合法 JSON 代码块（无注释、无尾逗号，可直接粘贴导入）。
 3. **动态变量（精确拼写）**：`var(--accent)`、`var(--ink)`、`var(--ink-secondary)`、`var(--paper)`。
 4. **色彩与对比度**：所有 `*Hex` 使用 `#RRGGBB`，浅色正文对比度 ≥ 7:1、深色正文对比度 ≥ 6:1；必须提供日夜双模配色并开启 `readerPaper.linkPaperColors: true`。
 5. **枚举值**：
    - `baseSkin`: \(skins)
    - `chrome.glassStyle`: \(glassStyles)
-   - `iconOverrides` 支持全站 \(slotCount) 个槽位（仅填真实存在的 iOS SF Symbols 名称，省略的槽位自动使用默认图标）。
+   - `iconOverrides` 支持全站 \(slotCount) 个槽位（图片放 `assets/` 并设 `useOriginalColors: true`；未画图槽位仅填真实存在的 iOS SF Symbols 名称，省略自动用默认图标）。
 
 ## 输出 JSON 模板（Schema v\(ThemePack.schemaVersion)，请严格保持字段名）
 ```json
@@ -31,54 +38,62 @@ enum ThemeAIPromptHelper {
   "isBuiltIn": false,
   "baseSkin": "pureGlass",
   "surfaceTokens": {
-    "canvasTint": { "light": "#F7F1E6", "dark": "#171412" },
-    "glassTint": { "light": "#8C3B2B", "dark": "#D98A6C" },
-    "cardSurface": { "light": "#FBF7F0", "dark": "#221E1B" },
-    "cardBorder": { "light": "#E5D8C6", "dark": "#332C27" },
+    "canvasTint": { "light": "#F2F8FF", "dark": "#0D1726" },
+    "glassTint": { "light": "#2B8AE8", "dark": "#6CC0FF" },
+    "cardSurface": { "light": "#FFFFFF", "dark": "#15243A" },
+    "cardBorder": { "light": "#CFE4FA", "dark": "#264060" },
     "specularHighlightEnabled": true,
-    "specularRimIntensity": 0.28
+    "specularRimIntensity": 0.30
   },
   "chrome": {
-    "accentHex": "#8C3B2B",
-    "canvasTintHex": "#F7F1E6",
-    "cardSurfaceHex": "#FBF7F0",
-    "inkPrimaryHex": "#2A221B",
-    "cardBorderHex": "#E5D8C6",
-    "darkAccentHex": "#D98A6C",
-    "darkCanvasTintHex": "#171412",
-    "darkCardSurfaceHex": "#221E1B",
-    "darkInkPrimaryHex": "#DDD4C7",
-    "darkCardBorderHex": "#332C27",
-    "canvasGlowIntensity": 0.4,
+    "accentHex": "#2B8AE8",
+    "canvasTintHex": "#F2F8FF",
+    "cardSurfaceHex": "#FFFFFF",
+    "inkPrimaryHex": "#1B334D",
+    "cardBorderHex": "#CFE4FA",
+    "darkAccentHex": "#6CC0FF",
+    "darkCanvasTintHex": "#0D1726",
+    "darkCardSurfaceHex": "#15243A",
+    "darkInkPrimaryHex": "#E4F1FD",
+    "darkCardBorderHex": "#264060",
+    "canvasGlowIntensity": 0.45,
     "glassStyle": "regular",
-    "cardCornerRadius": 20,
-    "cardOpacity": 0.96,
+    "cardCornerRadius": 22,
+    "cardOpacity": 0.95,
     "settingsCard": {
-      "iconBadgeStyle": "tintedRounded",
-      "iconBadgeCSS": ".icon-badge { background: linear-gradient(135deg, rgba(140, 59, 43, 0.16), rgba(140, 59, 43, 0.05)); border: 1px solid rgba(140, 59, 43, 0.28); border-radius: 10px; color: var(--accent); }\n.dark .icon-badge { background: linear-gradient(135deg, rgba(217, 138, 108, 0.20), rgba(217, 138, 108, 0.06)); border: 1px solid rgba(217, 138, 108, 0.30); color: var(--accent); }",
-      "ornamentCSS": ".card-ornament { width: 18px; height: 18px; border-top: 1.8px solid var(--accent); border-right: 1.8px solid var(--accent); opacity: 0.55; }",
+      "iconBadgeStyle": "glassCircle",
+      "iconBadgeCSS": ".icon-badge { background: linear-gradient(135deg, rgba(43, 138, 232, 0.16), rgba(147, 213, 255, 0.08)); border: 1px solid rgba(43, 138, 232, 0.28); border-radius: 12px; color: var(--accent); }\\n.dark .icon-badge { background: linear-gradient(135deg, rgba(108, 192, 255, 0.22), rgba(108, 192, 255, 0.07)); border: 1px solid rgba(108, 192, 255, 0.32); color: var(--accent); }",
+      "ornamentCSS": ".card-ornament { width: 46px; height: 32px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 42'><path d='M16 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 25 10a10 10 0 0 0-9 23Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2.4' stroke-linejoin='round'/><path d='M48 8l2 4 4 2-4 2-2 4-2-4-4-2 4-2Z' fill='%23FFD966'/></svg>\\"); background-size: contain; background-position: center; background-repeat: no-repeat; }",
       "decorationSVG": null,
       "decorationPosition": "topTrailing",
-      "customCSS": ".card { border-radius: 20px; border: 0.8px solid rgba(140, 59, 43, 0.18); }\n.dark .card { border: 0.8px solid rgba(217, 138, 108, 0.20); }"
+      "customCSS": ".card { border-radius: 22px; border: 0.8px solid rgba(43, 138, 232, 0.20); }\\n.dark .card { border: 0.8px solid rgba(108, 192, 255, 0.24); }"
     }
   },
   "readerPaper": {
     "linkPaperColors": true,
-    "lightBackgroundHex": "#F6EFE2",
-    "lightTextHex": "#2A231C",
-    "darkBackgroundHex": "#161412",
-    "darkTextHex": "#D8D0C3",
+    "lightBackgroundHex": "#F5FAFF",
+    "lightTextHex": "#1B334D",
+    "darkBackgroundHex": "#0E1826",
+    "darkTextHex": "#D9EAF8",
     "texture": "xuanPaper",
-    "textureIntensity": 0.28,
-    "dialogueColorHex": "#8C3B2B"
+    "textureIntensity": 0.18,
+    "dialogueColorHex": "#2B8AE8"
   },
-  "chapterTitleCSS": ".chapter-kicker { font-size: 12px; letter-spacing: 2px; color: var(--accent); text-align: center; margin-bottom: 6px; }\n.chapter-title { font-family: songti; font-size: 24px; font-weight: 700; text-align: center; color: var(--ink); padding: 6px 12px 10px 12px; border-bottom: 1.5px double var(--accent); }",
-  "commentBubbleCSS": ".comment-bubble { background: rgba(140, 59, 43, 0.12); color: var(--accent); border: 0.8px solid rgba(140, 59, 43, 0.30); border-radius: 999px; padding: 2px 7px; font-size: 12px; font-weight: 600; }\n.dark .comment-bubble { background: rgba(217, 138, 108, 0.16); border: 0.8px solid rgba(217, 138, 108, 0.34); }",
-  "godCommentCSS": ".god-comment { border-left: 2.5px solid var(--accent); background: rgba(140, 59, 43, 0.07); border-radius: 12px; padding: 10px 12px; }\n.dark .god-comment { background: rgba(217, 138, 108, 0.09); }"
+  "commentStyle": {
+    "bubbleWidth": 34,
+    "bubbleHeight": 24,
+    "bubbleTextSize": 10,
+    "bubbleTextOffsetX": 0,
+    "bubbleTextOffsetY": 1
+  },
+  "chapterTitleCSS": ".chapter-kicker { font-size: 12px; letter-spacing: 2.2px; color: var(--accent); text-align: center; margin-bottom: 6px; }\\n.chapter-title { font-family: kaiti; font-size: 23px; font-weight: 700; text-align: center; color: var(--ink); padding: 6px 14px 44px 14px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 40'><path d='M72 30h36a8 8 0 0 0 1-15.8A11 11 0 0 0 88 8a9 9 0 0 0-16 22Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2' stroke-linejoin='round'/><path d='M90 15l1.8 3.6 3.8 1.6-3.8 1.6-1.8 3.6-1.8-3.6-3.8-1.6 3.8-1.6Z' fill='%23FFD966'/></svg>\\"); background-size: 168px 36px; background-position: bottom center; background-repeat: no-repeat; }",
+  "commentBubbleCSS": ".comment-bubble { color: #1B3A57; font-size: 10px; font-weight: 700; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 40'><path d='M12 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 21 10a10 10 0 0 0-9 23Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2.4' stroke-linejoin='round'/></svg>\\"); background-size: 100% 100%; background-repeat: no-repeat; }\\n.dark .comment-bubble { color: #E8F4FF; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 40'><path d='M12 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 21 10a10 10 0 0 0-9 23Z' fill='%23203A59' stroke='%236CC0FF' stroke-width='2.2' stroke-linejoin='round'/></svg>\\"); }",
+  "godCommentCSS": ".god-comment { background: linear-gradient(135deg, rgba(235, 246, 255, 0.94), rgba(255, 255, 255, 0.96)); border: 0.8px solid rgba(43, 138, 232, 0.24); border-radius: 18px; padding: 12px 44px 12px 14px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'><path d='M22 6l4 9 9 4-9 4-4 9-4-9-9-4 9-4Z' fill='%23FFD966' stroke='%236B5648' stroke-width='1.8' stroke-linejoin='round'/></svg>\\"); background-size: 30px 30px; background-position: right bottom; background-repeat: no-repeat; }\\n.dark .god-comment { background: linear-gradient(135deg, rgba(22, 41, 64, 0.94), rgba(15, 29, 46, 0.95)); border: 0.8px solid rgba(108, 192, 255, 0.26); }"
 }
 ```
+（如生成 `.qtheme` 主题包，请把上述 CSS 中的示例 SVG 全部替换为同画风**透明底 PNG 主题贴纸** `data:image/png;base64,...`！）
 
-请描述你想要的主题风格（例如：青花瓷古风 / 赛博霓虹夜读 / 莫兰迪抹茶护眼 / 胶片暖棕书房）：
+请描述你想要的主题风格（例如：玉桂狗晴空水彩 / 樱花星夜手账 / 剑来水墨山水 / 草莓奶油猫爪）：
 """
     }
 }

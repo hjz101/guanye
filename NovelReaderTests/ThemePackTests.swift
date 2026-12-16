@@ -1380,5 +1380,38 @@ struct ThemePackTests {
         let combined = cardOnly + "\n.card-ornament { width: 16px; height: 16px; border-top: 2px solid var(--accent); }\n.icon-badge { border-radius: 8px; border: 1px solid var(--accent); }"
         #expect(ReaderCSSStyleSheet.resolveCardOrnament(css: nil, fallbackCardCSS: combined, isDark: false)?.width == 16)
         #expect(ReaderCSSStyleSheet.resolveIconBadge(css: nil, fallbackCardCSS: combined, isDark: false)?.borderRadius == 8)
+
+        // Transparent PNG data URI sticker embedded directly in ornamentCSS & iconBadgeCSS must decode cleanly.
+        let stickerPNG = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { ctx in
+            UIColor.systemCyan.withAlphaComponent(0.85).setFill()
+            ctx.fill(CGRect(x: 2, y: 2, width: 12, height: 12))
+        }.pngData()!
+        let b64 = stickerPNG.base64EncodedString()
+        let stickerOrnamentCSS = """
+        .card-ornament { width: 44px; height: 44px; background-image: url("data:image/png;base64,\(b64)"); background-size: contain; background-position: center; background-repeat: no-repeat; }
+        """
+        let resolvedSticker = try #require(ReaderCSSStyleSheet.resolveCardOrnament(css: stickerOrnamentCSS, isDark: false))
+        #expect(resolvedSticker.backgroundImageData == stickerPNG)
+        #expect(resolvedSticker.backgroundSize == .contain)
+        #expect(resolvedSticker.width == 44)
+
+        let stickerBadgeCSS = """
+        .icon-badge { background-image: url("data:image/png;base64,\(b64)"); background-size: contain; background-repeat: no-repeat; color: var(--accent); }
+        """
+        let resolvedBadge = try #require(ReaderCSSStyleSheet.resolveIconBadge(css: stickerBadgeCSS, isDark: false))
+        #expect(resolvedBadge.backgroundImageData == stickerPNG)
+        #expect(resolvedBadge.backgroundSize == .contain)
+
+        // Verify the JSON template embedded in ThemeAIPromptHelper decodes as a valid Schema v5 ThemePack.
+        let prompt = ThemeAIPromptHelper.buildGenerationPrompt()
+        let startMarker = "```json\n"
+        let endMarker = "\n```"
+        let startIdx = try #require(prompt.range(of: startMarker)?.upperBound)
+        let endIdx = try #require(prompt.range(of: endMarker, range: startIdx..<prompt.endIndex)?.lowerBound)
+        let templateJSON = String(prompt[startIdx..<endIdx])
+        let decodedPromptPack = try JSONDecoder().decode(ThemePack.self, from: Data(templateJSON.utf8))
+        #expect(decodedPromptPack.version == ThemePack.schemaVersion)
+        #expect(ReaderCSSStyleSheet.resolveCardOrnament(css: decodedPromptPack.chrome.settingsCard.ornamentCSS, isDark: false)?.backgroundSVGXML != nil)
+        #expect(decodedPromptPack.resolvedReaderCSS(isDark: false).commentBubble.backgroundSVGXML != nil)
     }
 }

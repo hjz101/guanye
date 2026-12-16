@@ -72,7 +72,7 @@ struct WebDAVSettingsView: View {
         .onDisappear { configStore.flushCredentials() }
     }
 
-    // MARK: - 4H Warm-Terracotta Gradient Hero Card
+    // MARK: - 4H Liquid Glass Cloud Hero Card
 
     private var heroCloudCard: some View {
         ZStack(alignment: .trailing) {
@@ -80,10 +80,10 @@ struct WebDAVSettingsView: View {
             ZStack {
                 Image(systemName: "cloud.fill")
                     .font(.system(size: 74, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.22))
+                    .foregroundStyle(palette.accent.opacity(palette.isDarkAppearance ? 0.16 : 0.12))
                 Image(systemName: "books.vertical.fill")
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.88))
+                    .foregroundStyle(palette.accent.opacity(0.75))
                     .offset(y: 6)
             }
             .padding(.trailing, 18)
@@ -92,24 +92,24 @@ struct WebDAVSettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("WebDAV 云端书房")
                         .font(.title3.weight(.bold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(palette.inkPrimary)
                     Text("同步目录：\(folderSummary)")
                         .font(.caption.monospaced())
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(palette.inkSecondary)
                 }
 
                 HStack(spacing: 8) {
                     Label("钥匙串加密保护", systemImage: "lock.shield.fill")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(palette.accent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.20), in: Capsule())
+                        .background(palette.accent.opacity(0.14), in: Capsule())
 
                     if let last = configStore.lastBackupDate {
                         Text("上次 \(last.formatted(date: .abbreviated, time: .shortened))")
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color.white.opacity(0.88))
+                            .foregroundStyle(palette.inkSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -121,19 +121,15 @@ struct WebDAVSettingsView: View {
         .background(
             LinearGradient(
                 colors: [
-                    palette.accent,
-                    palette.accent.opacity(0.80)
+                    palette.accent.opacity(palette.isDarkAppearance ? 0.18 : 0.11),
+                    palette.accent.opacity(0.02)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
-        )
-        .shadow(color: palette.accent.opacity(0.22), radius: 12, y: 6)
+        .studyCard(palette, cornerRadius: 22, showOrnament: false)
     }
 
     // MARK: - 2x2 Bento Grid

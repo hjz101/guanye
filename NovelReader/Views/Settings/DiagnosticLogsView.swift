@@ -380,7 +380,7 @@ struct DiagnosticLogsView: View {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.subheadline)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.destructiveInk)
                 Text(crashReportText != nil ? "捕获到未处理异常记录" : "检测到上次会话异常中断")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.inkPrimary)
@@ -400,10 +400,10 @@ struct DiagnosticLogsView: View {
                     } label: {
                         Label("查看堆栈", systemImage: "ladybug")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.primaryButtonFg)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Color.red.opacity(0.85), in: Capsule())
+                            .background(palette.destructiveInk, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -425,11 +425,11 @@ struct DiagnosticLogsView: View {
             }
         }
         .padding(14)
-        .background(Color.red.opacity(palette.isDarkAppearance ? 0.14 : 0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.red.opacity(0.24), lineWidth: 0.8)
+        .background(
+            palette.destructiveInk.opacity(palette.isDarkAppearance ? 0.14 : 0.06),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private var healthScoreHeroCard: some View {

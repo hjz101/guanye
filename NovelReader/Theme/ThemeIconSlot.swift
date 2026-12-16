@@ -80,7 +80,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsPrivacy
     case settingsLogs
 
-    // Theme Studio Directory Rows (9)
+    // Theme Studio Directory Rows (10)
     case themeSwitcher
     case themeReaderStyle
     case themeTabIcons
@@ -90,6 +90,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case themeAssetLibrary
     case themePhotoWizard
     case themeImportPack
+    case themeAIGuide
 
     var id: String { rawValue }
 
@@ -115,7 +116,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return .settings
         case .themeSwitcher, .themeReaderStyle, .themeTabIcons, .themeBookshelfCover,
              .themePageWallpaper, .themeCardAppearance, .themeAssetLibrary,
-             .themePhotoWizard, .themeImportPack:
+             .themePhotoWizard, .themeImportPack, .themeAIGuide:
             return .themeStudio
         }
     }
@@ -190,6 +191,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .themeAssetLibrary: return "主题素材库"
         case .themePhotoWizard: return "照片生成主题"
         case .themeImportPack: return "导入主题包"
+        case .themeAIGuide: return "AI 主题文档"
         }
     }
 
@@ -263,6 +265,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .themeAssetLibrary: return "photo.stack"
         case .themePhotoWizard: return "wand.and.stars"
         case .themeImportPack: return "square.and.arrow.down"
+        case .themeAIGuide: return "doc.richtext"
         }
     }
 
@@ -404,6 +407,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["wand.and.stars", "photo.badge.plus", "eyedropper.halffull", "sparkles"]
         case .themeImportPack:
             return ["square.and.arrow.down", "tray.and.arrow.down", "shippingbox", "doc.badge.plus"]
+        case .themeAIGuide:
+            return ["doc.richtext", "sparkles.rectangle.stack", "doc.text.fill", "wand.and.stars"]
         }
     }
 

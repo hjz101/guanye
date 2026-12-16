@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 68 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
-        #expect(ThemeIconSlot.allCases.count == 68)
+        // All 69 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
+        #expect(ThemeIconSlot.allCases.count == 69)
         for group in ThemeIconGroup.allCases {
             #expect(!ThemeIconSlot.slots(in: group).isEmpty)
         }
@@ -1413,5 +1413,14 @@ struct ThemePackTests {
         #expect(decodedPromptPack.version == ThemePack.schemaVersion)
         #expect(ReaderCSSStyleSheet.resolveCardOrnament(css: decodedPromptPack.chrome.settingsCard.ornamentCSS, isDark: false)?.backgroundSVGXML != nil)
         #expect(decodedPromptPack.resolvedReaderCSS(isDark: false).commentBubble.backgroundSVGXML != nil)
+
+        // Verify full AI_THEME_PROMPT_GUIDE.md is bundled in app resources and exports cleanly.
+        let fullGuide = ThemeAIPromptHelper.loadBundledFullGuide()
+        #expect(fullGuide.contains("Schema v5"))
+        #expect(fullGuide.contains("themeAIGuide"))
+        #expect(fullGuide.count > 10_000)
+        let exportedURL = try ThemeAIPromptHelper.exportGuideMarkdownFile()
+        defer { try? FileManager.default.removeItem(at: exportedURL) }
+        #expect(FileManager.default.fileExists(atPath: exportedURL.path))
     }
 }

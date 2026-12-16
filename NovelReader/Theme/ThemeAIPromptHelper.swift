@@ -96,4 +96,25 @@ enum ThemeAIPromptHelper {
 请描述你想要的主题风格（例如：玉桂狗晴空水彩 / 樱花星夜手账 / 剑来水墨山水 / 草莓奶油猫爪）：
 """
     }
+
+    /// Loads the full bundled `AI_THEME_PROMPT_GUIDE.md` shipped in `Bundle.main`, falling back to
+    /// the generated concise prompt when running in environments without app resources.
+    static func loadBundledFullGuide(bundle: Bundle = .main) -> String {
+        if let url = bundle.url(forResource: "AI_THEME_PROMPT_GUIDE", withExtension: "md"),
+           let text = try? String(contentsOf: url, encoding: .utf8),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return text
+        }
+        return buildGenerationPrompt()
+    }
+
+    /// Writes the full AI Theme Prompt Guide to a temporary `.md` file suitable for system Share / Save to Files.
+    static func exportGuideMarkdownFile(bundle: Bundle = .main) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GuanyeAIGuideExport", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent("观页-AI主题创作指南.md")
+        try loadBundledFullGuide(bundle: bundle).write(to: target, atomically: true, encoding: .utf8)
+        return target
+    }
 }

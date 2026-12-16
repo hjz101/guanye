@@ -454,6 +454,20 @@ struct ThemeStudioView: View {
                     )
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    ThemeAIGuideView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeAIGuide,
+                        title: "AI 主题创作指南",
+                        summary: "复制 / 存文件"
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
             }
         }
     }

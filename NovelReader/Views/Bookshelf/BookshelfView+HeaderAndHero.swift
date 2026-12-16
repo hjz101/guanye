@@ -356,8 +356,7 @@ extension BookshelfView {
                         )
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
+                    ThemeSlotIconView(slot: .bookshelfMore, size: 15, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())

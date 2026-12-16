@@ -139,7 +139,7 @@ extension AudiobookPlayerView {
             HStack(spacing: 10) {
                 utilityCardButton(
                     topText: player.formattedRate,
-                    icon: nil,
+                    slot: nil,
                     label: "倍速",
                     isHighlighted: abs(player.rateMultiplier - 1.0) > 0.05
                 ) {
@@ -154,7 +154,7 @@ extension AudiobookPlayerView {
                         || player.isCachingEpisodes
                     utilityCardButton(
                         topText: player.isCachingEpisodes ? "\(player.episodeCacheCompleted)/\(player.episodeCacheTotal)" : nil,
-                        icon: player.isCachingEpisodes ? nil : "slider.horizontal.3",
+                        slot: player.isCachingEpisodes ? nil : .audioEnhance,
                         label: "跳过·增强",
                         isHighlighted: hasEnhancement
                     ) {
@@ -163,7 +163,7 @@ extension AudiobookPlayerView {
                 } else {
                     utilityCardButton(
                         topText: nil,
-                        icon: "person.wave.2",
+                        slot: .audioVoiceEngine,
                         label: player.selectedVoiceDisplayName,
                         isHighlighted: player.engineConfig.activeEngine != .system || !player.selectedVoiceIdentifier.isEmpty
                     ) {
@@ -173,7 +173,8 @@ extension AudiobookPlayerView {
 
                 utilityCardButton(
                     topText: nil,
-                    icon: AmbientSoundStore.shared.isEnabled ? "waveform.circle.fill" : "waveform",
+                    slot: .audioAmbient,
+                    fallbackSymbol: AmbientSoundStore.shared.isEnabled ? "waveform.circle.fill" : "waveform",
                     label: "白噪音",
                     isHighlighted: AmbientSoundStore.shared.isEnabled
                 ) {
@@ -210,7 +211,7 @@ extension AudiobookPlayerView {
                 } label: {
                     utilityCardLabel(
                         topText: player.formattedSleepRemaining,
-                        icon: player.formattedSleepRemaining == nil ? "moon.zzz" : nil,
+                        slot: player.formattedSleepRemaining == nil ? .audioSleepTimer : nil,
                         label: "定时",
                         isHighlighted: player.sleepTimerMode != .off
                     )
@@ -219,7 +220,7 @@ extension AudiobookPlayerView {
 
                 utilityCardButton(
                     topText: nil,
-                    icon: "list.bullet",
+                    slot: .audioTOC,
                     label: player.isAudioStreamMode ? "剧集" : "目录",
                     isHighlighted: false
                 ) {
@@ -236,20 +237,22 @@ extension AudiobookPlayerView {
 
     private func utilityCardButton(
         topText: String?,
-        icon: String?,
+        slot: ThemeIconSlot?,
+        fallbackSymbol: String? = nil,
         label: String,
         isHighlighted: Bool,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            utilityCardLabel(topText: topText, icon: icon, label: label, isHighlighted: isHighlighted)
+            utilityCardLabel(topText: topText, slot: slot, fallbackSymbol: fallbackSymbol, label: label, isHighlighted: isHighlighted)
         }
         .buttonStyle(.plain)
     }
 
     private func utilityCardLabel(
         topText: String?,
-        icon: String?,
+        slot: ThemeIconSlot?,
+        fallbackSymbol: String? = nil,
         label: String,
         isHighlighted: Bool
     ) -> some View {
@@ -260,9 +263,8 @@ extension AudiobookPlayerView {
                     .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-            } else if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+            } else if let slot {
+                ThemeSlotIconView(slot: slot, size: 14, weight: .semibold, fallbackSymbol: fallbackSymbol)
                     .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
             }
             Text(label)

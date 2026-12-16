@@ -300,7 +300,7 @@ struct SettingsView: View {
             } label: {
                 SettingsCompactRow(
                     palette: palette,
-                    systemImage: "sun.and.horizon.fill",
+                    slot: .settingsSceneAutomation,
                     title: "昼夜自动换肤与布局",
                     badge: SceneAutomationStore.shared.statusBadgeText,
                     accentBadge: SceneAutomationStore.shared.isEnabled
@@ -394,7 +394,7 @@ struct SettingsView: View {
                 let activeCount = contextualTypesettingStore.enabledFeatureCount(themePaper: readerPaper)
                 SettingsCompactRow(
                     palette: palette,
-                    systemImage: "sparkles.rectangle.stack",
+                    slot: .settingsContextualTypesetting,
                     title: "语境排版",
                     badge: contextualTypesettingStore.statusBadgeText(themePaper: readerPaper),
                     accentBadge: activeCount > 0
@@ -409,7 +409,7 @@ struct SettingsView: View {
             } label: {
                 SettingsCompactRow(
                     palette: palette,
-                    systemImage: "text.alignleft",
+                    slot: .settingsSmartFormat,
                     title: "网文智能排版净化",
                     badge: WebNovelSmartFormatStore.shared.statusBadgeText,
                     accentBadge: WebNovelSmartFormatStore.shared.isEnabled
@@ -427,7 +427,7 @@ struct SettingsView: View {
             } label: {
                 SettingsCompactRow(
                     palette: palette,
-                    systemImage: "icloud.fill",
+                    slot: .settingsICloud,
                     title: "iCloud 跨设备同步",
                     badge: CloudKitSyncService.shared.isEnabled ? "已开启" : "未开启",
                     accentBadge: CloudKitSyncService.shared.isEnabled
@@ -620,8 +620,7 @@ struct SettingsView: View {
                             .clipped()
                     }
                 } else {
-                    Image(systemName: "paintpalette.fill")
-                        .font(.system(size: 18, weight: .semibold))
+                    ThemeSlotIconView(slot: .settingsTheme, size: 18, weight: .semibold, customImageSize: 28, explicitPack: pack)
                         .foregroundStyle(packPalette.accent)
                 }
             }

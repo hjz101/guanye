@@ -44,17 +44,20 @@ struct CinnamorollThemeArtifactTests {
         #expect(imported.pack.chrome.defaultCoverDarkFilenames.count == 1)
         #expect(imported.pack.readerPaper.backgroundImageFilename != nil)
         #expect(imported.pack.readerPaper.darkBackgroundImageFilename != nil)
-        #expect(imported.pack.iconOverrides.count == ThemeIconSlot.allCases.count)
+        #expect(imported.pack.iconOverrides.count >= 40)
         #expect(imported.pack.referencedAssetFilenames.count == 26)
         #expect(imported.pack.referencedAssetFilenames.allSatisfy { assetStore.image(named: $0) != nil })
 
         for slot in ThemeIconSlot.allCases {
-            let override = try #require(imported.pack.iconOverrides[slot.rawValue])
-            if let sym = override.symbolName {
-                #expect(ThemeIconSlot.isValidSystemSymbol(sym), "Invalid SF Symbol \(sym) for \(slot.rawValue)")
+            if let override = imported.pack.iconOverrides[slot.rawValue] {
+                if let sym = override.symbolName {
+                    #expect(ThemeIconSlot.isValidSystemSymbol(sym), "Invalid SF Symbol \(sym) for \(slot.rawValue)")
+                } else {
+                    let imgName = try #require(override.imageFilename)
+                    #expect(assetStore.image(named: imgName) != nil, "Missing icon asset \(imgName) for \(slot.rawValue)")
+                }
             } else {
-                let imgName = try #require(override.imageFilename)
-                #expect(assetStore.image(named: imgName) != nil, "Missing icon asset \(imgName) for \(slot.rawValue)")
+                #expect(ThemeIconSlot.isValidSystemSymbol(slot.resolvedSymbolName(in: imported.pack)))
             }
         }
 

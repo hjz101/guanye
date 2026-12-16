@@ -48,9 +48,13 @@ struct TTSMiniPlayerBar: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(palette.accent.opacity(0.14))
-                    Image(systemName: player.isAudioStreamMode ? "headphones" : "book.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.accent)
+                    ThemeSlotIconView(
+                        slot: player.isAudioStreamMode ? .readerTTS : .tabBookshelf,
+                        size: 15,
+                        weight: .semibold,
+                        fallbackSymbol: player.isAudioStreamMode ? "headphones" : "book.fill"
+                    )
+                    .foregroundStyle(palette.accent)
                 }
                 .frame(width: 36, height: 36)
             }
@@ -58,9 +62,14 @@ struct TTSMiniPlayerBar: View {
             // Center: mode icon + title + isolated live subtitle & sleep countdown so 0.5s ticks don't redraw cover or glass bar
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 5) {
-                    Image(systemName: player.isAudioStreamMode ? "headphones" : "book.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(palette.accent)
+                    ThemeSlotIconView(
+                        slot: player.isAudioStreamMode ? .readerTTS : .tabBookshelf,
+                        size: 10.5,
+                        weight: .semibold,
+                        customImageSize: 13,
+                        fallbackSymbol: player.isAudioStreamMode ? "headphones" : "book.fill"
+                    )
+                    .foregroundStyle(palette.accent)
                     TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 10)
                     Text(player.currentBookTitle.isEmpty ? (player.isAudioStreamMode ? "正在听书" : "正在朗读") : player.currentBookTitle)
                         .font(.appTitle(size: 13.5, weight: .bold, palette: palette))
@@ -291,9 +300,14 @@ struct TTSFloatingReaderOrb: View {
                 onExpandFullPlayer()
             } label: {
                 ZStack(alignment: .bottomTrailing) {
-                    Image(systemName: modeSymbolName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(player.isPlaying ? palette.accent : palette.inkPrimary)
+                    ThemeSlotIconView(
+                        slot: player.isAudioStreamMode ? .readerTTS : .tabBookshelf,
+                        size: 15,
+                        weight: .semibold,
+                        customImageSize: 20,
+                        fallbackSymbol: modeSymbolName
+                    )
+                    .foregroundStyle(player.isPlaying ? palette.accent : palette.inkPrimary)
                     if player.isPlaying {
                         Circle()
                             .fill(palette.accent)

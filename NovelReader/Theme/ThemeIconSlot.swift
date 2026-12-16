@@ -3,29 +3,37 @@ import UIKit
 
 enum ThemeIconGroup: String, CaseIterable, Identifiable, Sendable {
     case tabBar = "底部导航栏"
-    case bookshelf = "书架与发现"
-    case readerHUD = "阅读器工具栏"
-    case settings = "设置功能入口"
+    case bookshelf = "书架·发现·手帐"
+    case readerHUD = "阅读与听书"
+    case settings = "设置入口"
+    case themeStudio = "外观目录"
 
     var id: String { rawValue }
 }
 
 /// Complete registry of customizable interactive icon slots across the entire app.
 enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
-    // Tab Bar
+    // Tab Bar (5)
     case tabBookshelf
     case tabDiscover
     case tabJournal
     case tabSettings
     case tabSearch
 
-    // Bookshelf & Discover
+    // Bookshelf, Discover & Journal Top Bars (11)
     case bookshelfImport
     case bookshelfRadar
     case bookshelfStats
+    case bookshelfMore
     case discoverFilter
+    case discoverSort
+    case discoverManage
+    case journalAddWidget
+    case journalEditLayout
+    case journalTools
+    case journalCalendar
 
-    // Reader Top & Bottom HUD
+    // Reader Top/Bottom HUD & Audiobook Console (20)
     case readerBack
     case readerAutoPage
     case readerSearch
@@ -38,20 +46,32 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case readerTypography
     case readerAI
     case readerHighlight
+    case readerMore
+    case readerSplitCompanion
+    case readerRefresh
+    case audioVoiceEngine
+    case audioEnhance
+    case audioAmbient
+    case audioSleepTimer
+    case audioTOC
 
-    // Settings Rows (all Level-1 entries independently themeable)
+    // Settings Rows (all Level-1 entries independently themeable, 23)
     case settingsTheme
     case settingsSources
     case settingsAPI
     case settingsOPDS
     case settingsTypography
     case settingsEyeCare
+    case settingsSceneAutomation
     case settingsLaunchAnimation
     case settingsTTS
     case settingsAI
     case settingsNotes
     case settingsReplace
     case settingsHighlight
+    case settingsContextualTypesetting
+    case settingsSmartFormat
+    case settingsICloud
     case settingsWebDAV
     case settingsWiFi
     case settingsDownloads
@@ -60,23 +80,43 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsPrivacy
     case settingsLogs
 
+    // Theme Studio Directory Rows (9)
+    case themeSwitcher
+    case themeReaderStyle
+    case themeTabIcons
+    case themeBookshelfCover
+    case themePageWallpaper
+    case themeCardAppearance
+    case themeAssetLibrary
+    case themePhotoWizard
+    case themeImportPack
+
     var id: String { rawValue }
 
     var group: ThemeIconGroup {
         switch self {
         case .tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch:
             return .tabBar
-        case .bookshelfImport, .bookshelfRadar, .bookshelfStats, .discoverFilter:
+        case .bookshelfImport, .bookshelfRadar, .bookshelfStats, .bookshelfMore,
+             .discoverFilter, .discoverSort, .discoverManage,
+             .journalAddWidget, .journalEditLayout, .journalTools, .journalCalendar:
             return .bookshelf
         case .readerBack, .readerAutoPage, .readerSearch, .readerSourceSwitch, .readerBookmark,
              .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography,
-             .readerAI, .readerHighlight:
+             .readerAI, .readerHighlight, .readerMore, .readerSplitCompanion, .readerRefresh,
+             .audioVoiceEngine, .audioEnhance, .audioAmbient, .audioSleepTimer, .audioTOC:
             return .readerHUD
         case .settingsTheme, .settingsSources, .settingsAPI, .settingsOPDS,
-             .settingsTypography, .settingsEyeCare, .settingsLaunchAnimation, .settingsTTS, .settingsAI, .settingsNotes,
-             .settingsReplace, .settingsHighlight, .settingsWebDAV, .settingsWiFi,
+             .settingsTypography, .settingsEyeCare, .settingsSceneAutomation, .settingsLaunchAnimation,
+             .settingsTTS, .settingsAI, .settingsNotes,
+             .settingsReplace, .settingsHighlight, .settingsContextualTypesetting, .settingsSmartFormat,
+             .settingsICloud, .settingsWebDAV, .settingsWiFi,
              .settingsDownloads, .settingsChapterCache, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
+        case .themeSwitcher, .themeReaderStyle, .themeTabIcons, .themeBookshelfCover,
+             .themePageWallpaper, .themeCardAppearance, .themeAssetLibrary,
+             .themePhotoWizard, .themeImportPack:
+            return .themeStudio
         }
     }
 
@@ -90,7 +130,14 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .bookshelfImport: return "导入书籍"
         case .bookshelfRadar: return "追更雷达"
         case .bookshelfStats: return "阅读手账"
+        case .bookshelfMore: return "书架更多"
         case .discoverFilter: return "发现分类"
+        case .discoverSort: return "书源排序"
+        case .discoverManage: return "发现管理"
+        case .journalAddWidget: return "添加组件"
+        case .journalEditLayout: return "编辑手账"
+        case .journalTools: return "手账工具箱"
+        case .journalCalendar: return "阅读日历"
         case .readerBack: return "返回"
         case .readerAutoPage: return "自动翻页"
         case .readerSearch: return "书内搜索"
@@ -103,18 +150,30 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readerTypography: return "排版设置"
         case .readerAI: return "AI 伴读"
         case .readerHighlight: return "正文高亮"
+        case .readerMore: return "阅读更多"
+        case .readerSplitCompanion: return "分屏伴读"
+        case .readerRefresh: return "刷新章节"
+        case .audioVoiceEngine: return "听书音色"
+        case .audioEnhance: return "听书增强"
+        case .audioAmbient: return "伴读白噪音"
+        case .audioSleepTimer: return "睡眠定时"
+        case .audioTOC: return "听书目录"
         case .settingsTheme: return "主题工坊"
         case .settingsSources: return "开源书源"
         case .settingsAPI: return "自有 API"
         case .settingsOPDS: return "私有书库 OPDS"
         case .settingsTypography: return "默认排版"
         case .settingsEyeCare: return "护眼模式"
+        case .settingsSceneAutomation: return "昼夜自动换肤"
         case .settingsLaunchAnimation: return "启动动画"
         case .settingsTTS: return "听书语音"
         case .settingsAI: return "AI 伴读"
         case .settingsNotes: return "摘录划线"
         case .settingsReplace: return "净化规则"
         case .settingsHighlight: return "高亮规则"
+        case .settingsContextualTypesetting: return "语境排版"
+        case .settingsSmartFormat: return "网文智能排版"
+        case .settingsICloud: return "iCloud 同步"
         case .settingsWebDAV: return "WebDAV 备份"
         case .settingsWiFi: return "Wi-Fi 传书"
         case .settingsDownloads: return "离线下载"
@@ -122,6 +181,15 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsStorage: return "缓存存储"
         case .settingsPrivacy: return "隐私锁"
         case .settingsLogs: return "诊断日志"
+        case .themeSwitcher: return "主题切换"
+        case .themeReaderStyle: return "阅读界面"
+        case .themeTabIcons: return "底栏与图标"
+        case .themeBookshelfCover: return "书架与封面"
+        case .themePageWallpaper: return "页面壁纸"
+        case .themeCardAppearance: return "卡片九宫格"
+        case .themeAssetLibrary: return "主题素材库"
+        case .themePhotoWizard: return "照片生成主题"
+        case .themeImportPack: return "导入主题包"
         }
     }
 
@@ -135,7 +203,14 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .bookshelfImport: return "plus"
         case .bookshelfRadar: return "dot.radiowaves.left.and.right"
         case .bookshelfStats: return "chart.bar.xaxis"
+        case .bookshelfMore: return "ellipsis"
         case .discoverFilter: return "line.3.horizontal.decrease.circle"
+        case .discoverSort: return "arrow.up.arrow.down"
+        case .discoverManage: return "slider.horizontal.3"
+        case .journalAddWidget: return "plus"
+        case .journalEditLayout: return "square.grid.2x2"
+        case .journalTools: return "sparkles.rectangle.stack"
+        case .journalCalendar: return "calendar"
         case .readerBack: return "chevron.left"
         case .readerAutoPage: return "play.circle"
         case .readerSearch: return "magnifyingglass"
@@ -148,18 +223,30 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readerTypography: return "textformat.size"
         case .readerAI: return "sparkles"
         case .readerHighlight: return "highlighter"
+        case .readerMore: return "ellipsis"
+        case .readerSplitCompanion: return "rectangle.split.2x1"
+        case .readerRefresh: return "arrow.clockwise"
+        case .audioVoiceEngine: return "person.wave.2"
+        case .audioEnhance: return "slider.horizontal.3"
+        case .audioAmbient: return "waveform"
+        case .audioSleepTimer: return "moon.zzz"
+        case .audioTOC: return "list.bullet"
         case .settingsTheme: return "paintpalette"
         case .settingsSources: return "doc.text.magnifyingglass"
         case .settingsAPI: return "server.rack"
         case .settingsOPDS: return "books.vertical.circle"
         case .settingsTypography: return "textformat.size"
         case .settingsEyeCare: return "eye.circle"
+        case .settingsSceneAutomation: return "sun.and.horizon.fill"
         case .settingsLaunchAnimation: return "sparkles.tv"
         case .settingsTTS: return "headphones"
         case .settingsAI: return "sparkles"
         case .settingsNotes: return "quote.opening"
         case .settingsReplace: return "wand.and.stars"
         case .settingsHighlight: return "highlighter"
+        case .settingsContextualTypesetting: return "sparkles.rectangle.stack"
+        case .settingsSmartFormat: return "text.alignleft"
+        case .settingsICloud: return "icloud.fill"
         case .settingsWebDAV: return "externaldrive.badge.icloud"
         case .settingsWiFi: return "wifi"
         case .settingsDownloads: return "arrow.down.circle"
@@ -167,6 +254,15 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsStorage: return "internaldrive"
         case .settingsPrivacy: return "faceid"
         case .settingsLogs: return "stethoscope"
+        case .themeSwitcher: return "square.grid.2x2.fill"
+        case .themeReaderStyle: return "book.pages"
+        case .themeTabIcons: return "app.badge.checkmark"
+        case .themeBookshelfCover: return "books.vertical"
+        case .themePageWallpaper: return "photo.on.rectangle.angled"
+        case .themeCardAppearance: return "rectangle.3.group"
+        case .themeAssetLibrary: return "photo.stack"
+        case .themePhotoWizard: return "wand.and.stars"
+        case .themeImportPack: return "square.and.arrow.down"
         }
     }
 
@@ -188,8 +284,22 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["dot.radiowaves.left.and.right", "antenna.radiowaves.left.and.right", "arrow.clockwise.circle", "bell.badge"]
         case .bookshelfStats:
             return ["chart.bar.xaxis", "calendar", "book.pages", "flame.fill", "clock"]
+        case .bookshelfMore:
+            return ["ellipsis", "ellipsis.circle", "line.3.horizontal", "square.grid.2x2"]
         case .discoverFilter:
             return ["line.3.horizontal.decrease.circle", "slider.horizontal.3", "square.grid.2x2", "tag"]
+        case .discoverSort:
+            return ["arrow.up.arrow.down", "arrow.up.arrow.down.circle", "list.number", "line.3.horizontal.decrease"]
+        case .discoverManage:
+            return ["slider.horizontal.3", "switch.2", "gearshape", "ellipsis.circle"]
+        case .journalAddWidget:
+            return ["plus", "plus.circle.fill", "plus.square.on.square", "rectangle.badge.plus"]
+        case .journalEditLayout:
+            return ["square.grid.2x2", "square.grid.2x2.fill", "slider.horizontal.3", "pencil.circle"]
+        case .journalTools:
+            return ["sparkles.rectangle.stack", "tray.full", "book.pages", "wand.and.stars"]
+        case .journalCalendar:
+            return ["calendar", "calendar.badge.checkmark", "calendar.circle", "clock"]
         case .readerBack:
             return ["chevron.left", "chevron.left.circle.fill", "arrow.left", "arrow.backward.circle", "xmark"]
         case .readerAutoPage:
@@ -214,6 +324,22 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["sparkles", "wand.and.stars", "brain.head.profile", "bubble.left.and.exclamationmark.bubble.right"]
         case .readerHighlight:
             return ["highlighter", "pencil.tip", "paintbrush", "text.badge.star"]
+        case .readerMore:
+            return ["ellipsis", "ellipsis.circle", "line.3.horizontal", "slider.horizontal.3"]
+        case .readerSplitCompanion:
+            return ["rectangle.split.2x1", "sidebar.right", "rectangle.lefthalf.filled", "book.pages"]
+        case .readerRefresh:
+            return ["arrow.clockwise", "arrow.clockwise.circle", "arrow.triangle.2.circlepath"]
+        case .audioVoiceEngine:
+            return ["person.wave.2", "waveform.badge.mic", "mic.fill", "speaker.wave.2.fill"]
+        case .audioEnhance:
+            return ["slider.horizontal.3", "dial.medium", "tuningfork", "waveform.path.ecg"]
+        case .audioAmbient:
+            return ["waveform", "waveform.circle.fill", "cloud.rain", "wind", "flame"]
+        case .audioSleepTimer:
+            return ["moon.zzz", "timer", "bed.double.fill", "clock"]
+        case .audioTOC:
+            return ["list.bullet", "list.bullet.indent", "music.note.list", "text.alignleft"]
         case .settingsTheme:
             return ["paintpalette", "paintpalette.fill", "swatchpalette", "drop.fill", "sparkles"]
         case .settingsSources:
@@ -226,6 +352,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["textformat.size", "textformat", "character.book.closed.fill", "a.circle.fill", "slider.horizontal.3"]
         case .settingsEyeCare:
             return ["eye.circle", "eye.fill", "sun.haze.fill", "book.pages.fill", "sparkles.rectangle.stack"]
+        case .settingsSceneAutomation:
+            return ["sun.and.horizon.fill", "sun.max.fill", "moon.stars.fill", "clock.arrow.2.circlepath"]
         case .settingsLaunchAnimation:
             return ["sparkles.tv", "play.rectangle.fill", "film.fill", "wand.and.stars", "sparkles"]
         case .settingsTTS:
@@ -238,6 +366,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["wand.and.stars", "sparkles", "scissors", "line.3.horizontal.decrease.circle.fill", "eraser.fill"]
         case .settingsHighlight:
             return ["highlighter", "pencil.tip", "paintbrush.fill", "text.badge.star", "sparkle"]
+        case .settingsContextualTypesetting:
+            return ["sparkles.rectangle.stack", "text.quote", "paragraphsign", "wand.and.stars"]
+        case .settingsSmartFormat:
+            return ["text.alignleft", "text.justify.left", "doc.plaintext", "wand.and.rays"]
+        case .settingsICloud:
+            return ["icloud.fill", "icloud", "arrow.triangle.2.circlepath.icloud.fill", "cloud.fill"]
         case .settingsWebDAV:
             return ["externaldrive.badge.icloud", "icloud.fill", "arrow.triangle.2.circlepath.icloud.fill", "folder.fill", "archivebox.fill"]
         case .settingsWiFi:
@@ -252,6 +386,24 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["faceid", "lock.shield.fill", "lock.fill", "key.fill", "eye.slash.fill"]
         case .settingsLogs:
             return ["stethoscope", "doc.text.magnifyingglass", "terminal", "waveform.path.ecg"]
+        case .themeSwitcher:
+            return ["square.grid.2x2.fill", "paintpalette.fill", "swatchpalette", "sparkles"]
+        case .themeReaderStyle:
+            return ["book.pages", "book.closed", "textformat.size", "doc.richtext"]
+        case .themeTabIcons:
+            return ["app.badge.checkmark", "square.grid.3x3", "app.dashed", "sparkles"]
+        case .themeBookshelfCover:
+            return ["books.vertical", "books.vertical.fill", "book.closed.fill", "photo.artframe"]
+        case .themePageWallpaper:
+            return ["photo.on.rectangle.angled", "photo.fill", "sparkles.rectangle.stack", "sun.max"]
+        case .themeCardAppearance:
+            return ["rectangle.3.group", "rectangle.split.3x3", "square.on.square", "rectangle.roundedtop"]
+        case .themeAssetLibrary:
+            return ["photo.stack", "folder.fill", "tray.full.fill", "square.stack.3d.up"]
+        case .themePhotoWizard:
+            return ["wand.and.stars", "photo.badge.plus", "eyedropper.halffull", "sparkles"]
+        case .themeImportPack:
+            return ["square.and.arrow.down", "tray.and.arrow.down", "shippingbox", "doc.badge.plus"]
         }
     }
 

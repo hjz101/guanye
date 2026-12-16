@@ -363,8 +363,7 @@ struct ReadingStatsView: View {
             Button {
                 showWidgetGallery = true
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .semibold))
+                ThemeSlotIconView(slot: .journalAddWidget, size: 15, weight: .semibold)
                     .foregroundStyle(palette.inkPrimary)
                     .frame(width: 36, height: 36)
                     .liquidGlassSurface(palette, in: Circle(), interactive: true)
@@ -377,9 +376,17 @@ struct ReadingStatsView: View {
                     isEditingBoard.toggle()
                 }
             } label: {
-                Label(isEditingBoard ? "完成" : "编辑", systemImage: isEditingBoard ? "checkmark" : "square.grid.2x2")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isEditingBoard ? palette.primaryButtonFg : palette.inkPrimary)
+                HStack(spacing: 5) {
+                    if isEditingBoard {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                    } else {
+                        ThemeSlotIconView(slot: .journalEditLayout, size: 12, weight: .semibold)
+                    }
+                    Text(isEditingBoard ? "完成" : "编辑")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(isEditingBoard ? palette.primaryButtonFg : palette.inkPrimary)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 36)
                     .background {
@@ -435,8 +442,7 @@ struct ReadingStatsView: View {
                         Label("本月阅读报告", systemImage: "doc.richtext")
                     }
                 } label: {
-                    Image(systemName: "sparkles.rectangle.stack")
-                        .font(.system(size: 14, weight: .semibold))
+                    ThemeSlotIconView(slot: .journalTools, size: 14, weight: .semibold)
                         .foregroundStyle(palette.accent)
                         .frame(width: 36, height: 36)
                         .liquidGlassSurface(palette, in: Circle(), interactive: true)
@@ -448,10 +454,14 @@ struct ReadingStatsView: View {
                         widgetStore.toggleBuiltIn(.calendarDiary)
                     }
                 } label: {
-                    Image(systemName: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
-                        .frame(width: 36, height: 36)
+                    ThemeSlotIconView(
+                        slot: .journalCalendar,
+                        size: 14,
+                        weight: .semibold,
+                        fallbackSymbol: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar"
+                    )
+                    .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
+                    .frame(width: 36, height: 36)
                         .liquidGlassSurface(
                             palette,
                             in: Circle(),

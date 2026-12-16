@@ -45,7 +45,7 @@ struct ThemeTabAndIconsView: View {
             .padding(.vertical, 14)
         }
         .groupedStudyCanvas(palette)
-        .navigationTitle("Tab 栏与 40 槽图标")
+        .navigationTitle("Tab 栏与全站图标")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editingSlot) { slot in
             IconSlotPickerSheet(
@@ -167,12 +167,39 @@ struct ThemeTabAndIconsView: View {
         let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 
         return VStack(alignment: .leading, spacing: 12) {
-            Picker("图标分组", selection: $selectedGroup) {
-                ForEach(ThemeIconGroup.allCases) { group in
-                    Text(group.rawValue).tag(group)
+            HStack {
+                Text("图标分组（共 \(ThemeIconSlot.allCases.count) 槽）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                Text("\(slots.count) 项")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ThemeIconGroup.allCases) { group in
+                        let isSelected = (selectedGroup == group)
+                        Button {
+                            withAnimation(AppMotion.snappy) {
+                                selectedGroup = group
+                            }
+                        } label: {
+                            Text(group.rawValue)
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(
+                                    isSelected ? palette.accent : palette.cardElevated,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
-            .pickerStyle(.segmented)
 
             LazyVGrid(columns: cols, spacing: 10) {
                 ForEach(slots) { slot in

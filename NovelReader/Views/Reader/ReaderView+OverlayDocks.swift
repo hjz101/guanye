@@ -531,8 +531,12 @@ private struct ReaderHUDTopBarView: View {
                 if canToggleSplitCompanion {
                     Button(action: onToggleSplitCompanion) {
                         HStack(spacing: 5) {
-                            Image(systemName: isSplitCompanionOpen ? "sidebar.right" : "rectangle.split.2x1")
-                                .font(.system(size: 13, weight: .semibold))
+                            ThemeSlotIconView(
+                                slot: .readerSplitCompanion,
+                                size: 13,
+                                weight: .semibold,
+                                fallbackSymbol: isSplitCompanionOpen ? "sidebar.right" : "rectangle.split.2x1"
+                            )
                             Text(isSplitCompanionOpen ? "收起伴读" : "双栏伴读")
                                 .font(.caption.weight(.semibold))
                         }
@@ -671,8 +675,7 @@ private struct ReaderHUDMoreMenuView: View {
                 )
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
+            ThemeSlotIconView(slot: .readerMore, size: 16, weight: .semibold)
                 .foregroundStyle(palette.inkPrimary)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
@@ -722,12 +725,13 @@ private struct ReaderHUDBottomDeckView: View {
                     isHighlighted: isListeningThisBook,
                     action: onOpenTTS
                 )
-                hudSystemActionButton(
+                hudActionButton(
                     title: "刷新",
-                    systemImage: "arrow.clockwise",
-                    isDisabled: vm.isChapterLoadInFlight,
+                    slot: .readerRefresh,
                     action: onRefreshChapter
                 )
+                .disabled(vm.isChapterLoadInFlight)
+                .opacity(vm.isChapterLoadInFlight ? 0.45 : 1)
                 hudActionButton(
                     title: isDarkPaper ? "日间" : "夜间",
                     slot: .readerNight,

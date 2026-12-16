@@ -652,8 +652,14 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 40 icon slots remain available (including 5 tab-bar slots with tabJournal + every Level-1 Settings row)
-        #expect(ThemeIconSlot.allCases.count == 40)
+        // All 68 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
+        #expect(ThemeIconSlot.allCases.count == 68)
+        for group in ThemeIconGroup.allCases {
+            #expect(!ThemeIconSlot.slots(in: group).isEmpty)
+        }
+        for slot in ThemeIconSlot.allCases {
+            #expect(ThemeIconSlot.isValidSystemSymbol(slot.defaultSymbol), "Invalid default SF Symbol \(slot.defaultSymbol) for \(slot.rawValue)")
+        }
 
         // Verify tabJournal falls back to legacy bookshelfStats and invalid AI-hallucinated SF Symbols never go blank
         var legacyPack = ThemePack(name: "旧主题兜底")

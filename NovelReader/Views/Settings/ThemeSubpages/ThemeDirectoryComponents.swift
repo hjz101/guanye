@@ -17,16 +17,52 @@ struct ThemeDirectoryGroupCard<Content: View>: View {
 }
 
 /// Reusable 44pt+ Apple-style directory row with consistent Liquid Glass icon badge & summary.
+/// Supports both customizable `ThemeIconSlot` and plain SF Symbol fallback.
 struct ThemeDirectoryNavRow: View {
     let palette: AppSkinPalette
+    let slot: ThemeIconSlot?
     let systemImage: String
     let title: String
     var summary: String? = nil
     var accentSummary: Bool = false
 
+    init(
+        palette: AppSkinPalette,
+        slot: ThemeIconSlot,
+        title: String,
+        summary: String? = nil,
+        accentSummary: Bool = false
+    ) {
+        self.palette = palette
+        self.slot = slot
+        self.systemImage = slot.defaultSymbol
+        self.title = title
+        self.summary = summary
+        self.accentSummary = accentSummary
+    }
+
+    init(
+        palette: AppSkinPalette,
+        systemImage: String,
+        title: String,
+        summary: String? = nil,
+        accentSummary: Bool = false
+    ) {
+        self.palette = palette
+        self.slot = nil
+        self.systemImage = systemImage
+        self.title = title
+        self.summary = summary
+        self.accentSummary = accentSummary
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            ThemedSymbolIconBadge(systemImage: systemImage, palette: palette)
+            if let slot {
+                SettingsThemedIconBadge(slot: slot, palette: palette)
+            } else {
+                ThemedSymbolIconBadge(systemImage: systemImage, palette: palette)
+            }
 
             Text(title)
                 .font(.subheadline.weight(.medium))

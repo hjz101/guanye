@@ -284,7 +284,7 @@ struct ThemeStudioView: View {
             } label: {
                 ThemeDirectoryNavRow(
                     palette: palette,
-                    systemImage: "square.grid.2x2.fill",
+                    slot: .themeSwitcher,
                     title: "主题切换",
                     summary: summary,
                     accentSummary: true
@@ -308,7 +308,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "book.pages",
+                        slot: .themeReaderStyle,
                         title: "阅读界面",
                         summary: "\(pack.readerPaper.texture.displayName) · \(pack.commentStyle.bubbleStyle.displayName)"
                     )
@@ -322,9 +322,9 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "app.badge.checkmark",
-                        title: "Tab 栏与 40 槽图标",
-                        summary: iconCount > 0 ? "\(dockLabel) · \(iconCount) 槽" : "\(dockLabel) 底栏"
+                        slot: .themeTabIcons,
+                        title: "Tab 栏与全站图标",
+                        summary: iconCount > 0 ? "\(dockLabel) · \(iconCount)/\(ThemeIconSlot.allCases.count) 槽" : "\(dockLabel) · \(ThemeIconSlot.allCases.count) 槽"
                     )
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
@@ -336,7 +336,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "books.vertical",
+                        slot: .themeBookshelfCover,
                         title: "书架与默认封面",
                         summary: coverCount > 0 ? "\(coverCount) 张封面" : pack.chrome.listDensity.displayName
                     )
@@ -350,7 +350,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "sparkles.tv",
+                        slot: .settingsLaunchAnimation,
                         title: "启动、加载与白噪音",
                         summary: LaunchAnimationStore.shared.statusBadgeText(forThemePackID: pack.id),
                         accentSummary: LaunchAnimationStore.shared.isEnabled
@@ -383,7 +383,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "photo.on.rectangle.angled",
+                        slot: .themePageWallpaper,
                         title: "页面壁纸与混色光晕",
                         summary: wallpaperSummary
                     )
@@ -397,7 +397,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "rectangle.3.group",
+                        slot: .themeCardAppearance,
                         title: "卡片背景与九宫格",
                         summary: pack.chrome.settingsCard.visualBackgroundMode.displayName
                     )
@@ -420,7 +420,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "photo.stack",
+                        slot: .themeAssetLibrary,
                         title: "主题素材库",
                         summary: sizeText
                     )
@@ -434,7 +434,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "wand.and.stars",
+                        slot: .themePhotoWizard,
                         title: "照片一键生成主题",
                         summary: "自动取色"
                     )
@@ -448,7 +448,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "square.and.arrow.down",
+                        slot: .themeImportPack,
                         title: "导入主题包",
                         summary: ".qtheme / .red / .styles"
                     )

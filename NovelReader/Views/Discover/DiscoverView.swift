@@ -367,8 +367,7 @@ struct DiscoverView: View {
                         showSourceOrderSheet = true
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.system(size: 12.5, weight: .semibold))
+                            ThemeSlotIconView(slot: .discoverSort, size: 12.5, weight: .semibold)
                             Text("排序")
                                 .font(.caption.weight(.semibold))
                         }
@@ -401,8 +400,7 @@ struct DiscoverView: View {
                 NavigationLink {
                     BookSourceManagerView()
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .semibold))
+                    ThemeSlotIconView(slot: .discoverManage, size: 15, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())

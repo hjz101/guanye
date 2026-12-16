@@ -47,14 +47,14 @@ struct SakuraStarryNightThemeArtifactTests {
         #expect(imported.pack.chrome.defaultCoverDarkFilenames.count == 1)
         #expect(imported.pack.readerPaper.backgroundImageFilename != nil)
         #expect(imported.pack.readerPaper.darkBackgroundImageFilename != nil)
-        #expect(imported.pack.iconOverrides.count == ThemeIconSlot.allCases.count)
+        #expect(imported.pack.iconOverrides.count >= 40)
         #expect(imported.pack.referencedAssetFilenames.count == 26)
         #expect(imported.pack.referencedAssetFilenames.allSatisfy { assetStore.image(named: $0) != nil })
 
-        // Verify all 5 bottom tab slots have full 4-state PNG icons and all 35 SF symbols are valid.
+        // Verify all 5 bottom tab slots have full 4-state PNG icons and all bundled SF symbol overrides are valid.
         for slot in ThemeIconSlot.allCases {
-            let override = try #require(imported.pack.iconOverrides[slot.rawValue])
             if slot.group == .tabBar {
+                let override = try #require(imported.pack.iconOverrides[slot.rawValue])
                 #expect(override.imageFilename != nil)
                 #expect(override.selectedImageFilename != nil)
                 #expect(override.darkImageFilename != nil)
@@ -62,9 +62,10 @@ struct SakuraStarryNightThemeArtifactTests {
                 for fn in [override.imageFilename, override.selectedImageFilename, override.darkImageFilename, override.darkSelectedImageFilename].compactMap({ $0 }) {
                     #expect(assetStore.image(named: fn) != nil, "Missing 4-state tab icon \(fn) for \(slot.rawValue)")
                 }
-            } else {
-                let sym = try #require(override.symbolName)
+            } else if let override = imported.pack.iconOverrides[slot.rawValue], let sym = override.symbolName {
                 #expect(ThemeIconSlot.isValidSystemSymbol(sym), "Invalid SF Symbol \(sym) for \(slot.rawValue)")
+            } else {
+                #expect(ThemeIconSlot.isValidSystemSymbol(slot.resolvedSymbolName(in: imported.pack)))
             }
         }
 

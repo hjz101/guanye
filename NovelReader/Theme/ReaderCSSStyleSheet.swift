@@ -549,6 +549,80 @@ enum ReaderCSSStyleSheet {
         return block
     }
 
+    /// Resolves CSS styling for card corner/header ornaments.
+    /// Dedicated `css` accepts `.card-ornament`, `.ornament`, bare declarations, or any CSS library scope;
+    /// `fallbackCardCSS` only extracts explicit `.card-ornament` / `.ornament` rules.
+    static func resolveCardOrnament(css: String?, fallbackCardCSS: String? = nil, isDark: Bool) -> CSSStyleBlock? {
+        if let css, !css.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let parsed = parse(css, defaultScope: .godComment)
+            var block = CSSStyleBlock()
+            var specific = CSSStyleBlock()
+            applyParsed(parsed, isDark: isDark, primarySelector: ".god-comment", primary: &block, secondaryMap: [
+                ".card": { b in block.merge(from: b) },
+                ".settings-card": { b in block.merge(from: b) },
+                ".chapter-title": { b in block.merge(from: b) },
+                ".comment-bubble": { b in block.merge(from: b) },
+                ".ornament": { b in specific.merge(from: b) },
+                ".card-ornament": { b in specific.merge(from: b) }
+            ])
+            block.merge(from: specific)
+            if hasVisibleElementStyle(block) { return block }
+        }
+        if let fallbackCardCSS, !fallbackCardCSS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let parsed = parse(fallbackCardCSS, defaultScope: .godComment)
+            var ignored = CSSStyleBlock()
+            var specific = CSSStyleBlock()
+            applyParsed(parsed, isDark: isDark, primarySelector: ".god-comment", primary: &ignored, secondaryMap: [
+                ".ornament": { b in specific.merge(from: b) },
+                ".card-ornament": { b in specific.merge(from: b) }
+            ])
+            if hasVisibleElementStyle(specific) { return specific }
+        }
+        return nil
+    }
+
+    /// Resolves CSS styling for themed settings/directory icon badges.
+    /// Dedicated `css` accepts `.icon-badge`, `.card-icon`, bare declarations, or any CSS library scope;
+    /// `fallbackCardCSS` only extracts explicit `.icon-badge` / `.card-icon` rules.
+    static func resolveIconBadge(css: String?, fallbackCardCSS: String? = nil, isDark: Bool) -> CSSStyleBlock? {
+        if let css, !css.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let parsed = parse(css, defaultScope: .godComment)
+            var block = CSSStyleBlock()
+            var specific = CSSStyleBlock()
+            applyParsed(parsed, isDark: isDark, primarySelector: ".god-comment", primary: &block, secondaryMap: [
+                ".card": { b in block.merge(from: b) },
+                ".settings-card": { b in block.merge(from: b) },
+                ".chapter-title": { b in block.merge(from: b) },
+                ".comment-bubble": { b in block.merge(from: b) },
+                ".card-icon": { b in specific.merge(from: b) },
+                ".icon-badge": { b in specific.merge(from: b) }
+            ])
+            block.merge(from: specific)
+            if hasVisibleElementStyle(block) { return block }
+        }
+        if let fallbackCardCSS, !fallbackCardCSS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let parsed = parse(fallbackCardCSS, defaultScope: .godComment)
+            var ignored = CSSStyleBlock()
+            var specific = CSSStyleBlock()
+            applyParsed(parsed, isDark: isDark, primarySelector: ".god-comment", primary: &ignored, secondaryMap: [
+                ".card-icon": { b in specific.merge(from: b) },
+                ".icon-badge": { b in specific.merge(from: b) }
+            ])
+            if hasVisibleElementStyle(specific) { return specific }
+        }
+        return nil
+    }
+
+    private static func hasVisibleElementStyle(_ block: CSSStyleBlock) -> Bool {
+        block.hasBoxDecoration
+            || block.color != nil
+            || block.borderRadius != nil
+            || block.borderRadiusIsCapsule
+            || block.contentOverride != nil
+            || block.before.text != nil
+            || block.after.text != nil
+    }
+
     // MARK: - Rule Application
 
     private static func applyParsed(

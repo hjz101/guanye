@@ -1329,4 +1329,50 @@ struct ThemePackTests {
         let decodedGlow = try JSONDecoder().decode(ThemePack.self, from: Data(clampedJSON.utf8))
         #expect(decodedGlow.chrome.canvasGlowIntensity == 1.0)
     }
+
+    @Test func cardOrnamentAndIconBadgeCSSResolutionAndRoundTrip() throws {
+        var card = SettingsCardThemeConfig()
+        card.ornamentCSS = ".card-ornament { width: 20px; height: 20px; border-top: 2px solid var(--accent); border-right: 2px solid var(--accent); }"
+        card.iconBadgeCSS = ".icon-badge { background: linear-gradient(135deg, var(--accent), #222222); border-radius: 10px; color: #FFFFFF; }"
+
+        let data = try JSONEncoder().encode(card)
+        let decoded = try JSONDecoder().decode(SettingsCardThemeConfig.self, from: data)
+        #expect(decoded.ornamentCSS == card.ornamentCSS)
+        #expect(decoded.iconBadgeCSS == card.iconBadgeCSS)
+        #expect(decoded.hasVisualCustomization)
+
+        let compiled = CompiledCardSurfaceStyle.compile(
+            settingsCard: decoded,
+            isDarkAppearance: false,
+            accent: .blue,
+            inkPrimary: .black,
+            inkSecondary: .gray,
+            cardSurface: .white,
+            cardBorder: .gray,
+            cardBorderWidth: 0.8,
+            cardOpacity: 1.0
+        )
+        #expect(compiled.ornamentCSSBlock?.borders.top.width == 2)
+        #expect(compiled.ornamentCSSBlock?.borders.right.width == 2)
+        #expect(compiled.iconBadgeCSSBlock?.backgroundGradient?.stops.count == 2)
+        #expect(compiled.iconBadgeCSSBlock?.borderRadius == 10)
+        #expect(compiled.iconBadgeCSSBlock?.color != nil)
+
+        // Library CSS snippet with .god-comment scope still works when applied directly to iconBadgeCSS.
+        let libBadge = ReaderCSSStyleSheet.resolveIconBadge(
+            css: ".god-comment { border: 1.5px dashed var(--accent); border-radius: 999px; }",
+            isDark: false
+        )
+        #expect(libBadge?.borders.top.style == .dashed)
+        #expect(libBadge?.borderRadiusIsCapsule == true)
+
+        // Unified customCSS: .card rules must not leak into ornament/badge unless explicit selectors exist.
+        let cardOnly = ".card { border-radius: 22px; background: #F7FBFF; }"
+        #expect(ReaderCSSStyleSheet.resolveCardOrnament(css: nil, fallbackCardCSS: cardOnly, isDark: false) == nil)
+        #expect(ReaderCSSStyleSheet.resolveIconBadge(css: nil, fallbackCardCSS: cardOnly, isDark: false) == nil)
+
+        let combined = cardOnly + "\n.card-ornament { width: 16px; height: 16px; border-top: 2px solid var(--accent); }\n.icon-badge { border-radius: 8px; border: 1px solid var(--accent); }"
+        #expect(ReaderCSSStyleSheet.resolveCardOrnament(css: nil, fallbackCardCSS: combined, isDark: false)?.width == 16)
+        #expect(ReaderCSSStyleSheet.resolveIconBadge(css: nil, fallbackCardCSS: combined, isDark: false)?.borderRadius == 8)
+    }
 }

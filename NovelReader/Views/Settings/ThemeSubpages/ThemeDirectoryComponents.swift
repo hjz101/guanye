@@ -26,14 +26,7 @@ struct ThemeDirectoryNavRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(palette.accent.opacity(0.14))
-                    .frame(width: 30, height: 30)
-                Image(systemName: systemImage)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-            }
+            ThemedSymbolIconBadge(systemImage: systemImage, palette: palette)
 
             Text(title)
                 .font(.subheadline.weight(.medium))

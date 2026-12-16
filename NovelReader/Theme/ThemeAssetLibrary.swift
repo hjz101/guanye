@@ -730,7 +730,9 @@ extension ThemeAssetStore {
         let cssEntries: [(String?, ReaderCSSScope, String)] = [
             (pack.chapterTitleCSS, .chapterTitle, "\(pack.name) · 章节标题 CSS"),
             (pack.commentBubbleCSS, .commentBubble, "\(pack.name) · 段评气泡 CSS"),
-            (pack.godCommentCSS, .godComment, "\(pack.name) · 神评卡片 CSS")
+            (pack.godCommentCSS, .godComment, "\(pack.name) · 神评卡片 CSS"),
+            (pack.chrome.settingsCard.ornamentCSS, .godComment, "\(pack.name) · 角花纹饰 CSS"),
+            (pack.chrome.settingsCard.iconBadgeCSS, .godComment, "\(pack.name) · 图标底座 CSS")
         ]
         let existingCSS = Set(libraryAssets(kind: .css, includeBuiltInSVG: false).compactMap(\.cssContent))
         for (rawCSS, scope, label) in cssEntries {

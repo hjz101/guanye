@@ -681,6 +681,8 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
     var nineSlice: CardNineSliceConfig?
     var decorationSVG: String?
     var decorationPosition: SettingsCardDecorationPosition
+    var ornamentCSS: String?
+    var iconBadgeCSS: String?
     var customCSS: String?
 
     init(
@@ -696,6 +698,8 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         nineSlice: CardNineSliceConfig? = nil,
         decorationSVG: String? = nil,
         decorationPosition: SettingsCardDecorationPosition = .topTrailing,
+        ornamentCSS: String? = nil,
+        iconBadgeCSS: String? = nil,
         customCSS: String? = nil
     ) {
         self.iconBadgeStyle = iconBadgeStyle
@@ -710,6 +714,8 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         self.nineSlice = nineSlice
         self.decorationSVG = decorationSVG
         self.decorationPosition = decorationPosition
+        self.ornamentCSS = ornamentCSS
+        self.iconBadgeCSS = iconBadgeCSS
         self.customCSS = customCSS
     }
 
@@ -727,6 +733,8 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         nineSlice = try? c.decodeIfPresent(CardNineSliceConfig.self, forKey: .nineSlice)
         decorationSVG = try c.decodeIfPresent(String.self, forKey: .decorationSVG)
         decorationPosition = decodeLenientEnum(SettingsCardDecorationPosition.self, c, key: .decorationPosition, fallback: .topTrailing)
+        ornamentCSS = try c.decodeIfPresent(String.self, forKey: .ornamentCSS)
+        iconBadgeCSS = try c.decodeIfPresent(String.self, forKey: .iconBadgeCSS)
         customCSS = try c.decodeIfPresent(String.self, forKey: .customCSS)
     }
 
@@ -738,6 +746,8 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
             || (backgroundImageFilename?.isEmpty == false)
             || (nineSlice?.isEnabled == true && nineSlice?.hasAnyImage == true)
             || (decorationSVG?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            || (ornamentCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            || (iconBadgeCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             || (customCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 
@@ -801,6 +811,80 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         (
             "书签丝带",
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 64\"><path d=\"M12 0 H36 V54 L24 44 L12 54 Z\" fill=\"{{accent}}\" opacity=\"0.26\"/></svg>"
+        )
+    ]
+
+    static let starterOrnamentCSS: [(name: String, css: String)] = [
+        (
+            "折角边框",
+            """
+            .card-ornament {
+              width: 18px;
+              height: 18px;
+              border-top: 2px solid var(--accent);
+              border-right: 2px solid var(--accent);
+              opacity: 0.65;
+            }
+            """
+        ),
+        (
+            "流光角标",
+            """
+            .card-ornament {
+              width: 44px;
+              height: 44px;
+              background: linear-gradient(135deg, var(--accent), transparent);
+              border-radius: 999px;
+              opacity: 0.28;
+            }
+            """
+        ),
+        (
+            "双线角章",
+            """
+            .card-ornament {
+              width: 22px;
+              height: 22px;
+              border: 1.5px double var(--accent);
+              border-radius: 6px;
+              opacity: 0.58;
+            }
+            """
+        )
+    ]
+
+    static let starterIconBadgeCSS: [(name: String, css: String)] = [
+        (
+            "流光渐变",
+            """
+            .icon-badge {
+              background: linear-gradient(135deg, var(--accent), rgba(140, 140, 160, 0.22));
+              border-radius: 10px;
+              color: #FFFFFF;
+            }
+            """
+        ),
+        (
+            "双线印章",
+            """
+            .icon-badge {
+              background: rgba(180, 60, 40, 0.10);
+              border: 1.5px double var(--accent);
+              border-radius: 8px;
+              color: var(--accent);
+            }
+            """
+        ),
+        (
+            "虚线圆徽",
+            """
+            .icon-badge {
+              background: transparent;
+              border: 1.2px dashed var(--accent);
+              border-radius: 999px;
+              color: var(--accent);
+            }
+            """
         )
     ]
 }

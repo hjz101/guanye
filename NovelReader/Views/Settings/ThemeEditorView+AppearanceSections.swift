@@ -1252,7 +1252,7 @@ extension ThemeEditorView {
                                     .strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.7)
                             )
 
-                        Text("示例：.card { border-radius: 22px; border: 1.5px solid #B7D8F6; background: #F7FBFF; }")
+                        Text("示例：.card { border-radius: 22px; } .card-ornament { width: 18px; height: 18px; border-top: 2px solid var(--accent); border-right: 2px solid var(--accent); } .icon-badge { border-radius: 999px; border: 1.2px dashed var(--accent); }")
                             .font(.caption2)
                             .foregroundStyle(editorChromePalette.inkMuted)
                     }

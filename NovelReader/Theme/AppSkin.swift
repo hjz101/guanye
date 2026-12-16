@@ -139,11 +139,11 @@ struct AppSkinPalette {
     var listDensity: ThemeListDensity = .standard
     var isDarkAppearance: Bool = false
     var skinKind: AppSkinKind = .pureGlass
-    var settingsCard: SettingsCardThemeConfig = SettingsCardThemeConfig()
     var compiledCardStyle: CompiledCardSurfaceStyle? = nil
 
-    /// Specular rim tokens live inside `compiledCardStyle` so this palette stays cheap to copy
-    /// into every screen body (iOS 8 KB main-thread stack budget).
+    /// Card config and specular tokens live behind the pointer-sized `compiledCardStyle`
+    /// so `AppSkinPalette` stays small inside SwiftUI `Body` stack frames (< 8 KB).
+    var settingsCard: SettingsCardThemeConfig { compiledCardStyle?.sourceConfig ?? SettingsCardThemeConfig() }
     var specularHighlightEnabled: Bool { compiledCardStyle?.specularHighlightEnabled ?? true }
     var specularRimIntensity: Double { compiledCardStyle?.specularRimIntensity ?? 0.28 }
 
@@ -361,7 +361,6 @@ struct AppSkinPalette {
             listDensity: pack.chrome.listDensity,
             isDarkAppearance: isDark,
             skinKind: pack.baseSkin,
-            settingsCard: pack.chrome.settingsCard,
             compiledCardStyle: compiledCard
         )
     }

@@ -327,7 +327,11 @@ extension View {
             }
         }
         .overlay {
-            if let svg = compiled.decorationSVG {
+            if compiled.ornamentCSSBlock != nil {
+                ThemedCardCSSOrnamentView(compiled: compiled)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+            } else if let svg = compiled.decorationSVG {
                 ThemedCardSVGOrnamentView(
                     svgXML: svg,
                     position: compiled.decorationPosition,
@@ -363,6 +367,98 @@ extension View {
             }
         }
         .clipShape(shape)
+    }
+}
+
+/// Renders a CSS-styled corner or header ornament inside themed cards using the shared `ReaderCSSBoxModifier`.
+/// Stores only the pointer-sized `CompiledCardSurfaceStyle` so `.studyCard` stays tiny on SwiftUI's stack.
+struct ThemedCardCSSOrnamentView: View {
+    let compiled: CompiledCardSurfaceStyle
+
+    private var position: SettingsCardDecorationPosition { compiled.decorationPosition }
+
+    private var alignment: Alignment {
+        switch position {
+        case .topTrailing: return .topTrailing
+        case .bottomTrailing: return .bottomTrailing
+        case .topLeading: return .topLeading
+        case .headerStrip: return .top
+        }
+    }
+
+    private func ornamentGlyph(for block: CSSStyleBlock) -> String? {
+        let candidate = block.contentOverride ?? block.before.text ?? block.after.text
+        let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    private func glyphColor(for block: CSSStyleBlock) -> Color {
+        let token = block.color ?? block.before.color ?? block.after.color ?? .variable("--accent")
+        let ui = token.resolveUIColor(
+            accent: compiled.resolvedAccentUIColor,
+            ink: compiled.resolvedInkUIColor,
+            secondaryInk: compiled.resolvedSecondaryInkUIColor,
+            paper: compiled.resolvedPaperUIColor
+        )
+        return Color(uiColor: ui)
+    }
+
+    var body: some View {
+        if let block = compiled.ornamentCSSBlock {
+            let glyphSize = min(max(block.fontSize?.resolve(relativeTo: 14) ?? 13, 8), 24)
+            let glyph = ornamentGlyph(for: block)
+            let color = glyphColor(for: block)
+            ZStack(alignment: alignment) {
+                Color.clear
+                if position == .headerStrip {
+                    let h = min(max(block.height ?? 16, 4), 36)
+                    Group {
+                        if let glyph {
+                            Text(glyph)
+                                .font(.system(size: glyphSize, weight: .semibold))
+                                .foregroundStyle(color)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: h, maxHeight: h)
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity, minHeight: h, maxHeight: h)
+                        }
+                    }
+                    .readerCSSBox(
+                        block,
+                        accent: compiled.resolvedAccentUIColor,
+                        ink: compiled.resolvedInkUIColor,
+                        secondaryInk: compiled.resolvedSecondaryInkUIColor,
+                        paper: compiled.resolvedPaperUIColor
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 2)
+                } else {
+                    let w = min(max(block.width ?? 36, 8), 88)
+                    let h = min(max(block.height ?? 36, 8), 88)
+                    Group {
+                        if let glyph {
+                            Text(glyph)
+                                .font(.system(size: glyphSize, weight: .semibold))
+                                .foregroundStyle(color)
+                                .lineLimit(1)
+                                .frame(width: w, height: h)
+                        } else {
+                            Color.clear
+                                .frame(width: w, height: h)
+                        }
+                    }
+                    .readerCSSBox(
+                        block,
+                        accent: compiled.resolvedAccentUIColor,
+                        ink: compiled.resolvedInkUIColor,
+                        secondaryInk: compiled.resolvedSecondaryInkUIColor,
+                        paper: compiled.resolvedPaperUIColor
+                    )
+                    .padding(6)
+                }
+            }
+        }
     }
 }
 

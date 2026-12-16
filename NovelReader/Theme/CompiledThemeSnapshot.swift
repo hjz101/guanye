@@ -8,6 +8,7 @@ import UIKit
 /// so the compiled style is stored behind a single 8-byte pointer instead of inflating every
 /// `Body` type past iOS's 8 KB stack budget.
 final class CompiledCardSurfaceStyle: @unchecked Sendable {
+    let sourceConfig: SettingsCardThemeConfig
     let cssBorderRadius: CGFloat?
     let customTintColor: Color?
     let resolvedBorderColor: Color
@@ -16,6 +17,12 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
     let hasVisualCustomization: Bool
     let decorationSVG: String?
     let decorationPosition: SettingsCardDecorationPosition
+    let ornamentCSSBlock: CSSStyleBlock?
+    let iconBadgeCSSBlock: CSSStyleBlock?
+    let resolvedAccentUIColor: UIColor
+    let resolvedInkUIColor: UIColor
+    let resolvedSecondaryInkUIColor: UIColor
+    let resolvedPaperUIColor: UIColor
     let backgroundImageFilename: String?
     let backgroundImageOpacity: Double
     let nineSlice: CardNineSliceConfig?
@@ -24,6 +31,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
     let specularRimIntensity: Double
 
     init(
+        sourceConfig: SettingsCardThemeConfig = SettingsCardThemeConfig(),
         cssBorderRadius: CGFloat?,
         customTintColor: Color?,
         resolvedBorderColor: Color,
@@ -32,12 +40,19 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         hasVisualCustomization: Bool,
         decorationSVG: String?,
         decorationPosition: SettingsCardDecorationPosition,
+        ornamentCSSBlock: CSSStyleBlock? = nil,
+        iconBadgeCSSBlock: CSSStyleBlock? = nil,
+        resolvedAccentUIColor: UIColor = .tintColor,
+        resolvedInkUIColor: UIColor = .label,
+        resolvedSecondaryInkUIColor: UIColor = .secondaryLabel,
+        resolvedPaperUIColor: UIColor = .systemBackground,
         backgroundImageFilename: String?,
         backgroundImageOpacity: Double,
         nineSlice: CardNineSliceConfig? = nil,
         specularHighlightEnabled: Bool = true,
         specularRimIntensity: Double = 0.28
     ) {
+        self.sourceConfig = sourceConfig
         self.cssBorderRadius = cssBorderRadius
         self.customTintColor = customTintColor
         self.resolvedBorderColor = resolvedBorderColor
@@ -46,6 +61,12 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         self.hasVisualCustomization = hasVisualCustomization
         self.decorationSVG = decorationSVG
         self.decorationPosition = decorationPosition
+        self.ornamentCSSBlock = ornamentCSSBlock
+        self.iconBadgeCSSBlock = iconBadgeCSSBlock
+        self.resolvedAccentUIColor = resolvedAccentUIColor
+        self.resolvedInkUIColor = resolvedInkUIColor
+        self.resolvedSecondaryInkUIColor = resolvedSecondaryInkUIColor
+        self.resolvedPaperUIColor = resolvedPaperUIColor
         self.backgroundImageFilename = backgroundImageFilename
         self.backgroundImageOpacity = backgroundImageOpacity
         self.nineSlice = nineSlice
@@ -67,6 +88,16 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         specularRimIntensity: Double = 0.28
     ) -> CompiledCardSurfaceStyle {
         let cssBlock = ReaderCSSStyleSheet.resolveCardBox(css: sc.customCSS, isDark: isDarkAppearance)
+        let ornamentCSSBlock = ReaderCSSStyleSheet.resolveCardOrnament(
+            css: sc.ornamentCSS,
+            fallbackCardCSS: sc.customCSS,
+            isDark: isDarkAppearance
+        )
+        let iconBadgeCSSBlock = ReaderCSSStyleSheet.resolveIconBadge(
+            css: sc.iconBadgeCSS,
+            fallbackCardCSS: sc.customCSS,
+            isDark: isDarkAppearance
+        )
         let cssBorderRadius = cssBlock?.borderRadius.map { CGFloat(min(max($0, 4), 32)) }
         let effectiveOpacity = min(max(cardOpacity * sc.cardOpacity, 0.15), 1.0)
 
@@ -118,6 +149,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         let cleanedSVG = (trimmedSVG?.isEmpty == false) ? trimmedSVG : nil
 
         return CompiledCardSurfaceStyle(
+            sourceConfig: sc,
             cssBorderRadius: cssBorderRadius,
             customTintColor: customTintColor,
             resolvedBorderColor: resolvedBorderColor,
@@ -126,6 +158,12 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
             hasVisualCustomization: sc.hasVisualCustomization,
             decorationSVG: cleanedSVG,
             decorationPosition: sc.decorationPosition,
+            ornamentCSSBlock: ornamentCSSBlock,
+            iconBadgeCSSBlock: iconBadgeCSSBlock,
+            resolvedAccentUIColor: resolvedAccentUI,
+            resolvedInkUIColor: resolvedInkUI,
+            resolvedSecondaryInkUIColor: resolvedSecondaryInkUI,
+            resolvedPaperUIColor: resolvedPaperUI,
             backgroundImageFilename: sc.backgroundImageFilename,
             backgroundImageOpacity: sc.backgroundImageOpacity,
             nineSlice: sc.nineSlice,

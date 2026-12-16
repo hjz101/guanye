@@ -35,6 +35,7 @@ struct ThemeBookshelfAndCoverView: View {
                 AnyView(coverPoolCard)
                 AnyView(bookshelfTypographyCard)
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
@@ -58,40 +59,44 @@ struct ThemeBookshelfAndCoverView: View {
                         forBookKey: title,
                         isDark: colorScheme == .dark
                     )
-                    ZStack(alignment: .bottomLeading) {
-                        if let filename, let img = themeManager.assetStore.image(named: filename) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(height: 120)
-                                .clipped()
-                        } else {
-                            let cloth = AppSkinPalette.covers.cloth(for: title)
-                            LinearGradient(
-                                colors: [cloth.top, cloth.bottom],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            .frame(height: 120)
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 120)
+                        .overlay {
+                            if let filename {
+                                ThemeAssetThumbnailView(
+                                    filename: filename,
+                                    assetStore: themeManager.assetStore,
+                                    maxPixelSize: 320,
+                                    contentMode: .fill,
+                                    placeholderColor: palette.cardElevated
+                                )
+                            } else {
+                                let cloth = AppSkinPalette.covers.cloth(for: title)
+                                LinearGradient(
+                                    colors: [cloth.top, cloth.bottom],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            }
                         }
-                        LinearGradient(
-                            colors: [.clear, Color.black.opacity(0.45)],
-                            startPoint: .center,
-                            endPoint: .bottom
+                        .overlay(alignment: .bottomLeading) {
+                            LinearGradient(
+                                colors: [.clear, Color.black.opacity(0.45)],
+                                startPoint: .center,
+                                endPoint: .bottom
+                            )
+                            Text(title)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .padding(8)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(palette.cardBorder, lineWidth: 0.7)
                         )
-                        Text(title)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .padding(8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 120)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(palette.cardBorder, lineWidth: 0.7)
-                    )
                 }
             }
         }
@@ -131,21 +136,26 @@ struct ThemeBookshelfAndCoverView: View {
                 }
             }
 
+            let inkPrimary = palette.inkPrimary
+            let cardElevated = palette.cardElevated
+            let lightCount = lightPool.count
+            let darkCount = darkPool.count
+
             HStack(spacing: 10) {
                 PhotosPicker(selection: $lightCoverItem, matching: .images) {
-                    Label("添加浅色封面 (\(lightPool.count))", systemImage: "sun.max")
+                    Label("添加浅色封面 (\(lightCount))", systemImage: "sun.max")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
+                        .foregroundStyle(inkPrimary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
 
                 PhotosPicker(selection: $darkCoverItem, matching: .images) {
-                    Label("添加深色封面 (\(darkPool.count))", systemImage: "moon")
+                    Label("添加深色封面 (\(darkCount))", systemImage: "moon")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
+                        .foregroundStyle(inkPrimary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
             }
 
@@ -183,13 +193,15 @@ struct ThemeBookshelfAndCoverView: View {
                 HStack(spacing: 8) {
                     ForEach(Array(filenames.enumerated()), id: \.offset) { idx, name in
                         ZStack(alignment: .topTrailing) {
-                            if let img = themeManager.assetStore.image(named: name) {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 48, height: 66)
-                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            }
+                            ThemeAssetThumbnailView(
+                                filename: name,
+                                assetStore: themeManager.assetStore,
+                                maxPixelSize: 160,
+                                contentMode: .fill,
+                                placeholderColor: palette.cardElevated
+                            )
+                            .frame(width: 48, height: 66)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             Button {
                                 ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
                                     if isDark, idx < pack.chrome.defaultCoverDarkFilenames.count {

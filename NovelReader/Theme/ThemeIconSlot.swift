@@ -435,54 +435,93 @@ struct SettingsThemedIconBadge: View {
                 .frame(width: 30, height: 30)
         } else {
             let symbolName = slot.resolvedSymbolName(in: activePack)
-            let badgeStyle = palette.settingsCard.iconBadgeStyle
+            ThemedSymbolIconBadge(
+                systemImage: symbolName,
+                palette: palette,
+                insideMenu: insideMenu
+            )
+        }
+    }
+}
 
-            Group {
-                switch badgeStyle {
-                case .tintedRounded:
-                    Image(systemName: symbolName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 30, height: 30)
-                        .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                case .glassCircle:
-                    let icon = Image(systemName: symbolName)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 30, height: 30)
-                    if insideMenu {
-                        icon
-                            .background {
-                                Circle()
-                                    .fill(.ultraThinMaterial)
-                                    .overlay {
-                                        Circle().fill(palette.cardSurface.opacity(0.32))
-                                    }
-                            }
-                            .overlay(
-                                Circle().strokeBorder(
-                                    palette.isDarkAppearance ? Color.white.opacity(0.18) : Color.white.opacity(0.75),
-                                    lineWidth: 0.75
-                                )
-                            )
-                    } else {
-                        icon.liquidGlassSurface(palette, in: Circle())
-                    }
-                case .outline:
-                    Image(systemName: symbolName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 30, height: 30)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.1)
-                        )
-                case .plain:
-                    Image(systemName: symbolName)
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 30, height: 30)
+/// Renders an SF Symbol inside the active theme's icon badge (CSS override first, else preset style).
+struct ThemedSymbolIconBadge: View {
+    let systemImage: String
+    let palette: AppSkinPalette
+    var insideMenu: Bool = false
+
+    var body: some View {
+        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
+        if let badgeBlock = compiled.iconBadgeCSSBlock {
+            let fgColor: Color = {
+                if let token = badgeBlock.color {
+                    let ui = token.resolveUIColor(
+                        accent: compiled.resolvedAccentUIColor,
+                        ink: compiled.resolvedInkUIColor,
+                        secondaryInk: compiled.resolvedSecondaryInkUIColor,
+                        paper: compiled.resolvedPaperUIColor
+                    )
+                    return Color(uiColor: ui)
                 }
+                return palette.accent
+            }()
+            let symbolSize = min(max(badgeBlock.fontSize?.resolve(relativeTo: 14) ?? 14, 10), 20)
+            Image(systemName: systemImage)
+                .font(.system(size: symbolSize, weight: .semibold))
+                .foregroundStyle(fgColor)
+                .frame(width: 30, height: 30)
+                .readerCSSBox(
+                    badgeBlock,
+                    accent: compiled.resolvedAccentUIColor,
+                    ink: compiled.resolvedInkUIColor,
+                    secondaryInk: compiled.resolvedSecondaryInkUIColor,
+                    paper: compiled.resolvedPaperUIColor
+                )
+        } else {
+            switch palette.settingsCard.iconBadgeStyle {
+            case .tintedRounded:
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
+                    .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            case .glassCircle:
+                let icon = Image(systemName: systemImage)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
+                if insideMenu {
+                    icon
+                        .background {
+                            Circle()
+                                .fill(.ultraThinMaterial)
+                                .overlay {
+                                    Circle().fill(palette.cardSurface.opacity(0.32))
+                                }
+                        }
+                        .overlay(
+                            Circle().strokeBorder(
+                                palette.isDarkAppearance ? Color.white.opacity(0.18) : Color.white.opacity(0.75),
+                                lineWidth: 0.75
+                            )
+                        )
+                } else {
+                    icon.liquidGlassSurface(palette, in: Circle())
+                }
+            case .outline:
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.1)
+                    )
+            case .plain:
+                Image(systemName: systemImage)
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
             }
         }
     }

@@ -80,6 +80,7 @@ struct ThemePageBackgroundView: View {
                 AnyView(scopeAndImageCard)
                 AnyView(slidersCard)
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
@@ -132,6 +133,7 @@ struct ThemePageBackgroundView: View {
             }
             .padding(14)
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 156)
         .clipShape(RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous))
         .overlay(
@@ -153,21 +155,26 @@ struct ThemePageBackgroundView: View {
             }
             .pickerStyle(.segmented)
 
+            let lightLabel = currentLightFilename == nil ? "选浅色壁纸" : "换浅色壁纸"
+            let darkLabel = currentDarkFilename == nil ? "选深色壁纸" : "换深色壁纸"
+            let inkPrimary = palette.inkPrimary
+            let cardElevated = palette.cardElevated
+
             HStack(spacing: 10) {
                 PhotosPicker(selection: $lightPhotoItem, matching: .images) {
-                    Label(currentLightFilename == nil ? "选浅色壁纸" : "换浅色壁纸", systemImage: "sun.max")
+                    Label(lightLabel, systemImage: "sun.max")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
+                        .foregroundStyle(inkPrimary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
 
                 PhotosPicker(selection: $darkPhotoItem, matching: .images) {
-                    Label(currentDarkFilename == nil ? "选深色壁纸" : "换深色壁纸", systemImage: "moon")
+                    Label(darkLabel, systemImage: "moon")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
+                        .foregroundStyle(inkPrimary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
             }
 

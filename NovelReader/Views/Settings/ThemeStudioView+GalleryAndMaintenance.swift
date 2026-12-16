@@ -467,12 +467,6 @@ extension ThemeStudioView {
             Label("全屏预览", systemImage: "eye")
         }
 
-        Button {
-            openABCompare(withLeft: pack)
-        } label: {
-            Label("与另一主题 A/B 对比", systemImage: "square.split.2x1")
-        }
-
         Divider()
 
         Button {
@@ -679,11 +673,6 @@ extension ThemeStudioView {
         } catch {
             statusBanner = "导入失败：\(error.localizedDescription)"
         }
-    }
-
-    func openABCompare(withLeft left: ThemePack) {
-        let right = themeManager.allPacks.first(where: { $0.id != left.id }) ?? left
-        abComparePair = ABComparePair(leftID: left.id, rightID: right.id)
     }
 
     func exportAllCustomThemesCollection() {

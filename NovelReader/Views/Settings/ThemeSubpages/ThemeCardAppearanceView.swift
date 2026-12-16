@@ -8,8 +8,23 @@ struct ThemeCardAppearanceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
 
+    private enum CSSEditorTarget: String, Identifiable {
+        case ornament
+        case iconBadge
+        var id: String { rawValue }
+    }
+
+    private struct LibraryPickerTarget: Identifiable {
+        let id = UUID()
+        let kind: ThemeAssetKind
+        let title: String
+        let apply: (ThemeLibraryAsset) -> Void
+    }
+
     @State private var texturePhotoItem: PhotosPickerItem?
     @State private var showNineSliceEditor = false
+    @State private var cssEditorTarget: CSSEditorTarget?
+    @State private var libraryPickerTarget: LibraryPickerTarget?
     @State private var notice: String?
 
     private var palette: AppSkinPalette {
@@ -42,6 +57,7 @@ struct ThemeCardAppearanceView: View {
                 AnyView(glassAndRadiusCard)
                 AnyView(ornamentAndBadgeCard)
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
@@ -68,6 +84,42 @@ struct ThemeCardAppearanceView: View {
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $cssEditorTarget) { target in
+            CardElementCSSEditorSheet(
+                title: target == .ornament ? "角花纹饰 CSS" : "图标底座 CSS",
+                placeholder: target == .ornament
+                    ? ".card-ornament { width: 20px; height: 20px; border-top: 2px solid var(--accent); border-right: 2px solid var(--accent); }"
+                    : ".icon-badge { background: linear-gradient(135deg, var(--accent), transparent); border-radius: 10px; color: #FFFFFF; }",
+                initialCSS: target == .ornament ? (cardConfig.ornamentCSS ?? "") : (cardConfig.iconBadgeCSS ?? ""),
+                presets: target == .ornament ? SettingsCardThemeConfig.starterOrnamentCSS : SettingsCardThemeConfig.starterIconBadgeCSS,
+                palette: palette,
+                themeName: activePack.name,
+                onApply: { newCSS in
+                    let trimmed = newCSS.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                        if target == .ornament {
+                            pack.chrome.settingsCard.ornamentCSS = trimmed.isEmpty ? nil : trimmed
+                        } else {
+                            pack.chrome.settingsCard.iconBadgeCSS = trimmed.isEmpty ? nil : trimmed
+                        }
+                    }
+                    notice = trimmed.isEmpty
+                        ? (target == .ornament ? "已清除角花纹饰 CSS" : "已清除图标底座 CSS")
+                        : (target == .ornament ? "已应用角花纹饰 CSS" : "已应用图标底座 CSS")
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $libraryPickerTarget) { target in
+            ThemeAssetLibraryPickerSheet(
+                kind: target.kind,
+                palette: palette,
+                title: target.title,
+                preferredCSSScope: .godComment,
+                onSelect: target.apply
+            )
         }
     }
 
@@ -132,13 +184,16 @@ struct ThemeCardAppearanceView: View {
                     .foregroundStyle(palette.inkMuted)
 
             case .texture:
+                let textureLabel = cardConfig.backgroundImageFilename == nil ? "选择底纹图" : "更换底纹图"
+                let inkPrimary = palette.inkPrimary
+                let cardElevated = palette.cardElevated
                 HStack(spacing: 10) {
                     PhotosPicker(selection: $texturePhotoItem, matching: .images) {
-                        Label(cardConfig.backgroundImageFilename == nil ? "选择底纹图" : "更换底纹图", systemImage: "photo")
+                        Label(textureLabel, systemImage: "photo")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
+                            .foregroundStyle(inkPrimary)
                             .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     if cardConfig.backgroundImageFilename != nil {
                         Button("清除") {
@@ -254,19 +309,43 @@ struct ThemeCardAppearanceView: View {
     }
 
     private var ornamentAndBadgeCard: some View {
+        let hasBadgeCSS = !(cardConfig.iconBadgeCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasOrnamentCSS = !(cardConfig.ornamentCSS?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasOrnamentSVG = !(cardConfig.decorationSVG?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+
         let badgeBinding = Binding<SettingsIconBadgeStyle>(
             get: { cardConfig.iconBadgeStyle },
             set: { val in
                 ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
                     pack.chrome.settingsCard.iconBadgeStyle = val
+                    pack.chrome.settingsCard.iconBadgeCSS = nil
+                }
+            }
+        )
+        let positionBinding = Binding<SettingsCardDecorationPosition>(
+            get: { cardConfig.decorationPosition },
+            set: { val in
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    pack.chrome.settingsCard.decorationPosition = val
                 }
             }
         )
 
         return VStack(alignment: .leading, spacing: 12) {
-            Text("角花纹饰与图标底座")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkSecondary)
+            HStack {
+                Text("图标底座")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                if hasBadgeCSS {
+                    Text("CSS 生效中")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(palette.accent.opacity(0.14), in: Capsule())
+                }
+            }
 
             Picker("图标底座", selection: badgeBinding) {
                 ForEach(SettingsIconBadgeStyle.allCases) { style in
@@ -275,23 +354,160 @@ struct ThemeCardAppearanceView: View {
             }
             .pickerStyle(.segmented)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ornamentPill(title: "无角花", xml: nil)
-                    ForEach(SettingsCardThemeConfig.starterCornerSVGs, id: \.name) { item in
-                        ornamentPill(title: item.name, xml: item.xml)
+            HStack(spacing: 8) {
+                cssActionChip(
+                    title: hasBadgeCSS ? "编辑底座 CSS" : "编写底座 CSS",
+                    systemImage: "chevron.left.forwardslash.chevron.right",
+                    highlighted: hasBadgeCSS
+                ) {
+                    cssEditorTarget = .iconBadge
+                }
+
+                cssActionChip(
+                    title: "素材库 CSS",
+                    systemImage: "square.stack.3d.up",
+                    highlighted: false
+                ) {
+                    libraryPickerTarget = LibraryPickerTarget(kind: .css, title: "选择图标底座 CSS") { asset in
+                        guard let css = asset.cssContent, !css.isEmpty else { return }
+                        ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                            pack.chrome.settingsCard.iconBadgeCSS = css
+                        }
+                        notice = "已将「\(asset.name)」套用到图标底座"
                     }
                 }
+
+                if hasBadgeCSS {
+                    Button("清除") {
+                        ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                            pack.chrome.settingsCard.iconBadgeCSS = nil
+                        }
+                        notice = "已恢复默认图标底座"
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.destructiveInk)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 34)
+                    .background(palette.cardElevated, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider().opacity(0.28)
+
+            HStack {
+                Text("角花纹饰")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                if hasOrnamentCSS {
+                    Text("CSS 生效中")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(palette.accent.opacity(0.14), in: Capsule())
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ornamentPill(title: "无角花", xml: nil, hasOrnamentCSS: hasOrnamentCSS)
+                    ForEach(SettingsCardThemeConfig.starterCornerSVGs, id: \.name) { item in
+                        ornamentPill(title: item.name, xml: item.xml, hasOrnamentCSS: hasOrnamentCSS)
+                    }
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    cssActionChip(
+                        title: hasOrnamentCSS ? "编辑角花 CSS" : "编写角花 CSS",
+                        systemImage: "chevron.left.forwardslash.chevron.right",
+                        highlighted: hasOrnamentCSS
+                    ) {
+                        cssEditorTarget = .ornament
+                    }
+
+                    cssActionChip(
+                        title: "素材库 CSS",
+                        systemImage: "square.stack.3d.up",
+                        highlighted: false
+                    ) {
+                        libraryPickerTarget = LibraryPickerTarget(kind: .css, title: "选择角花纹饰 CSS") { asset in
+                            guard let css = asset.cssContent, !css.isEmpty else { return }
+                            ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                                pack.chrome.settingsCard.ornamentCSS = css
+                            }
+                            notice = "已将「\(asset.name)」套用到角花纹饰"
+                        }
+                    }
+
+                    cssActionChip(
+                        title: "素材库 SVG",
+                        systemImage: "sparkles",
+                        highlighted: false
+                    ) {
+                        libraryPickerTarget = LibraryPickerTarget(kind: .svg, title: "选择角花纹饰 SVG") { asset in
+                            guard let xml = asset.svgContent, !xml.isEmpty else { return }
+                            ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                                pack.chrome.settingsCard.ornamentCSS = nil
+                                pack.chrome.settingsCard.decorationSVG = xml
+                            }
+                            notice = "已将 SVG「\(asset.name)」套用到角花纹饰"
+                        }
+                    }
+
+                    if hasOrnamentCSS {
+                        Button("清除 CSS") {
+                            ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                                pack.chrome.settingsCard.ornamentCSS = nil
+                            }
+                            notice = "已清除角花纹饰 CSS"
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.destructiveInk)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .background(palette.cardElevated, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if hasOrnamentCSS || hasOrnamentSVG {
+                Picker("角花位置", selection: positionBinding) {
+                    ForEach(SettingsCardDecorationPosition.allCases) { pos in
+                        Text(pos.displayName).tag(pos)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
         }
         .padding(14)
         .groupedStudyCard(palette)
     }
 
-    private func ornamentPill(title: String, xml: String?) -> some View {
-        let isActive = (cardConfig.decorationSVG == xml) || (xml == nil && (cardConfig.decorationSVG?.isEmpty ?? true))
+    private func cssActionChip(title: String, systemImage: String, highlighted: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(highlighted ? palette.primaryButtonFg : palette.accent)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 34)
+                .background(
+                    highlighted ? palette.accent : palette.accent.opacity(0.11),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func ornamentPill(title: String, xml: String?, hasOrnamentCSS: Bool) -> some View {
+        let isActive = !hasOrnamentCSS && ((cardConfig.decorationSVG == xml) || (xml == nil && (cardConfig.decorationSVG?.isEmpty ?? true)))
         return Button {
             ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                pack.chrome.settingsCard.ornamentCSS = nil
                 pack.chrome.settingsCard.decorationSVG = xml
             }
         } label: {
@@ -319,6 +535,180 @@ struct ThemeCardAppearanceView: View {
                 pack.chrome.settingsCard.backgroundImageFilename = saved
             }
             notice = "已应用新的卡片底纹"
+        }
+    }
+}
+
+/// Lightweight focused CSS editor sheet for card corner ornaments and icon badges,
+/// supporting starter presets, CSS asset-library lookup, and saving back to the library.
+private struct CardElementCSSEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeManager.self) private var themeManager
+
+    let title: String
+    let placeholder: String
+    let initialCSS: String
+    let presets: [(name: String, css: String)]
+    let palette: AppSkinPalette
+    let themeName: String
+    let onApply: (String) -> Void
+
+    @State private var draftCSS: String
+    @State private var showLibraryPicker = false
+    @State private var feedback: String?
+
+    init(
+        title: String,
+        placeholder: String,
+        initialCSS: String,
+        presets: [(name: String, css: String)],
+        palette: AppSkinPalette,
+        themeName: String,
+        onApply: @escaping (String) -> Void
+    ) {
+        self.title = title
+        self.placeholder = placeholder
+        self.initialCSS = initialCSS
+        self.presets = presets
+        self.palette = palette
+        self.themeName = themeName
+        self.onApply = onApply
+        _draftCSS = State(initialValue: initialCSS)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let feedback {
+                        Text(feedback)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("预设模板与素材库")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkSecondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    showLibraryPicker = true
+                                } label: {
+                                    Label("从素材库调用 CSS", systemImage: "square.stack.3d.up")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.primaryButtonFg)
+                                        .padding(.horizontal, 11)
+                                        .frame(minHeight: 34)
+                                        .background(palette.accent, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+
+                                ForEach(presets, id: \.name) { preset in
+                                    Button(preset.name) {
+                                        draftCSS = preset.css
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .padding(.horizontal, 11)
+                                    .frame(minHeight: 34)
+                                    .background(palette.cardElevated, in: Capsule())
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("CSS 样式代码")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            if !draftCSS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button("存入素材库") {
+                                    saveToLibrary()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .buttonStyle(.plain)
+
+                                Button("清空") {
+                                    draftCSS = ""
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.destructiveInk)
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        TextEditor(text: $draftCSS)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(minHeight: 150)
+                            .padding(8)
+                            .scrollContentBackground(.hidden)
+                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(palette.cardBorder, lineWidth: 0.8)
+                            )
+
+                        Text("支持 var(--accent) / linear-gradient / border / border-radius / box-shadow / url(\"data:image/svg+xml,...\") 与 @media (prefers-color-scheme: dark)。")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                        Text("示例：\(placeholder)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+                .padding(18)
+            }
+            .groupedStudyCanvas(palette)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") {
+                        onApply(draftCSS)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .sheet(isPresented: $showLibraryPicker) {
+                ThemeAssetLibraryPickerSheet(
+                    kind: .css,
+                    palette: palette,
+                    title: "从素材库调用 CSS",
+                    preferredCSSScope: .godComment
+                ) { asset in
+                    if let css = asset.cssContent, !css.isEmpty {
+                        draftCSS = css
+                        feedback = "已载入「\(asset.name)」"
+                    }
+                }
+            }
+        }
+    }
+
+    private func saveToLibrary() {
+        let cleaned = draftCSS.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        do {
+            let label = "\(themeName.isEmpty ? "主题" : themeName) · \(title)"
+            _ = try themeManager.assetStore.saveLibraryCSS(name: label, rawCSS: cleaned, scope: .godComment)
+            themeManager.bumpAssetLibraryRevision()
+            feedback = "已存入素材库「\(label)」"
+        } catch {
+            feedback = error.localizedDescription
         }
     }
 }

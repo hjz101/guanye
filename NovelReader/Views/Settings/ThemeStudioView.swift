@@ -27,12 +27,6 @@ struct ThemeStudioView: View {
         var id: String { rawValue }
     }
 
-    struct ABComparePair: Identifiable, Equatable {
-        let id = UUID()
-        let leftID: String
-        let rightID: String
-    }
-
     @State private var editorPresentation: ThemeEditorPresentation
     @State var selectedScope: ThemeTargetScope = .global
     @State var displayMode: StudioDisplayMode = .carousel
@@ -40,7 +34,6 @@ struct ThemeStudioView: View {
     @State var showSearchField: Bool = false
 
     @State var showWallpaperWizard: Bool = false
-    @State var abComparePair: ABComparePair?
     @State var stagedImport: ThemeManager.StagedThemeImport?
     @State var centeredPackID: String?
     @State var expandedCardPackID: String?
@@ -147,7 +140,6 @@ struct ThemeStudioView: View {
                     hasCustomPacks: !themeManager.customPacks.isEmpty,
                     onWallpaperWizard: { showWallpaperWizard = true },
                     onCreateFromFocused: { createCustomPackFromFocused() },
-                    onOpenABCompare: { openABCompare(withLeft: activeGlobalPack) },
                     onCopyAIPrompt: {
                         UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
                         statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
@@ -220,15 +212,6 @@ struct ThemeStudioView: View {
                     centeredPackID = created.id
                     storageBytes = themeManager.assetStorageBytes()
                     statusBanner = "已根据壁纸生成并启用主题「\(created.name)」"
-                }
-            }
-            .sheet(item: $abComparePair) { pair in
-                ThemeABCompareSheet(
-                    initialLeftID: pair.leftID,
-                    initialRightID: pair.rightID
-                ) { chosen in
-                    activatePack(chosen, for: selectedScope)
-                    centeredPackID = chosen.id
                 }
             }
             .sheet(item: $stagedImport) { staged in
@@ -561,7 +544,6 @@ struct ThemeStudioToolbar: ToolbarContent {
     let hasCustomPacks: Bool
     let onWallpaperWizard: () -> Void
     let onCreateFromFocused: () -> Void
-    let onOpenABCompare: () -> Void
     let onCopyAIPrompt: () -> Void
     let onImportFromClipboard: () -> Void
     let onImportFiles: () -> Void
@@ -605,9 +587,6 @@ struct ThemeStudioToolbar: ToolbarContent {
                 }
                 Button(action: onCreateFromFocused) {
                     Label("基于当前主题新建副本", systemImage: "plus.circle")
-                }
-                Button(action: onOpenABCompare) {
-                    Label("双主题并排 A/B 对比", systemImage: "square.split.2x1")
                 }
                 Divider()
                 Button(action: onCopyAIPrompt) {

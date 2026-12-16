@@ -366,6 +366,7 @@ struct SandboxedHTMLWidgetView: View {
 
     @State private var renderedImage: UIImage?
     @State private var renderFailed = false
+    @State private var retryNonce = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -386,6 +387,7 @@ struct SandboxedHTMLWidgetView: View {
                 borderHex: resolvedHex(palette.cardBorder),
                 scale: UITraitCollection.current.displayScale
             )
+            let taskID = "\(renderKey.cacheKey)#\(retryNonce)"
 
             ZStack {
                 if let renderedImage {
@@ -394,7 +396,7 @@ struct SandboxedHTMLWidgetView: View {
                         .interpolation(.high)
                         .frame(width: geo.size.width, height: geo.size.height)
                 } else if renderFailed {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.caption)
                             .foregroundStyle(palette.inkMuted)
@@ -402,6 +404,18 @@ struct SandboxedHTMLWidgetView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(palette.inkSecondary)
                             .lineLimit(1)
+                        Button {
+                            renderFailed = false
+                            retryNonce += 1
+                        } label: {
+                            Label("重试加载", systemImage: "arrow.clockwise")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(accent.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(12)
                 } else {
@@ -411,10 +425,10 @@ struct SandboxedHTMLWidgetView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task(id: renderKey.cacheKey) {
+            .task(id: taskID) {
+                renderFailed = false
                 if let cached = HTMLWidgetSnapshotEngine.shared.cachedImage(for: renderKey.cacheKey) {
                     renderedImage = cached
-                    renderFailed = false
                     return
                 }
                 let image = await HTMLWidgetSnapshotEngine.shared.render(renderKey)
@@ -433,6 +447,10 @@ struct SandboxedHTMLWidgetView: View {
 
 /// Shared single-instance offscreen WKWebView renderer with strict network & JS blocking
 /// and NSCache-backed snapshots so 10+ third-party HTML/CSS widgets scroll at 120fps.
+///
+/// Key iOS WebKit requirement: `WKWebView` MUST live inside an active `UIWindow` hierarchy
+/// (invisible via low alpha, behind the root view) so CoreAnimation composites tiles and
+/// `takeSnapshot` completes reliably instead of hanging indefinitely on a windowless view.
 @MainActor
 final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
     static let shared = HTMLWidgetSnapshotEngine()
@@ -462,6 +480,8 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
     }()
 
     private var webView: WKWebView?
+    private var hostContainer: UIView?
+    private var fallbackWindow: UIWindow?
     private var offlineRuleList: WKContentRuleList?
     private var activeNavigationContinuation: CheckedContinuation<Bool, Never>?
     private var queueTail: Task<Void, Never>?
@@ -483,10 +503,12 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
             return hit
         }
 
-        // Serialize offscreen WKWebView snapshots cleanly without spawning multiple WebContent processes
+        // Serialize offscreen WKWebView snapshots cleanly without spawning multiple WebContent processes.
+        // Check cancellation once our turn arrives so stale layout passes don't clog the queue.
         let previous = queueTail
         let task = Task<UIImage?, Never> { @MainActor in
             await previous?.value
+            if Task.isCancelled { return nil }
             if let hit = self.cachedImage(for: request.cacheKey) {
                 return hit
             }
@@ -497,11 +519,16 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
             return image
         }
         queueTail = Task { _ = await task.value }
-        return await task.value
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     private func ensureWebView() async -> WKWebView {
         if let existing = webView {
+            attachToHostWindowIfNeeded(existing)
             return existing
         }
         let config = WKWebViewConfiguration()
@@ -509,15 +536,16 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         // Strictly disable JavaScript in third-party HTML/CSS widgets
         config.defaultWebpagePreferences.allowsContentJavaScript = false
 
-        // Strictly block all outbound network protocols (http/https/ws/wss) at WebKit content-rule level
+        // Strictly block all outbound network protocols at WebKit content-rule level (valid WebKit regex without `|`)
         if offlineRuleList == nil {
-            let identifier = "guanye.journalWidget.offlineSandbox"
+            let identifier = "guanye.journalWidget.offlineSandbox.v2"
             let rulesJSON = """
             [
-              {
-                "trigger": { "url-filter": "^(https?|wss?|ftp)://.*" },
-                "action": { "type": "block" }
-              }
+              { "trigger": { "url-filter": "^http://.*" }, "action": { "type": "block" } },
+              { "trigger": { "url-filter": "^https://.*" }, "action": { "type": "block" } },
+              { "trigger": { "url-filter": "^ws://.*" }, "action": { "type": "block" } },
+              { "trigger": { "url-filter": "^wss://.*" }, "action": { "type": "block" } },
+              { "trigger": { "url-filter": "^ftp://.*" }, "action": { "type": "block" } }
             ]
             """
             if let existing = try? await WKContentRuleListStore.default().contentRuleList(forIdentifier: identifier) {
@@ -538,41 +566,146 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.isScrollEnabled = false
+        wv.isUserInteractionEnabled = false
         wv.navigationDelegate = self
         self.webView = wv
+        attachToHostWindowIfNeeded(wv)
         return wv
+    }
+
+    /// Mounts the offscreen `WKWebView` behind the active key window with non-zero alpha (0.01) so
+    /// WebKit keeps its tile compositor active instead of stalling `takeSnapshot` on a detached view.
+    private func attachToHostWindowIfNeeded(_ wv: WKWebView) {
+        let activeWindow: UIWindow? = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: { $0.isKeyWindow })
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first
+
+        let targetWindow: UIWindow
+        if let activeWindow {
+            targetWindow = activeWindow
+        } else {
+            let win = fallbackWindow ?? {
+                let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 420))
+                w.windowLevel = .normal - 100
+                w.isHidden = false
+                w.alpha = 0.01
+                w.isUserInteractionEnabled = false
+                return w
+            }()
+            fallbackWindow = win
+            targetWindow = win
+        }
+
+        let container: UIView
+        if let existing = hostContainer {
+            container = existing
+        } else {
+            let view = UIView(frame: CGRect(x: 0, y: 0, width: 420, height: 420))
+            view.backgroundColor = .clear
+            view.alpha = 0.01
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            view.clipsToBounds = false
+            hostContainer = view
+            container = view
+        }
+
+        if container.superview !== targetWindow {
+            container.removeFromSuperview()
+            targetWindow.insertSubview(container, at: 0)
+        }
+        if wv.superview !== container {
+            wv.removeFromSuperview()
+            container.addSubview(wv)
+        }
+    }
+
+    private func resetWebView() {
+        webView?.navigationDelegate = nil
+        webView?.removeFromSuperview()
+        webView = nil
     }
 
     private func performRender(_ request: RenderRequest) async -> UIImage? {
         let wv = await ensureWebView()
+        wv.overrideUserInterfaceStyle = request.isDark ? .dark : .light
         wv.frame = CGRect(origin: .zero, size: request.size)
+        hostContainer?.frame = CGRect(origin: .zero, size: CGSize(
+            width: max(request.size.width, 420),
+            height: max(request.size.height, 420)
+        ))
+        wv.setNeedsLayout()
+        wv.layoutIfNeeded()
 
         let document = Self.buildSandboxedDocument(for: request)
-        var timeoutTask: Task<Void, Never>?
+        var loadTimeoutTask: Task<Void, Never>?
         let loaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             self.activeNavigationContinuation?.resume(returning: false)
             self.activeNavigationContinuation = continuation
-            timeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(5))
+            loadTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled, let self, let pending = self.activeNavigationContinuation else { return }
                 self.activeNavigationContinuation = nil
-                self.webView = nil
+                self.resetWebView()
                 pending.resume(returning: false)
             }
             wv.loadHTMLString(document, baseURL: nil)
         }
-        timeoutTask?.cancel()
+        loadTimeoutTask?.cancel()
         guard loaded else { return nil }
 
-        // Allow one layout pass so CSS flex/grid & SVG paint completely
-        try? await Task.sleep(for: .milliseconds(35))
+        // Allow one layout & paint pass so CSS flex/grid & SVG finish rendering
+        try? await Task.sleep(for: .milliseconds(50))
+        wv.layoutIfNeeded()
 
+        if let snap = await captureSnapshot(from: wv, size: request.size, afterScreenUpdates: true, timeoutSeconds: 3.5) {
+            return snap
+        }
+        // Fallback pass without waiting for another display sync, then recycle WebView if still stuck
+        if let snap = await captureSnapshot(from: wv, size: request.size, afterScreenUpdates: false, timeoutSeconds: 2.0) {
+            return snap
+        }
+        resetWebView()
+        return nil
+    }
+
+    private func captureSnapshot(
+        from webView: WKWebView,
+        size: CGSize,
+        afterScreenUpdates: Bool,
+        timeoutSeconds: Double
+    ) async -> UIImage? {
         let snapConfig = WKSnapshotConfiguration()
-        snapConfig.rect = CGRect(origin: .zero, size: request.size)
-        snapConfig.snapshotWidth = NSNumber(value: Double(request.size.width))
-        snapConfig.afterScreenUpdates = true
+        snapConfig.rect = CGRect(origin: .zero, size: size)
+        snapConfig.snapshotWidth = NSNumber(value: Double(size.width))
+        snapConfig.afterScreenUpdates = afterScreenUpdates
 
-        return try? await wv.takeSnapshot(configuration: snapConfig)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
+            var resumed = false
+            let finish: @MainActor (UIImage?) -> Void = { image in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: image)
+            }
+
+            let timeoutTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                guard !Task.isCancelled else { return }
+                finish(nil)
+            }
+
+            webView.takeSnapshot(with: snapConfig) { image, _ in
+                Task { @MainActor in
+                    timeoutTask.cancel()
+                    finish(image)
+                }
+            }
+        }
     }
 
     static func buildSandboxedDocument(for request: RenderRequest) -> String {
@@ -632,7 +765,8 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        if let url = navigationAction.request.url, url.absoluteString == "about:blank" {
+        let url = navigationAction.request.url
+        if url == nil || url?.scheme?.lowercased() == "about" {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)

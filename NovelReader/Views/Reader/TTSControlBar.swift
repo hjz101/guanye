@@ -40,7 +40,7 @@ struct TTSMiniPlayerBar: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            // Left: mini hardcover or waveform badge
+            // Left: mini hardcover or reading/listening mode badge
             if let book = player.activeBook {
                 HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5)
                     .frame(width: 32, height: 42)
@@ -48,16 +48,21 @@ struct TTSMiniPlayerBar: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(palette.accent.opacity(0.14))
-                    TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 14)
+                    Image(systemName: player.isAudioStreamMode ? "headphones" : "book.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.accent)
                 }
                 .frame(width: 36, height: 36)
             }
 
-            // Center: title + isolated live subtitle & sleep countdown so 0.5s ticks don't redraw cover or glass bar
+            // Center: mode icon + title + isolated live subtitle & sleep countdown so 0.5s ticks don't redraw cover or glass bar
             VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: player.isAudioStreamMode ? "headphones" : "book.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.accent)
                     TTSWaveformView(isPlaying: player.isPlaying, color: palette.accent, height: 10)
-                    Text(player.currentBookTitle.isEmpty ? "正在听书" : player.currentBookTitle)
+                    Text(player.currentBookTitle.isEmpty ? (player.isAudioStreamMode ? "正在听书" : "正在朗读") : player.currentBookTitle)
                         .font(.appTitle(size: 13.5, weight: .bold, palette: palette))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
@@ -154,46 +159,52 @@ private struct TTSMiniPlayerSubtitleView: View {
     }
 }
 
-/// Pure geometry helper for edge-snapping and safe-bounds clamping of the floating reader TTS orb.
+/// Pure geometry helper for edge-snapping and safe-bounds clamping of the floating reader TTS mini window.
 enum TTSFloatingOrbGeometry {
     static let orbSize: CGFloat = 44
+    static let pillWidth: CGFloat = 132
+    static let pillHeight: CGFloat = 44
     static let horizontalInset: CGFloat = 12
     static let verticalTopMargin: CGFloat = 72
     static let verticalBottomMargin: CGFloat = 24
     static let defaultYRatio: CGFloat = 0.82
 
-    static func verticalBounds(in height: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
-        let half = orbSize / 2
+    static func verticalBounds(in height: CGFloat, itemHeight: CGFloat = orbSize) -> (minY: CGFloat, maxY: CGFloat) {
+        let half = itemHeight / 2
         let minY = min(height / 2, verticalTopMargin + half)
         let maxY = max(minY, height - verticalBottomMargin - half)
         return (minY, maxY)
     }
 
     static func centerPosition(in size: CGSize, isLeadingEdge: Bool, yRatio: CGFloat) -> CGPoint {
-        let half = orbSize / 2
-        let minX = horizontalInset + half
-        let maxX = max(minX, size.width - horizontalInset - half)
+        centerPosition(in: size, itemSize: CGSize(width: orbSize, height: orbSize), isLeadingEdge: isLeadingEdge, yRatio: yRatio)
+    }
+
+    static func centerPosition(in size: CGSize, itemSize: CGSize, isLeadingEdge: Bool, yRatio: CGFloat) -> CGPoint {
+        let halfW = itemSize.width / 2
+        let minX = min(size.width / 2, horizontalInset + halfW)
+        let maxX = max(minX, size.width - horizontalInset - halfW)
         let x = isLeadingEdge ? minX : maxX
-        let (minY, maxY) = verticalBounds(in: size.height)
+        let (minY, maxY) = verticalBounds(in: size.height, itemHeight: itemSize.height)
         let clampedRatio = min(max(yRatio, 0), 1)
         let y = minY + (maxY - minY) * clampedRatio
         return CGPoint(x: x, y: y)
     }
 
-    static func clampedPoint(_ point: CGPoint, in size: CGSize) -> CGPoint {
-        let half = orbSize / 2
-        let minX = horizontalInset + half
-        let maxX = max(minX, size.width - horizontalInset - half)
-        let (minY, maxY) = verticalBounds(in: size.height)
+    static func clampedPoint(_ point: CGPoint, in size: CGSize, itemSize: CGSize = CGSize(width: orbSize, height: orbSize)) -> CGPoint {
+        let halfW = itemSize.width / 2
+        let minX = min(size.width / 2, horizontalInset + halfW)
+        let maxX = max(minX, size.width - horizontalInset - halfW)
+        let (minY, maxY) = verticalBounds(in: size.height, itemHeight: itemSize.height)
         return CGPoint(
             x: min(max(point.x, minX), maxX),
             y: min(max(point.y, minY), maxY)
         )
     }
 
-    static func snappedEdgeAndRatio(for point: CGPoint, in size: CGSize) -> (isLeadingEdge: Bool, yRatio: CGFloat) {
+    static func snappedEdgeAndRatio(for point: CGPoint, in size: CGSize, itemHeight: CGFloat = orbSize) -> (isLeadingEdge: Bool, yRatio: CGFloat) {
         let isLeadingEdge = point.x < size.width / 2
-        let (minY, maxY) = verticalBounds(in: size.height)
+        let (minY, maxY) = verticalBounds(in: size.height, itemHeight: itemHeight)
         let clampedY = min(max(point.y, minY), maxY)
         let span = maxY - minY
         let ratio = span > 0 ? (clampedY - minY) / span : defaultYRatio
@@ -201,9 +212,8 @@ enum TTSFloatingOrbGeometry {
     }
 }
 
-/// Compact 44×44pt Liquid Glass floating orb for ReaderView that stays out of the way of novel text.
-/// Drag to snap to the left/right edge, single-tap to expand into the full TTSMiniPlayerBar (auto-collapses after 4s),
-/// or long-press to toggle play/pause directly.
+/// Compact draggable Liquid Glass floating mini window for ReaderView:
+/// displays the reading/listening mode icon (tap to open full player), plus direct Play/Pause and Close controls.
 struct TTSFloatingReaderOrb: View {
     @Bindable var player: TTSPlayer
     let palette: AppSkinPalette
@@ -213,120 +223,137 @@ struct TTSFloatingReaderOrb: View {
     @AppStorage("reader.ttsOrb.isLeadingEdge") private var isLeadingEdge: Bool = false
     @AppStorage("reader.ttsOrb.yRatio") private var yRatio: Double = Double(TTSFloatingOrbGeometry.defaultYRatio)
 
-    @State private var isExpanded: Bool = false
     @State private var dragTranslation: CGSize = .zero
     @State private var isDragging: Bool = false
-    @State private var autoCollapseTask: Task<Void, Never>?
 
-    var body: some View {
-        ZStack {
-            if isExpanded {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        collapseToOrb()
-                    }
-
-                VStack {
-                    Spacer()
-                    TTSMiniPlayerBar(
-                        player: player,
-                        onExpand: {
-                            cancelAutoCollapse()
-                            isExpanded = false
-                            onExpandFullPlayer()
-                        },
-                        onClose: {
-                            cancelAutoCollapse()
-                            isExpanded = false
-                            onClose()
-                        }
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else {
-                GeometryReader { proxy in
-                    let restPoint = TTSFloatingOrbGeometry.centerPosition(
-                        in: proxy.size,
-                        isLeadingEdge: isLeadingEdge,
-                        yRatio: CGFloat(yRatio)
-                    )
-                    let activePoint = isDragging
-                        ? TTSFloatingOrbGeometry.clampedPoint(
-                            CGPoint(
-                                x: restPoint.x + dragTranslation.width,
-                                y: restPoint.y + dragTranslation.height
-                            ),
-                            in: proxy.size
-                        )
-                        : restPoint
-
-                    orbContent
-                        .position(activePoint)
-                        .highPriorityGesture(
-                            DragGesture(minimumDistance: 6)
-                                .onChanged { value in
-                                    isDragging = true
-                                    dragTranslation = value.translation
-                                }
-                                .onEnded { value in
-                                    let predicted = CGPoint(
-                                        x: restPoint.x + value.predictedEndTranslation.width * 0.35 + value.translation.width * 0.65,
-                                        y: restPoint.y + value.translation.height
-                                    )
-                                    let snapped = TTSFloatingOrbGeometry.snappedEdgeAndRatio(for: predicted, in: proxy.size)
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                                        isLeadingEdge = snapped.isLeadingEdge
-                                        yRatio = Double(snapped.yRatio)
-                                        dragTranslation = .zero
-                                        isDragging = false
-                                    }
-                                }
-                        )
-                }
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isExpanded)
-        .onChange(of: player.isPlaying) { _, _ in
-            if isExpanded {
-                scheduleAutoCollapse()
-            }
-        }
-        .onChange(of: player.isActive) { _, active in
-            if !active {
-                cancelAutoCollapse()
-                isExpanded = false
-            }
-        }
-        .onDisappear {
-            cancelAutoCollapse()
-        }
+    private var pillSize: CGSize {
+        CGSize(width: TTSFloatingOrbGeometry.pillWidth, height: TTSFloatingOrbGeometry.pillHeight)
     }
 
-    private var orbContent: some View {
-        ZStack {
-            if player.isLoadingChapter {
-                ProgressView()
-                    .tint(palette.accent)
-                    .scaleEffect(0.75)
-            } else {
-                TTSWaveformView(
-                    isPlaying: player.isPlaying,
-                    color: player.isPlaying ? palette.accent : palette.inkSecondary,
-                    height: 15
+    private var modeSymbolName: String {
+        player.isAudioStreamMode ? "headphones" : "book.fill"
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let restPoint = TTSFloatingOrbGeometry.centerPosition(
+                in: proxy.size,
+                itemSize: pillSize,
+                isLeadingEdge: isLeadingEdge,
+                yRatio: CGFloat(yRatio)
+            )
+            let activePoint = isDragging
+                ? TTSFloatingOrbGeometry.clampedPoint(
+                    CGPoint(
+                        x: restPoint.x + dragTranslation.width,
+                        y: restPoint.y + dragTranslation.height
+                    ),
+                    in: proxy.size,
+                    itemSize: pillSize
                 )
-            }
+                : restPoint
+
+            miniCapsuleContent
+                .position(activePoint)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            isDragging = true
+                            dragTranslation = value.translation
+                        }
+                        .onEnded { value in
+                            let predicted = CGPoint(
+                                x: restPoint.x + value.predictedEndTranslation.width * 0.35 + value.translation.width * 0.65,
+                                y: restPoint.y + value.translation.height
+                            )
+                            let snapped = TTSFloatingOrbGeometry.snappedEdgeAndRatio(
+                                for: predicted,
+                                in: proxy.size,
+                                itemHeight: pillSize.height
+                            )
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                                isLeadingEdge = snapped.isLeadingEdge
+                                yRatio = Double(snapped.yRatio)
+                                dragTranslation = .zero
+                                isDragging = false
+                            }
+                        }
+                )
         }
-        .frame(width: TTSFloatingOrbGeometry.orbSize, height: TTSFloatingOrbGeometry.orbSize)
-        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+        .transition(.scale(scale: 0.9).combined(with: .opacity))
+    }
+
+    private var miniCapsuleContent: some View {
+        HStack(spacing: 0) {
+            // Left: Reading / Listening mode icon — tap opens full audio player
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onExpandFullPlayer()
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(systemName: modeSymbolName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(player.isPlaying ? palette.accent : palette.inkPrimary)
+                    if player.isPlaying {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 5.5, height: 5.5)
+                            .offset(x: 3, y: 2)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isAudioStreamMode ? "听书播放器，点击展开" : "阅读朗读播放器，点击展开")
+
+            // Center: Direct Play / Pause toggle
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                player.togglePlayPause()
+            } label: {
+                Group {
+                    if player.isLoadingChapter {
+                        ProgressView()
+                            .tint(palette.primaryButtonFg)
+                            .scaleEffect(0.72)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .offset(x: player.isPlaying ? 0 : 1)
+                    }
+                }
+                .frame(width: 30, height: 30)
+                .background(palette.accent, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "暂停播放" : "继续播放")
+
+            // Right: Direct Close button
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(palette.cardElevated.opacity(0.9), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭迷你窗")
+        }
+        .frame(width: TTSFloatingOrbGeometry.pillWidth, height: TTSFloatingOrbGeometry.pillHeight)
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         .overlay(
-            Circle()
+            Capsule()
                 .strokeBorder(
-                    palette.accent.opacity(player.isPlaying ? 0.35 : 0.14),
+                    palette.accent.opacity(player.isPlaying ? 0.35 : 0.16),
                     lineWidth: 1
                 )
         )
@@ -335,51 +362,6 @@ struct TTSFloatingReaderOrb: View {
             radius: isDragging ? 14 : 8,
             y: isDragging ? 6 : 3
         )
-        .scaleEffect(isDragging ? 1.08 : 1.0)
-        .contentShape(Circle())
-        .onTapGesture {
-            expandToBar()
-        }
-        .onLongPressGesture(minimumDuration: 0.45) {
-            togglePlayPauseWithHaptic()
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(player.isPlaying ? "正在听书，点击展开控制条，长按暂停" : "听书已暂停，点击展开控制条，长按继续播放")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private func expandToBar() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-            isExpanded = true
-        }
-        scheduleAutoCollapse()
-    }
-
-    private func collapseToOrb() {
-        cancelAutoCollapse()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-            isExpanded = false
-        }
-    }
-
-    private func togglePlayPauseWithHaptic() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        player.togglePlayPause()
-    }
-
-    private func scheduleAutoCollapse() {
-        autoCollapseTask?.cancel()
-        autoCollapseTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                isExpanded = false
-            }
-        }
-    }
-
-    private func cancelAutoCollapse() {
-        autoCollapseTask?.cancel()
-        autoCollapseTask = nil
+        .scaleEffect(isDragging ? 1.05 : 1.0)
     }
 }

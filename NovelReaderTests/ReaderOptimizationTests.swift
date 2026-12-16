@@ -163,6 +163,13 @@ final class ReaderOptimizationTests: XCTestCase {
         )
         let bounds = TTSFloatingOrbGeometry.verticalBounds(in: size.height)
         XCTAssertEqual(centerRight.y, (bounds.minY + bounds.maxY) / 2, accuracy: 0.001)
+
+        // Wide mini-capsule stays fully inside both left and right horizontal margins
+        let pillSize = CGSize(width: TTSFloatingOrbGeometry.pillWidth, height: TTSFloatingOrbGeometry.pillHeight)
+        let pillRight = TTSFloatingOrbGeometry.centerPosition(in: size, itemSize: pillSize, isLeadingEdge: false, yRatio: 0.8)
+        XCTAssertEqual(pillRight.x + pillSize.width / 2, size.width - TTSFloatingOrbGeometry.horizontalInset, accuracy: 0.001)
+        let pillLeft = TTSFloatingOrbGeometry.centerPosition(in: size, itemSize: pillSize, isLeadingEdge: true, yRatio: 0.8)
+        XCTAssertEqual(pillLeft.x - pillSize.width / 2, TTSFloatingOrbGeometry.horizontalInset, accuracy: 0.001)
     }
 
     func testDiscoverScrollOptimizationLimitsAndShelfEquality() {

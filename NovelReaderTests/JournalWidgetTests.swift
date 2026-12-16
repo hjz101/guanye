@@ -117,4 +117,67 @@ struct JournalWidgetTests {
         #expect(doc.contains("&lt;img src=x onerror=alert(1)&gt;绍宋"))
         #expect(doc.contains("42"))
     }
+
+    @Test func htmlWidgetSnapshotEngineRendersMultipleWidgetsSequentiallyWithoutHanging() async throws {
+        HTMLWidgetSnapshotEngine.shared.invalidateAll()
+        let snapshot = JournalStatsSnapshot(
+            todayMinutes: 35,
+            goalMinutes: 60,
+            streakDays: 5,
+            longestStreakDays: 12,
+            totalMinutes: 420,
+            weekDays: [15, 20, 35, 10, 25, 30, 35],
+            heatmapLevels: Array(repeating: 2, count: 28),
+            booksCount: 8,
+            notesCount: 4,
+            recentBookTitle: "绍宋",
+            latestQuote: "立秋后的长安城，檐下风灯轻晃。",
+            topMediaLabel: "小说",
+            topMediaPercent: 90,
+            todayDateText: "12月16日",
+            monthLabel: "2026.12"
+        )
+
+        let templates: [(id: String, html: String, css: String)] = [
+            (
+                "widget.test.sakura",
+                "<div class=\"card\"><b>{{todayMinutes}} 分钟</b><span>{{streakDays}} 天</span></div>",
+                ".card{height:100%;padding:14px;background:linear-gradient(145deg,#1d2134,#151826);color:var(--ink);}"
+            ),
+            (
+                "widget.test.ticket",
+                "<div class=\"ticket\"><div>{{recentBookTitle}}</div><div>{{monthLabel}}</div></div>",
+                ".ticket{height:100%;padding:14px;border:1px solid var(--accent);color:var(--ink);}"
+            ),
+            (
+                "widget.test.quote",
+                "<div class=\"q\">“{{latestQuote}}”</div>",
+                ".q{height:100%;padding:14px;color:var(--ink-secondary);}"
+            )
+        ]
+
+        // Launch all 3 concurrently just like ScrollView's LazyVStack on the Journal tab
+        async let img0 = HTMLWidgetSnapshotEngine.shared.render(HTMLWidgetSnapshotEngine.RenderRequest(
+            widgetID: templates[0].id, htmlTemplate: templates[0].html, cssTemplate: templates[0].css,
+            snapshot: snapshot, size: CGSize(width: 340, height: 164), isDark: true,
+            accentHex: "#A89BF6", inkHex: "#F4F2FA", inkSecondaryHex: "#B8B5C8", borderHex: "#3A3D58", scale: 2
+        ))
+        async let img1 = HTMLWidgetSnapshotEngine.shared.render(HTMLWidgetSnapshotEngine.RenderRequest(
+            widgetID: templates[1].id, htmlTemplate: templates[1].html, cssTemplate: templates[1].css,
+            snapshot: snapshot, size: CGSize(width: 340, height: 164), isDark: false,
+            accentHex: "#D66B8A", inkHex: "#1D1D1F", inkSecondaryHex: "#6E6E73", borderHex: "#E5E5EA", scale: 2
+        ))
+        async let img2 = HTMLWidgetSnapshotEngine.shared.render(HTMLWidgetSnapshotEngine.RenderRequest(
+            widgetID: templates[2].id, htmlTemplate: templates[2].html, cssTemplate: templates[2].css,
+            snapshot: snapshot, size: CGSize(width: 164, height: 164), isDark: true,
+            accentHex: "#A89BF6", inkHex: "#F4F2FA", inkSecondaryHex: "#B8B5C8", borderHex: "#3A3D58", scale: 2
+        ))
+
+        let results = await [img0, img1, img2]
+        for (idx, image) in results.enumerated() {
+            let unwrapped = try #require(image, "Widget #\(idx) failed to render snapshot")
+            #expect(unwrapped.size.width >= 120)
+            #expect(unwrapped.size.height >= 100)
+        }
+    }
 }

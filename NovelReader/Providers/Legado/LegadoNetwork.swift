@@ -5,6 +5,21 @@ struct LegadoHTTPResponse: Sendable {
     let body: String
     let statusCode: Int
     let headers: [String: String]
+    let setCookies: [String]
+
+    init(
+        finalURL: String,
+        body: String,
+        statusCode: Int,
+        headers: [String: String],
+        setCookies: [String] = []
+    ) {
+        self.finalURL = finalURL
+        self.body = body
+        self.statusCode = statusCode
+        self.headers = headers
+        self.setCookies = setCookies
+    }
 }
 
 /// Parses Legado 3.0 URL specs (`url,{"method":"POST","body":"...","charset":"gbk","headers":{...}}`),
@@ -373,8 +388,22 @@ enum LegadoNetwork {
         if enabledCookieJar { store.captureResponseCookies(from: http, url: finalURL, sourceKey: sourceKey) }
 
         var headerMap: [String: String] = [:]
+        var stringHeaders: [String: String] = [:]
         for (k, v) in http.allHeaderFields {
-            headerMap["\(k)".lowercased()] = "\(v)"
+            let keyStr = "\(k)"
+            let valStr = "\(v)"
+            headerMap[keyStr.lowercased()] = valStr
+            stringHeaders[keyStr] = valStr
+        }
+
+        let parsedCookies = HTTPCookie.cookies(withResponseHeaderFields: stringHeaders, for: finalURL)
+        let setCookies: [String]
+        if !parsedCookies.isEmpty {
+            setCookies = parsedCookies.map { "\($0.name)=\($0.value)" }
+        } else if let rawSetCookie = headerMap["set-cookie"], !rawSetCookie.isEmpty {
+            setCookies = [rawSetCookie]
+        } else {
+            setCookies = []
         }
 
         let decodedBody = decodeResponseData(data, explicitCharset: option?.charset, response: http)
@@ -386,7 +415,8 @@ enum LegadoNetwork {
             finalURL: finalURL.absoluteString,
             body: decodedBody,
             statusCode: http.statusCode,
-            headers: headerMap
+            headers: headerMap,
+            setCookies: setCookies
         )
     }
 

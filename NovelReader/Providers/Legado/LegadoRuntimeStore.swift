@@ -552,14 +552,46 @@ struct LegadoBrowserResult: Sendable {
 final class LegadoUIBridge {
     static let shared = LegadoUIBridge()
 
+    struct PendingSearchRequest: Identifiable, Equatable, Sendable {
+        let id: UUID
+        let keyword: String
+
+        init(id: UUID = UUID(), keyword: String) {
+            self.id = id
+            self.keyword = keyword
+        }
+    }
+
+    struct PendingLoginRequest: Identifiable, Equatable, Sendable {
+        let id: UUID
+        let sourceKey: String
+
+        init(id: UUID = UUID(), sourceKey: String) {
+            self.id = id
+            self.sourceKey = sourceKey
+        }
+    }
+
     var toastMessage: String?
     var suppressToastOverlayCount: Int = 0
     var suppressExploreCacheInvalidationCount: Int = 0
     var recentLogs: [String] = []
     var activeBrowserRequest: LegadoBrowserRequest?
     var activeVerificationRequest: LegadoVerificationCodeRequest?
+    var pendingSearchRequest: PendingSearchRequest?
+    var pendingLoginRequest: PendingLoginRequest?
     private(set) var exploreRefreshTokens: [String: UUID] = [:]
     private(set) var loginRefreshTokens: [String: UUID] = [:]
+
+    func openSearch(keyword: String) {
+        pendingSearchRequest = PendingSearchRequest(keyword: keyword.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func openLogin(sourceKey: String) {
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingLoginRequest = PendingLoginRequest(sourceKey: trimmed)
+    }
 
     func refreshExplore(sourceKey: String) {
         guard !sourceKey.isEmpty else { return }

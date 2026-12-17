@@ -12,6 +12,10 @@ struct LegadoWebViewSheet: View {
     @State private var webViewRef: WKWebView?
     @State private var didFinish = false
 
+    private var isInteractiveHTMLModal: Bool {
+        !(request.htmlContent?.isEmpty ?? true)
+    }
+
     var body: some View {
         NavigationStack {
             LegadoWebViewRepresentable(
@@ -24,16 +28,22 @@ struct LegadoWebViewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 14) {
-                        Button {
-                            webViewRef?.goBack()
-                        } label: {
-                            Image(systemName: "chevron.left")
+                    if isInteractiveHTMLModal {
+                        Button("取消") {
+                            Task { await dismissCancelled() }
                         }
-                        Button {
-                            webViewRef?.reload()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
+                    } else {
+                        HStack(spacing: 14) {
+                            Button {
+                                webViewRef?.goBack()
+                            } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            Button {
+                                webViewRef?.reload()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
                         }
                     }
                 }
@@ -53,9 +63,24 @@ struct LegadoWebViewSheet: View {
         }
         .interactiveDismissDisabled(false)
         .onDisappear {
-            // Ensure `startBrowserAwait` semaphore is never left dangling if user swipes sheet down
-            Task { await syncCookiesAndDismiss() }
+            // Ensure `startBrowserAwait` semaphore is never left dangling if user swipes sheet down.
+            // Interactive `data:text/html` settings modals treat swipe-down as cancel (empty body) so users can cancel without saving.
+            if isInteractiveHTMLModal {
+                Task { await dismissCancelled() }
+            } else {
+                Task { await syncCookiesAndDismiss() }
+            }
         }
+    }
+
+    @MainActor
+    private func dismissCancelled() async {
+        guard !didFinish else { return }
+        didFinish = true
+        let finalURL = webViewRef?.url?.absoluteString ?? (currentURL.isEmpty ? request.url : currentURL)
+        guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
+        webViewRef = nil
+        onFinish(LegadoBrowserResult(url: finalURL, body: ""))
     }
 
     @MainActor
@@ -111,7 +136,15 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             context.coordinator.isSeeded = true
             guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
             if let html = request.htmlContent, !html.isEmpty {
-                webView.loadHTMLString(html, baseURL: parsed.url)
+                let validBaseURL: URL? = {
+                    guard let u = parsed.url,
+                          let scheme = u.scheme?.lowercased(),
+                          scheme == "http" || scheme == "https" else {
+                        return nil
+                    }
+                    return u
+                }()
+                webView.loadHTMLString(html, baseURL: validBaseURL)
             } else if let url = parsed.url {
                 var urlRequest = URLRequest(url: url)
                 for (key, value) in parsed.headers {

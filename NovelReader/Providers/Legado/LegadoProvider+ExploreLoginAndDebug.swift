@@ -100,9 +100,7 @@ extension LegadoProvider {
     /// Reads the current persisted value of a `loginUi` `"type": "select"` item from source variables,
     /// login info, or getter action (e.g. `hqbl('评论')`), falling back to its default/first option.
     func resolveLoginUISelectValue(for item: LegadoLoginUIItem) async -> String {
-        let varRaw = store.getSourceVariable(sourceKey: source.bookSourceUrl)
-        if let data = varRaw.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        if let dict = Self.sourceVariableDictionary(sourceURL: source.bookSourceUrl, store: store),
            let val = dict[item.name] {
             let str = String(describing: val).trimmingCharacters(in: .whitespacesAndNewlines)
             if !str.isEmpty { return str }

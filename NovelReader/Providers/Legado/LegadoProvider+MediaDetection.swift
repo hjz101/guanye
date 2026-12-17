@@ -177,13 +177,32 @@ extension LegadoProvider {
         return false
     }
 
-    /// Checks whether a multi-mode aggregate source is currently switched to `听书` / audio mode
-    /// in its persisted `source.getVariable()` JSON (`find_tab` or `tab`).
-    static func isSourceInAudioMode(sourceURL: String, store: LegadoRuntimeStore = .shared) -> Bool {
-        guard !sourceURL.isEmpty else { return false }
-        let raw = store.getSourceVariable(sourceKey: sourceURL)
+    /// Parses `source.getVariable()` JSON into a dictionary, supporting both object `{...}`
+    /// and Legado single-element array `[{...}]` conventions (e.g. `云端聚合`).
+    static func sourceVariableDictionary(
+        sourceURL: String,
+        store: LegadoRuntimeStore = .shared
+    ) -> [String: Any]? {
+        let trimmedSource = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSource.isEmpty else { return nil }
+        let raw = store.getSourceVariable(sourceKey: trimmedSource)
         guard let data = raw.data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let json = try? JSONSerialization.jsonObject(with: data) else {
+            return nil
+        }
+        if let dict = json as? [String: Any] {
+            return dict
+        }
+        if let arr = json as? [[String: Any]] {
+            return arr.first
+        }
+        return nil
+    }
+
+    /// Checks whether a multi-mode aggregate source is currently switched to `听书` / audio mode
+    /// in its persisted `source.getVariable()` JSON (`find_tab`, `discover_mode`, `mode`, or `tab`).
+    static func isSourceInAudioMode(sourceURL: String, store: LegadoRuntimeStore = .shared) -> Bool {
+        guard let dict = sourceVariableDictionary(sourceURL: sourceURL, store: store) else {
             return false
         }
         let activeTab: String = {
@@ -431,9 +450,7 @@ extension LegadoProvider {
     ) -> String {
         let trimmedSource = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedSource.isEmpty else { return "" }
-        let raw = store.getSourceVariable(sourceKey: trimmedSource)
-        if let data = raw.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        if let dict = sourceVariableDictionary(sourceURL: trimmedSource, store: store) {
             for key in ["find_tab", "discover_mode", "currentMode", "mode", "tab", "模式", "类型", "频道", "type"] {
                 if let val = dict[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return val.trimmingCharacters(in: .whitespacesAndNewlines)

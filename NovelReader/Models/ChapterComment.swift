@@ -264,7 +264,7 @@ final class LocalReaderNote {
 /// Parses advanced Legado 3.0 chapter HTML/markup into clean paragraphs + structured
 /// Paragraph Comments (段评), God Comment cards (神评/热评), and Chapter Comments (章评/本章说/本章讨论).
 enum ChapterCommentParser {
-    static func parse(_ raw: String, sourceBaseURL: String? = nil) -> ParsedStructuredChapter {
+    static func parse(_ raw: String, sourceBaseURL: String? = nil, sessionToken: String? = nil) -> ParsedStructuredChapter {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.contains("<") && trimmed.contains(">") else {
             return ParsedStructuredChapter(plainText: trimmed, comments: .empty)
@@ -346,7 +346,9 @@ enum ChapterCommentParser {
                 || lowerSrc.contains("style\":\"text\"")
                 || src.contains("showPara(") {
                 let count = svgTexts.compactMap { Int($0.filter(\.isNumber)) }.first ?? 0
-                let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
+                let targetURL = extractFirstHTTPURL(in: src)
+                    ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
+                    ?? synthesizeCloudParaURL(from: src, baseURL: sourceBaseURL, sessionToken: sessionToken)
                 if count > 0 || targetURL != nil {
                     let excerpt = paragraphs.indices.contains(targetParagraph) ? String(paragraphs[targetParagraph].prefix(60)) : ""
                     anchors.append(CommentAnchor(
@@ -371,7 +373,9 @@ enum ChapterCommentParser {
                 || src.contains("shuqi_god_card_svg")
                 || src.contains("data:image/svg+xml;base64,") {
                 let godText = extractGodCommentText(fromImgSrc: src, predecodedSVGTexts: svgTexts)
-                let targetURL = extractFirstHTTPURL(in: src) ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
+                let targetURL = extractFirstHTTPURL(in: src)
+                    ?? synthesizeQidianParaURL(from: src, baseURL: sourceBaseURL)
+                    ?? synthesizeCloudParaURL(from: src, baseURL: sourceBaseURL, sessionToken: sessionToken)
                 if !godText.isEmpty || targetURL != nil {
                     anchors.append(CommentAnchor(
                         id: "god-\(targetParagraph)-\(anchors.count)",
@@ -483,6 +487,7 @@ enum ChapterCommentParser {
     private static let secondQuotedArgRegex = try? NSRegularExpression(pattern: #"\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)"#)
     private static let qidianParaURLRegex = try? NSRegularExpression(pattern: #"showQdCmt\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
     private static let qidianChapterURLRegex = try? NSRegularExpression(pattern: #"showQdChapter\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]"#)
+    private static let cloudShowCmtRegex = try? NSRegularExpression(pattern: #"showCmt\s*\(\s*['"]([^'"]*)['"]\s*,\s*['"]([^'"]*)['"]\s*,\s*['"]?([^'",)]*)['"]?(?:\s*,\s*['"]?([^'",)]*)['"]?)?(?:\s*,\s*['"]([^'"]*)['"])?"#)
 
     private static func protectRawImageTags(in html: String) -> String {
         guard let regex = Self.rawImgTagRegex else {
@@ -575,6 +580,33 @@ enum ChapterCommentParser {
         let bid = ns.substring(with: match.range(at: 1))
         let cid = ns.substring(with: match.range(at: 2))
         return "\(cleanBase)/reviews?bookId=\(bid)&chapterId=\(cid)"
+    }
+
+    private static func synthesizeCloudParaURL(from src: String, baseURL: String?, sessionToken: String?) -> String? {
+        guard let baseURL,
+              baseURL.lowercased().hasPrefix("http://") || baseURL.lowercased().hasPrefix("https://") else {
+            return nil
+        }
+        let cleanBase = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        guard let regex = Self.cloudShowCmtRegex,
+              let match = regex.firstMatch(in: src, range: NSRange(location: 0, length: (src as NSString).length)),
+              match.numberOfRanges >= 4 else {
+            return nil
+        }
+        let ns = src as NSString
+        let bid = ns.substring(with: match.range(at: 1))
+        let cid = ns.substring(with: match.range(at: 2))
+        let para = ns.substring(with: match.range(at: 3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty, !cid.isEmpty else { return nil }
+        let rawSource: String = {
+            if match.numberOfRanges >= 6, match.range(at: 5).location != NSNotFound {
+                return ns.substring(with: match.range(at: 5))
+            }
+            return ""
+        }()
+        let encodedSource = rawSource.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? rawSource
+        let encodedSession = (sessionToken ?? "").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        return "\(cleanBase)/comment?tab=paras&book_id=\(bid)&item_id=\(cid)&para=\(para)&source=\(encodedSource)&session=\(encodedSession)"
     }
 
     private static func extractGodCommentText(fromImgSrc src: String, predecodedSVGTexts: [String]? = nil) -> String {

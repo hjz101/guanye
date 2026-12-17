@@ -60,6 +60,47 @@ extension LegadoJSSandbox {
                 }
             }
 
+            let makeResponseBridge: (LegadoHTTPResponse?) -> [String: Any] = { resp in
+                let bodyFn: @convention(block) () -> String = { resp?.body ?? "" }
+                let urlFn: @convention(block) () -> String = { resp?.finalURL ?? "" }
+                let codeFn: @convention(block) () -> Int = { resp?.statusCode ?? 0 }
+                let headerFn: @convention(block) (String) -> String = { k in
+                    resp?.headers[k.lowercased()] ?? ""
+                }
+                let headersFn: @convention(block) (JSValue?) -> Any = { nameVal in
+                    let name = LegadoJSSandbox.jsValueToString(nameVal).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if name.isEmpty {
+                        return resp?.headers ?? [:]
+                    }
+                    let list: [String]
+                    if name == "set-cookie" {
+                        list = resp?.setCookies ?? []
+                    } else if let v = resp?.headers[name], !v.isEmpty {
+                        list = [v]
+                    } else {
+                        list = []
+                    }
+                    let toArrayFn: @convention(block) () -> [String] = { list }
+                    let getItemFn: @convention(block) (Int) -> String = { idx in
+                        (idx >= 0 && idx < list.count) ? list[idx] : ""
+                    }
+                    let sizeFn: @convention(block) () -> Int = { list.count }
+                    return [
+                        "toArray": toArrayFn,
+                        "get": getItemFn,
+                        "size": sizeFn,
+                        "length": list.count
+                    ] as [String: Any]
+                }
+                return [
+                    "body": bodyFn,
+                    "url": urlFn,
+                    "code": codeFn,
+                    "header": headerFn,
+                    "headers": headersFn
+                ]
+            }
+
             let connectFn: @convention(block) (String) -> [String: Any] = { urlSpec in
                 do {
                     let resp = try LegadoNetwork.fetchSync(
@@ -74,16 +115,9 @@ extension LegadoJSSandbox {
                         enabledCookieJar: config.source?.enabledCookieJar ?? false,
                         concurrentRate: config.source?.concurrentRate
                     )
-                    let bodyFn: @convention(block) () -> String = { resp.body }
-                    let urlFn: @convention(block) () -> String = { resp.finalURL }
-                    let codeFn: @convention(block) () -> Int = { resp.statusCode }
-                    let headerFn: @convention(block) (String) -> String = { k in resp.headers[k.lowercased()] ?? "" }
-                    return ["body": bodyFn, "url": urlFn, "code": codeFn, "header": headerFn]
+                    return makeResponseBridge(resp)
                 } catch {
-                    let emptyFn: @convention(block) () -> String = { "" }
-                    let zeroFn: @convention(block) () -> Int = { 0 }
-                    let hFn: @convention(block) (String) -> String = { _ in "" }
-                    return ["body": emptyFn, "url": emptyFn, "code": zeroFn, "header": hFn]
+                    return makeResponseBridge(nil)
                 }
             }
 
@@ -113,17 +147,10 @@ extension LegadoJSSandbox {
                         sourceKey: sourceKey,
                         enabledCookieJar: config.source?.enabledCookieJar ?? false
                     )
-                    let bodyFn: @convention(block) () -> String = { resp.body }
-                    let urlFn: @convention(block) () -> String = { resp.finalURL }
-                    let codeFn: @convention(block) () -> Int = { resp.statusCode }
-                    let headerFn: @convention(block) (String) -> String = { k in resp.headers[k.lowercased()] ?? "" }
-                    return ["body": bodyFn, "url": urlFn, "code": codeFn, "header": headerFn]
+                    return makeResponseBridge(resp)
                 } catch {
                     Task { @MainActor in LegadoUIBridge.shared.appendLog("[post error] \(error.localizedDescription)") }
-                    let emptyFn: @convention(block) () -> String = { "" }
-                    let zeroFn: @convention(block) () -> Int = { 0 }
-                    let hFn: @convention(block) (String) -> String = { _ in "" }
-                    return ["body": emptyFn, "url": emptyFn, "code": zeroFn, "header": hFn]
+                    return makeResponseBridge(nil)
                 }
             }
             let base64DecodeToBytesFn: @convention(block) (String) -> [Int] = { b64 in
@@ -240,11 +267,21 @@ extension LegadoJSSandbox {
             }
             let symmetricCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
                 let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
-                let encryptFn: @convention(block) (String) -> String = { plain in
-                    LegadoJSSandbox.symmetricCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
+                let encryptFn: @convention(block) (JSValue?) -> String = { plainVal in
+                    if let nums = plainVal?.toObject() as? [NSNumber] {
+                        let bytes = Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                        return LegadoJSSandbox.symmetricCryptData(bytes, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
+                    }
+                    let plain = LegadoJSSandbox.jsValueToString(plainVal)
+                    return LegadoJSSandbox.symmetricCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
                 }
-                let decryptFn: @convention(block) (String) -> String = { cipher in
-                    LegadoJSSandbox.symmetricCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                let decryptFn: @convention(block) (JSValue?) -> String = { cipherVal in
+                    if let nums = cipherVal?.toObject() as? [NSNumber] {
+                        let bytes = Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                        return LegadoJSSandbox.symmetricCryptData(bytes, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                    }
+                    let cipher = LegadoJSSandbox.jsValueToString(cipherVal)
+                    return LegadoJSSandbox.symmetricCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
                 }
                 return [
                     "encrypt": encryptFn,
@@ -317,17 +354,27 @@ extension LegadoJSSandbox {
                     }
                 }
             }
-            let startBrowserAwaitFn: @convention(block) (String, JSValue?) -> [String: Any] = { url, titleVal in
+            let startBrowserAwaitFn: @convention(block) (String, JSValue?, JSValue?) -> [String: Any] = { url, titleVal, _ in
                 let title = LegadoJSSandbox.jsValueToString(titleVal)
                 if Thread.isMainThread {
                     let emptyFn: @convention(block) () -> String = { "" }
                     return ["body": emptyFn, "url": { url } as @convention(block) () -> String]
                 }
+                let decodedHTML = LegadoJSSandbox.decodeDataHTMLURL(url)
+                let effectiveURL = decodedHTML != nil ? "" : url
                 let box = LegadoBrowserWait(url: url)
                 let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 180)
                 Task { @MainActor in
                     guard !box.isComplete, (try? execution.check()) != nil else { return }
-                    LegadoUIBridge.shared.openBrowser(requestID: box.requestID, url: url, title: title.isEmpty ? "浏览器验证" : title, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store) { res in
+                    LegadoUIBridge.shared.openBrowser(
+                        requestID: box.requestID,
+                        url: effectiveURL,
+                        title: title.isEmpty ? "浏览器验证" : title,
+                        htmlContent: decodedHTML,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false,
+                        store: config.store
+                    ) { res in
                         box.complete(res)
                     }
                 }
@@ -385,6 +432,30 @@ extension LegadoJSSandbox {
                 Task { @MainActor in
                     guard (try? execution.check()) != nil else { return }
                     LegadoUIBridge.shared.reLoginView(sourceKey: sourceKey)
+                }
+            }
+            let searchBookFn: @convention(block) (JSValue?) -> Void = { keywordVal in
+                guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
+                let kw = LegadoJSSandbox.jsValueToString(keywordVal)
+                Task { @MainActor in
+                    guard (try? execution.check()) != nil else { return }
+                    LegadoUIBridge.shared.openSearch(keyword: kw)
+                }
+            }
+            let openFn: @convention(block) (JSValue?, JSValue?, JSValue?) -> Void = { typeVal, urlVal, _ in
+                guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
+                let rawType = LegadoJSSandbox.jsValueToString(typeVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawURL = LegadoJSSandbox.jsValueToString(urlVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let lowerType = rawType.lowercased()
+                Task { @MainActor in
+                    guard (try? execution.check()) != nil else { return }
+                    if lowerType == "login" {
+                        LegadoUIBridge.shared.openLogin(sourceKey: sourceKey)
+                    } else if rawURL.lowercased().hasPrefix("http://") || rawURL.lowercased().hasPrefix("https://") {
+                        LegadoUIBridge.shared.openBrowser(url: rawURL, title: rawType.isEmpty ? "内置浏览器" : rawType, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
+                    } else if lowerType.hasPrefix("http://") || lowerType.hasPrefix("https://") {
+                        LegadoUIBridge.shared.openBrowser(url: rawType, title: "内置浏览器", sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
+                    }
                 }
             }
 
@@ -561,8 +632,8 @@ extension LegadoJSSandbox {
                 "refreshExplore": refreshExploreFn,
                 "reLoginView": reLoginViewFn,
                 "refreshContent": noopFn,
-                "searchBook": noopFn,
-                "open": noopFn
+                "searchBook": searchBookFn,
+                "open": openFn
             ]
             context.setObject(javaObj, forKeyedSubscript: "java" as NSString)
 
@@ -716,7 +787,11 @@ extension LegadoJSSandbox {
                 "readConfig": ["useReplaceRule": true]
             ]
             context.setObject(bookObj, forKeyedSubscript: "book" as NSString)
-            context.setObject(["index": config.chapterIndex], forKeyedSubscript: "chapter" as NSString)
+            context.setObject([
+                "index": config.chapterIndex,
+                "title": config.chapterTitle,
+                "url": config.chapterUrl
+            ] as [String: Any], forKeyedSubscript: "chapter" as NSString)
 
             // 7. Inject Rhino / Android `Packages` compatibility shim (including native AES-GCM & UTF-8 bytes)
             let sleepFn: @convention(block) (Double) -> Void = { ms in
@@ -826,6 +901,7 @@ extension LegadoJSSandbox {
             guard !trimmed.isEmpty else { return "" }
 
             jsExceptionMessage = nil
+            let prevResult = context.objectForKeyedSubscript("result")
             // Wrap in an ES block `{ ... }` so `let`/`const` stay block-scoped across repeated
             // evaluations in a reused `JSContext` while preserving the exact completion value
             // and executing the script strictly ONCE (never double-executing side-effecting scripts!).
@@ -849,6 +925,20 @@ extension LegadoJSSandbox {
 
             if let err = jsExceptionMessage {
                 throw BookProviderError.parseError("JS 规则错误：\(err)")
+            }
+
+            // Legado/Rhino semantics: when a script's final statement produces `undefined`
+            // (e.g. `result = cleanText(content); if (t2sOn) { result = java.s2t(result); }`),
+            // fall back to `result` if the script mutated it—never leaking an untouched input object.
+            if value == nil || value!.isUndefined {
+                if let currResult = context.objectForKeyedSubscript("result"),
+                   !currResult.isUndefined,
+                   !currResult.isNull {
+                    let unchanged = prevResult.map { currResult.isEqual(to: $0) } ?? false
+                    if !unchanged {
+                        return LegadoJSSandbox.jsValueToString(currResult)
+                    }
+                }
             }
 
             return LegadoJSSandbox.jsValueToString(value)

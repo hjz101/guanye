@@ -408,7 +408,16 @@ extension DiscoverView {
 
     func categoryPickerSheet(for source: LegadoBookSource) -> some View {
         let rankingList = Self.rankingKinds(in: singleSourceKinds)
-        let actionList = singleSourceKinds.filter { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty && Self.isSettingsActionKind($0) }
+        let actionList = singleSourceKinds.filter { kind in
+            guard !kind.isHeader && !kind.isSelectFilter && !kind.isTextInput else { return false }
+            if kind.isActionButton {
+                guard !Self.isModeSwitchButton(kind) else { return false }
+                let act = (kind.action ?? "").lowercased()
+                if act.contains("searchbook(") || act.contains("refreshexplore()") { return false }
+                return true
+            }
+            return !kind.url.isEmpty && Self.isSettingsActionKind(kind)
+        }
 
         return NavigationStack {
             ScrollView {
@@ -458,8 +467,18 @@ extension DiscoverView {
                                 ForEach(actionList) { kind in
                                     Button {
                                         showCategorySheet = false
+                                        let allSelects = singleSourceKinds.filter(\.isSelectFilter)
                                         Task {
-                                            _ = try? await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
+                                            if kind.isActionButton {
+                                                _ = try? await LegadoProvider(source: source).executeExploreFilterAction(
+                                                    kind: kind,
+                                                    selectedOption: kind.title,
+                                                    allFilters: allSelects,
+                                                    executionTimeout: 180
+                                                )
+                                            } else {
+                                                _ = try? await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
+                                            }
                                             await loadSingleSourceStorefront(for: source, forceRefresh: true)
                                         }
                                     } label: {

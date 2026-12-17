@@ -63,6 +63,8 @@ struct LegadoJSContextConfig: Sendable {
     let page: Int
     let book: LegadoJSBookSnapshot?
     let chapterIndex: Int
+    let chapterTitle: String
+    let chapterUrl: String
     let speakText: String
     let speakSpeed: Int
     let resolvedHeaderJSON: String?
@@ -79,6 +81,8 @@ struct LegadoJSContextConfig: Sendable {
         page: Int = 1,
         book: LegadoJSBookSnapshot? = nil,
         chapterIndex: Int = 0,
+        chapterTitle: String = "",
+        chapterUrl: String = "",
         speakText: String = "",
         speakSpeed: Int = 10,
         resolvedHeaderJSON: String? = nil,
@@ -94,6 +98,8 @@ struct LegadoJSContextConfig: Sendable {
         self.page = page
         self.book = book
         self.chapterIndex = chapterIndex
+        self.chapterTitle = chapterTitle
+        self.chapterUrl = chapterUrl
         self.speakText = speakText
         self.speakSpeed = speakSpeed
         self.resolvedHeaderJSON = resolvedHeaderJSON

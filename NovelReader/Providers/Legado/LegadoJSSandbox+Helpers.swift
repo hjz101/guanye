@@ -330,10 +330,24 @@ extension LegadoJSSandbox {
         symmetricCryptBase64(input: input, key: key, iv: iv, transformation: transformation, decrypt: decrypt)
     }
 
-    /// Supports both AES and 3DES/DESede (`DESede/CBC/PKCS5Padding`, `AES/CBC/PKCS7Padding`, `ECB`, `NoPadding`).
+    /// Supports AES, single DES (`DES/CBC/PKCS5Padding`), and 3DES/DESede (`DESede/CBC/PKCS5Padding`, `ECB`, `NoPadding`).
     static func symmetricCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        let inputData: Data
+        if decrypt {
+            guard let decoded = Data(base64Encoded: input.trimmingCharacters(in: .whitespacesAndNewlines), options: .ignoreUnknownCharacters) else {
+                return ""
+            }
+            inputData = decoded
+        } else {
+            inputData = Data(input.utf8)
+        }
+        return symmetricCryptData(inputData, key: key, iv: iv, transformation: transformation, decrypt: decrypt)
+    }
+
+    static func symmetricCryptData(_ inputData: Data, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
         let upper = transformation.uppercased()
         let is3DES = upper.contains("DESEDE") || upper.contains("3DES") || upper.contains("TRIPLEDES")
+        let isDES = !is3DES && (upper == "DES" || upper.hasPrefix("DES/"))
 
         let algorithm: CCAlgorithm
         let keySize: Int
@@ -346,6 +360,15 @@ extension LegadoJSSandbox {
             algorithm = CCAlgorithm(kCCAlgorithm3DES)
             keySize = kCCKeySize3DES
             blockSize = kCCBlockSize3DES
+            if paddedKey.count < keySize {
+                paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
+            } else if paddedKey.count > keySize {
+                paddedKey = paddedKey.prefix(keySize)
+            }
+        } else if isDES {
+            algorithm = CCAlgorithm(kCCAlgorithmDES)
+            keySize = kCCKeySizeDES
+            blockSize = kCCBlockSizeDES
             if paddedKey.count < keySize {
                 paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
             } else if paddedKey.count > keySize {
@@ -366,14 +389,6 @@ extension LegadoJSSandbox {
             } else if paddedKey.count > keySize {
                 paddedKey = paddedKey.prefix(keySize)
             }
-        }
-
-        let inputData: Data
-        if decrypt {
-            guard let decoded = Data(base64Encoded: input) else { return "" }
-            inputData = decoded
-        } else {
-            inputData = Data(input.utf8)
         }
 
         let isECB = upper.contains("ECB")

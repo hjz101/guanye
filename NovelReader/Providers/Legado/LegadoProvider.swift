@@ -23,6 +23,14 @@ struct LegadoExploreKind: Identifiable, Sendable, Hashable {
     var isSelectFilter: Bool {
         kindType == "select" && !options.isEmpty
     }
+
+    var isActionButton: Bool {
+        kindType == "button" && !(action?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    var isTextInput: Bool {
+        kindType == "text"
+    }
 }
 
 struct LegadoBookInfoMetadata: Sendable, Equatable {
@@ -201,7 +209,7 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 let isPurePaddingPlaceholder = url.isEmpty
                     && rawType.isEmpty
                     && (action?.isEmpty ?? true)
-                    && title.allSatisfy { $0 == "-" || $0 == "—" || $0 == "·" || $0.isWhitespace }
+                    && title.allSatisfy { $0 == "-" || $0 == "—" || $0 == "─" || $0 == "·" || $0.isWhitespace }
                 if isPurePaddingPlaceholder { continue }
                 let resolvedType: String = {
                     if !rawType.isEmpty { return rawType }
@@ -209,12 +217,13 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 }()
                 let isSelect = (resolvedType == "select" && !options.isEmpty)
                 let isButton = (resolvedType == "button" && !(action?.isEmpty ?? true))
+                let isText = (resolvedType == "text")
 
                 kinds.append(LegadoExploreKind(
                     id: "\(idx):\(resolvedType):\(title):\(url)",
                     title: title,
                     url: url,
-                    isHeader: !isSelect && !isButton && url.isEmpty,
+                    isHeader: !isSelect && !isButton && !isText && url.isEmpty,
                     kindType: resolvedType,
                     options: options,
                     selectedValue: defaultVal,
@@ -653,7 +662,23 @@ struct LegadoProvider: BookContentProvider, Sendable {
     /// emitted by Legado 3.0 book sources (e.g. `<div rs-native>...<comment>`, SVG god-comment cards, `本章说`).
     func fetchStructuredContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ParsedStructuredChapter {
         let (text, _, _) = try await fetchRawChapterContent(for: book, chapter: chapter)
-        let parsed = ChapterCommentParser.parse(text, sourceBaseURL: source.bookSourceUrl)
+        let varDict = Self.sourceVariableDictionary(sourceURL: source.bookSourceUrl, store: store)
+        let effectiveCommentBaseURL: String = {
+            if let host = varDict?["host"] as? String,
+               host.lowercased().hasPrefix("http://") || host.lowercased().hasPrefix("https://") {
+                return host.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if source.bookSourceUrl.lowercased().hasPrefix("http://") || source.bookSourceUrl.lowercased().hasPrefix("https://") {
+                return source.bookSourceUrl
+            }
+            if let jsLib = source.jsLib,
+               let range = jsLib.range(of: #"https?://[A-Za-z0-9.-]+(?::\d+)?"#, options: .regularExpression) {
+                return String(jsLib[range])
+            }
+            return source.bookSourceUrl
+        }()
+        let commentSession = (varDict?["fanqie_sessionid"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = ChapterCommentParser.parse(text, sourceBaseURL: effectiveCommentBaseURL, sessionToken: commentSession)
         let cleanProse = parsed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if cleanProse.isEmpty {
@@ -717,6 +742,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
             baseUrl: resp.finalURL,
             book: bookSnapshot,
             chapterIndex: chapter.index,
+            chapterTitle: chapter.title,
+            chapterUrl: chapter.url,
             resolvedHeaderJSON: resolvedHeader,
             store: store,
             session: session
@@ -776,6 +803,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
                     baseUrl: pageResp.finalURL,
                     book: bookSnapshot,
                     chapterIndex: chapter.index,
+                    chapterTitle: chapter.title,
+                    chapterUrl: chapter.url,
                     resolvedHeaderJSON: resolvedHeader,
                     store: store,
                     session: session

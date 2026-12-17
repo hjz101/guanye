@@ -495,7 +495,7 @@ extension DiscoverView {
     // MARK: - Helpers
 
     static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
-        if kind.isSelectFilter || kind.kindType == "button" { return true }
+        if kind.isSelectFilter || kind.isActionButton || kind.isTextInput { return true }
         let u = kind.url
         let t = kind.title
         return u.contains("setVariable")
@@ -508,13 +508,13 @@ extension DiscoverView {
     }
 
     static func rankingKinds(in loaded: [LegadoExploreKind]) -> [LegadoExploreKind] {
-        let primary = loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
+        let primary = loaded.filter { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
         if !primary.isEmpty { return primary }
-        return loaded.filter { !$0.isHeader && !$0.isSelectFilter && $0.kindType != "button" && !isSettingsActionKind($0) }
+        return loaded.filter { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !isSettingsActionKind($0) }
     }
 
     static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
-        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.url.isEmpty })
+        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !$0.url.isEmpty })
     }
 
     /// Trims noisy emoji/version suffixes from long Legado source names for crisp pills and shelf titles.

@@ -60,6 +60,7 @@ struct BookSourceLoginView: View {
 
     private var hasStoredCredentials: Bool {
         formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            || !LegadoRuntimeStore.shared.getLoginHeader(sourceKey: source.bookSourceUrl).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !LegadoRuntimeStore.shared.allCookies(sourceKey: source.bookSourceUrl).isEmpty
     }
 

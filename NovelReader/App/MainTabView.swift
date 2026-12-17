@@ -188,6 +188,7 @@ struct MainTabView: View {
     @State private var webArticleImportURL: String?
     @State private var showDeepLinkNotesHub = false
     @State private var showDeepLinkVocabulary = false
+    @State private var bridgedLoginSource: LegadoBookSource?
 
     init() {
         let store = LaunchAnimationStore.shared
@@ -224,6 +225,11 @@ struct MainTabView: View {
         var id: String { "\(book.id.uuidString)-\(readingTarget.id)" }
     }
 
+    private struct BridgedLoginPresentation: Identifiable {
+        let source: LegadoBookSource
+        var id: String { source.bookSourceUrl }
+    }
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -242,6 +248,43 @@ struct MainTabView: View {
             .sheet(item: $uiBridge.activeVerificationRequest) { req in
                 LegadoVerificationCodeSheet(request: req, palette: palette) { code in
                     uiBridge.finishVerification(requestID: req.id, code: code)
+                }
+            }
+            .sheet(item: Binding(
+                get: { bridgedLoginSource.map { BridgedLoginPresentation(source: $0) } },
+                set: { if $0 == nil { bridgedLoginSource = nil } }
+            )) { item in
+                NavigationStack {
+                    BookSourceLoginView(source: item.source)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { bridgedLoginSource = nil }
+                            }
+                        }
+                }
+            }
+            .onChange(of: uiBridge.pendingSearchRequest) { _, req in
+                guard let req else { return }
+                uiBridge.pendingSearchRequest = nil
+                searchQuery = req.keyword
+                selectedTab = .search
+                visitedTabs.insert(.search)
+                if req.keyword.isEmpty {
+                    searchFocusToken = UUID()
+                } else {
+                    searchSubmitToken = UUID()
+                }
+            }
+            .onChange(of: uiBridge.pendingLoginRequest) { _, req in
+                guard let req else { return }
+                uiBridge.pendingLoginRequest = nil
+                let targetKey = req.sourceKey
+                let descriptor = FetchDescriptor<BookSourceRecord>(
+                    predicate: #Predicate { $0.sourceURL == targetKey }
+                )
+                if let record = try? modelContext.fetch(descriptor).first,
+                   let parsed = record.parsedSource {
+                    bridgedLoginSource = parsed
                 }
             }
             .fullScreenCover(isPresented: $showAudioPlayer) {

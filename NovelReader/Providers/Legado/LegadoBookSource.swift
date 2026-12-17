@@ -11,6 +11,8 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
     var customOrder: Int?
     var enabled: Bool
     var enabledCookieJar: Bool
+    var customButton: Bool?
+    var eventListener: Bool?
     var concurrentRate: String?
     var header: String?
     var jsLib: String?
@@ -71,7 +73,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType, customOrder
-        case enabled, enabledCookieJar, concurrentRate, header, jsLib, loginUrl, loginUi
+        case enabled, enabledCookieJar, customButton, eventListener, concurrentRate, header, jsLib, loginUrl, loginUi
         case searchUrl, exploreUrl, bookUrlPattern
         case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent
     }
@@ -85,6 +87,8 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         customOrder: Int? = nil,
         enabled: Bool = true,
         enabledCookieJar: Bool = false,
+        customButton: Bool? = nil,
+        eventListener: Bool? = nil,
         concurrentRate: String? = nil,
         header: String? = nil,
         jsLib: String? = nil,
@@ -107,6 +111,8 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.customOrder = customOrder
         self.enabled = enabled
         self.enabledCookieJar = enabledCookieJar
+        self.customButton = customButton
+        self.eventListener = eventListener
         self.concurrentRate = concurrentRate
         self.header = header
         self.jsLib = jsLib
@@ -132,6 +138,8 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         self.customOrder = Self.decodeLenientInt(c, forKey: .customOrder)
         self.enabled = Self.decodeLenientBool(c, forKey: .enabled) ?? true
         self.enabledCookieJar = Self.decodeLenientBool(c, forKey: .enabledCookieJar) ?? false
+        self.customButton = Self.decodeLenientBool(c, forKey: .customButton)
+        self.eventListener = Self.decodeLenientBool(c, forKey: .eventListener)
         self.concurrentRate = try? c.decodeIfPresent(String.self, forKey: .concurrentRate)
         self.header = try? c.decodeIfPresent(String.self, forKey: .header)
         self.jsLib = try? c.decodeIfPresent(String.self, forKey: .jsLib)
@@ -343,6 +351,8 @@ struct LegadoRuleToc: Codable, Sendable, Hashable {
     var nextTocUrl: String?
     var updateTime: String?
     var isVolume: String? = nil
+    var isVip: String? = nil
+    var isPay: String? = nil
 }
 
 struct LegadoRuleContent: Codable, Sendable, Hashable {
@@ -353,13 +363,18 @@ struct LegadoRuleContent: Codable, Sendable, Hashable {
     var webView: Bool?
     var sourceRegex: String?
     var webJs: String?
+    var callBackJs: String?
+    var payAction: String?
+    var subContent: String?
 
     enum CodingKeys: String, CodingKey {
         case content, nextContentUrl, replaceRegex, imageStyle, webView, sourceRegex, webJs
+        case callBackJs, payAction, subContent
     }
 
     init(content: String? = nil, nextContentUrl: String? = nil, replaceRegex: String? = nil,
-         imageStyle: String? = nil, webView: Bool? = nil, sourceRegex: String? = nil, webJs: String? = nil) {
+         imageStyle: String? = nil, webView: Bool? = nil, sourceRegex: String? = nil, webJs: String? = nil,
+         callBackJs: String? = nil, payAction: String? = nil, subContent: String? = nil) {
         self.content = content
         self.nextContentUrl = nextContentUrl
         self.replaceRegex = replaceRegex
@@ -367,6 +382,9 @@ struct LegadoRuleContent: Codable, Sendable, Hashable {
         self.webView = webView
         self.sourceRegex = sourceRegex
         self.webJs = webJs
+        self.callBackJs = callBackJs
+        self.payAction = payAction
+        self.subContent = subContent
     }
 
     init(from decoder: Decoder) throws {
@@ -378,5 +396,8 @@ struct LegadoRuleContent: Codable, Sendable, Hashable {
         webView = LegadoBookSource.decodeLenientBool(c, forKey: .webView)
         sourceRegex = try? c.decode(String.self, forKey: .sourceRegex)
         webJs = try? c.decode(String.self, forKey: .webJs)
+        callBackJs = try? c.decode(String.self, forKey: .callBackJs)
+        payAction = try? c.decode(String.self, forKey: .payAction)
+        subContent = try? c.decode(String.self, forKey: .subContent)
     }
 }

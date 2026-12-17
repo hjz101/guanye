@@ -109,7 +109,7 @@ extension LegadoJSSandbox {
             var str = Array.isArray(v) ? __legadoUtf8ToStr(v) : String(v == null ? '' : v);
             if (!(this instanceof Packages.java.lang.String)) return str;
             this._str = str;
-            this.getBytes = function(cs) { return __legadoStrToUtf8(this._str); };
+            this.getBytes = function(cs) { return __legadoStrToBytes(this._str, cs ? String(cs) : 'UTF-8'); };
             this.toString = function() { return this._str; };
             this.valueOf = function() { return this._str; };
           }
@@ -253,6 +253,140 @@ extension LegadoJSSandbox {
       return importer;
     };
     var JavaImporter = javaImporter;
+
+    // Native SwiftSoup-backed `org.jsoup` shim (`Jsoup.parse`, `Elements`, `Element`)
+    function __LegadoJsoupElement(handleId) {
+      this.__legadoJsoupElement = true;
+      this._id = Number(handleId) || 0;
+    }
+    __LegadoJsoupElement.prototype.select = function(css) {
+      var ids = __legadoJsoupSelect(this._id, String(css == null ? '' : css)) || [];
+      var els = new __LegadoJsoupElements();
+      for (var i = 0; i < ids.length; i++) els.add(new __LegadoJsoupElement(ids[i]));
+      return els;
+    };
+    __LegadoJsoupElement.prototype.selectFirst = function(css) {
+      return this.select(css).first();
+    };
+    __LegadoJsoupElement.prototype.text = function() {
+      return __legadoJsoupText(this._id);
+    };
+    __LegadoJsoupElement.prototype.html = function() {
+      return __legadoJsoupHtml(this._id);
+    };
+    __LegadoJsoupElement.prototype.outerHtml = function() {
+      return __legadoJsoupOuterHtml(this._id);
+    };
+    __LegadoJsoupElement.prototype.tagName = function() {
+      return __legadoJsoupTagName(this._id);
+    };
+    __LegadoJsoupElement.prototype.attr = function(key, value) {
+      if (arguments.length >= 2) {
+        __legadoJsoupAttrSet(this._id, String(key == null ? '' : key), String(value == null ? '' : value));
+        return this;
+      }
+      return __legadoJsoupAttrGet(this._id, String(key == null ? '' : key));
+    };
+    __LegadoJsoupElement.prototype.hasAttr = function(key) {
+      return __legadoJsoupAttrGet(this._id, String(key == null ? '' : key)).length > 0;
+    };
+    __LegadoJsoupElement.prototype.toString = function() {
+      return this.outerHtml();
+    };
+
+    function __LegadoJsoupElements(initial) {
+      this.__legadoJsoupElements = true;
+      this._items = [];
+      if (Array.isArray(initial)) {
+        for (var i = 0; i < initial.length; i++) this._items.push(initial[i]);
+      }
+    }
+    __LegadoJsoupElements.prototype.size = function() { return this._items.length; };
+    __LegadoJsoupElements.prototype.isEmpty = function() { return this._items.length === 0; };
+    __LegadoJsoupElements.prototype.get = function(i) {
+      var idx = Number(i);
+      return (idx >= 0 && idx < this._items.length) ? this._items[idx] : null;
+    };
+    __LegadoJsoupElements.prototype.first = function() {
+      return this._items.length > 0 ? this._items[0] : null;
+    };
+    __LegadoJsoupElements.prototype.last = function() {
+      return this._items.length > 0 ? this._items[this._items.length - 1] : null;
+    };
+    __LegadoJsoupElements.prototype.add = function(el) {
+      if (el != null) this._items.push(el);
+      return true;
+    };
+    __LegadoJsoupElements.prototype.addAll = function(other) {
+      if (!other) return false;
+      var n = typeof other.size === 'function' ? other.size() : (other.length || 0);
+      for (var i = 0; i < n; i++) {
+        var item = typeof other.get === 'function' ? other.get(i) : other[i];
+        if (item != null) this._items.push(item);
+      }
+      return n > 0;
+    };
+    __LegadoJsoupElements.prototype.select = function(css) {
+      var out = new __LegadoJsoupElements();
+      var seen = {};
+      for (var i = 0; i < this._items.length; i++) {
+        var matched = this._items[i].select(css);
+        for (var j = 0; j < matched.size(); j++) {
+          var el = matched.get(j);
+          if (el && !seen[el._id]) { seen[el._id] = 1; out.add(el); }
+        }
+      }
+      return out;
+    };
+    __LegadoJsoupElements.prototype.text = function() {
+      var parts = [];
+      for (var i = 0; i < this._items.length; i++) parts.push(this._items[i].text());
+      return parts.join(' ');
+    };
+    __LegadoJsoupElements.prototype.html = function() {
+      var parts = [];
+      for (var i = 0; i < this._items.length; i++) parts.push(this._items[i].html());
+      return parts.join('\\n');
+    };
+    __LegadoJsoupElements.prototype.outerHtml = function() {
+      var parts = [];
+      for (var i = 0; i < this._items.length; i++) parts.push(this._items[i].outerHtml());
+      return parts.join('\\n');
+    };
+    __LegadoJsoupElements.prototype.attr = function(key, value) {
+      if (arguments.length >= 2) {
+        for (var i = 0; i < this._items.length; i++) this._items[i].attr(key, value);
+        return this;
+      }
+      return this._items.length > 0 ? this._items[0].attr(key) : '';
+    };
+    __LegadoJsoupElements.prototype.toOuterHtmlArray = function() {
+      var arr = [];
+      for (var i = 0; i < this._items.length; i++) arr.push(this._items[i].outerHtml());
+      return arr;
+    };
+    __LegadoJsoupElements.prototype.toString = function() {
+      return this.outerHtml();
+    };
+
+    var org = {
+      jsoup: {
+        Jsoup: {
+          __javaSimpleName: 'Jsoup',
+          parse: function(html, baseUri) {
+            var id = __legadoJsoupParse(String(html == null ? '' : html), String(baseUri == null ? '' : baseUri));
+            return new __LegadoJsoupElement(id);
+          }
+        },
+        select: {
+          Elements: __LegadoJsoupElements
+        },
+        nodes: {
+          Element: __LegadoJsoupElement
+        }
+      }
+    };
+    Packages.org = org;
     """
 
     // MARK: - Binary / Crypto Helpers
@@ -441,15 +575,72 @@ extension LegadoJSSandbox {
         }
     }
 
+    static func encodeStringBytes(_ text: String, charset: String) -> [Int] {
+        let cs = charset.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let data: Data
+        if cs.contains("gb") {
+            let gbEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+            data = text.data(using: String.Encoding(rawValue: gbEnc)) ?? Data(text.utf8)
+        } else if cs == "iso-8859-1" || cs == "latin1" {
+            data = text.data(using: .isoLatin1) ?? Data(text.utf8)
+        } else if cs == "utf-16" || cs == "utf16" {
+            data = text.data(using: .utf16) ?? Data(text.utf8)
+        } else if cs == "utf-16be" {
+            data = text.data(using: .utf16BigEndian) ?? Data(text.utf8)
+        } else if cs == "utf-16le" {
+            data = text.data(using: .utf16LittleEndian) ?? Data(text.utf8)
+        } else {
+            data = Data(text.utf8)
+        }
+        return data.map { Int($0) }
+    }
+
+    static func percentEncode(_ text: String, charset: String) -> String {
+        let cs = charset.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cs.isEmpty || cs == "utf-8" || cs == "utf8" {
+            return text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+        }
+        let bytes = encodeStringBytes(text, charset: cs)
+        let hex = Array("0123456789ABCDEF".utf8)
+        var out = [UInt8]()
+        out.reserveCapacity(bytes.count * 3)
+        for raw in bytes {
+            let byte = UInt8(truncatingIfNeeded: raw)
+            let isUnreserved = (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || (byte >= 0x30 && byte <= 0x39)
+                || byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
+            if isUnreserved {
+                out.append(byte)
+            } else {
+                out.append(0x25)
+                out.append(hex[Int(byte >> 4)])
+                out.append(hex[Int(byte & 0x0F)])
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
     static func jsValueToString(_ value: JSValue?) -> String {
         guard let value, !value.isUndefined, !value.isNull else { return "" }
         if value.isString { return value.toString() ?? "" }
-        if value.isObject,
-           let obj = value.toObject(),
-           JSONSerialization.isValidJSONObject(obj),
-           let data = try? JSONSerialization.data(withJSONObject: obj),
-           let str = String(data: data, encoding: .utf8) {
-            return str
+        if value.isObject {
+            if value.objectForKeyedSubscript("__legadoJsoupElements")?.toBool() == true,
+               let outerArr = value.invokeMethod("toOuterHtmlArray", withArguments: [])?.toArray() as? [String],
+               let data = try? JSONSerialization.data(withJSONObject: outerArr),
+               let str = String(data: data, encoding: .utf8) {
+                return str
+            }
+            if value.objectForKeyedSubscript("__legadoJsoupElement")?.toBool() == true,
+               let html = value.invokeMethod("outerHtml", withArguments: [])?.toString() {
+                return html
+            }
+            if let obj = value.toObject(),
+               JSONSerialization.isValidJSONObject(obj),
+               let data = try? JSONSerialization.data(withJSONObject: obj),
+               let str = String(data: data, encoding: .utf8) {
+                return str
+            }
         }
         return value.toString() ?? ""
     }

@@ -6,19 +6,22 @@ struct LegadoHTTPResponse: Sendable {
     let statusCode: Int
     let headers: [String: String]
     let setCookies: [String]
+    let cookieMap: [String: String]
 
     init(
         finalURL: String,
         body: String,
         statusCode: Int,
         headers: [String: String],
-        setCookies: [String] = []
+        setCookies: [String] = [],
+        cookieMap: [String: String] = [:]
     ) {
         self.finalURL = finalURL
         self.body = body
         self.statusCode = statusCode
         self.headers = headers
         self.setCookies = setCookies
+        self.cookieMap = cookieMap
     }
 }
 
@@ -87,7 +90,8 @@ enum LegadoNetwork {
         enabledCookieJar: Bool,
         concurrentRate: String? = nil,
         forceWebView: Bool = false,
-        overrideWebJs: String? = nil
+        overrideWebJs: String? = nil,
+        followRedirects: Bool = true
     ) async throws -> LegadoHTTPResponse {
         try Task.checkCancellation()
         let (rawURL, option) = parseURLSpec(urlSpec)
@@ -123,7 +127,7 @@ enum LegadoNetwork {
                 store: store
             )
         }
-        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
+        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie, followRedirects: followRedirects)
         let (data, response) = try await ProviderRequestLifetime.data(for: request, session: session, delegate: delegate)
         if data.count > maxResponseBytes {
             throw BookProviderError.networkError("响应体积超出 16 MB 限制")
@@ -163,7 +167,8 @@ enum LegadoNetwork {
         session: URLSession = LegadoNetwork.session,
         sourceKey: String,
         enabledCookieJar: Bool,
-        concurrentRate: String? = nil
+        concurrentRate: String? = nil,
+        followRedirects: Bool = true
     ) throws -> LegadoHTTPResponse {
         let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 45)
         try execution.check()
@@ -231,7 +236,7 @@ enum LegadoNetwork {
 
         let box = SyncResultBox()
         let semaphore = DispatchSemaphore(value: 0)
-        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie)
+        let delegate = CookieRedirectDelegate(store: store, sourceKey: sourceKey, enabled: enabledCookieJar, initialURL: request.url!, explicitCookie: prepared.explicitCookie, followRedirects: followRedirects)
         let lease = execution.requestLifetime?.retain()
         let task = session.dataTask(with: request) { data, response, error in
             defer { withExtendedLifetime(lease) {} }
@@ -402,10 +407,22 @@ enum LegadoNetwork {
 
         let parsedCookies = HTTPCookie.cookies(withResponseHeaderFields: stringHeaders, for: finalURL)
         let setCookies: [String]
+        var cookieMap: [String: String] = [:]
         if !parsedCookies.isEmpty {
             setCookies = parsedCookies.map { "\($0.name)=\($0.value)" }
+            for cookie in parsedCookies {
+                cookieMap[cookie.name] = cookie.value
+            }
         } else if let rawSetCookie = headerMap["set-cookie"], !rawSetCookie.isEmpty {
             setCookies = [rawSetCookie]
+            for part in rawSetCookie.split(separator: ",") {
+                let firstSegment = part.split(separator: ";").first.map(String.init) ?? ""
+                if let eq = firstSegment.firstIndex(of: "=") {
+                    let k = firstSegment[..<eq].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let v = firstSegment[firstSegment.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !k.isEmpty { cookieMap[k] = v }
+                }
+            }
         } else {
             setCookies = []
         }
@@ -420,7 +437,8 @@ enum LegadoNetwork {
             body: decodedBody,
             statusCode: http.statusCode,
             headers: headerMap,
-            setCookies: setCookies
+            setCookies: setCookies,
+            cookieMap: cookieMap
         )
     }
 
@@ -430,15 +448,21 @@ enum LegadoNetwork {
         let enabled: Bool
         let initialURL: URL
         let explicitCookie: String?
-        init(store: LegadoRuntimeStore, sourceKey: String, enabled: Bool, initialURL: URL, explicitCookie: String?) {
+        let followRedirects: Bool
+        init(store: LegadoRuntimeStore, sourceKey: String, enabled: Bool, initialURL: URL, explicitCookie: String?, followRedirects: Bool = true) {
             self.store = store
             self.sourceKey = sourceKey
             self.enabled = enabled
             self.initialURL = initialURL
             self.explicitCookie = explicitCookie
+            self.followRedirects = followRedirects
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             if enabled, let url = response.url { store.captureResponseCookies(from: response, url: url, sourceKey: sourceKey) }
+            guard followRedirects else {
+                completionHandler(nil)
+                return
+            }
             var redirected = request
             redirected.httpShouldHandleCookies = false
             // Re-evaluate Domain/Path/Secure for every hop. A copied Cookie header must
@@ -661,7 +685,15 @@ enum LegadoNetwork {
             ?? response.textEncodingName?.lowercased()
             ?? ""
 
-        if headerCharset.contains("gb") {
+        let sniffedMetaGB: Bool = {
+            if headerCharset.contains("gb") { return true }
+            if headerCharset.contains("utf") { return false }
+            let prefix = data.prefix(1024)
+            let ascii = String(decoding: prefix, as: UTF8.self).lowercased()
+            return ascii.contains("charset=gb") || ascii.contains("charset=\"gb") || ascii.contains("charset='gb")
+        }()
+
+        if sniffedMetaGB {
             let gbEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
             if let s = String(data: data, encoding: String.Encoding(rawValue: gbEnc)) {
                 return s

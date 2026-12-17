@@ -11,16 +11,23 @@ extension LegadoRuleEngine {
 
     // MARK: - HTML / CSS / Legado Shorthand
 
-    func selectHTMLFragments(selectorChain: String, in html: String) throws -> [String] {
+    private func parseHTMLRoot(_ html: String) throws -> Element? {
+        let lowerPrefix = html.prefix(512).lowercased()
+        if lowerPrefix.contains("<html") || lowerPrefix.contains("<head") || lowerPrefix.contains("<!doctype") {
+            return try SwiftSoup.parse(html, baseUrl)
+        }
         let doc = try SwiftSoup.parseBodyFragment(html, baseUrl)
-        guard let root = doc.body() else { return [] }
+        return doc.body()
+    }
+
+    func selectHTMLFragments(selectorChain: String, in html: String) throws -> [String] {
+        guard let root = try parseHTMLRoot(html) else { return [] }
         let elements = try resolveElements(chain: selectorChain, from: [root])
         return try elements.map { try $0.outerHtml() }
     }
 
     func extractHTMLString(selectorChain: String, attribute forcedAttr: String?, in html: String) throws -> String {
-        let doc = try SwiftSoup.parseBodyFragment(html, baseUrl)
-        guard let root = doc.body() else { return "" }
+        guard let root = try parseHTMLRoot(html) else { return "" }
 
         var parts = selectorChain.components(separatedBy: "@").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         var attr = forcedAttr

@@ -1,14 +1,32 @@
 import CryptoKit
 import Foundation
 import JavaScriptCore
+import SwiftSoup
 
 extension LegadoJSSandbox {
+    private final class JsoupHandleStore {
+        private var nextID: Int = 1
+        private var elements: [Int: Element] = [:]
+
+        func store(_ element: Element) -> Int {
+            let id = nextID
+            nextID &+= 1
+            elements[id] = element
+            return id
+        }
+
+        func element(for id: Int) -> Element? {
+            elements[id]
+        }
+    }
+
     final class Runtime {
         private let context: JSContext
         private let initialBaseUrl: String
         private var jsExceptionMessage: String?
         private var activeContent: String = ""
         private var activeBaseUrl: String
+        private let jsoupStore = JsoupHandleStore()
 
         init(config: LegadoJSContextConfig, extraPrelude: String? = nil) throws {
             guard let context = JSContext() else {
@@ -92,12 +110,44 @@ extension LegadoJSSandbox {
                         "length": list.count
                     ] as [String: Any]
                 }
+                let cookiesFn: @convention(block) () -> [String: Any] = {
+                    let map = resp?.cookieMap ?? [:]
+                    let keys = Array(map.keys)
+                    let getCookieKeyFn: @convention(block) (String) -> String = { k in map[k] ?? "" }
+                    let sizeFn: @convention(block) () -> Int = { map.count }
+                    let isEmptyFn: @convention(block) () -> Bool = { map.isEmpty }
+                    let keySetFn: @convention(block) () -> [String: Any] = {
+                        let iteratorFn: @convention(block) () -> [String: Any] = {
+                            var cursor = 0
+                            let hasNextFn: @convention(block) () -> Bool = { cursor < keys.count }
+                            let nextFn: @convention(block) () -> String = {
+                                guard cursor < keys.count else { return "" }
+                                let item = keys[cursor]
+                                cursor += 1
+                                return item
+                            }
+                            return ["hasNext": hasNextFn, "next": nextFn]
+                        }
+                        return ["iterator": iteratorFn, "size": sizeFn, "isEmpty": isEmptyFn]
+                    }
+                    var dict: [String: Any] = [
+                        "get": getCookieKeyFn,
+                        "keySet": keySetFn,
+                        "size": sizeFn,
+                        "isEmpty": isEmptyFn
+                    ]
+                    for (k, v) in map where dict[k] == nil {
+                        dict[k] = v
+                    }
+                    return dict
+                }
                 return [
                     "body": bodyFn,
                     "url": urlFn,
                     "code": codeFn,
                     "header": headerFn,
-                    "headers": headersFn
+                    "headers": headersFn,
+                    "cookies": cookiesFn
                 ]
             }
 
@@ -145,7 +195,9 @@ extension LegadoJSSandbox {
                         store: config.store,
                         session: config.session,
                         sourceKey: sourceKey,
-                        enabledCookieJar: config.source?.enabledCookieJar ?? false
+                        enabledCookieJar: config.source?.enabledCookieJar ?? false,
+                        concurrentRate: config.source?.concurrentRate,
+                        followRedirects: false
                     )
                     return makeResponseBridge(resp)
                 } catch {
@@ -173,8 +225,9 @@ extension LegadoJSSandbox {
             }
             let getFn: @convention(block) (String, JSValue?) -> Any = { k, headersVal in
                 // Android Legado 3.0 overloads `java.get`:
-                // - 1-arg `java.get(key)` reads runtime variable
                 // - 2-arg `java.get(url, headers)` performs HTTP GET returning `StrResponse`
+                // - 1-arg `java.get("http(s)://...")` performs HTTP GET with default headers
+                // - 1-arg `java.get(key)` reads runtime variable
                 if let headersVal, !headersVal.isUndefined, !headersVal.isNull {
                     var optDict: [String: Any] = ["method": "GET"]
                     if let hObj = headersVal.toObject() as? [String: Any], !hObj.isEmpty {
@@ -188,6 +241,11 @@ extension LegadoJSSandbox {
                     let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
                         .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                     return connectFn("\(k),\(optJSON)")
+                }
+                let trimmedKey = k.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lowerKey = trimmedKey.lowercased()
+                if lowerKey.hasPrefix("http://") || lowerKey.hasPrefix("https://") {
+                    return connectFn(trimmedKey)
                 }
                 let local = config.varBag.get(k)
                 if !local.isEmpty { return local }
@@ -229,8 +287,13 @@ extension LegadoJSSandbox {
                 let end = full.index(start, offsetBy: 16)
                 return String(full[start..<end])
             }
-            let encodeURIFn: @convention(block) (String) -> String = { text in
-                text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+            let encodeURIFn: @convention(block) (String, JSValue?) -> String = { text, charsetVal in
+                let cs = LegadoJSSandbox.jsValueToString(charsetVal)
+                return LegadoJSSandbox.percentEncode(text, charset: cs)
+            }
+            let strToBytesFn: @convention(block) (String, JSValue?) -> [Int] = { text, charsetVal in
+                let cs = LegadoJSSandbox.jsValueToString(charsetVal)
+                return LegadoJSSandbox.encodeStringBytes(text, charset: cs.isEmpty ? "UTF-8" : cs)
             }
             let timeFormatFn: @convention(block) (Double) -> String = { ts in
                 guard ts.isFinite else { return "" }
@@ -611,6 +674,7 @@ extension LegadoJSSandbox {
                 "md5Encode": md5Fn,
                 "md5Encode16": md516Fn,
                 "encodeURI": encodeURIFn,
+                "strToBytes": strToBytesFn,
                 "timeFormat": timeFormatFn,
                 "s2t": s2tFn,
                 "t2s": t2sFn,
@@ -810,6 +874,44 @@ extension LegadoJSSandbox {
             let strToUtf8BytesFn: @convention(block) (String) -> [Int] = { s in
                 Data(s.utf8).map { Int($0) }
             }
+            let strToCharsetBytesFn: @convention(block) (String, String) -> [Int] = { s, cs in
+                LegadoJSSandbox.encodeStringBytes(s, charset: cs)
+            }
+            let jsoupStoreRef = self.jsoupStore
+            let jsoupParseFn: @convention(block) (String, String) -> Int = { html, baseUri in
+                let doc = (try? SwiftSoup.parse(html, baseUri.isEmpty ? config.baseUrl : baseUri)) ?? Document("")
+                return jsoupStoreRef.store(doc)
+            }
+            let jsoupSelectFn: @convention(block) (Int, String) -> [Int] = { handleID, css in
+                guard let el = jsoupStoreRef.element(for: handleID),
+                      !css.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let matched = try? el.select(css) else { return [] }
+                return matched.array().map { jsoupStoreRef.store($0) }
+            }
+            let jsoupTextFn: @convention(block) (Int) -> String = { handleID in
+                guard let el = jsoupStoreRef.element(for: handleID) else { return "" }
+                return (try? el.text()) ?? ""
+            }
+            let jsoupHtmlFn: @convention(block) (Int) -> String = { handleID in
+                guard let el = jsoupStoreRef.element(for: handleID) else { return "" }
+                return (try? el.html()) ?? ""
+            }
+            let jsoupOuterHtmlFn: @convention(block) (Int) -> String = { handleID in
+                guard let el = jsoupStoreRef.element(for: handleID) else { return "" }
+                return (try? el.outerHtml()) ?? ""
+            }
+            let jsoupTagNameFn: @convention(block) (Int) -> String = { handleID in
+                guard let el = jsoupStoreRef.element(for: handleID) else { return "" }
+                return el.tagName()
+            }
+            let jsoupAttrGetFn: @convention(block) (Int, String) -> String = { handleID, key in
+                guard let el = jsoupStoreRef.element(for: handleID) else { return "" }
+                return (try? el.attr(key)) ?? ""
+            }
+            let jsoupAttrSetFn: @convention(block) (Int, String, String) -> Void = { handleID, key, val in
+                guard let el = jsoupStoreRef.element(for: handleID) else { return }
+                _ = try? el.attr(key, val)
+            }
             let utf8BytesToStrFn: @convention(block) ([NSNumber]) -> String = { arr in
                 let bytes = arr.map { UInt8(truncatingIfNeeded: $0.intValue) }
                 return String(data: Data(bytes), encoding: .utf8) ?? ""
@@ -826,9 +928,18 @@ extension LegadoJSSandbox {
             }
             context.setObject(sleepFn, forKeyedSubscript: "__legadoSleep" as NSString)
             context.setObject(strToUtf8BytesFn, forKeyedSubscript: "__legadoStrToUtf8" as NSString)
+            context.setObject(strToCharsetBytesFn, forKeyedSubscript: "__legadoStrToBytes" as NSString)
             context.setObject(utf8BytesToStrFn, forKeyedSubscript: "__legadoUtf8ToStr" as NSString)
             context.setObject(aesGcmOpenFn, forKeyedSubscript: "__legadoAesGcmOpen" as NSString)
             context.setObject(topPrivateDomainFn, forKeyedSubscript: "__legadoTopPrivateDomain" as NSString)
+            context.setObject(jsoupParseFn, forKeyedSubscript: "__legadoJsoupParse" as NSString)
+            context.setObject(jsoupSelectFn, forKeyedSubscript: "__legadoJsoupSelect" as NSString)
+            context.setObject(jsoupTextFn, forKeyedSubscript: "__legadoJsoupText" as NSString)
+            context.setObject(jsoupHtmlFn, forKeyedSubscript: "__legadoJsoupHtml" as NSString)
+            context.setObject(jsoupOuterHtmlFn, forKeyedSubscript: "__legadoJsoupOuterHtml" as NSString)
+            context.setObject(jsoupTagNameFn, forKeyedSubscript: "__legadoJsoupTagName" as NSString)
+            context.setObject(jsoupAttrGetFn, forKeyedSubscript: "__legadoJsoupAttrGet" as NSString)
+            context.setObject(jsoupAttrSetFn, forKeyedSubscript: "__legadoJsoupAttrSet" as NSString)
             context.evaluateScript(LegadoJSSandbox.rhinoCompatibilityShim)
 
             // 8. Inject `jsLib` ONCE

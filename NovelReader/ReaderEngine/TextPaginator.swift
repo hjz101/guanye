@@ -1175,6 +1175,56 @@ enum TextPaginator {
         return [leftRect, rightRect]
     }
 
+    /// Extra vertical lead-in before a chapter title at the top of a column.
+    /// CoreText ignores `paragraphSpacingBefore` on the first paragraph of a `CTFrame`,
+    /// so both pagination and rendering inset the chapter-opening column rect by this offset.
+    nonisolated static func chapterTitleTopOffset(
+        for attributedText: NSAttributedString,
+        at startOffset: Int,
+        config: ReaderTypographyConfig,
+        availableHeight: CGFloat
+    ) -> CGFloat {
+        guard startOffset >= 0, startOffset < attributedText.length else { return 0 }
+        let isKicker = (attributedText.attribute(.novelChapterKickerLine, at: startOffset, effectiveRange: nil) as? Bool) == true
+        let isTitle = (attributedText.attribute(.novelChapterTitleLine, at: startOffset, effectiveRange: nil) as? Bool) == true
+        guard isKicker || isTitle else { return 0 }
+
+        let css = config.resolvedCSS
+        let cssTopMargin: CGFloat
+        let cssTopPadding: CGFloat
+        if isKicker {
+            cssTopMargin = max(0, max(css.chapterKicker.margin.top, css.chapterTitle.margin.top))
+            cssTopPadding = max(0, css.chapterKicker.padding.top)
+        } else {
+            cssTopMargin = max(0, css.chapterTitle.margin.top)
+            cssTopPadding = max(0, css.chapterTitle.padding.top)
+        }
+        let rawOffset = 28 + cssTopMargin + cssTopPadding
+        let maxAllowed = max(0, availableHeight * 0.35)
+        return min(max(0, rawOffset), maxAllowed)
+    }
+
+    nonisolated static func adjustedColumnRect(
+        _ rect: CGRect,
+        for attributedText: NSAttributedString,
+        at startOffset: Int,
+        config: ReaderTypographyConfig
+    ) -> CGRect {
+        let topOffset = chapterTitleTopOffset(
+            for: attributedText,
+            at: startOffset,
+            config: config,
+            availableHeight: rect.height
+        )
+        guard topOffset > 0.5, rect.height - topOffset >= 60 else { return rect }
+        return CGRect(
+            x: rect.minX,
+            y: rect.minY + topOffset,
+            width: rect.width,
+            height: rect.height - topOffset
+        )
+    }
+
     /// Resolves the exact UTF-16 end offset for a laid-out column while keeping the chapter-end glass bar atomic.
     static func resolvedColumnEndOffset(
         in attributedText: NSAttributedString,
@@ -1250,8 +1300,12 @@ enum TextPaginator {
             let spreadStart = currentOffset
             var spreadEnd = spreadStart
 
-            for path in columnPaths {
+            for (colIdx, baseRect) in columns.enumerated() {
                 guard spreadEnd < totalLength else { break }
+                let drawRect = adjustedColumnRect(baseRect, for: attributedText, at: spreadEnd, config: config)
+                let path = drawRect.size == baseRect.size
+                    ? columnPaths[colIdx]
+                    : CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
                 let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: spreadEnd, length: 0), path, nil)
                 guard let colEnd = resolvedColumnEndOffset(in: attributedText, startOffset: spreadEnd, frame: frame) else {
                     if spreadEnd == spreadStart {

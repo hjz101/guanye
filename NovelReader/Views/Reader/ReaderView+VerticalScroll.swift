@@ -51,7 +51,7 @@ extension ReaderView {
                 secondaryInk: cfg.resolvedSecondaryUIColor,
                 paper: cfg.resolvedBackgroundUIColor
             )
-            .padding(.top, max(isHead ? 12 : 24, (isHead ? 16 : 26) + css.chapterTitle.margin.top))
+            .padding(.top, max(24, (isHead ? 28 : 26) + css.chapterTitle.margin.top))
             .padding(.bottom, max(6, css.chapterTitle.margin.bottom - settings.paragraphSpacing))
 
             ForEach(segment.paragraphs) { paragraph in

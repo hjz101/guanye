@@ -299,7 +299,7 @@ struct ChapterTitleVisualSpec: Codable, Hashable, Sendable {
     func compileToCSS() -> String {
         let clampedFontSize = min(max(titleFontSize, 14), 40)
         let clampedLetterSpacing = min(max(letterSpacing, 0), 8)
-        let clampedTop = min(max(topMargin, 0), 80)
+        let clampedTop = min(max(topMargin, 0), 120)
         let clampedBottom = min(max(bottomMargin, 0), 80)
         let clampedThickness = min(max(dividerThickness, 0.5), 6.0)
         let clampedRadius = min(max(cardCornerRadius, 0), 28)
@@ -628,7 +628,7 @@ struct ChapterTitleVisualDesignerSheet: View {
                         .padding(.vertical, 4)
                 }
             }
-            .padding(.top, CGFloat(min(spec.topMargin, 44)))
+            .padding(.top, CGFloat(min(spec.topMargin, 72)))
             .padding(.bottom, CGFloat(min(spec.bottomMargin, 44)))
 
             Text("　　风雪渐紧，江面浮起一层薄雾。远山隐在苍茫墨色之中，唯有船头那盏昏黄风灯轻轻摇曳。")
@@ -655,7 +655,7 @@ struct ChapterTitleVisualDesignerSheet: View {
                     let dy = Double(value.translation.height)
                     let baseTop = dragStartTopMargin ?? spec.topMargin
                     let baseBottom = dragStartBottomMargin ?? spec.bottomMargin
-                    spec.topMargin = min(max((baseTop + dy * 0.45).rounded(), 0), 64)
+                    spec.topMargin = min(max((baseTop + dy * 0.45).rounded(), 0), 120)
                     spec.bottomMargin = min(max((baseBottom + dy * 0.25).rounded(), 4), 64)
                 }
                 .onEnded { _ in
@@ -765,7 +765,7 @@ struct ChapterTitleVisualDesignerSheet: View {
             Divider().opacity(0.25)
 
             sliderRow("上留白", valueText: "\(Int(spec.topMargin)) pt") {
-                Slider(value: $spec.topMargin, in: 0...64, step: 2)
+                Slider(value: $spec.topMargin, in: 0...120, step: 2)
                     .tint(palette.accent)
             }
 

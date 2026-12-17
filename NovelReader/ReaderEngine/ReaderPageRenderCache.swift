@@ -337,7 +337,13 @@ final class ReaderPageRenderCache {
             if idx > 0 && offset >= totalLength {
                 break
             }
-            let path = CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil)
+            let drawRect = TextPaginator.adjustedColumnRect(
+                rect,
+                for: attributedText,
+                at: offset,
+                config: config
+            )
+            let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
             let rawFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
             let rawVisible = CTFrameGetVisibleStringRange(rawFrame)
             let finalFrame: CTFrame
@@ -358,7 +364,7 @@ final class ReaderPageRenderCache {
                 finalFrame = rawFrame
                 nextOffset = min(totalLength, offset + max(0, rawVisible.length))
             }
-            renderedColumns.append(RenderedPageColumn(ctFrame: finalFrame, drawRect: rect))
+            renderedColumns.append(RenderedPageColumn(ctFrame: finalFrame, drawRect: drawRect))
             offset = nextOffset
         }
         let visibleLength = offset

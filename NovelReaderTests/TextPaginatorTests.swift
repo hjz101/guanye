@@ -396,4 +396,70 @@ final class TextPaginatorTests: XCTestCase {
             )
         }
     }
+
+    func testChapterTitleTopOffsetAppliesOnlyOnChapterOpeningPageAndHonorsCSSMarginTop() {
+        let longBody = (1...20).map { "第\($0)段：秋末初冬，一则秋后马肥粮足，二则凛冬未至，所以素来是用兵之时。" }.joined(separator: "\n")
+        let viewport = CGSize(width: 390, height: 750)
+
+        let defaultConfig = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 44,
+            theme: .paper,
+            chapterTitleStyle: ChapterTitleThemeConfig(topSpacing: 8, bottomSpacing: 20)
+        )
+        let customCSSConfig = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 44,
+            theme: .paper,
+            chapterTitleStyle: ChapterTitleThemeConfig(topSpacing: 8, bottomSpacing: 20),
+            chapterTitleCSS: ".chapter-title { margin-top: 48px; padding-top: 10px; }"
+        )
+
+        let baseRect = TextPaginator.textRenderRect(in: viewport, config: defaultConfig)
+        let defaultAttr = TextPaginator.buildAttributedChapter(title: "第五十八章 表决（2合1）", content: longBody, config: defaultConfig)
+        let defaultSlices = TextPaginator.paginate(attributedText: defaultAttr, pageSize: viewport, config: defaultConfig)
+        XCTAssertGreaterThan(defaultSlices.count, 1)
+
+        let page0Rect = TextPaginator.adjustedColumnRect(baseRect, for: defaultAttr, at: 0, config: defaultConfig)
+        let page1Attr = TextPaginator.pageAttributedSubstring(from: defaultAttr, range: defaultSlices[1].range)
+        let page1Rect = TextPaginator.adjustedColumnRect(baseRect, for: page1Attr, at: 0, config: defaultConfig)
+
+        XCTAssertEqual(page0Rect.minY - baseRect.minY, 36, accuracy: 0.5, "Default chapter title should shift down by 28pt lead-in + 8pt topSpacing")
+        XCTAssertEqual(page1Rect.minY, baseRect.minY, accuracy: 0.01, "Body continuation page must keep normal top inset")
+
+        let cssAttr = TextPaginator.buildAttributedChapter(title: "第五十八章 表决（2合1）", content: longBody, config: customCSSConfig)
+        let cssPage0Rect = TextPaginator.adjustedColumnRect(baseRect, for: cssAttr, at: 0, config: customCSSConfig)
+        XCTAssertEqual(cssPage0Rect.minY - baseRect.minY, 86, accuracy: 0.5, "CSS margin-top + padding-top must shift chapter title down in CoreText")
+
+        let cssSlices = TextPaginator.paginate(attributedText: cssAttr, pageSize: viewport, config: customCSSConfig)
+        let cssPage0Attr = TextPaginator.pageAttributedSubstring(from: cssAttr, range: cssSlices[0].range)
+        let backdrop = UIGraphicsImageRenderer(size: viewport).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: viewport))
+        }
+        let rendered = ReaderPageRenderCache.renderOpaquePage(
+            backdropImage: backdrop,
+            attributedText: cssPage0Attr,
+            config: customCSSConfig,
+            size: viewport,
+            scale: 2,
+            safeTop: 0,
+            safeBottom: 0,
+            highlightedParagraphIndex: nil,
+            paragraphHighlights: [:],
+            ttsSpokenParagraphIndex: nil
+        )
+        XCTAssertEqual(rendered.visibleLength, cssSlices[0].range.length)
+        XCTAssertEqual(rendered.columns.first?.drawRect.minY ?? 0, cssPage0Rect.minY, accuracy: 0.5)
+    }
 }

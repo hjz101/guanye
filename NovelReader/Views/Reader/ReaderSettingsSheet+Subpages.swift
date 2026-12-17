@@ -680,7 +680,7 @@ extension ReaderSettingsSheet {
                         compactGridStepperCell(title: "上边距") {
                             CapsuleNumericStepper(
                                 value: $settings.topMargin,
-                                range: 0...60,
+                                range: 0...100,
                                 step: 2,
                                 unit: "pt",
                                 palette: palette,

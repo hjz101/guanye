@@ -897,7 +897,7 @@ final class ReaderSettingsStore {
         let pack = readerActivePack
         let isPaperDark = effectiveIsDark
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
-        let topInset = CGFloat(min(max(36 + resolvedTopMargin, 36), 110))
+        let topInset = CGFloat(min(max(36 + resolvedTopMargin, 36), 150))
         let bottomInset = CGFloat(min(max(28 + resolvedBottomMargin, 28), 104))
         let resolvedLetterSpacing = CGFloat(resolvedLetterSpacingVal)
         let eInkPaper = isEInkHighContrastPaperActive
@@ -988,7 +988,7 @@ final class ReaderSettingsStore {
         paragraphSpacing = min(max(preset.paragraphSpacing, 4), 32)
         leftMargin = min(max(preset.resolvedLeftMargin, 8), 60)
         rightMargin = min(max(preset.resolvedRightMargin, 8), 60)
-        topMargin = min(max(preset.verticalMarginTop, 0), 60)
+        topMargin = min(max(preset.verticalMarginTop, 0), 100)
         bottomMargin = min(max(preset.verticalMarginBottom, 0), 60)
         letterSpacing = min(max(preset.letterSpacing, -1), 6)
         firstLineIndentEnabled = preset.firstLineIndentEnabled

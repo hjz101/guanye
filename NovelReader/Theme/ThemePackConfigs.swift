@@ -1273,7 +1273,7 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
         sizeDelta = clampedThemeDouble(c, key: .sizeDelta, fallback: 4, min: -20, max: 40)
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
         decoration = decodeLenientEnum(ChapterTitleDecoration.self, c, key: .decoration, fallback: .none)
-        topSpacing = clampedThemeDouble(c, key: .topSpacing, fallback: 4, max: 100)
+        topSpacing = clampedThemeDouble(c, key: .topSpacing, fallback: 4, max: 120)
         bottomSpacing = clampedThemeDouble(c, key: .bottomSpacing, fallback: 18, max: 100)
         splitChapterNumber = try c.decodeIfPresent(Bool.self, forKey: .splitChapterNumber) ?? false
         fontFamily = try? c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily)

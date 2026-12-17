@@ -385,139 +385,6 @@ extension ReaderView {
             )
         }
 
-        let applyParagraphDecoration: (AnyView) -> AnyView = { base in
-            AnyView(
-                base
-                .onScrollVisibilityChange(threshold: 1) { visible in
-                    guard visible, !vm.isPrivacyLocked else { return }
-                    if segment.chapterIndex != vm.currentChapterIndex {
-                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                    }
-                    if isHeadSegment, vm.renderToken == renderToken {
-                        vm.markAIParagraphVisible(idx, text: para)
-                    }
-                }
-                .onScrollVisibilityChange(threshold: 0.01) { visible in
-                    guard !vm.isPrivacyLocked else { return }
-                    if visible && segment.chapterIndex != vm.currentChapterIndex {
-                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                    }
-                    guard isHeadSegment,
-                          let firstVisible = verticalParagraphVisibility.update(
-                            paragraphIndex: idx, isVisible: visible,
-                            renderToken: renderToken, currentRenderToken: vm.renderToken
-                          ), vm.pendingVerticalScrollAnchor == nil else { return }
-                    vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
-                }
-                .onDisappear {
-                    guard isHeadSegment else { return }
-                    if let firstVisible = verticalParagraphVisibility.update(
-                        paragraphIndex: idx, isVisible: false,
-                        renderToken: renderToken, currentRenderToken: vm.renderToken
-                    ), vm.pendingVerticalScrollAnchor == nil {
-                        vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
-                    }
-                }
-                .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
-                .padding(.trailing, hasTint ? 6 : 0)
-                .padding(.vertical, hasTint ? 3 : 0)
-                .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(alignment: .leading) {
-                    if showTTSLeftBar {
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(ttsAccent.opacity(0.88))
-                            .frame(width: 3)
-                            .padding(.vertical, 2)
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    if showTTSUnderline {
-                        Rectangle()
-                            .fill(ttsAccent.opacity(0.82))
-                            .frame(height: 1.8)
-                            .padding(.horizontal, 2)
-                    } else if let userHiColor {
-                        Rectangle()
-                            .fill(userHiColor.opacity(0.68))
-                            .frame(height: 1.4)
-                            .padding(.horizontal, 4)
-                    }
-                }
-                .contextMenu {
-                    Button {
-                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                        startTTSForCurrentChapter(vm: vm, startingAt: idx + (segment.title.isEmpty ? 0 : 1))
-                        showQuickToast("已开始本页高亮跟读")
-                    } label: {
-                        Label("本页高亮跟读", systemImage: "waveform")
-                    }
-                    Button {
-                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                        startTTSForCurrentChapter(vm: vm, startingAt: idx + (segment.title.isEmpty ? 0 : 1))
-                        showAudioPlayer = true
-                    } label: {
-                        Label("打开听书播放器", systemImage: "headphones")
-                    }
-                    Button {
-                        openCharacterQuickLookup(for: para, vm: vm)
-                    } label: {
-                        Label("速查本段人物", systemImage: "person.text.rectangle")
-                    }
-                    Menu("多色划线高亮") {
-                        ForEach(HighlightInkColor.allCases) { ink in
-                            Button(ink.displayName) {
-                                vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                                vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
-                                showQuickToast("已更新「\(ink.displayName)」划线")
-                            }
-                        }
-                    }
-                    Button {
-                        vocabularySeedTerm = String(para.prefix(40))
-                        vocabularySeedContext = para
-                        showVocabularySheet = true
-                    } label: {
-                        Label("翻译并收入生词本", systemImage: "character.book.closed")
-                    }
-                    Button {
-                        quoteCardParagraph = SelectedParagraph(index: idx, text: para)
-                    } label: {
-                        Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
-                    }
-                    Button {
-                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                        activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
-                    } label: {
-                        Label("写段评 / 查看批注", systemImage: "text.bubble")
-                    }
-                    Button {
-                        UIPasteboard.general.string = para
-                        showQuickToast("已复制该段正文")
-                    } label: {
-                        Label("复制本段", systemImage: "doc.on.doc")
-                    }
-                    Button {
-                        vm.addQuickReplaceRule(for: para)
-                        showQuickToast("已加入正文净化规则")
-                    } label: {
-                        Label("一键净化此句", systemImage: "wand.and.stars")
-                    }
-                }
-            )
-        }
-
-        let makeParagraphText: () -> AnyView = {
-            applyParagraphDecoration(
-                AnyView(
-                    Text(paragraph.styledText)
-                        .font(bodyFont)
-                        .tracking(cfg.letterSpacing)
-                        .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
-                        .foregroundStyle(settings.effectiveTextColor)
-                )
-            )
-        }
-
         VStack(alignment: .leading, spacing: 6) {
             Group {
                 switch paragraph.immersiveBlock {
@@ -531,7 +398,20 @@ extension ReaderView {
                             tintHex: cfg.dialogueColorHex,
                             isDark: settings.effectiveIsDark
                         ) {
-                            makeParagraphText()
+                            styledVerticalParagraphText(
+                                paragraph: paragraph,
+                                segment: segment,
+                                isHeadSegment: isHeadSegment,
+                                vm: vm,
+                                cfg: cfg,
+                                bodyFont: bodyFont,
+                                showTTSLeftBar: showTTSLeftBar,
+                                hasTint: hasTint,
+                                bgFill: bgFill,
+                                ttsAccent: ttsAccent,
+                                showTTSUnderline: showTTSUnderline,
+                                userHiColor: userHiColor
+                            )
                         }
                         if bubbleSide == .left, let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -597,7 +477,7 @@ extension ReaderView {
                             vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                         }
                         guard isHeadSegment,
-                              let firstVisible = verticalParagraphVisibility.update(
+                              let firstVisible = verticalParagraphVisibilityBox.value.update(
                                 paragraphIndex: idx, isVisible: visible,
                                 renderToken: renderToken, currentRenderToken: vm.renderToken
                               ), vm.pendingVerticalScrollAnchor == nil else { return }
@@ -605,7 +485,7 @@ extension ReaderView {
                     }
                     .onDisappear {
                         guard isHeadSegment else { return }
-                        if let firstVisible = verticalParagraphVisibility.update(
+                        if let firstVisible = verticalParagraphVisibilityBox.value.update(
                             paragraphIndex: idx, isVisible: false,
                             renderToken: renderToken, currentRenderToken: vm.renderToken
                         ), vm.pendingVerticalScrollAnchor == nil {
@@ -615,7 +495,20 @@ extension ReaderView {
                 case .thoughtBubble:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderThoughtGlassBubbleView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                            makeParagraphText()
+                            styledVerticalParagraphText(
+                                paragraph: paragraph,
+                                segment: segment,
+                                isHeadSegment: isHeadSegment,
+                                vm: vm,
+                                cfg: cfg,
+                                bodyFont: bodyFont,
+                                showTTSLeftBar: showTTSLeftBar,
+                                hasTint: hasTint,
+                                bgFill: bgFill,
+                                ttsAccent: ttsAccent,
+                                showTTSUnderline: showTTSUnderline,
+                                userHiColor: userHiColor
+                            )
                         }
                         if let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -624,7 +517,20 @@ extension ReaderView {
                 case .systemHUDCard:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderSystemHUDGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                            makeParagraphText()
+                            styledVerticalParagraphText(
+                                paragraph: paragraph,
+                                segment: segment,
+                                isHeadSegment: isHeadSegment,
+                                vm: vm,
+                                cfg: cfg,
+                                bodyFont: bodyFont,
+                                showTTSLeftBar: showTTSLeftBar,
+                                hasTint: hasTint,
+                                bgFill: bgFill,
+                                ttsAccent: ttsAccent,
+                                showTTSUnderline: showTTSUnderline,
+                                userHiColor: userHiColor
+                            )
                         }
                         if let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -633,7 +539,20 @@ extension ReaderView {
                 case .letterCard:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderLetterGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                            makeParagraphText()
+                            styledVerticalParagraphText(
+                                paragraph: paragraph,
+                                segment: segment,
+                                isHeadSegment: isHeadSegment,
+                                vm: vm,
+                                cfg: cfg,
+                                bodyFont: bodyFont,
+                                showTTSLeftBar: showTTSLeftBar,
+                                hasTint: hasTint,
+                                bgFill: bgFill,
+                                ttsAccent: ttsAccent,
+                                showTTSUnderline: showTTSUnderline,
+                                userHiColor: userHiColor
+                            )
                         }
                         if let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -641,7 +560,20 @@ extension ReaderView {
                     }
                 case .poetryCard:
                     ReaderPoetryGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                        makeParagraphText()
+                        styledVerticalParagraphText(
+                            paragraph: paragraph,
+                            segment: segment,
+                            isHeadSegment: isHeadSegment,
+                            vm: vm,
+                            cfg: cfg,
+                            bodyFont: bodyFont,
+                            showTTSLeftBar: showTTSLeftBar,
+                            hasTint: hasTint,
+                            bgFill: bgFill,
+                            ttsAccent: ttsAccent,
+                            showTTSUnderline: showTTSUnderline,
+                            userHiColor: userHiColor
+                        )
                     }
                 case .sceneTransition(let label):
                     ReaderSceneTransitionPillView(
@@ -651,26 +583,37 @@ extension ReaderView {
                         inkColor: settings.effectiveTextColor
                     )
                 case nil:
-                    applyParagraphDecoration(
-                        AnyView(
-                            VerticalInlineBubbleParagraphView(
-                                styledText: paragraph.styledText,
-                                bodyFont: bodyFont,
-                                baseUIFont: baseUIFont,
-                                lineSpacing: settings.lineSpacing,
-                                letterSpacing: cfg.letterSpacing,
-                                textColor: settings.effectiveTextColor,
-                                bubbleRender: inlineBubbleRender,
-                                onTapBubble: activeInlineAnchor.map { active in
-                                    {
-                                        vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                                        activeCommentSelection = vm.commentSelection(for: active)
-                                    }
-                                },
-                                onTapBody: { toggleOrDismissHUD() }
-                            )
+                    decoratedVerticalParagraph(
+                        idx: idx,
+                        renderToken: renderToken,
+                        para: para,
+                        segment: segment,
+                        isHeadSegment: isHeadSegment,
+                        vm: vm,
+                        showTTSLeftBar: showTTSLeftBar,
+                        hasTint: hasTint,
+                        bgFill: bgFill,
+                        ttsAccent: ttsAccent,
+                        showTTSUnderline: showTTSUnderline,
+                        userHiColor: userHiColor
+                    ) {
+                        VerticalInlineBubbleParagraphView(
+                            styledText: paragraph.styledText,
+                            bodyFont: bodyFont,
+                            baseUIFont: baseUIFont,
+                            lineSpacing: settings.lineSpacing,
+                            letterSpacing: cfg.letterSpacing,
+                            textColor: settings.effectiveTextColor,
+                            bubbleRender: inlineBubbleRender,
+                            onTapBubble: activeInlineAnchor.map { active in
+                                {
+                                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                                    activeCommentSelection = vm.commentSelection(for: active)
+                                }
+                            },
+                            onTapBody: { toggleOrDismissHUD() }
                         )
-                    )
+                    }
                 }
             }
             .modifier(ReaderHotParagraphGlowBarModifier(intensity: hotGlowIntensity, accent: palette.accent, isDark: settings.effectiveIsDark))
@@ -697,6 +640,177 @@ extension ReaderView {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func styledVerticalParagraphText(
+        paragraph: ReaderParagraphStyler.Paragraph,
+        segment: ReaderViewModel.VerticalScrollChapterSegment,
+        isHeadSegment: Bool,
+        vm: ReaderViewModel,
+        cfg: ReaderTypographyConfig,
+        bodyFont: Font,
+        showTTSLeftBar: Bool,
+        hasTint: Bool,
+        bgFill: Color,
+        ttsAccent: Color,
+        showTTSUnderline: Bool,
+        userHiColor: Color?
+    ) -> some View {
+        decoratedVerticalParagraph(
+            idx: paragraph.id,
+            renderToken: segment.renderToken,
+            para: paragraph.rawText,
+            segment: segment,
+            isHeadSegment: isHeadSegment,
+            vm: vm,
+            showTTSLeftBar: showTTSLeftBar,
+            hasTint: hasTint,
+            bgFill: bgFill,
+            ttsAccent: ttsAccent,
+            showTTSUnderline: showTTSUnderline,
+            userHiColor: userHiColor
+        ) {
+            Text(paragraph.styledText)
+                .font(bodyFont)
+                .tracking(cfg.letterSpacing)
+                .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+                .foregroundStyle(settings.effectiveTextColor)
+        }
+    }
+
+    @ViewBuilder
+    private func decoratedVerticalParagraph<Content: View>(
+        idx: Int,
+        renderToken: UUID,
+        para: String,
+        segment: ReaderViewModel.VerticalScrollChapterSegment,
+        isHeadSegment: Bool,
+        vm: ReaderViewModel,
+        showTTSLeftBar: Bool,
+        hasTint: Bool,
+        bgFill: Color,
+        ttsAccent: Color,
+        showTTSUnderline: Bool,
+        userHiColor: Color?,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .onScrollVisibilityChange(threshold: 1) { visible in
+                guard visible, !vm.isPrivacyLocked else { return }
+                if segment.chapterIndex != vm.currentChapterIndex {
+                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                }
+                if isHeadSegment, vm.renderToken == renderToken {
+                    vm.markAIParagraphVisible(idx, text: para)
+                }
+            }
+            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                guard !vm.isPrivacyLocked else { return }
+                if visible && segment.chapterIndex != vm.currentChapterIndex {
+                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                }
+                guard isHeadSegment,
+                      let firstVisible = verticalParagraphVisibilityBox.value.update(
+                        paragraphIndex: idx, isVisible: visible,
+                        renderToken: renderToken, currentRenderToken: vm.renderToken
+                      ), vm.pendingVerticalScrollAnchor == nil else { return }
+                vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+            }
+            .onDisappear {
+                guard isHeadSegment else { return }
+                if let firstVisible = verticalParagraphVisibilityBox.value.update(
+                    paragraphIndex: idx, isVisible: false,
+                    renderToken: renderToken, currentRenderToken: vm.renderToken
+                ), vm.pendingVerticalScrollAnchor == nil {
+                    vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                }
+            }
+            .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
+            .padding(.trailing, hasTint ? 6 : 0)
+            .padding(.vertical, hasTint ? 3 : 0)
+            .background(bgFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(alignment: .leading) {
+                if showTTSLeftBar {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(ttsAccent.opacity(0.88))
+                        .frame(width: 3)
+                        .padding(.vertical, 2)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if showTTSUnderline {
+                    Rectangle()
+                        .fill(ttsAccent.opacity(0.82))
+                        .frame(height: 1.8)
+                        .padding(.horizontal, 2)
+                } else if let userHiColor {
+                    Rectangle()
+                        .fill(userHiColor.opacity(0.68))
+                        .frame(height: 1.4)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .contextMenu {
+                Button {
+                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                    startTTSForCurrentChapter(vm: vm, startingAt: idx + (segment.title.isEmpty ? 0 : 1))
+                    showQuickToast("已开始本页高亮跟读")
+                } label: {
+                    Label("本页高亮跟读", systemImage: "waveform")
+                }
+                Button {
+                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                    startTTSForCurrentChapter(vm: vm, startingAt: idx + (segment.title.isEmpty ? 0 : 1))
+                    showAudioPlayer = true
+                } label: {
+                    Label("打开听书播放器", systemImage: "headphones")
+                }
+                Button {
+                    openCharacterQuickLookup(for: para, vm: vm)
+                } label: {
+                    Label("速查本段人物", systemImage: "person.text.rectangle")
+                }
+                Menu("多色划线高亮") {
+                    ForEach(HighlightInkColor.allCases) { ink in
+                        Button(ink.displayName) {
+                            vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                            vm.toggleHighlight(paragraphIndex: idx, paragraphText: para, color: ink)
+                            showQuickToast("已更新「\(ink.displayName)」划线")
+                        }
+                    }
+                }
+                Button {
+                    vocabularySeedTerm = String(para.prefix(40))
+                    vocabularySeedContext = para
+                    showVocabularySheet = true
+                } label: {
+                    Label("翻译并收入生词本", systemImage: "character.book.closed")
+                }
+                Button {
+                    quoteCardParagraph = SelectedParagraph(index: idx, text: para)
+                } label: {
+                    Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                }
+                Button {
+                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
+                    activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
+                } label: {
+                    Label("写段评 / 查看批注", systemImage: "text.bubble")
+                }
+                Button {
+                    UIPasteboard.general.string = para
+                    showQuickToast("已复制该段正文")
+                } label: {
+                    Label("复制本段", systemImage: "doc.on.doc")
+                }
+                Button {
+                    vm.addQuickReplaceRule(for: para)
+                    showQuickToast("已加入正文净化规则")
+                } label: {
+                    Label("一键净化此句", systemImage: "wand.and.stars")
+                }
+            }
     }
 
     private func verticalCommentBubbleButton(

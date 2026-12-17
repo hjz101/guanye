@@ -68,8 +68,9 @@ extension BookshelfView {
         .studyCard(palette, cornerRadius: 16)
     }
 
-    private func shelfSectionHeader(displayedCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func shelfSectionHeader(snapshot: ShelfDerivedSnapshot) -> some View {
+        let displayedCount = snapshot.displayedBooks.count
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(searchText.isEmpty ? "全部藏书" : "搜索结果（\(displayedCount)）")
                     .font(.bookSerif(size: 17, weight: .semibold))
@@ -161,7 +162,7 @@ extension BookshelfView {
                 HStack(spacing: 8) {
                     ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
                         let isAllChoice = (choice == nil)
-                        let count = mediaCount(for: choice)
+                        let count = snapshot.mediaCount(for: choice)
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                                 selectedMediaFilter = choice
@@ -263,13 +264,14 @@ extension BookshelfView {
 
     // MARK: - Wooden Bookshelf Ledges (3 books per plank)
 
-    func woodenShelfGrid(books list: [Book]) -> some View {
+    func woodenShelfGrid(snapshot: ShelfDerivedSnapshot) -> some View {
+        let list = snapshot.displayedBooks
         let chunked = stride(from: 0, to: list.count, by: 3).map { start in
             Array(list[start..<min(start + 3, list.count)])
         }
 
         return LazyVStack(alignment: .leading, spacing: 14) {
-            shelfSectionHeader(displayedCount: list.count)
+            shelfSectionHeader(snapshot: snapshot)
 
             if chunked.isEmpty {
                 emptyFilteredShelfView
@@ -318,9 +320,10 @@ extension BookshelfView {
         }
     }
 
-    func timelineFilmstripSection(books list: [Book]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
-            shelfSectionHeader(displayedCount: list.count)
+    func timelineFilmstripSection(snapshot: ShelfDerivedSnapshot) -> some View {
+        let list = snapshot.displayedBooks
+        return LazyVStack(alignment: .leading, spacing: 14) {
+            shelfSectionHeader(snapshot: snapshot)
 
             if list.isEmpty {
                 emptyFilteredShelfView
@@ -339,9 +342,10 @@ extension BookshelfView {
         }
     }
 
-    func linenListSection(books list: [Book]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
-            shelfSectionHeader(displayedCount: list.count)
+    func linenListSection(snapshot: ShelfDerivedSnapshot) -> some View {
+        let list = snapshot.displayedBooks
+        return LazyVStack(alignment: .leading, spacing: 12) {
+            shelfSectionHeader(snapshot: snapshot)
 
             if list.isEmpty {
                 emptyFilteredShelfView

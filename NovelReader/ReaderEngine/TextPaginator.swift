@@ -487,9 +487,18 @@ enum TextPaginator {
         bodyParagraph.alignment = config.textAlignment.nsTextAlignment
         bodyParagraph.lineBreakMode = .byWordWrapping
 
+        let bodyInk = inkColor
+        let thoughtFont = config.resolvedUIFont(size: max(13, config.fontSize * 0.95), weight: .regular)
+        let thoughtInk = bodyInk.withAlphaComponent(0.84)
+        let systemFont = UIFont.monospacedDigitSystemFont(ofSize: max(13, config.fontSize * 0.90), weight: .medium)
+        let poetryFont = config.resolvedUIFont(size: max(13, config.fontSize * 0.96), weight: .medium)
+        let poetryInk = bodyInk.withAlphaComponent(0.92)
+        let transitionFont = UIFont.systemFont(ofSize: max(11.5, config.fontSize * 0.74), weight: .semibold)
+        let transitionInk = bodyInk.withAlphaComponent(0.72)
+
         var bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
-            .foregroundColor: config.resolvedTextUIColor,
+            .font: baseBodyFont,
+            .foregroundColor: bodyInk,
             .paragraphStyle: bodyParagraph
         ]
         if abs(config.letterSpacing) > 0.01 {
@@ -588,20 +597,20 @@ enum TextPaginator {
             let blockInk: UIColor
             switch immersiveBlock {
             case .thoughtBubble:
-                blockFont = config.resolvedUIFont(size: max(13, config.fontSize * 0.95), weight: .regular)
-                blockInk = config.resolvedTextUIColor.withAlphaComponent(0.84)
+                blockFont = thoughtFont
+                blockInk = thoughtInk
             case .systemHUDCard:
-                blockFont = UIFont.monospacedDigitSystemFont(ofSize: max(13, config.fontSize * 0.90), weight: .medium)
-                blockInk = config.resolvedTextUIColor
+                blockFont = systemFont
+                blockInk = bodyInk
             case .poetryCard:
-                blockFont = config.resolvedUIFont(size: max(13, config.fontSize * 0.96), weight: .medium)
-                blockInk = config.resolvedTextUIColor.withAlphaComponent(0.92)
+                blockFont = poetryFont
+                blockInk = poetryInk
             case .sceneTransition:
-                blockFont = UIFont.systemFont(ofSize: max(11.5, config.fontSize * 0.74), weight: .semibold)
-                blockInk = config.resolvedTextUIColor.withAlphaComponent(0.72)
+                blockFont = transitionFont
+                blockInk = transitionInk
             case .dialogueBubble, .mixedDialogue, .letterCard, nil:
-                blockFont = config.resolvedUIFont(size: config.fontSize, weight: .regular)
-                blockInk = config.resolvedTextUIColor
+                blockFont = baseBodyFont
+                blockInk = bodyInk
             }
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: blockFont,
@@ -656,8 +665,8 @@ enum TextPaginator {
         ) -> (lastStyle: NSMutableParagraphStyle, lastNewlineAttrs: [NSAttributedString.Key: Any]) {
             var lastStyle = bodyParagraph
             var lastAttrs: [NSAttributedString.Key: Any] = [
-                .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
-                .foregroundColor: config.resolvedTextUIColor,
+                .font: baseBodyFont,
+                .foregroundColor: bodyInk,
                 .paragraphStyle: bodyParagraph,
                 .novelParagraphIndex: index
             ]
@@ -682,8 +691,8 @@ enum TextPaginator {
                     ))
                     lastStyle = bStyle
                     lastAttrs = [
-                        .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
-                        .foregroundColor: config.resolvedTextUIColor,
+                        .font: baseBodyFont,
+                        .foregroundColor: bodyInk,
                         .paragraphStyle: bStyle,
                         .novelParagraphIndex: index,
                         .novelDialogueBubbleSide: side.rawValue,
@@ -704,8 +713,8 @@ enum TextPaginator {
                     ))
                     lastStyle = nStyle
                     lastAttrs = [
-                        .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
-                        .foregroundColor: config.resolvedTextUIColor,
+                        .font: baseBodyFont,
+                        .foregroundColor: bodyInk,
                         .paragraphStyle: nStyle,
                         .novelParagraphIndex: index
                     ]
@@ -854,8 +863,8 @@ enum TextPaginator {
                 }
 
                 var attrs: [NSAttributedString.Key: Any] = [
-                    .font: config.resolvedUIFont(size: config.fontSize, weight: .regular),
-                    .foregroundColor: config.resolvedTextUIColor,
+                    .font: baseBodyFont,
+                    .foregroundColor: bodyInk,
                     .paragraphStyle: paraStyle,
                     .novelParagraphIndex: idx
                 ]
@@ -1355,11 +1364,12 @@ enum TextPaginator {
         }
     }
 
+    private static let dialogueTrimCharacterSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{3000}"))
+
     /// Detects whether a paragraph is a standalone quoted dialogue turn (e.g. `“……”`, `「……」`, `『……』`).
     /// Rejects mixed narration+dialogue paragraphs like `“你好，”他说，“再见。”` so prose stays full-width.
     static func standaloneDialogueText(from paragraph: String, stripQuotes: Bool) -> String? {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{3000}"))
-        let trimmed = paragraph.trimmingCharacters(in: trimSet)
+        let trimmed = paragraph.trimmingCharacters(in: dialogueTrimCharacterSet)
         guard trimmed.count >= 3 else { return nil }
         let pairs: [(Character, Character)] = [("“", "”"), ("「", "」"), ("『", "』"), ("\"", "\"")]
         guard let first = trimmed.first, let last = trimmed.last,
@@ -1372,7 +1382,7 @@ enum TextPaginator {
         let inner = String(trimmed[innerStart..<innerEnd])
         // Ensure no premature closing quote inside (which indicates narrative text between two quotes).
         if inner.contains(last) { return nil }
-        let cleanedInner = inner.trimmingCharacters(in: trimSet)
+        let cleanedInner = inner.trimmingCharacters(in: dialogueTrimCharacterSet)
         guard !cleanedInner.isEmpty else { return nil }
         return stripQuotes ? cleanedInner : trimmed
     }

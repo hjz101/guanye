@@ -363,6 +363,59 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertEqual(f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id), order)
     }
 
+    func testUnreadProgressAndRecalculateConsistencyWithAndWithoutOrderedChapters() throws {
+        let f = try Fixture(count: 2)
+        let bookA = f.books[0]
+        let bookB = f.books[1]
+        for index in 3..<8 {
+            f.context.insert(Chapter(index: index, title: "第\(index + 1)章", book: bookA))
+            f.context.insert(Chapter(index: index, title: "第\(index + 1)章", book: bookB))
+        }
+        bookA.totalChapters = 8
+        bookB.totalChapters = 8
+        try f.context.save()
+
+        let orderedA = bookA.sortedChapters
+
+        // 1. Without lastFinishedChapterIndex: fallback uses currentChapterIndex.
+        bookA.currentChapterIndex = 2
+        bookB.currentChapterIndex = 2
+        bookA.lastFinishedChapterIndex = nil
+        bookB.lastFinishedChapterIndex = nil
+        bookA.recalculateUnreadChapters(orderedChapters: orderedA)
+        bookB.recalculateUnreadChapters()
+        XCTAssertEqual(bookA.unreadUpdateCount, 6)
+        XCTAssertEqual(bookA.unreadUpdateCount, bookB.unreadUpdateCount)
+
+        // 2. Partial read via updateUnreadProgress with and without orderedChapters.
+        bookA.updateUnreadProgress(position: 3, finishedChapter: false, orderedChapters: orderedA)
+        bookB.updateUnreadProgress(position: 3, finishedChapter: false)
+        XCTAssertEqual(bookA.lastFinishedChapterIndex, 2)
+        XCTAssertEqual(bookA.lastFinishedChapterIndex, bookB.lastFinishedChapterIndex)
+        XCTAssertEqual(bookA.unreadUpdateCount, 5)
+        XCTAssertEqual(bookA.unreadUpdateCount, bookB.unreadUpdateCount)
+
+        // 3. Finishing a chapter advances watermark and O(N) non-sorting recalculate matches sorted path.
+        bookA.updateUnreadProgress(position: 5, finishedChapter: true, orderedChapters: orderedA)
+        bookB.updateUnreadProgress(position: 5, finishedChapter: true)
+        XCTAssertEqual(bookA.lastFinishedChapterIndex, 5)
+        XCTAssertEqual(bookA.unreadUpdateCount, 2)
+        XCTAssertEqual(bookA.unreadUpdateCount, bookB.unreadUpdateCount)
+
+        // 4. Re-reading an earlier chapter never regresses watermark or unread count.
+        bookA.updateUnreadProgress(position: 1, finishedChapter: true, orderedChapters: orderedA)
+        bookB.updateUnreadProgress(position: 1, finishedChapter: true)
+        XCTAssertEqual(bookA.lastFinishedChapterIndex, 5)
+        XCTAssertEqual(bookA.unreadUpdateCount, 2)
+        XCTAssertEqual(bookA.unreadUpdateCount, bookB.unreadUpdateCount)
+
+        // 5. Recalculating with lastFinishedChapterIndex != nil produces identical result with or without orderedChapters.
+        bookA.recalculateUnreadChapters(orderedChapters: orderedA)
+        bookB.recalculateUnreadChapters()
+        XCTAssertEqual(bookA.unreadUpdateCount, 2)
+        XCTAssertEqual(bookA.unreadUpdateCount, bookB.unreadUpdateCount)
+    }
+
     private static let api = CustomAPISettingsSnapshot(baseURL: "https://example.invalid", bearerToken: "", isEnabled: true)
     private static func directory(_ count: Int) -> [ChapterMeta] {
         (0..<count).map { ChapterMeta(index: $0, title: "第\($0 + 1)章", url: "https://example.invalid/\($0)") }

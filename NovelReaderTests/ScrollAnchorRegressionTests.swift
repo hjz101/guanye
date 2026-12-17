@@ -117,6 +117,63 @@ final class ScrollAnchorRegressionTests: XCTestCase {
         XCTAssertGreaterThan(fixture.book.currentCharOffset, 0, "Leaving or backgrounding must save the scrolled reading anchor")
     }
 
+    func testCleanedParagraphsAndParagraphPageMapCacheHitAndInvalidation() async throws {
+        let ch0Body = (0..<40).map { "第一章第\($0)段，灯火照见纸页，风过长安城。" }.joined(separator: "\n")
+        let ch1Body = (0..<35).map { "第二章第\($0)段，雨打青石巷，书声渐远。" }.joined(separator: "\n")
+        let fixture = try AuditScrollReaderFixture(body: ch0Body)
+        defer { fixture.cleanup() }
+
+        let chapter1 = Chapter(index: 1, title: "第二章 缓存失效验证", cachedContent: ch1Body, book: fixture.book)
+        fixture.context.insert(chapter1)
+        fixture.book.chapters.append(chapter1)
+        fixture.book.totalChapters = 2
+        try fixture.context.save()
+
+        let vm = ReaderViewModel(
+            book: fixture.book,
+            modelContext: fixture.context,
+            settings: fixture.settings,
+            chapterResolver: { chapter in
+                ParsedStructuredChapter(
+                    plainText: chapter.index == 0 ? ch0Body : ch1Body,
+                    comments: .empty
+                )
+            }
+        )
+        defer { vm.setPrivacyLocked(true) }
+
+        await vm.loadChapter(at: 0)
+        let firstCleaned = vm.cleanedParagraphs
+        XCTAssertEqual(firstCleaned.count, 40)
+        XCTAssertEqual(firstCleaned.first, "第一章第0段，灯火照见纸页，风过长安城。")
+        // Repeated access hits cache and returns identical paragraphs.
+        XCTAssertEqual(vm.cleanedParagraphs, firstCleaned)
+
+        // Verify cached pageIndex(containingParagraph:) matches direct scan across all paragraphs.
+        XCTAssertGreaterThan(vm.pageSlices.count, 1)
+        let pageForFirst = try XCTUnwrap(vm.pageIndex(containingParagraph: 0))
+        let pageForLast = try XCTUnwrap(vm.pageIndex(containingParagraph: 39))
+        XCTAssertEqual(pageForFirst, 0)
+        XCTAssertGreaterThanOrEqual(pageForLast, pageForFirst)
+        XCTAssertEqual(vm.pageIndex(containingParagraph: 39), pageForLast)
+        XCTAssertNil(vm.pageIndex(containingParagraph: 999))
+
+        // Switching chapter invalidates both cleanedParagraphs and renderToken-keyed page map.
+        let previousToken = vm.renderToken
+        await vm.loadChapter(at: 1)
+        XCTAssertNotEqual(vm.renderToken, previousToken)
+        let secondCleaned = vm.cleanedParagraphs
+        XCTAssertEqual(secondCleaned.count, 35)
+        XCTAssertEqual(secondCleaned.first, "第二章第0段，雨打青石巷，书声渐远。")
+        XCTAssertEqual(vm.pageIndex(containingParagraph: 0), 0)
+        XCTAssertNotNil(vm.pageIndex(containingParagraph: 34))
+        XCTAssertNil(vm.pageIndex(containingParagraph: 39))
+
+        // Direct text mutation also invalidates cleanedParagraphs cache immediately.
+        vm.currentChapterText = "单段更新文本A\n单段更新文本B"
+        XCTAssertEqual(vm.cleanedParagraphs, ["单段更新文本A", "单段更新文本B"])
+    }
+
     private func eventually(_ predicate: () -> Bool) async -> Bool {
         for _ in 0..<100 {
             if predicate() { return true }

@@ -327,30 +327,29 @@ final class Book {
 
     /// Records reader progress. `position` is a position in `sortedChapters` (what the reader
     /// tracks); the mark itself is stored as a source `Chapter.index` so it survives renumbering.
-    func updateUnreadProgress(position: Int, finishedChapter: Bool) {
+    func updateUnreadProgress(position: Int, finishedChapter: Bool, orderedChapters: [Chapter]? = nil) {
         guard isOnlineNovel else { return }
-        let ordered = sortedChapters
+        let ordered = orderedChapters ?? sortedChapters
         // Jumping into a chapter consumes everything before it, but not the chapter itself.
         let target = finishedChapter ? position : position - 1
         guard ordered.indices.contains(target) else {
-            recalculateUnreadChapters()
+            recalculateUnreadChapters(orderedChapters: ordered)
             return
         }
         lastFinishedChapterIndex = max(lastFinishedChapterIndex ?? Int.min, ordered[target].index)
-        recalculateUnreadChapters()
+        recalculateUnreadChapters(orderedChapters: ordered)
     }
 
-    func recalculateUnreadChapters() {
+    func recalculateUnreadChapters(orderedChapters: [Chapter]? = nil) {
         guard isOnlineNovel else { return }
-        let ordered = sortedChapters
-        let mark: Int
         if let stored = lastFinishedChapterIndex {
-            mark = stored
-        } else {
-            // Never opened: everything from the resume chapter onwards is unread.
-            let previous = currentChapterIndex - 1
-            mark = ordered.indices.contains(previous) ? ordered[previous].index : Int.min
+            unreadUpdateCount = chapters.reduce(0) { $0 + ($1.index > stored ? 1 : 0) }
+            return
         }
+        let ordered = orderedChapters ?? sortedChapters
+        // Never opened: everything from the resume chapter onwards is unread.
+        let previous = currentChapterIndex - 1
+        let mark = ordered.indices.contains(previous) ? ordered[previous].index : Int.min
         unreadUpdateCount = ordered.reduce(0) { $0 + ($1.index > mark ? 1 : 0) }
     }
 
@@ -444,7 +443,7 @@ final class Book {
         }
         if added > 0 { lastChapterDiscoveredAt = discoveredAt }
         lastUpdateCheckAt = discoveredAt
-        recalculateUnreadChapters()
+        recalculateUnreadChapters(orderedChapters: ordered)
         return added
     }
 

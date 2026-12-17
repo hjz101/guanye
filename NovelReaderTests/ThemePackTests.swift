@@ -1514,4 +1514,80 @@ struct ThemePackTests {
         #expect(saved.chrome.cardCornerRadius == 30)
         #expect(abs(saved.chrome.cardOpacity - 0.45) < 0.001)
     }
+
+    @MainActor
+    @Test func themeManagerCacheHitAndImmediateInvalidationOnRoutingMutations() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("theme-cache-inv-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = ThemeAssetStore(directoryURL: root.appendingPathComponent("Assets", isDirectory: true))
+        let suite = "theme.cache.inv.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("Packs", isDirectory: true), assetStore: store)
+        let pureGlassID = ThemePack.builtInID(for: .pureGlass)
+        let celadonID = ThemePack.builtInID(for: .mistCeladon)
+        let midnightID = ThemePack.builtInID(for: .midnightPrism)
+
+        // 1. Repeated lookups hit cache and stay identical to compiledSnapshot(for:).
+        manager.selectPack(pureGlassID)
+        let purePack = manager.effectivePack(for: .light)
+        let snap1 = manager.compiledSnapshot(for: purePack).appearance(for: .light)
+        let pal1 = manager.resolvedPalette(colorScheme: .light)
+        let readerPal1 = manager.resolvedReaderPalette(colorScheme: .light)
+        #expect(purePack.id == pureGlassID)
+        #expect(manager.effectivePack(for: .light).id == pureGlassID)
+        #expect(pal1.skinKind == snap1.palette.skinKind)
+        #expect(UIColor(pal1.accent).hexString == UIColor(snap1.palette.accent).hexString)
+        #expect(readerPal1.skinKind == snap1.palette.skinKind)
+        #expect(UIColor(readerPal1.accent).hexString == UIColor(snap1.palette.accent).hexString)
+        #expect(manager.resolvedReaderCSS(colorScheme: .light) == snap1.readerCSS)
+
+        // 2. Changing activePackID invalidates global & default reader cache immediately.
+        manager.activePackID = celadonID
+        let celadonPack = manager.effectivePack(for: .light)
+        let snap2 = manager.compiledSnapshot(for: celadonPack).appearance(for: .light)
+        let pal2 = manager.resolvedPalette(colorScheme: .light)
+        #expect(celadonPack.id == celadonID)
+        #expect(manager.effectiveReaderPack(for: .light).id == celadonID)
+        #expect(pal2.skinKind == snap2.palette.skinKind)
+        #expect(UIColor(pal2.accent).hexString == UIColor(snap2.palette.accent).hexString)
+
+        // 3. Changing readerPackID invalidates reader route without altering global pack.
+        manager.readerPackID = midnightID
+        let midnightPack = manager.effectiveReaderPack(for: .dark)
+        let snap3 = manager.compiledSnapshot(for: midnightPack).appearance(for: .dark)
+        let readerPal3 = manager.resolvedReaderPalette(colorScheme: .dark)
+        #expect(manager.effectivePack(for: .light).id == celadonID)
+        #expect(manager.effectiveReaderPack(for: .light).id == midnightID)
+        #expect(readerPal3.skinKind == snap3.palette.skinKind)
+        #expect(UIColor(readerPal3.accent).hexString == UIColor(snap3.palette.accent).hexString)
+
+        // 4. Changing activeBookOverrideID invalidates immediately for bound book.
+        let bookID = UUID()
+        manager.bindTheme(pureGlassID, for: bookID)
+        manager.activeBookOverrideID = bookID
+        #expect(manager.effectivePack(for: .light).id == pureGlassID)
+        #expect(manager.effectiveReaderPack(for: .light).id == pureGlassID)
+        manager.activeBookOverrideID = nil
+        #expect(manager.effectivePack(for: .light).id == celadonID)
+        #expect(manager.effectiveReaderPack(for: .light).id == midnightID)
+
+        // 5. Updating customPacks invalidates cachedAllPacks, palette, and CSS immediately.
+        var custom = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "缓存测试主题")
+        custom.chrome.cardCornerRadius = 12
+        custom.chrome.accentHex = "#2A6F5B"
+        #expect(manager.updatePack(custom, pruneOrphans: false))
+        manager.selectPack(custom.id)
+        manager.readerPackID = nil
+        #expect(manager.allPacks.contains(where: { $0.id == custom.id }))
+        #expect(manager.resolvedPalette(colorScheme: .light).cardCornerRadius == 12)
+
+        custom.chrome.cardCornerRadius = 26
+        custom.chrome.accentHex = "#B83D2B"
+        #expect(manager.updatePack(custom, pruneOrphans: false))
+        #expect(manager.resolvedPalette(colorScheme: .light).cardCornerRadius == 26)
+        #expect(manager.resolvedReaderPalette(colorScheme: .light).cardCornerRadius == 26)
+    }
 }

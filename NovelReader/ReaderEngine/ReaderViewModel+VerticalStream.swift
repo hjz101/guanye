@@ -63,15 +63,22 @@ extension ReaderViewModel {
         let accent = settings.readerPalette.accent
 
         if let head = verticalHeadSegment {
-            let styler = ReaderParagraphStyler()
-            styler.update(text: head.displayText, config: config, accent: accent)
+            let headParagraphs: [ReaderParagraphStyler.Paragraph]
+            if head.chapterIndex == currentChapterIndex {
+                verticalStyling.update(text: head.displayText, config: config, accent: accent)
+                headParagraphs = verticalStyling.paragraphs
+            } else {
+                let styler = ReaderParagraphStyler()
+                styler.update(text: head.displayText, config: config, accent: accent)
+                headParagraphs = styler.paragraphs
+            }
             verticalHeadSegment = VerticalScrollChapterSegment(
                 chapterIndex: head.chapterIndex,
                 chapterID: head.chapterID,
                 title: head.title,
                 rawText: head.rawText,
                 displayText: head.displayText,
-                paragraphs: styler.paragraphs,
+                paragraphs: headParagraphs,
                 baseComments: head.baseComments,
                 comments: head.comments,
                 localNotes: head.localNotes,
@@ -177,24 +184,67 @@ extension ReaderViewModel {
                     verticalNextLoadState = .idle
                     return
                 }
-                let stripped = TextPaginator.stripDuplicateLeadingTitle(
-                    chapterTitle: chapter.title,
-                    content: structured.plainText,
-                    comments: structured.comments
-                )
-                let prepared = ChapterBodyText.prepare(
-                    stripped.text,
-                    rules: rules,
-                    bookTitle: bookTitle,
-                    scriptMode: scriptMode,
-                    searchMatch: nil
-                )
-                let strippedComments = stripped.comments ?? .empty
-                let localState = localNotesAndComments(chapterIndex: nextIndex, baseComments: strippedComments)
-                title = scriptMode.convert(chapter.title)
-                cleaned = prepared.cleanedText
-                displayText = prepared.displayText
-                baseComments = strippedComments
+                let chapterTitle = chapter.title
+                let rawPlainText = structured.plainText
+                let rawComments = structured.comments
+                let preparedTuple: (title: String, cleaned: String, displayText: String, strippedComments: ChapterCommentsBundle)
+                if rawPlainText.count >= 2500 {
+                    preparedTuple = await Task.detached(priority: .userInitiated) {
+                        let stripped = TextPaginator.stripDuplicateLeadingTitle(
+                            chapterTitle: chapterTitle,
+                            content: rawPlainText,
+                            comments: rawComments
+                        )
+                        let prepared = ChapterBodyText.prepare(
+                            stripped.text,
+                            rules: rules,
+                            bookTitle: bookTitle,
+                            scriptMode: scriptMode,
+                            searchMatch: nil
+                        )
+                        return (
+                            title: scriptMode.convert(chapterTitle),
+                            cleaned: prepared.cleanedText,
+                            displayText: prepared.displayText,
+                            strippedComments: stripped.comments ?? .empty
+                        )
+                    }.value
+                    guard canContinue(privacyGeneration: privacyEpoch),
+                          resetTokenBefore == verticalStreamResetToken,
+                          isCurrentChapterRequest(
+                            chapterID: chapterID,
+                            meta: chapterMeta,
+                            sourceGeneration: sourceEpoch,
+                            directoryGeneration: directoryEpoch
+                          ) else {
+                        verticalNextLoadState = .idle
+                        return
+                    }
+                } else {
+                    let stripped = TextPaginator.stripDuplicateLeadingTitle(
+                        chapterTitle: chapterTitle,
+                        content: rawPlainText,
+                        comments: rawComments
+                    )
+                    let prepared = ChapterBodyText.prepare(
+                        stripped.text,
+                        rules: rules,
+                        bookTitle: bookTitle,
+                        scriptMode: scriptMode,
+                        searchMatch: nil
+                    )
+                    preparedTuple = (
+                        title: scriptMode.convert(chapterTitle),
+                        cleaned: prepared.cleanedText,
+                        displayText: prepared.displayText,
+                        strippedComments: stripped.comments ?? .empty
+                    )
+                }
+                let localState = localNotesAndComments(chapterIndex: nextIndex, baseComments: preparedTuple.strippedComments)
+                title = preparedTuple.title
+                cleaned = preparedTuple.cleaned
+                displayText = preparedTuple.displayText
+                baseComments = preparedTuple.strippedComments
                 mergedComments = localState.comments
                 localNotes = localState.notes
                 highlights = localState.highlights
@@ -259,7 +309,8 @@ extension ReaderViewModel {
         currentChapterLocalNotes = segment.localNotes
         paragraphHighlights = segment.highlights
         currentCharOffset = 0
-        book.updateUnreadProgress(position: chapterIndex, finishedChapter: false)
+        let ordered = chapters.count == book.chapters.count ? chapters : nil
+        book.updateUnreadProgress(position: chapterIndex, finishedChapter: false, orderedChapters: ordered)
         book.currentChapterIndex = chapterIndex
         book.currentCharOffset = 0
         if Date().timeIntervalSince(book.lastReadAt) >= 30 {

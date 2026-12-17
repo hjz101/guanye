@@ -45,6 +45,12 @@ struct HardcoverBookView: View {
                 )
                 .padding(.vertical, 3)
                 .offset(x: 4.5)
+                .shadow(
+                    color: showShadow ? AppSkinPalette.covers.shadow.opacity(0.24) : .clear,
+                    radius: showShadow ? 8 : 0,
+                    x: showShadow ? 3 : 0,
+                    y: showShadow ? 6 : 0
+                )
 
             // Main front cover surface: lock layout strictly to proposed bounds via Color.clear.overlay
             // so high-res remote/local `.scaledToFill()` images NEVER expand HStack/ScrollView wider than screen.
@@ -102,12 +108,6 @@ struct HardcoverBookView: View {
                 }
         }
         .padding(.trailing, 4.5)
-        .shadow(
-            color: showShadow ? AppSkinPalette.covers.shadow.opacity(0.24) : .clear,
-            radius: showShadow ? 8 : 0,
-            x: showShadow ? 3 : 0,
-            y: showShadow ? 6 : 0
-        )
     }
 
     @ViewBuilder
@@ -216,15 +216,17 @@ struct HardcoverBookView: View {
                     .lineLimit(1)
 
                 if showBellyBand {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(inkPrimary.opacity(0.10))
+                    let clampedProgress = min(max(book.readingProgress, 0.04), 1.0)
+                    Capsule()
+                        .fill(inkPrimary.opacity(0.10))
+                        .overlay(alignment: .leading) {
                             Capsule()
                                 .fill(style.accent)
-                                .frame(width: max(4, geo.size.width * book.readingProgress))
+                                .mask(alignment: .leading) {
+                                    Rectangle().scaleEffect(x: clampedProgress, anchor: .leading)
+                                }
                         }
-                    }
-                    .frame(height: 2.5)
+                        .frame(height: 2.5)
                 }
             }
             .padding(.horizontal, 11)

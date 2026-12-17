@@ -148,6 +148,10 @@ enum VerticalInlineBubbleLayoutMath {
 /// Full-width paragraph view that embeds the theme's paragraph comment bubble inline after the
 /// final character so every line spans 100% of the reading width and aligns with chapter cards.
 struct VerticalInlineBubbleParagraphView: View {
+    private final class MeasuredSizeBox {
+        var size: CGSize = .zero
+    }
+
     let styledText: AttributedString
     let bodyFont: Font
     let baseUIFont: UIFont
@@ -158,7 +162,7 @@ struct VerticalInlineBubbleParagraphView: View {
     let onTapBubble: (() -> Void)?
     let onTapBody: () -> Void
 
-    @State private var measuredSize: CGSize = .zero
+    @State private var measuredSizeBox = MeasuredSizeBox()
 
     private var combinedText: Text {
         let base = Text(styledText)
@@ -169,7 +173,7 @@ struct VerticalInlineBubbleParagraphView: View {
         return base + spacer + attachment
     }
 
-    var body: some View {
+    private var baseTextView: some View {
         combinedText
             .font(bodyFont)
             .tracking(letterSpacing)
@@ -177,26 +181,34 @@ struct VerticalInlineBubbleParagraphView: View {
             .foregroundStyle(textColor)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-                if abs(newSize.width - measuredSize.width) > 0.5 || abs(newSize.height - measuredSize.height) > 0.5 {
-                    measuredSize = newSize
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .local) { location in
-                if let bubbleRender, let onTapBubble {
-                    let hitRect = VerticalInlineBubbleLayoutMath.bubbleHitRect(
-                        plainText: String(styledText.characters),
-                        font: baseUIFont,
-                        containerSize: measuredSize,
-                        bubbleSize: bubbleRender.size
-                    )
-                    if hitRect.contains(location) {
-                        onTapBubble()
-                        return
+    }
+
+    var body: some View {
+        Group {
+            if bubbleRender != nil, onTapBubble != nil {
+                baseTextView
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+                        measuredSizeBox.size = newSize
                     }
-                }
-                onTapBody()
+            } else {
+                baseTextView
             }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(coordinateSpace: .local) { location in
+            if let bubbleRender, let onTapBubble {
+                let hitRect = VerticalInlineBubbleLayoutMath.bubbleHitRect(
+                    plainText: String(styledText.characters),
+                    font: baseUIFont,
+                    containerSize: measuredSizeBox.size,
+                    bubbleSize: bubbleRender.size
+                )
+                if hitRect.contains(location) {
+                    onTapBubble()
+                    return
+                }
+            }
+            onTapBody()
+        }
     }
 }

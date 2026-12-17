@@ -47,11 +47,18 @@ extension ReaderViewModel {
     }
 
     var cleanedParagraphs: [String] {
-        currentChapterText
+        let text = currentChapterText
+        if cachedCleanedParagraphsText == text {
+            return cachedCleanedParagraphs
+        }
+        let parsed = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+        cachedCleanedParagraphsText = text
+        cachedCleanedParagraphs = parsed
+        return parsed
     }
 
     var chapterGodHighlights: [CommentAnchor] {
@@ -177,20 +184,22 @@ extension ReaderViewModel {
     /// Finds which 0-based paginated page contains the given 0-based body paragraph index (for TTS auto-follow).
     func pageIndex(containingParagraph targetParagraphIndex: Int) -> Int? {
         guard targetParagraphIndex >= 0, !pageSlices.isEmpty else { return nil }
-        let fullLen = fullAttributedText.length
-        for (idx, slice) in pageSlices.enumerated() {
-            let clamped = NSIntersectionRange(slice.range, NSRange(location: 0, length: fullLen))
-            guard clamped.length > 0 else { continue }
-            var found = false
-            fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: clamped) { value, _, stop in
-                if let pIdx = value as? Int, pIdx == targetParagraphIndex {
-                    found = true
-                    stop.pointee = true
+        if cachedParagraphPageMapToken != renderToken {
+            var map: [Int: Int] = [:]
+            let fullLen = fullAttributedText.length
+            for (idx, slice) in pageSlices.enumerated() {
+                let clamped = NSIntersectionRange(slice.range, NSRange(location: 0, length: fullLen))
+                guard clamped.length > 0 else { continue }
+                fullAttributedText.enumerateAttribute(.novelParagraphIndex, in: clamped) { value, _, _ in
+                    if let pIdx = value as? Int, map[pIdx] == nil {
+                        map[pIdx] = idx
+                    }
                 }
             }
-            if found { return idx }
+            cachedParagraphPageMap = map
+            cachedParagraphPageMapToken = renderToken
         }
-        return nil
+        return cachedParagraphPageMap[targetParagraphIndex]
     }
 
     func jumpToPage(_ targetPageIndex: Int, scrollCharOffset: Int? = nil) {

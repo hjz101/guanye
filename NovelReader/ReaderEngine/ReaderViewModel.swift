@@ -169,7 +169,11 @@ final class ReaderViewModel {
     var sourceGeneration: UInt64 = 0
     var directoryGeneration: UInt64 = 0
     var renderedChapterIndex: Int?
-    var visibleAIParagraphs: [Int: String] = [:]
+    @ObservationIgnored var visibleAIParagraphs: [Int: String] = [:]
+    @ObservationIgnored var cachedCleanedParagraphsText: String?
+    @ObservationIgnored var cachedCleanedParagraphs: [String] = []
+    @ObservationIgnored var cachedParagraphPageMapToken: UUID?
+    @ObservationIgnored var cachedParagraphPageMap: [Int: Int] = [:]
     /// When `true` (used by live `ReaderView`), intra-chapter page turns debounce SwiftData writes
     /// so rapid flipping performs zero disk I/O and never triggers background bookshelf `@Query` reloads.
     /// Chapter changes, bookmarks, backgrounding, and `onDisappear` flush immediately via `flushProgressSave()`.

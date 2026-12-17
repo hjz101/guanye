@@ -129,9 +129,13 @@ extension BookshelfView {
         }
     }
     var studyHeader: some View {
+        studyHeader(snapshot: makeShelfDerivedSnapshot())
+    }
+
+    func studyHeader(snapshot: ShelfDerivedSnapshot) -> some View {
         let activeScopeLabel: String = {
             if let media = selectedMediaFilter { return media.label }
-            return selectedGroup == "全部" ? "\(books.count) 册" : selectedGroup
+            return selectedGroup == "全部" ? "\(snapshot.shelfBooks.count) 册" : selectedGroup
         }()
 
         return HStack(alignment: .center, spacing: 10) {
@@ -142,7 +146,7 @@ extension BookshelfView {
 
                 Menu {
                     Section("分组筛选") {
-                        ForEach(availableGroups, id: \.self) { group in
+                        ForEach(snapshot.availableGroups, id: \.self) { group in
                             Button {
                                 withAnimation(.easeInOut(duration: 0.18)) {
                                     selectedGroup = group
@@ -168,7 +172,7 @@ extension BookshelfView {
                             }
                         }
                         ForEach(BookMediaCategory.allCases) { category in
-                            let count = mediaCount(for: category)
+                            let count = snapshot.mediaCount(for: category)
                             if count > 0 || selectedMediaFilter == category {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.18)) { selectedMediaFilter = category }
@@ -392,17 +396,10 @@ extension BookshelfView {
     // MARK: - Slim Atmospheric "Continue Reading" Ribbon
 
     func heroReadingCard(book: Book) -> some View {
-        let targetIdx = book.currentChapterIndex
-        let currentChapterTitle: String = {
-            let ordered = book.sortedChapters
-            if ordered.indices.contains(targetIdx) {
-                return ordered[targetIdx].title
-            }
-            return book.totalChapters > 0 ? "第 \(targetIdx + 1) 章" : "准备开始阅读"
-        }()
         let cloth = AppSkinPalette.covers.cloth(for: book.title)
         let heroInk = AppSkinPalette.covers.titleInk
         let heroHighlight = AppSkinPalette.covers.highlight
+        let clampedProgress = min(max(book.readingProgress, 0.03), 1.0)
 
         return HStack(spacing: 14) {
             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 8)
@@ -425,21 +422,19 @@ extension BookshelfView {
                         .background(heroHighlight.opacity(0.14), in: Capsule())
                 }
 
-                Text(currentChapterTitle)
-                    .font(.caption)
-                    .foregroundStyle(heroInk.opacity(0.80))
-                    .lineLimit(1)
+                HeroChapterTitleText(book: book, inkColor: heroInk)
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(heroHighlight.opacity(0.20))
+                Capsule()
+                    .fill(heroHighlight.opacity(0.20))
+                    .overlay(alignment: .leading) {
                         Capsule()
                             .fill(palette.accent)
-                            .frame(width: max(6, geo.size.width * book.readingProgress))
+                            .mask(alignment: .leading) {
+                                Rectangle().scaleEffect(x: clampedProgress, anchor: .leading)
+                            }
                     }
-                }
-                .frame(height: 3.5)
-                .padding(.top, 3)
+                    .frame(height: 3.5)
+                    .padding(.top, 3)
             }
 
             Image(systemName: book.isAudioBook ? "headphones" : "play.fill")
@@ -684,5 +679,50 @@ extension BookshelfView {
         } label: {
             Label("移出书架", systemImage: "trash")
         }
+    }
+}
+
+private struct HeroChapterTitleText: View {
+    let book: Book
+    let inkColor: Color
+
+    @State private var cachedTitle: (key: String, title: String)?
+
+    private var cacheKey: String {
+        "\(book.id.uuidString)-\(book.currentChapterIndex)-\(book.totalChapters)-\(book.lastUpdateCheckAt?.timeIntervalSinceReferenceDate ?? 0)"
+    }
+
+    private var fallbackTitle: String {
+        book.totalChapters > 0 ? "第 \(book.currentChapterIndex + 1) 章" : "准备开始阅读"
+    }
+
+    private var displayedTitle: String {
+        if let cachedTitle, cachedTitle.key == cacheKey {
+            return cachedTitle.title
+        }
+        return fallbackTitle
+    }
+
+    var body: some View {
+        let key = cacheKey
+        Text(displayedTitle)
+            .font(.caption)
+            .foregroundStyle(inkColor.opacity(0.80))
+            .lineLimit(1)
+            .task(id: key) {
+                let targetIdx = book.currentChapterIndex
+                let title: String
+                if targetIdx == 0 {
+                    title = book.chapters.min(by: { $0.index < $1.index })?.title ?? fallbackTitle
+                } else {
+                    let ordered = book.sortedChapters
+                    if ordered.indices.contains(targetIdx) {
+                        title = ordered[targetIdx].title
+                    } else {
+                        title = fallbackTitle
+                    }
+                }
+                cachedTitle = (key, title)
+            }
     }
 }

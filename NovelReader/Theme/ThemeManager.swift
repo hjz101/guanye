@@ -42,9 +42,15 @@ final class ThemeManager {
     private(set) var storageError: String?
     private(set) var recoveryBackupURL: URL?
 
-    var customPacks: [ThemePack] = []
+    var customPacks: [ThemePack] = [] {
+        didSet {
+            cachedAllPacks = nil
+            routingRevision &+= 1
+        }
+    }
     var activePackID: String {
         didSet {
+            routingRevision &+= 1
             defaults.set(activePackID, forKey: Keys.activePackID)
             prewarmActiveWallpapers()
         }
@@ -52,6 +58,7 @@ final class ThemeManager {
     /// Optional independent theme pack dedicated to the Reader (`nil` = follow global theme).
     var readerPackID: String? {
         didSet {
+            routingRevision &+= 1
             if let readerPackID, !readerPackID.isEmpty {
                 defaults.set(readerPackID, forKey: Keys.readerPackID)
             } else {
@@ -62,11 +69,13 @@ final class ThemeManager {
     }
     var appearanceMode: AppAppearanceMode {
         didSet {
+            routingRevision &+= 1
             defaults.set(appearanceMode.rawValue, forKey: Keys.appearanceMode)
         }
     }
     var autoSwitchDayNightPacks: Bool {
         didSet {
+            routingRevision &+= 1
             defaults.set(autoSwitchDayNightPacks, forKey: Keys.autoSwitchDayNightPacks)
             refreshScheduleTick()
             reconcileScheduleTask()
@@ -74,16 +83,19 @@ final class ThemeManager {
     }
     var dayPackID: String {
         didSet {
+            routingRevision &+= 1
             defaults.set(dayPackID, forKey: Keys.dayPackID)
         }
     }
     var nightPackID: String {
         didSet {
+            routingRevision &+= 1
             defaults.set(nightPackID, forKey: Keys.nightPackID)
         }
     }
     var useScheduledDayNight: Bool {
         didSet {
+            routingRevision &+= 1
             defaults.set(useScheduledDayNight, forKey: Keys.useScheduledDayNight)
             if useScheduledDayNight && useSolarDayNight { useSolarDayNight = false }
             refreshScheduleTick()
@@ -92,6 +104,7 @@ final class ThemeManager {
     }
     var useSolarDayNight: Bool {
         didSet {
+            routingRevision &+= 1
             defaults.set(useSolarDayNight, forKey: Keys.useSolarDayNight)
             if useSolarDayNight && useScheduledDayNight { useScheduledDayNight = false }
             refreshScheduleTick()
@@ -103,6 +116,7 @@ final class ThemeManager {
         didSet {
             let clamped = min(max(nightStartMinutes, 0), 1439)
             if clamped != nightStartMinutes { nightStartMinutes = clamped; return }
+            routingRevision &+= 1
             defaults.set(clamped, forKey: Keys.nightStartMinutes)
         }
     }
@@ -111,20 +125,27 @@ final class ThemeManager {
         didSet {
             let clamped = min(max(nightEndMinutes, 0), 1439)
             if clamped != nightEndMinutes { nightEndMinutes = clamped; return }
+            routingRevision &+= 1
             defaults.set(clamped, forKey: Keys.nightEndMinutes)
         }
     }
     /// Incremented periodically when scheduled Day/Night switching is active so SwiftUI views refresh automatically.
-    var scheduleTick: Int = 0
+    var scheduleTick: Int = 0 {
+        didSet {
+            routingRevision &+= 1
+        }
+    }
     /// Per-book theme bindings (`bookID.uuidString -> packID`) persisted across launches.
     var bookThemeBindings: [String: String] = [:] {
         didSet {
+            routingRevision &+= 1
             defaults.set(bookThemeBindings, forKey: Keys.bookThemeBindings)
         }
     }
     /// Per-shelf-group theme bindings (`shelfGroup -> packID`) persisted across launches.
     var groupThemeBindings: [String: String] = [:] {
         didSet {
+            routingRevision &+= 1
             defaults.set(groupThemeBindings, forKey: Keys.groupThemeBindings)
         }
     }
@@ -137,10 +158,28 @@ final class ThemeManager {
     /// Incremented whenever shared asset library contents change so SwiftUI views refresh immediately.
     var assetLibraryRevision: Int = 0
     /// Non-nil while the user is reading a book that may have a per-book theme override.
-    var activeBookOverrideID: UUID? = nil
+    var activeBookOverrideID: UUID? = nil {
+        didSet {
+            routingRevision &+= 1
+        }
+    }
     /// Non-nil while the user is reading a book belonging to a shelf group that may have a group theme binding.
-    var activeBookGroupOverride: String? = nil
+    var activeBookGroupOverride: String? = nil {
+        didSet {
+            routingRevision &+= 1
+        }
+    }
 
+    private struct CachedResolvedRoute {
+        let revision: UInt64
+        let pack: ThemePack
+        let snapshot: CompiledThemeSnapshot
+    }
+
+    @ObservationIgnored private var cachedAllPacks: [ThemePack]? = nil
+    @ObservationIgnored private var routingRevision: UInt64 = 0
+    @ObservationIgnored private var cachedGlobalRoutes: [ColorScheme: CachedResolvedRoute] = [:]
+    @ObservationIgnored private var cachedReaderRoutes: [ColorScheme: CachedResolvedRoute] = [:]
     @ObservationIgnored private var compiledSnapshotCache: [String: CompiledThemeSnapshot] = [:]
     @ObservationIgnored private var pendingPersistTask: Task<Void, Never>?
     @ObservationIgnored private var lastScheduledScheme: ColorScheme?
@@ -225,7 +264,13 @@ final class ThemeManager {
     // MARK: - Pack Lookup & Routing
 
     var allPacks: [ThemePack] {
-        ThemePack.builtInPacks + customPacks
+        let currentCustom = customPacks
+        if let cached = cachedAllPacks {
+            return cached
+        }
+        let combined = ThemePack.builtInPacks + currentCustom
+        cachedAllPacks = combined
+        return combined
     }
 
     var activePack: ThemePack {
@@ -379,8 +424,72 @@ final class ThemeManager {
         pinnedPackIDs.contains(id)
     }
 
+    private var canUseRouteCache: Bool {
+        !(autoSwitchDayNightPacks && (useScheduledDayNight || useSolarDayNight))
+    }
+
+    private func trackRoutingDependencies() {
+        _ = customPacks
+        _ = activePackID
+        _ = readerPackID
+        _ = appearanceMode
+        _ = autoSwitchDayNightPacks
+        _ = dayPackID
+        _ = nightPackID
+        _ = useScheduledDayNight
+        _ = useSolarDayNight
+        _ = nightStartMinutes
+        _ = nightEndMinutes
+        _ = scheduleTick
+        _ = bookThemeBindings
+        _ = groupThemeBindings
+        _ = activeBookOverrideID
+        _ = activeBookGroupOverride
+    }
+
+    private func cachedGlobalRoute(for colorScheme: ColorScheme) -> CachedResolvedRoute {
+        trackRoutingDependencies()
+        if let hit = cachedGlobalRoutes[colorScheme], hit.revision == routingRevision {
+            return hit
+        }
+        let pack = ThemeResolver.effectivePack(
+            context: routingContext,
+            colorScheme: colorScheme,
+            now: scheduleNow()
+        )
+        let route = CachedResolvedRoute(
+            revision: routingRevision,
+            pack: pack,
+            snapshot: compiledSnapshot(for: pack)
+        )
+        cachedGlobalRoutes[colorScheme] = route
+        return route
+    }
+
+    private func cachedReaderRoute(for colorScheme: ColorScheme) -> CachedResolvedRoute {
+        trackRoutingDependencies()
+        if let hit = cachedReaderRoutes[colorScheme], hit.revision == routingRevision {
+            return hit
+        }
+        let pack = ThemeResolver.effectiveReaderPack(
+            context: routingContext,
+            colorScheme: colorScheme,
+            now: scheduleNow()
+        )
+        let route = CachedResolvedRoute(
+            revision: routingRevision,
+            pack: pack,
+            snapshot: compiledSnapshot(for: pack)
+        )
+        cachedReaderRoutes[colorScheme] = route
+        return route
+    }
+
     /// Returns the active pack for a given Light/Dark color scheme.
     func effectivePack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
+        if date == nil && canUseRouteCache {
+            return cachedGlobalRoute(for: colorScheme).pack
+        }
         _ = scheduleTick
         return ThemeResolver.effectivePack(
             context: routingContext,
@@ -391,6 +500,9 @@ final class ThemeManager {
 
     /// Returns the active reader theme pack.
     func effectiveReaderPack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
+        if date == nil && canUseRouteCache {
+            return cachedReaderRoute(for: colorScheme).pack
+        }
         _ = scheduleTick
         return ThemeResolver.effectiveReaderPack(
             context: routingContext,
@@ -790,17 +902,28 @@ final class ThemeManager {
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
+        if canUseRouteCache {
+            let route = cachedGlobalRoute(for: colorScheme)
+            ThemeDisplayFontBridge.set(route.pack.chrome.titleFontStyle)
+            return route.snapshot.appearance(for: colorScheme).palette
+        }
         let pack = effectivePack(for: colorScheme)
         ThemeDisplayFontBridge.set(pack.chrome.titleFontStyle)
         return compiledSnapshot(for: pack).appearance(for: colorScheme).palette
     }
 
     func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {
+        if canUseRouteCache {
+            return cachedReaderRoute(for: colorScheme).snapshot.appearance(for: colorScheme).palette
+        }
         let pack = effectiveReaderPack(for: colorScheme)
         return compiledSnapshot(for: pack).appearance(for: colorScheme).palette
     }
 
     func resolvedReaderCSS(colorScheme: ColorScheme) -> ResolvedReaderCSS {
+        if canUseRouteCache {
+            return cachedReaderRoute(for: colorScheme).snapshot.appearance(for: colorScheme).readerCSS
+        }
         let pack = effectiveReaderPack(for: colorScheme)
         return compiledSnapshot(for: pack).appearance(for: colorScheme).readerCSS
     }

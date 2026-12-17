@@ -96,6 +96,9 @@ struct ReaderView: View {
     final class VerticalScrollMetricsBox {
         var value = VerticalScrollMetrics()
     }
+    final class VerticalParagraphVisibilityBox {
+        var value = ReaderVerticalParagraphVisibility()
+    }
 
     @State var teleprompter = TeleprompterAutoScroller()
     @State var verticalScrollPosition = ScrollPosition(edge: .top)
@@ -109,7 +112,7 @@ struct ReaderView: View {
     @State var showPreviewShelfPrompt = false
     @State var isReaderVisible = false
     @State var draggingChapterIndex: Double? = nil
-    @State var verticalParagraphVisibility = ReaderVerticalParagraphVisibility()
+    @State var verticalParagraphVisibilityBox = VerticalParagraphVisibilityBox()
 
     var palette: AppSkinPalette {
         settings.readerPalette

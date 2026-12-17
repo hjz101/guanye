@@ -90,26 +90,98 @@ struct BookshelfView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    struct ShelfDerivedSnapshot {
+        let shelfBooks: [Book]
+        let availableGroups: [String]
+        let baseFilteredCount: Int
+        let mediaCounts: [BookMediaCategory: Int]
+        let displayedBooks: [Book]
+
+        func mediaCount(for category: BookMediaCategory?) -> Int {
+            guard let category else { return baseFilteredCount }
+            return mediaCounts[category] ?? 0
+        }
+    }
+
+    func makeShelfDerivedSnapshot() -> ShelfDerivedSnapshot {
+        let shelfBooks = allStoredBooks.filter(\.isInBookshelf)
+        var hasPinned = false
+        var hasFattenGoalReached = false
+        var hasFattening = false
+        var hasWantToRead = false
+        var hasFinished = false
+        var customGroups = Set<String>()
+
+        for book in shelfBooks {
+            if book.isPinned { hasPinned = true }
+            if book.isFattenGoalReached { hasFattenGoalReached = true }
+            switch book.readingStatus {
+            case .fattening: hasFattening = true
+            case .wantToRead: hasWantToRead = true
+            case .finished: hasFinished = true
+            case .reading: break
+            }
+            let trimmedGroup = book.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedGroup.isEmpty {
+                customGroups.insert(trimmedGroup)
+            }
+        }
+
+        var groups = ["全部"]
+        if hasPinned { groups.append("已置顶") }
+        if hasFattenGoalReached { groups.append("已肥可宰") }
+        if hasFattening { groups.append("养肥池") }
+        if hasWantToRead { groups.append("想读") }
+        if hasFinished { groups.append("已读完") }
+        if !customGroups.isEmpty {
+            groups.append(contentsOf: customGroups.sorted())
+        }
+
+        let effectiveGroup = groups.contains(selectedGroup) ? selectedGroup : "全部"
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasQuery = !query.isEmpty
+
+        var baseFilteredCount = 0
+        var mediaCounts: [BookMediaCategory: Int] = [:]
+        var matched: [Book] = []
+        matched.reserveCapacity(shelfBooks.count)
+
+        for book in shelfBooks {
+            let inGroup: Bool
+            switch effectiveGroup {
+            case "全部": inGroup = true
+            case "已置顶": inGroup = book.isPinned
+            case "已肥可宰": inGroup = book.isFattenGoalReached
+            case "养肥池": inGroup = (book.readingStatus == .fattening)
+            case "想读": inGroup = (book.readingStatus == .wantToRead)
+            case "已读完": inGroup = (book.readingStatus == .finished)
+            default:
+                inGroup = (book.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == effectiveGroup)
+            }
+            guard inGroup else { continue }
+            if hasQuery {
+                guard book.title.localizedCaseInsensitiveContains(query)
+                    || book.author.localizedCaseInsensitiveContains(query) else { continue }
+            }
+            baseFilteredCount += 1
+            let category = book.resolvedMediaCategory
+            mediaCounts[category, default: 0] += 1
+            if selectedMediaFilter == nil || selectedMediaFilter == category {
+                matched.append(book)
+            }
+        }
+
+        return ShelfDerivedSnapshot(
+            shelfBooks: shelfBooks,
+            availableGroups: groups,
+            baseFilteredCount: baseFilteredCount,
+            mediaCounts: mediaCounts,
+            displayedBooks: sortedBooks(matched)
+        )
+    }
+
     var availableGroups: [String] {
-        var result = ["全部"]
-        if books.contains(where: \.isPinned) {
-            result.append("已置顶")
-        }
-        if books.contains(where: \.isFattenGoalReached) {
-            result.append("已肥可宰")
-        }
-        if books.contains(where: { $0.readingStatus == .fattening }) {
-            result.append("养肥池")
-        }
-        if books.contains(where: { $0.readingStatus == .wantToRead }) {
-            result.append("想读")
-        }
-        if books.contains(where: { $0.readingStatus == .finished }) {
-            result.append("已读完")
-        }
-        let custom = Set(books.map { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        result.append(contentsOf: custom.sorted())
-        return result
+        makeShelfDerivedSnapshot().availableGroups
     }
 
     private func book(withID id: UUID) -> Book? {
@@ -132,46 +204,12 @@ struct BookshelfView: View {
         }
     }
 
-    /// Unsorted group + search match set used for O(N) category counts without redundant sorting.
-    private var unsortedBaseFilteredBooks: [Book] {
-        let effectiveGroup = availableGroups.contains(selectedGroup) ? selectedGroup : "全部"
-        let byGroup: [Book]
-        if effectiveGroup == "全部" {
-            byGroup = books
-        } else if effectiveGroup == "已置顶" {
-            byGroup = books.filter(\.isPinned)
-        } else if effectiveGroup == "已肥可宰" {
-            byGroup = books.filter(\.isFattenGoalReached)
-        } else if effectiveGroup == "养肥池" {
-            byGroup = books.filter { $0.readingStatus == .fattening }
-        } else if effectiveGroup == "想读" {
-            byGroup = books.filter { $0.readingStatus == .wantToRead }
-        } else if effectiveGroup == "已读完" {
-            byGroup = books.filter { $0.readingStatus == .finished }
-        } else {
-            byGroup = books.filter { $0.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == effectiveGroup }
-        }
-
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return byGroup }
-        return byGroup.filter {
-            $0.title.localizedCaseInsensitiveContains(query) ||
-            $0.author.localizedCaseInsensitiveContains(query)
-        }
-    }
-
     var filteredBooks: [Book] {
-        let base = unsortedBaseFilteredBooks
-        let matched = selectedMediaFilter.map { filter in
-            base.filter { $0.resolvedMediaCategory == filter }
-        } ?? base
-        return sortedBooks(matched)
+        makeShelfDerivedSnapshot().displayedBooks
     }
 
     func mediaCount(for category: BookMediaCategory?) -> Int {
-        let base = unsortedBaseFilteredBooks
-        guard let category else { return base.count }
-        return base.reduce(0) { $0 + ($1.resolvedMediaCategory == category ? 1 : 0) }
+        makeShelfDerivedSnapshot().mediaCount(for: category)
     }
 
     private var supportedImportTypes: [UTType] {
@@ -403,9 +441,10 @@ struct BookshelfView: View {
     }
 
     private var bookshelfScrollStage: some View {
-        ScrollView {
+        let snapshot = makeShelfDerivedSnapshot()
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                AnyView(studyHeader)
+                AnyView(studyHeader(snapshot: snapshot))
 
                 if isRadarVisible {
                     AnyView(updateRadarCard)
@@ -440,14 +479,12 @@ struct BookshelfView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                let displayedBooks = filteredBooks
-
                 if isBatchEditing {
-                    AnyView(batchEditToolbar(books: displayedBooks))
+                    AnyView(batchEditToolbar(books: snapshot.displayedBooks))
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                AnyView(bookshelfLayoutContent(displayedBooks: displayedBooks))
+                AnyView(bookshelfLayoutContent(snapshot: snapshot))
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
@@ -469,7 +506,8 @@ struct BookshelfView: View {
     }
 
     @ViewBuilder
-    private func bookshelfLayoutContent(displayedBooks: [Book]) -> some View {
+    private func bookshelfLayoutContent(snapshot: ShelfDerivedSnapshot) -> some View {
+        let displayedBooks = snapshot.displayedBooks
         if settings.shelfLayoutMode.isInteractiveShowcase && !isBatchEditing {
             Group {
                 if displayedBooks.isEmpty {
@@ -493,7 +531,7 @@ struct BookshelfView: View {
                                     .fill(palette.cardBorder.opacity(0.6))
                                     .frame(height: 0.7)
                             }
-                            woodenShelfGrid(books: displayedBooks)
+                            woodenShelfGrid(snapshot: snapshot)
                         }
                         .padding(.top, 4)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -502,7 +540,7 @@ struct BookshelfView: View {
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
         } else if settings.shelfLayoutMode == .readingTimeline {
-            timelineFilmstripSection(books: displayedBooks)
+            timelineFilmstripSection(snapshot: snapshot)
                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
         } else {
             Group {
@@ -511,9 +549,9 @@ struct BookshelfView: View {
                 }
 
                 if settings.shelfLayoutMode == .list && !isBatchEditing {
-                    linenListSection(books: displayedBooks)
+                    linenListSection(snapshot: snapshot)
                 } else {
-                    woodenShelfGrid(books: displayedBooks)
+                    woodenShelfGrid(snapshot: snapshot)
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))

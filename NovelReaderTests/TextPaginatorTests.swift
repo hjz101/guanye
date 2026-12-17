@@ -462,4 +462,117 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertEqual(rendered.visibleLength, cssSlices[0].range.length)
         XCTAssertEqual(rendered.columns.first?.drawRect.minY ?? 0, cssPage0Rect.minY, accuracy: 0.5)
     }
+
+    @MainActor
+    func testEveryPageOpeningAndTrailingGlyphsSurviveWithLiveSafeAreaAndComments() async throws {
+        let firstPara = "开头第一段正文：秋末初冬，一则秋后马肥粮足，二则凛冬未至，所以素来是用兵之时。"
+        let middleParas = (2...18).map { idx in
+            "第\(idx)段：窗外风雨急骤，灯芯轻轻一跳，书页上墨痕分明，绝不可在翻页边界丢失任何一个字。"
+        }
+        let lastPara = "正文最后一段收尾句：大雪落满青石阶，故事在此暂歇，最后一个尾字必须完整显示！"
+        let body = ([firstPara] + middleParas + [lastPara]).joined(separator: "\n")
+
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 44,
+            theme: .paper,
+            chapterTitleStyle: ChapterTitleThemeConfig(topSpacing: 8, bottomSpacing: 20)
+        )
+        let comments = ChapterCommentsBundle(anchors: [
+            CommentAnchor(id: "para-0", paragraphIndex: 0, kind: .paragraph, count: 5, previewText: firstPara, remoteURL: nil, title: "段评"),
+            CommentAnchor(id: "para-last", paragraphIndex: middleParas.count + 1, kind: .paragraph, count: 9, previewText: lastPara, remoteURL: nil, title: "段评"),
+            CommentAnchor(id: "chapter-main", paragraphIndex: -1, kind: .chapter, count: 12, previewText: "本章说", remoteURL: nil, title: "本章说")
+        ])
+
+        let fullAttr = TextPaginator.buildAttributedChapter(
+            title: "第五十八章 表决（2合1）",
+            content: body,
+            config: config,
+            comments: comments,
+            showComments: true
+        )
+        XCTAssertTrue(fullAttr.string.contains(firstPara))
+        XCTAssertTrue(fullAttr.string.contains(lastPara))
+
+        // Verify live InteractiveReaderPageRepresentable reports real safe-area-adjusted height (never full screen height).
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+
+        var reportedSize: CGSize?
+        let probe = InteractiveReaderPageRepresentable(
+            pageTurnMode: .slide,
+            bookTitle: "测试书",
+            chapterTitle: "第五十八章 表决（2合1）",
+            chapterProgressText: "10%",
+            fullAttributedText: fullAttr,
+            slices: [],
+            currentPageIndex: 0,
+            config: config,
+            renderToken: UUID(),
+            onPageChanged: { _ in },
+            onRequestNextChapter: {},
+            onRequestPreviousChapter: {},
+            onToggleHUD: {},
+            onAvailableViewportSizeChanged: { reportedSize = $0 }
+        )
+        let host = UIHostingController(rootView: probe.ignoresSafeArea())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for _ in 0..<40 {
+            if reportedSize != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let availableSize = try XCTUnwrap(reportedSize)
+        let expectedHeight = window.bounds.height - window.safeAreaInsets.top - window.safeAreaInsets.bottom
+        XCTAssertEqual(availableSize.height, expectedHeight, accuracy: 1.0)
+
+        let slices = TextPaginator.paginate(attributedText: fullAttr, pageSize: availableSize, config: config)
+        XCTAssertGreaterThan(slices.count, 1)
+        XCTAssertEqual(slices.first?.range.location, 0)
+        XCTAssertEqual(NSMaxRange(slices.last!.range), fullAttr.length)
+
+        let backdrop = UIGraphicsImageRenderer(size: window.bounds.size).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(window.bounds)
+        }
+        var renderedCombined = ""
+        for slice in slices {
+            let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+            let entry = ReaderPageRenderCache.renderOpaquePage(
+                backdropImage: backdrop,
+                attributedText: pageAttr,
+                config: config,
+                size: window.bounds.size,
+                scale: 2,
+                safeTop: window.safeAreaInsets.top,
+                safeBottom: window.safeAreaInsets.bottom,
+                safeLeft: window.safeAreaInsets.left,
+                safeRight: window.safeAreaInsets.right,
+                highlightedParagraphIndex: nil,
+                paragraphHighlights: [:],
+                ttsSpokenParagraphIndex: nil
+            )
+            XCTAssertEqual(
+                entry.visibleLength,
+                pageAttr.length,
+                "Page \(slice.pageIndex) must render 100% of its slice without clipping opening or trailing characters"
+            )
+            renderedCombined.append(pageAttr.string)
+        }
+        XCTAssertTrue(renderedCombined.contains(firstPara), "Opening paragraph must never be swallowed")
+        XCTAssertTrue(renderedCombined.contains(lastPara), "Last paragraph and trailing character must never be swallowed")
+    }
 }

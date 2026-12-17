@@ -927,7 +927,7 @@ private final class ReaderHostPageViewController: UIPageViewController {
     }
 
     private func reportAvailableSizeIfNeeded() {
-        guard view.bounds.width > 40, view.bounds.height > 80 else { return }
+        guard view.window != nil, view.bounds.width > 40, view.bounds.height > 80 else { return }
         let insets = view.safeAreaInsets
         let available: CGSize
         if let config = typographyConfig {

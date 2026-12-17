@@ -92,12 +92,17 @@ extension InteractiveReaderPageContainerController {
                 isForward: direction == .forward
             )
             lastInteractionPoint = nil
+            let inkTint = InkSpreadGeometry.resolvedInkTint(
+                paperColor: state?.config.resolvedBackgroundUIColor ?? .white,
+                accentHex: state?.config.themeAccentHex
+            )
             view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
             let inkView = InkSpreadTransitionView(
                 frame: bounds,
                 oldView: currentVC.view,
                 newView: incomingVC.view,
-                origin: origin
+                origin: origin,
+                inkTint: inkTint
             )
             view.insertSubview(inkView, aboveSubview: currentVC.view)
             transition.inkSpreadView = inkView
@@ -572,7 +577,7 @@ extension InteractiveReaderPageContainerController {
         switch mode {
         case .fade: return 0.30
         case .wipe: return 0.36
-        case .inkSpread: return 0.42
+        case .inkSpread: return 0.56
         case .customCurl: return 0.42
         case .flip3D: return 0.44
         case .cover, .depth, .verticalCover, .verticalSlide: return 0.34

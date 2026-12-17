@@ -210,9 +210,11 @@ struct PageTurnModePreviewStage: View {
 
         case .inkSpread:
             let maxR = hypot(w, h) * 1.05
-            let feather: CGFloat = 22
+            let feather: CGFloat = 24
             let radius = max(0.01, (maxR + feather) * p)
-            let innerStop = max(0, min(0.95, (radius - feather) / max(radius, 0.01)))
+            let innerStop = max(0, min(0.92, (radius - feather) / max(radius, 0.01)))
+            let haloAlpha = sin(p * .pi)
+            let center = UnitPoint(x: 0.76, y: 0.58)
             ZStack {
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
                 miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
@@ -223,11 +225,24 @@ struct PageTurnModePreviewStage: View {
                                 .init(color: .white, location: innerStop),
                                 .init(color: .clear, location: 1.0)
                             ],
-                            center: UnitPoint(x: 0.76, y: 0.58),
+                            center: center,
                             startRadius: 0,
                             endRadius: radius
                         )
                     }
+                // Visible ink-wash wavefront ring matching the Metal shader halo
+                RadialGradient(
+                    stops: [
+                        .init(color: .clear, location: max(0, innerStop - 0.16)),
+                        .init(color: palette.inkPrimary.opacity(0.32 * haloAlpha), location: min(0.95, innerStop + 0.04)),
+                        .init(color: palette.accent.opacity(0.22 * haloAlpha), location: min(0.98, innerStop + 0.14)),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    center: center,
+                    startRadius: 0,
+                    endRadius: radius + feather * 0.55
+                )
+                .allowsHitTesting(false)
             }
 
         case .fade:

@@ -38,6 +38,37 @@ enum InkSpreadGeometry {
         }
         return maxDist
     }
+
+    /// Resolves a crisp, atmospheric ink-wash tint (pine-soot ink on light paper,
+    /// moonlit silver-indigo mist on dark paper) gently harmonized with the active theme accent.
+    static func resolvedInkTint(paperColor: UIColor, accentHex: String?) -> UIColor {
+        var pr: CGFloat = 1, pg: CGFloat = 1, pb: CGFloat = 1, pa: CGFloat = 1
+        paperColor.getRed(&pr, green: &pg, blue: &pb, alpha: &pa)
+        let luminance = 0.299 * pr + 0.587 * pg + 0.114 * pb
+        return resolvedInkTint(isDark: luminance < 0.45, accentHex: accentHex)
+    }
+
+    static func resolvedInkTint(isDark: Bool, accentHex: String?) -> UIColor {
+        let base = isDark
+            ? UIColor(red: 0.56, green: 0.68, blue: 0.82, alpha: 1.0)
+            : UIColor(red: 0.11, green: 0.14, blue: 0.18, alpha: 1.0)
+        guard let accentHex, let accent = UIColor(hexString: accentHex) else {
+            return base
+        }
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
+        var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 0
+        guard base.getRed(&br, green: &bg, blue: &bb, alpha: &ba),
+              accent.getRed(&ar, green: &ag, blue: &ab, alpha: &aa) else {
+            return base
+        }
+        let mixRatio: CGFloat = isDark ? 0.34 : 0.24
+        return UIColor(
+            red: br * (1 - mixRatio) + ar * mixRatio,
+            green: bg * (1 - mixRatio) + ag * mixRatio,
+            blue: bb * (1 - mixRatio) + ab * mixRatio,
+            alpha: 1.0
+        )
+    }
 }
 
 private struct InkSpreadUniforms {
@@ -48,6 +79,7 @@ private struct InkSpreadUniforms {
     var noiseAmp: Float
     var seed: Float
     var rimStrength: Float
+    var inkColor: SIMD4<Float>
 }
 
 /// Lazily compiled, shared Metal pipeline for 120Hz organic ink-bleed page turns.
@@ -77,6 +109,7 @@ private final class InkSpreadMetalContext {
         float noiseAmp;
         float seed;
         float rimStrength;
+        float4 inkColor;
     };
 
     vertex VertexOut inkSpreadVertex(uint vid [[vertex_id]]) {
@@ -128,11 +161,10 @@ private final class InkSpreadMetalContext {
         constant InkSpreadUniforms& u [[buffer(0)]]
     ) {
         float2 uv = in.uv;
-        float4 oldCol = oldTex.sample(s, uv);
-        float4 newCol = newTex.sample(s, uv);
-
         float2 scale = float2(u.aspect, 1.0);
-        float d = length((uv - u.origin) * scale);
+        float2 delta = (uv - u.origin) * scale;
+        float d = length(delta);
+        float2 radialDir = (d > 0.0001) ? (delta / d) : float2(1.0, 0.0);
 
         float d00 = length((float2(0.0, 0.0) - u.origin) * scale);
         float d10 = length((float2(1.0, 0.0) - u.origin) * scale);
@@ -141,23 +173,52 @@ private final class InkSpreadMetalContext {
         float maxR = max(max(d00, d10), max(d01, d11));
 
         float p = clamp(u.progress, 0.0, 1.0);
-        float2 noiseCoord = uv * float2(u.aspect * 5.2, 5.2) + float2(u.seed, u.seed * 0.71);
-        float n = inkFbm(noiseCoord);
-        float activeNoise = n * u.noiseAmp * sin(p * 3.14159265);
+        float envelope = sin(p * 3.14159265);
+        float rimEnvelope = pow(max(0.0, envelope), 0.72);
 
-        float pad = u.feather + u.noiseAmp * 0.85;
+        // Dual-layer domain-warped FBM for organic xuan-paper ink bleeding & fiber tendrils
+        float2 seedOffset = float2(u.seed, u.seed * 0.71);
+        float2 baseCoord = uv * float2(u.aspect * 4.4, 4.4) + seedOffset;
+        float coarse = inkFbm(baseCoord);
+        float2 warpedCoord = uv * float2(u.aspect * 10.5, 10.5) + float2(coarse * 1.45, -coarse * 1.15) + seedOffset * 1.3;
+        float fine = inkFbm(warpedCoord);
+        float organic = coarse * 0.72 + fine * 0.36;
+
+        float activeNoise = organic * u.noiseAmp * (0.28 + 0.72 * envelope);
+        float pad = u.feather + u.noiseAmp * 1.15 + 0.08;
         float radius = mix(-pad, maxR + pad, p);
         float signedDist = d + activeNoise - radius;
 
+        // Primary transition mask from old page to new page
         float mask = 1.0 - smoothstep(-u.feather, u.feather, signedDist);
+
+        // Subtle wet-paper ripple refraction along the active ink wavefront
+        float waveBand = exp(-pow(signedDist / max(u.feather * 1.15, 0.01), 2.0)) * envelope;
+        float2 uvOffset = (radialDir * (0.0075 * waveBand) + float2(fine, -coarse) * (0.0045 * waveBand)) / scale;
+        float4 oldCol = oldTex.sample(s, clamp(uv + uvOffset * (1.0 - mask), 0.0, 1.0));
+        float4 newCol = newTex.sample(s, clamp(uv - uvOffset * mask, 0.0, 1.0));
         float4 blended = mix(oldCol, newCol, mask);
 
-        if (u.rimStrength > 0.001) {
-            float rim = 4.0 * mask * (1.0 - mask);
-            float inkDiff = length(newCol.rgb - oldCol.rgb);
-            blended.rgb *= (1.0 - rim * u.rimStrength * clamp(inkDiff * 1.4, 0.0, 1.0));
-        }
-        return blended;
+        // Multi-layer xuan-paper ink wash wavefront:
+        // 1. Capillary dark ink ring right at the advancing front (organic浓淡 variation)
+        float frontCore = exp(-pow((signedDist + u.feather * 0.12) / max(u.feather * 0.62, 0.01), 2.0));
+        // 2. Leading damp-paper water halo slightly ahead of the front
+        float outerHalo = exp(-pow((signedDist - u.feather * 0.95) / max(u.feather * 1.45, 0.01), 2.0));
+        // 3. Soft trailing ink mist behind the front
+        float innerWash = exp(-pow((signedDist + u.feather * 1.05) / max(u.feather * 1.35, 0.01), 2.0));
+
+        float grain = clamp(0.68 + fine * 0.95 + coarse * 0.45, 0.30, 1.35);
+        float inkAlpha = clamp(
+            (frontCore * 0.62 + outerHalo * 0.24 + innerWash * 0.20) * grain * u.rimStrength * rimEnvelope,
+            0.0,
+            0.68
+        );
+
+        // Porter-Duff Source-Over in premultiplied RGBA so opaque paper and transparent layers both composite cleanly
+        float3 inkRGB = u.inkColor.rgb * inkAlpha;
+        float3 outRGB = inkRGB + blended.rgb * (1.0 - inkAlpha);
+        float outA = inkAlpha + blended.a * (1.0 - inkAlpha);
+        return float4(outRGB, outA);
     }
     """
 
@@ -203,6 +264,8 @@ private final class InkSpreadMetalContext {
 final class InkSpreadTransitionView: UIView {
     private let origin: CGPoint
     private let seed: Float
+    private let inkTint: UIColor
+    private let inkColorVec: SIMD4<Float>
 
     // Metal path
     private var metalLayer: CAMetalLayer?
@@ -212,10 +275,23 @@ final class InkSpreadTransitionView: UIView {
     // Core Animation radial-mask fallback path (used if Metal is unavailable)
     private var fallbackNewImageView: UIImageView?
     private var fallbackMaskLayer: CAGradientLayer?
+    private var fallbackHaloLayer: CAGradientLayer?
 
-    init(frame: CGRect, oldView: UIView, newView: UIView, origin: CGPoint) {
+    init(
+        frame: CGRect,
+        oldView: UIView,
+        newView: UIView,
+        origin: CGPoint,
+        inkTint: UIColor = InkSpreadGeometry.resolvedInkTint(isDark: false, accentHex: nil)
+    ) {
         self.origin = origin
         self.seed = Float.random(in: 0.0...40.0)
+        self.inkTint = inkTint
+
+        var r: CGFloat = 0.12, g: CGFloat = 0.15, b: CGFloat = 0.20, a: CGFloat = 1.0
+        inkTint.getRed(&r, green: &g, blue: &b, alpha: &a)
+        self.inkColorVec = SIMD4<Float>(Float(r), Float(g), Float(b), Float(a))
+
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
@@ -237,7 +313,7 @@ final class InkSpreadTransitionView: UIView {
             ml.device = device
             ml.pixelFormat = .bgra8Unorm
             ml.framebufferOnly = true
-            ml.isOpaque = true
+            ml.isOpaque = false
             ml.contentsScale = scale
             ml.frame = bounds
             ml.drawableSize = CGSize(
@@ -268,6 +344,7 @@ final class InkSpreadTransitionView: UIView {
         }
         fallbackNewImageView?.frame = bounds
         fallbackMaskLayer?.frame = bounds
+        fallbackHaloLayer?.frame = bounds
     }
 
     func render(progress rawProgress: CGFloat) {
@@ -307,10 +384,11 @@ final class InkSpreadTransitionView: UIView {
             origin: SIMD2<Float>(Float(origin.x), Float(origin.y)),
             progress: progress,
             aspect: aspect,
-            feather: 0.085,
-            noiseAmp: 0.048,
+            feather: 0.068,
+            noiseAmp: 0.135,
             seed: seed,
-            rimStrength: 0.045
+            rimStrength: 0.62,
+            inkColor: inkColorVec
         )
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<InkSpreadUniforms>.stride, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -341,8 +419,23 @@ final class InkSpreadTransitionView: UIView {
         newIV.layer.mask = mask
         addSubview(newIV)
 
+        let halo = CAGradientLayer()
+        halo.type = .radial
+        halo.frame = bounds
+        halo.colors = [
+            UIColor.clear.cgColor,
+            inkTint.withAlphaComponent(0.32).cgColor,
+            inkTint.withAlphaComponent(0.14).cgColor,
+            UIColor.clear.cgColor
+        ]
+        halo.startPoint = origin
+        halo.endPoint = origin
+        halo.opacity = 0
+        layer.addSublayer(halo)
+
         self.fallbackNewImageView = newIV
         self.fallbackMaskLayer = mask
+        self.fallbackHaloLayer = halo
     }
 
     private func renderFallbackFrame(progress p: CGFloat) {
@@ -351,7 +444,7 @@ final class InkSpreadTransitionView: UIView {
         let h = max(1, bounds.height)
         let aspect = w / h
         let maxDist = InkSpreadGeometry.maxCornerDistance(from: origin, aspect: aspect)
-        let feather: CGFloat = 0.10
+        let feather: CGFloat = 0.12
         let radius = -feather + (maxDist + feather * 2) * p
         let rx = max(0.001, radius / aspect)
         let ry = max(0.001, radius)
@@ -362,6 +455,22 @@ final class InkSpreadTransitionView: UIView {
         mask.endPoint = CGPoint(x: origin.x + rx, y: origin.y + ry)
         let innerStop = max(0, min(0.95, 1.0 - (feather / max(radius, 0.001))))
         mask.locations = [0.0, NSNumber(value: Double(innerStop)), 1.0]
+
+        if let halo = fallbackHaloLayer {
+            let haloRadius = max(0.001, radius + feather * 0.65)
+            halo.startPoint = origin
+            halo.endPoint = CGPoint(x: origin.x + haloRadius / aspect, y: origin.y + haloRadius)
+            let ringStart = max(0, min(0.85, (radius - feather * 0.9) / haloRadius))
+            let ringPeak = max(ringStart + 0.02, min(0.92, radius / haloRadius))
+            let ringOuter = max(ringPeak + 0.02, min(0.98, (radius + feather * 0.35) / haloRadius))
+            halo.locations = [
+                NSNumber(value: Double(ringStart)),
+                NSNumber(value: Double(ringPeak)),
+                NSNumber(value: Double(ringOuter)),
+                1.0
+            ]
+            halo.opacity = Float(sin(p * .pi))
+        }
         CATransaction.commit()
     }
 

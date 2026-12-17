@@ -1,3 +1,4 @@
+import Metal
 import UIKit
 import XCTest
 @testable import NovelReader
@@ -56,5 +57,30 @@ final class PageTurnModesAuditFixesTests: XCTestCase {
         // Corner distance from center of square (aspect 1.0) is sqrt(0.5)
         let dist = InkSpreadGeometry.maxCornerDistance(from: CGPoint(x: 0.5, y: 0.5), aspect: 1.0)
         XCTAssertEqual(dist, hypot(0.5, 0.5), accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testInkSpreadMetalShaderCompilesAndAdaptiveTintDiffersForLightAndDarkPaper() {
+        let lightTint = InkSpreadGeometry.resolvedInkTint(paperColor: .white, accentHex: "#0F766E")
+        let darkTint = InkSpreadGeometry.resolvedInkTint(paperColor: .black, accentHex: "#5EEAD4")
+        var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0, la: CGFloat = 0
+        var dr: CGFloat = 0, dg: CGFloat = 0, db: CGFloat = 0, da: CGFloat = 0
+        lightTint.getRed(&lr, green: &lg, blue: &lb, alpha: &la)
+        darkTint.getRed(&dr, green: &dg, blue: &db, alpha: &da)
+        // Dark ink on light paper, luminous mist ink on dark paper
+        XCTAssertLessThan(0.299 * lr + 0.587 * lg + 0.114 * lb, 0.35)
+        XCTAssertGreaterThan(0.299 * dr + 0.587 * dg + 0.114 * db, 0.55)
+
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let oldV = UIView(frame: frame); oldV.backgroundColor = .white
+        let newV = UIView(frame: frame); newV.backgroundColor = .systemBackground
+        let inkView = InkSpreadTransitionView(frame: frame, oldView: oldV, newView: newV, origin: CGPoint(x: 0.8, y: 0.6), inkTint: lightTint)
+        inkView.render(progress: 0.5)
+        if MTLCreateSystemDefaultDevice() != nil {
+            XCTAssertTrue(
+                inkView.layer.sublayers?.contains(where: { $0 is CAMetalLayer }) == true,
+                "Upgraded inkSpreadFragment MSL shader must compile and attach CAMetalLayer"
+            )
+        }
     }
 }

@@ -63,6 +63,7 @@ struct MangaReaderView: View {
     @State private var toastMessage: String? = nil
     @State private var toastTask: Task<Void, Never>?
     @State private var cachedTOCIndices: Set<Int> = []
+    @State private var cachedTOCTask: Task<Void, Never>? = nil
     @State private var isGuidedViewEnabled = false
     @State private var guidedImage: UIImage? = nil
     @State private var guidedPanels: [CGRect] = []
@@ -452,6 +453,8 @@ struct MangaReaderView: View {
             pagePrefetchTask = nil
             guidedLoadTask?.cancel()
             guidedLoadTask = nil
+            cachedTOCTask?.cancel()
+            cachedTOCTask = nil
         }
         .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
             Button("加入书架") {
@@ -1132,14 +1135,27 @@ struct MangaReaderView: View {
     }
 
     private func refreshCachedTOCIndices() {
+        cachedTOCTask?.cancel()
         let descriptor = BookDescriptor(book: book)
-        var cached: Set<Int> = []
-        for (pos, ch) in chapters.enumerated() {
-            if book.sourceType == .localCBZ
-                || MangaImageCache.shared.cachedChapterImages(for: descriptor, chapter: ch.meta) != nil {
-                cached.insert(pos)
-            }
+        let isLocalCBZ = (book.sourceType == .localCBZ)
+        let chapterMetas = chapters.map(\.meta)
+        if isLocalCBZ {
+            cachedTOCIndices = Set(chapterMetas.indices)
+            return
         }
-        cachedTOCIndices = cached
+        cachedTOCTask = Task {
+            let cached = await Task.detached(priority: .userInitiated) {
+                var result: Set<Int> = []
+                for (pos, meta) in chapterMetas.enumerated() {
+                    if Task.isCancelled { return result }
+                    if MangaImageCache.shared.cachedChapterImages(for: descriptor, chapter: meta) != nil {
+                        result.insert(pos)
+                    }
+                }
+                return result
+            }.value
+            guard !Task.isCancelled else { return }
+            cachedTOCIndices = cached
+        }
     }
 }

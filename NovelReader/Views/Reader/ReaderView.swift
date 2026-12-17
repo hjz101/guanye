@@ -591,18 +591,18 @@ struct ReaderView: View {
             verticalScrollReader(vm: vm)
         } else {
             ZStack {
-                // Safe-area probe (not ignoring safe area) supplies the initial pagination height immediately.
-                GeometryReader { safeGeo in
-                    Color.clear
-                        .onAppear {
-                            vm.updateViewportSize(safeGeo.size)
-                        }
-                        .onChange(of: safeGeo.size) { _, newSize in
-                            vm.updateViewportSize(newSize)
-                        }
-                }
-
                 GeometryReader { geo in
+                    let safeInsets = UIEdgeInsets(
+                        top: geo.safeAreaInsets.top,
+                        left: geo.safeAreaInsets.leading,
+                        bottom: geo.safeAreaInsets.bottom,
+                        right: geo.safeAreaInsets.trailing
+                    )
+                    let availableViewport = ReaderPageRenderCache.availableViewportSize(
+                        boundsSize: geo.size,
+                        safeAreaInsets: safeInsets,
+                        config: vm.activeTypographyConfig
+                    )
                     let hasWallpaper = !settings.isEInkHighContrastPaperActive && themeManager
                         .effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)
                         .readerPaper.resolvedBackgroundImageFilename(isDark: settings.effectiveIsDark) != nil
@@ -777,6 +777,12 @@ struct ReaderView: View {
                     .id(activeTurnMode.usesCustomInteractiveContainer
                         ? "customInteractive"
                         : "\(activeTurnMode.rawValue)-\(hasWallpaper ? "wp" : "solid")")
+                    .onAppear {
+                        vm.updateViewportSize(availableViewport)
+                    }
+                    .onChange(of: availableViewport) { _, newSize in
+                        vm.updateViewportSize(newSize)
+                    }
                 }
                 .ignoresSafeArea()
             }

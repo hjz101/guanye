@@ -15,7 +15,13 @@ extension ReaderViewModel {
             && (abs(size.width - lastPaginatedViewportSize.width) > 0.5 || abs(size.height - lastPaginatedViewportSize.height) > 0.5)
         if changedViewport || staleLayout {
             viewportSize = size
-            repaginate(preservingOffset: true)
+            guard renderedChapterIndex != nil else { return }
+            if currentChapterText.count >= 2500 {
+                scheduleBackgroundRepagination(debounceMilliseconds: 0)
+            } else {
+                typographyTask?.cancel()
+                repaginate(preservingOffset: true)
+            }
         }
     }
 
@@ -30,11 +36,17 @@ extension ReaderViewModel {
             currentChapterText = scriptMode.convert(rawChapterText)
         }
         prepaginatedNeighbors.removeAll()
+        scheduleBackgroundRepagination(debounceMilliseconds: 90)
+    }
+
+    private func scheduleBackgroundRepagination(debounceMilliseconds: Int) {
         typographyTask?.cancel()
         let generation = chapterLoadGeneration
         let privacyEpoch = currentPrivacyGeneration()
         typographyTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(90))
+            if debounceMilliseconds > 0 {
+                try? await Task.sleep(for: .milliseconds(debounceMilliseconds))
+            }
             guard !Task.isCancelled else { return }
             guard let self,
                   generation == self.chapterLoadGeneration,
@@ -49,6 +61,7 @@ extension ReaderViewModel {
             let effectiveSize = self.viewportSize.width > 40 ? self.viewportSize : CGSize(width: 390, height: 740)
 
             if content.count >= 2500 {
+                self.prepaginatedNeighbors.removeAll()
                 let computed: RepaginatedResultBox = await Task.detached(priority: .userInitiated) {
                     let attr = TextPaginator.buildAttributedChapter(
                         title: title,

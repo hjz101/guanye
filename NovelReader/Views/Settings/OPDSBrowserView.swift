@@ -207,13 +207,11 @@ struct OPDSBrowserView: View {
         importMessage = "正在下载《\(entry.title)》…"
         do {
             let credentials = try OPDSCredentials.read(for: catalog)
-            let result = try await OPDSClient.download(
+            let result = try await OPDSClient.downloadToFile(
                 url: url, username: credentials?.username, password: credentials?.password, credentialOrigin: catalog.url,
                 mediaType: mediaType, expectedExtensions: OPDSCatalogRules.supportedExtensions
             )
-            let temp = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString).appendingPathExtension(result.extension)
-            try result.data.write(to: temp)
+            let temp = result.fileURL
             defer { try? FileManager.default.removeItem(at: temp) }
             guard let imported = try? await AppFileImport.prepare(temp) else {
                 importMessage = "不支持的文件格式"

@@ -176,6 +176,7 @@ final class AmbientSoundPlayer {
 
     private(set) var isReaderActive: Bool = false
     private(set) var isTTSPlaying: Bool = false
+    private(set) var isTTSSessionActive: Bool = false
     private(set) var isControlPanelOpen: Bool = false
     private(set) var activeThemePackID: String? = nil
     private(set) var sleepFadeMultiplier: Float = 1.0
@@ -239,6 +240,14 @@ final class AmbientSoundPlayer {
             cancelPreview()
         }
         syncPlayback(fadeDuration: open ? 0.2 : 0.4)
+    }
+
+    func setTTSSessionActive(_ active: Bool) {
+        isTTSSessionActive = active
+    }
+
+    var shouldConfigureAmbientAudioSession: Bool {
+        !isTTSPlaying && !isTTSSessionActive
     }
 
     func setTTSPlaybackActive(_ playing: Bool) {
@@ -405,16 +414,21 @@ final class AmbientSoundPlayer {
     }
 
     private func configureAudioSessionIfNeeded() {
-        // When TTS/Audiobook is active, TTSPlayer owns the `.playback` session; leave it undisturbed.
-        guard !isTTSPlaying else { return }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            // Use `.playback` + `.mixWithOthers` so user-enabled white noise plays audibly even
-            // when the iPhone ringer/silent switch is muted, while still mixing cleanly with other audio.
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true, options: [])
-        } catch {
-            AppDiagnosticLog.shared.warn(.audio, "伴读白噪音激活音频会话失败：\(error.localizedDescription)")
+        // When TTS/Audiobook session is active (even while paused), TTSPlayer owns the `.playback` session
+        // so lock-screen / AirPods resume controls stay intact; never downgrade to `.mixWithOthers`.
+        guard shouldConfigureAmbientAudioSession else { return }
+        TTSAudioSession.sharedQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            do {
+                // Use `.playback` + `.mixWithOthers` so user-enabled white noise plays audibly even
+                // when the iPhone ringer/silent switch is muted, while still mixing cleanly with other audio.
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true, options: [])
+            } catch {
+                Task { @MainActor in
+                    AppDiagnosticLog.shared.warn(.audio, "伴读白噪音激活音频会话失败：\(error.localizedDescription)")
+                }
+            }
         }
     }
 

@@ -57,6 +57,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             navigationOrientation: .horizontal,
             options: options
         )
+        pvc.typographyConfig = config
         pvc.onAvailableSizeChanged = { [weak coord = context.coordinator] size in
             Task { @MainActor in
                 coord?.parent.onAvailableViewportSizeChanged?(size)
@@ -132,6 +133,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIPageViewController, context: Context) {
         let coord = context.coordinator
         coord.parent = self
+        if let host = uiViewController as? ReaderHostPageViewController {
+            host.updateTypographyConfig(config)
+        }
         let hasWallpaper = (config.paperBackgroundImageFilename?.isEmpty == false)
         let containerBg = hasWallpaper ? UIColor.clear : config.resolvedBackgroundUIColor
         uiViewController.view.backgroundColor = containerBg
@@ -347,6 +351,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 scale: scale,
                 safeTop: sa.top,
                 safeBottom: sa.bottom,
+                safeLeft: sa.left,
+                safeRight: sa.right,
                 paragraphHighlights: parent.paragraphHighlights
             )
             if pageIndex >= max(0, parent.slices.count - 2), let nextPreview = parent.nextChapterFirstPage {
@@ -358,7 +364,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     size: pvc.view.bounds.size,
                     scale: scale,
                     safeTop: sa.top,
-                    safeBottom: sa.bottom
+                    safeBottom: sa.bottom,
+                    safeLeft: sa.left,
+                    safeRight: sa.right
                 )
             }
             if pageIndex <= 1, let prevPreview = parent.previousChapterLastPage {
@@ -370,7 +378,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                     size: pvc.view.bounds.size,
                     scale: scale,
                     safeTop: sa.top,
-                    safeBottom: sa.bottom
+                    safeBottom: sa.bottom,
+                    safeLeft: sa.left,
+                    safeRight: sa.right
                 )
             }
         }
@@ -893,8 +903,18 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
 /// Reports the exact UIKit safe-area-adjusted page bounds (`bounds.height - safeAreaInsets.top - safeAreaInsets.bottom`)
 /// so `TextPaginator.paginate` always matches `CoreTextPageView.draw(_:)` pixel-for-pixel.
 private final class ReaderHostPageViewController: UIPageViewController {
+    var typographyConfig: ReaderTypographyConfig?
     var onAvailableSizeChanged: ((CGSize) -> Void)?
     private var lastReportedSize: CGSize = .zero
+
+    func updateTypographyConfig(_ newConfig: ReaderTypographyConfig) {
+        let marginsChanged = typographyConfig?.leftMargin != newConfig.leftMargin
+            || typographyConfig?.rightMargin != newConfig.rightMargin
+        typographyConfig = newConfig
+        if marginsChanged {
+            reportAvailableSizeIfNeeded()
+        }
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -907,11 +927,21 @@ private final class ReaderHostPageViewController: UIPageViewController {
     }
 
     private func reportAvailableSizeIfNeeded() {
+        guard view.bounds.width > 40, view.bounds.height > 80 else { return }
         let insets = view.safeAreaInsets
-        let available = CGSize(
-            width: view.bounds.width,
-            height: max(80, view.bounds.height - insets.top - insets.bottom)
-        )
+        let available: CGSize
+        if let config = typographyConfig {
+            available = ReaderPageRenderCache.availableViewportSize(
+                boundsSize: view.bounds.size,
+                safeAreaInsets: insets,
+                config: config
+            )
+        } else {
+            available = CGSize(
+                width: view.bounds.width,
+                height: max(80, view.bounds.height - insets.top - insets.bottom)
+            )
+        }
         guard available.width > 40, available.height > 80 else { return }
         if abs(available.width - lastReportedSize.width) > 0.5 || abs(available.height - lastReportedSize.height) > 0.5 {
             lastReportedSize = available

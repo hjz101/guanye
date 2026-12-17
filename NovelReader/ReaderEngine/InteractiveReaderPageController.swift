@@ -178,11 +178,21 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     }
 
     private func reportAvailableSizeIfNeeded() {
+        guard view.bounds.width > 40, view.bounds.height > 80 else { return }
         let insets = view.safeAreaInsets
-        let available = CGSize(
-            width: view.bounds.width,
-            height: max(80, view.bounds.height - insets.top - insets.bottom)
-        )
+        let available: CGSize
+        if let config = state?.config {
+            available = ReaderPageRenderCache.availableViewportSize(
+                boundsSize: view.bounds.size,
+                safeAreaInsets: insets,
+                config: config
+            )
+        } else {
+            available = CGSize(
+                width: view.bounds.width,
+                height: max(80, view.bounds.height - insets.top - insets.bottom)
+            )
+        }
         guard available.width > 40, available.height > 80 else { return }
         if abs(available.width - lastReportedAvailableSize.width) > 0.5
             || abs(available.height - lastReportedAvailableSize.height) > 0.5 {
@@ -199,6 +209,10 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     func apply(state newState: InteractiveReaderPageRepresentable, animatedIfSameChapter: Bool) {
         let previousState = self.state
         self.state = newState
+        if previousState?.config.leftMargin != newState.config.leftMargin
+            || previousState?.config.rightMargin != newState.config.rightMargin {
+            reportAvailableSizeIfNeeded()
+        }
 
         let hasWallpaper = (newState.config.paperBackgroundImageFilename?.isEmpty == false)
         let containerBg = hasWallpaper ? UIColor.clear : newState.config.resolvedBackgroundUIColor
@@ -452,6 +466,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             scale: scale,
             safeTop: sa.top,
             safeBottom: sa.bottom,
+            safeLeft: sa.left,
+            safeRight: sa.right,
             paragraphHighlights: state.paragraphHighlights
         )
         if lastDisplayedPage >= max(0, state.slices.count - 2), let nextPreview = state.nextChapterFirstPage {
@@ -463,7 +479,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 size: view.bounds.size,
                 scale: scale,
                 safeTop: sa.top,
-                safeBottom: sa.bottom
+                safeBottom: sa.bottom,
+                safeLeft: sa.left,
+                safeRight: sa.right
             )
         }
         if lastDisplayedPage <= 1, let prevPreview = state.previousChapterLastPage {
@@ -475,7 +493,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 size: view.bounds.size,
                 scale: scale,
                 safeTop: sa.top,
-                safeBottom: sa.bottom
+                safeBottom: sa.bottom,
+                safeLeft: sa.left,
+                safeRight: sa.right
             )
         }
     }

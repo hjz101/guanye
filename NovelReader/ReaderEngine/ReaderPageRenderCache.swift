@@ -99,6 +99,38 @@ final class ReaderPageRenderCache {
         map.keys.sorted().map { index in "\(index)=\(map[index] ?? "")" }.joined(separator: ",")
     }
 
+    nonisolated static func effectiveHorizontalMargins(
+        config: ReaderTypographyConfig,
+        safeLeft: CGFloat,
+        safeRight: CGFloat
+    ) -> (left: CGFloat, right: CGFloat, extraLeft: CGFloat, extraRight: CGFloat) {
+        let clampedLeft = max(0, safeLeft)
+        let clampedRight = max(0, safeRight)
+        let left = max(config.leftMargin, clampedLeft)
+        let right = max(config.rightMargin, clampedRight)
+        return (
+            left: left,
+            right: right,
+            extraLeft: max(0, left - config.leftMargin),
+            extraRight: max(0, right - config.rightMargin)
+        )
+    }
+
+    nonisolated static func availableViewportSize(
+        boundsSize: CGSize,
+        safeAreaInsets: UIEdgeInsets,
+        config: ReaderTypographyConfig
+    ) -> CGSize {
+        let margins = effectiveHorizontalMargins(
+            config: config,
+            safeLeft: safeAreaInsets.left,
+            safeRight: safeAreaInsets.right
+        )
+        let width = max(40, boundsSize.width - margins.extraLeft - margins.extraRight)
+        let height = max(80, boundsSize.height - max(0, safeAreaInsets.top) - max(0, safeAreaInsets.bottom))
+        return CGSize(width: width, height: height)
+    }
+
     static func cacheKey(
         renderToken: UUID?,
         pageIndex: Int,
@@ -107,6 +139,8 @@ final class ReaderPageRenderCache {
         scale: CGFloat,
         safeTop: CGFloat,
         safeBottom: CGFloat,
+        safeLeft: CGFloat = 0,
+        safeRight: CGFloat = 0,
         highlightedParagraphIndex: Int?,
         paragraphHighlightsSignature: String,
         ttsSpokenParagraphIndex: Int?
@@ -122,7 +156,7 @@ final class ReaderPageRenderCache {
         case .nextChapter: roleTag = 2
         }
         let ttsTag = ttsSpokenParagraphIndex.map(String.init) ?? ""
-        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|h[\(paragraphHighlightsSignature)]|t[\(ttsTag)]"
+        return "\(renderToken.uuidString)|\(roleTag)|\(pageIndex)|\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))_\(Int(round(safeLeft)))_\(Int(round(safeRight)))|h[\(paragraphHighlightsSignature)]|t[\(ttsTag)]"
     }
 
     func cachedEntry(forKey key: String) -> RenderedPageEntry? {
@@ -137,6 +171,8 @@ final class ReaderPageRenderCache {
         scale: CGFloat,
         safeTop: CGFloat,
         safeBottom: CGFloat,
+        safeLeft: CGFloat = 0,
+        safeRight: CGFloat = 0,
         highlightedParagraphIndex: Int?,
         paragraphHighlights: [Int: String],
         ttsSpokenParagraphIndex: Int?
@@ -157,6 +193,8 @@ final class ReaderPageRenderCache {
             scale: scale,
             safeTop: safeTop,
             safeBottom: safeBottom,
+            safeLeft: safeLeft,
+            safeRight: safeRight,
             highlightedParagraphIndex: highlightedParagraphIndex,
             paragraphHighlights: paragraphHighlights,
             ttsSpokenParagraphIndex: ttsSpokenParagraphIndex
@@ -179,6 +217,8 @@ final class ReaderPageRenderCache {
         scale: CGFloat,
         safeTop: CGFloat,
         safeBottom: CGFloat,
+        safeLeft: CGFloat = 0,
+        safeRight: CGFloat = 0,
         paragraphHighlights: [Int: String]
     ) {
         guard size.width > 10, size.height > 10, !slices.isEmpty else { return }
@@ -200,6 +240,8 @@ final class ReaderPageRenderCache {
                 scale: scale,
                 safeTop: safeTop,
                 safeBottom: safeBottom,
+                safeLeft: safeLeft,
+                safeRight: safeRight,
                 highlightedParagraphIndex: nil,
                 paragraphHighlightsSignature: highlightsSignature,
                 ttsSpokenParagraphIndex: nil
@@ -241,6 +283,8 @@ final class ReaderPageRenderCache {
                         scale: scale,
                         safeTop: safeTop,
                         safeBottom: safeBottom,
+                        safeLeft: safeLeft,
+                        safeRight: safeRight,
                         highlightedParagraphIndex: nil,
                         paragraphHighlights: highlightsSnapshot,
                         ttsSpokenParagraphIndex: nil
@@ -267,7 +311,9 @@ final class ReaderPageRenderCache {
         size: CGSize,
         scale: CGFloat,
         safeTop: CGFloat,
-        safeBottom: CGFloat
+        safeBottom: CGFloat,
+        safeLeft: CGFloat = 0,
+        safeRight: CGFloat = 0
     ) {
         guard size.width > 10, size.height > 10, preview.pageAttributedText.length > 0 else { return }
         guard let key = Self.cacheKey(
@@ -278,6 +324,8 @@ final class ReaderPageRenderCache {
             scale: scale,
             safeTop: safeTop,
             safeBottom: safeBottom,
+            safeLeft: safeLeft,
+            safeRight: safeRight,
             highlightedParagraphIndex: nil,
             paragraphHighlightsSignature: "",
             ttsSpokenParagraphIndex: nil
@@ -302,6 +350,8 @@ final class ReaderPageRenderCache {
                 scale: scale,
                 safeTop: safeTop,
                 safeBottom: safeBottom,
+                safeLeft: safeLeft,
+                safeRight: safeRight,
                 highlightedParagraphIndex: nil,
                 paragraphHighlights: [:],
                 ttsSpokenParagraphIndex: nil
@@ -322,12 +372,20 @@ final class ReaderPageRenderCache {
         scale: CGFloat,
         safeTop: CGFloat,
         safeBottom: CGFloat,
+        safeLeft: CGFloat = 0,
+        safeRight: CGFloat = 0,
         highlightedParagraphIndex: Int?,
         paragraphHighlights: [Int: String],
         ttsSpokenParagraphIndex: Int?
     ) -> RenderedPageEntry {
-        let availableSize = CGSize(width: size.width, height: max(80, size.height - safeTop - safeBottom))
+        let margins = effectiveHorizontalMargins(config: config, safeLeft: safeLeft, safeRight: safeRight)
+        let availableSize = availableViewportSize(
+            boundsSize: size,
+            safeAreaInsets: UIEdgeInsets(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight),
+            config: config
+        )
         let columnRects = TextPaginator.columnRects(in: availableSize, config: config)
+            .map { $0.offsetBy(dx: margins.extraLeft, dy: 0) }
         let framesetter = CTFramesetterCreateWithAttributedString(attributedText)
         let totalLength = attributedText.length
 

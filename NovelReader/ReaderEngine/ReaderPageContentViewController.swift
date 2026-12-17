@@ -353,23 +353,32 @@ final class ReaderPageContentViewController: UIViewController {
         }
     }
 
-    private func resolvedSafeInsets() -> (top: CGFloat, bottom: CGFloat) {
-        if viewIfLoaded?.window != nil && (view.safeAreaInsets.top > 0 || view.safeAreaInsets.bottom > 0) {
-            return (view.safeAreaInsets.top, view.safeAreaInsets.bottom)
-        }
+    private func resolvedSafeInsets() -> UIEdgeInsets {
         let sa = viewIfLoaded?.safeAreaInsets ?? .zero
-        return (
-            sa.top > 0 ? sa.top : fallbackSafeAreaInsets.top,
-            sa.bottom > 0 ? sa.bottom : fallbackSafeAreaInsets.bottom
+        if viewIfLoaded?.window != nil && (sa.top > 0 || sa.bottom > 0 || sa.left > 0 || sa.right > 0) {
+            return sa
+        }
+        return UIEdgeInsets(
+            top: sa.top > 0 ? sa.top : fallbackSafeAreaInsets.top,
+            left: sa.left > 0 ? sa.left : fallbackSafeAreaInsets.left,
+            bottom: sa.bottom > 0 ? sa.bottom : fallbackSafeAreaInsets.bottom,
+            right: sa.right > 0 ? sa.right : fallbackSafeAreaInsets.right
         )
     }
 
     private func layoutMarginBars() {
         let bounds = view.bounds
         guard bounds.width > 20, bounds.height > 40 else { return }
-        let (safeTop, safeBottom) = resolvedSafeInsets()
-        let leftMargin = config.leftMargin
-        let rightMargin = config.rightMargin
+        let safeInsets = resolvedSafeInsets()
+        let safeTop = safeInsets.top
+        let safeBottom = safeInsets.bottom
+        let margins = ReaderPageRenderCache.effectiveHorizontalMargins(
+            config: config,
+            safeLeft: safeInsets.left,
+            safeRight: safeInsets.right
+        )
+        let leftMargin = margins.left
+        let rightMargin = margins.right
         let contentW = max(20, bounds.width - leftMargin - rightMargin)
         let headerY = safeTop + 6
         let footerBottom = bounds.height - safeBottom - 6
@@ -520,13 +529,17 @@ final class ReaderPageContentViewController: UIViewController {
         guard let pageImageView else { return }
         let size = view.bounds.size
         guard size.width > 10, size.height > 10 else { return }
-        let (safeTop, safeBottom) = resolvedSafeInsets()
+        let safeInsets = resolvedSafeInsets()
+        let safeTop = safeInsets.top
+        let safeBottom = safeInsets.bottom
+        let safeLeft = safeInsets.left
+        let safeRight = safeInsets.right
         let scale = view.window?.screen.scale
             ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
             ?? 2.0
 
         let highlightsSignature = ReaderPageRenderCache.paragraphHighlightsSignature(pendingParagraphHighlights)
-        let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))|\(pendingHighlightedParagraphIndex ?? -1)|\(highlightsSignature)|\(pendingTTSSpokenParagraphIndex ?? -1)"
+        let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))_\(Int(round(safeLeft)))_\(Int(round(safeRight)))|\(pendingHighlightedParagraphIndex ?? -1)|\(highlightsSignature)|\(pendingTTSSpokenParagraphIndex ?? -1)"
         if signature == lastRenderKeySignature, renderedEntry != nil {
             return
         }
@@ -540,6 +553,8 @@ final class ReaderPageContentViewController: UIViewController {
             scale: scale,
             safeTop: safeTop,
             safeBottom: safeBottom,
+            safeLeft: safeLeft,
+            safeRight: safeRight,
             highlightedParagraphIndex: pendingHighlightedParagraphIndex,
             paragraphHighlightsSignature: highlightsSignature,
             ttsSpokenParagraphIndex: pendingTTSSpokenParagraphIndex
@@ -552,6 +567,8 @@ final class ReaderPageContentViewController: UIViewController {
             scale: scale,
             safeTop: safeTop,
             safeBottom: safeBottom,
+            safeLeft: safeLeft,
+            safeRight: safeRight,
             highlightedParagraphIndex: pendingHighlightedParagraphIndex,
             paragraphHighlights: pendingParagraphHighlights,
             ttsSpokenParagraphIndex: pendingTTSSpokenParagraphIndex

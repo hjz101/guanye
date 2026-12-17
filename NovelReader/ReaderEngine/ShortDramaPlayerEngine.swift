@@ -598,13 +598,16 @@ final class ShortDramaPlayerEngine {
         }
     }
 
-    private func bindStream(
+    func bindStream(
         _ stream: LegadoProvider.ResolvedVideoStream,
         to slot: EpisodeSlot,
         isActive: Bool,
         resumeAt seconds: Double?,
         autoPlay: Bool
     ) {
+        // Unconditionally rotate loadEpoch so delayed KVO/Notification callbacks from a previous
+        // AVPlayerItem cannot mutate or kill this rebound episode.
+        slot.loadEpoch = UUID()
         slot.clearItemObservers()
         slot.stream = stream
         slot.isFirstFrameReady = false
@@ -887,6 +890,11 @@ final class ShortDramaPlayerEngine {
     func teardown() {
         isPrivacyPaused = false
         wasPlayingBeforeInterruption = false
+        let shouldDeactivateAudioSession = isAudioSessionConfigured
+            && !AmbientSoundPlayer.shared.isTTSSessionActive
+            && !AmbientSoundPlayer.shared.isTTSPlaying
+            && !AmbientSoundPlayer.shared.isAudiblyPlaying
+            && !AmbientSoundPlayer.shared.shouldPlay
         isAudioSessionConfigured = false
         pendingResumeSeconds = nil
         episodePositions.removeAll()
@@ -900,6 +908,11 @@ final class ShortDramaPlayerEngine {
         isPlaying = false
         isBuffering = false
         isBoostSpeedActive = false
+        if shouldDeactivateAudioSession {
+            TTSAudioSession.sharedQueue.async {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
     }
 
     private func invalidateAllSlots(clearStreams: Bool) {
@@ -1072,7 +1085,7 @@ final class ShortDramaPlayerEngine {
         }
     }
 
-    private func handleObservedItemStatus(
+    func handleObservedItemStatus(
         _ status: AVPlayerItem.Status,
         errorDesc: String?,
         itemDuration: Double,

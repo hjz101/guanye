@@ -12,7 +12,8 @@ extension WebDAVSyncService {
         eyeCare: EyeCareSettingsStore = .shared,
         launchAnimations: LaunchAnimationStore = .shared,
         loadingAnimations: LoadingAnimationStore = .shared,
-        journalWidgets: JournalWidgetStore = .shared
+        journalWidgets: JournalWidgetStore = .shared,
+        precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil
     ) throws -> NovelReaderBackupPayload {
         let books = try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)
         let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
@@ -53,7 +54,7 @@ extension WebDAVSyncService {
                     )
                 },
                 txtChapterConfiguration: b.txtChapterConfiguration,
-                txtDirectoryIdentity: TXTDirectoryIdentity.current(for: b)
+                txtDirectoryIdentity: precomputedTXTIdentities?[b.id] ?? TXTDirectoryIdentity.current(for: b)
             )
         }
 
@@ -155,16 +156,24 @@ extension WebDAVSyncService {
     }
 
     @MainActor
-    static func matchingRestoreBook(_ dto: BookBackupDTO, in books: [Book]) -> Book? {
+    static func matchingRestoreBook(
+        _ dto: BookBackupDTO,
+        in books: [Book],
+        txtIdentities: [UUID: TXTDirectoryIdentity]? = nil
+    ) -> Book? {
         if dto.sourceTypeRaw == BookSourceType.localTXT.rawValue, let identity = dto.txtDirectoryIdentity {
             guard identity.rule == (dto.txtChapterConfiguration?.rule ?? .automatic) else { return nil }
+            func resolvedIdentity(for book: Book) -> TXTDirectoryIdentity? {
+                if let txtIdentities { return txtIdentities[book.id] }
+                return TXTDirectoryIdentity.current(for: book)
+            }
             // UUID and file names cannot establish a TXT position's directory identity. An old
             // UUID may refer to a rebuilt TOC while a fresh import has the exact original TOC.
             if let exact = books.first(where: { $0.id == dto.id && $0.sourceType == .localTXT
-                && TXTDirectoryIdentity.current(for: $0) == identity }) { return exact }
+                && resolvedIdentity(for: $0) == identity }) { return exact }
             let candidates = books.filter {
                 $0.sourceType == .localTXT && $0.title == dto.title && $0.author == dto.author
-                    && TXTDirectoryIdentity.current(for: $0) == identity
+                    && resolvedIdentity(for: $0) == identity
             }
             return candidates.count == 1 ? candidates.first : nil
         }
@@ -188,7 +197,8 @@ extension WebDAVSyncService {
         eyeCare: EyeCareSettingsStore = .shared,
         launchAnimations: LaunchAnimationStore = .shared,
         loadingAnimations: LoadingAnimationStore = .shared,
-        journalWidgets: JournalWidgetStore = .shared
+        journalWidgets: JournalWidgetStore = .shared,
+        precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil
     ) throws -> WebDAVRestoreSummary {
         try payload.validateVersion()
         // Preserve the caller's pending edits before starting a recoverable restore.
@@ -198,6 +208,20 @@ extension WebDAVSyncService {
         var existingRules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
         let existingNotes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())
         let existingSessions = try modelContext.fetch(FetchDescriptor<ReadingSession>())
+
+        // Precompute local TXT identities once to avoid O(N*M) disk hashing inside the restore loop.
+        let resolvedTXTIdentities: [UUID: TXTDirectoryIdentity]
+        if let precomputedTXTIdentities {
+            resolvedTXTIdentities = precomputedTXTIdentities
+        } else {
+            var computed: [UUID: TXTDirectoryIdentity] = [:]
+            for book in existingBooks where book.sourceType == .localTXT && !book.chapters.isEmpty {
+                if let identity = TXTDirectoryIdentity.current(for: book) {
+                    computed[book.id] = identity
+                }
+            }
+            resolvedTXTIdentities = computed
+        }
 
         var booksUpdated = 0
         var booksAdded = 0
@@ -221,7 +245,7 @@ extension WebDAVSyncService {
         for recovery in payload.pendingTXTRecoveries { try retain(recovery) }
 
         for dto in payload.books {
-            let matched = matchingRestoreBook(dto, in: existingBooks)
+            let matched = matchingRestoreBook(dto, in: existingBooks, txtIdentities: resolvedTXTIdentities)
             // Shelf metadata belongs to the same local book even when its directory changed.
             // Keep this fallback separate from the position identity checked below.
             let metadataOnlyTXTBook = matched == nil && dto.sourceTypeRaw == BookSourceType.localTXT.rawValue
@@ -231,7 +255,7 @@ extension WebDAVSyncService {
             let safeTXTDirectory = dto.sourceTypeRaw != BookSourceType.localTXT.rawValue
                 || (dto.txtDirectoryIdentity != nil
                     && dto.txtDirectoryIdentity?.rule == (dto.txtChapterConfiguration?.rule ?? .automatic)
-                    && matched.flatMap { TXTDirectoryIdentity.current(for: $0) } == dto.txtDirectoryIdentity)
+                    && matched.flatMap { resolvedTXTIdentities[$0.id] } == dto.txtDirectoryIdentity)
             if !safeTXTDirectory {
                 blockedTXTBooks.insert(dto.id)
                 try retain(PendingTXTRecoveryPayload(book: dto, notes: payload.notes.filter { $0.bookID == dto.id },

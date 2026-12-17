@@ -251,11 +251,11 @@ final class MangaImageCache: @unchecked Sendable {
     }
 
     func cachedChapterImages(for book: BookDescriptor, chapter: ChapterMeta) -> [LegadoProvider.ResolvedMangaImage]? {
-        ownershipLock.withLock {
-            guard let images = chapterImages[MangaOfflineSupport.chapterKey(book: book, chapter: chapter)],
-                  !images.isEmpty, cachedPageCount(images) == images.count else { return nil }
-            return images
+        let images = ownershipLock.withLock {
+            chapterImages[MangaOfflineSupport.chapterKey(book: book, chapter: chapter)]
         }
+        guard let images, !images.isEmpty, cachedPageCount(images) == images.count else { return nil }
+        return images
     }
 
     /// One header-aware image can be shared by several books; ownership is persisted separately.

@@ -233,7 +233,7 @@ extension TTSPlayer {
                 let data: Data
                 if let cached = self.audioCache[key] {
                     data = cached
-                } else if let diskCached = TTSOfflineAudioCache.shared.loadAudio(forKey: key) {
+                } else if let diskCached = await TTSOfflineAudioCache.shared.loadAudioAsync(forKey: key) {
                     data = diskCached
                 } else {
                     data = try await self.environment.synthesize(text, segmentRate, snapshot)
@@ -378,7 +378,7 @@ extension TTSPlayer {
 
         let rate = next.rate
         let key = cacheKey(for: next.text, rate: rate, config: next.config)
-        guard audioCache[key] == nil, TTSOfflineAudioCache.shared.loadAudio(forKey: key) == nil else { return }
+        guard audioCache[key] == nil, !TTSOfflineAudioCache.shared.hasAudio(forKey: key) else { return }
 
         let epoch = playbackEpoch
         prefetchTask?.cancel()

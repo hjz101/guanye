@@ -259,8 +259,11 @@ final class TTSMultiCharacterCastStore {
 final class TTSOfflineAudioCache {
     static let shared = TTSOfflineAudioCache()
 
+    static let defaultByteLimit: Int64 = 128 * 1024 * 1024
+    static let defaultFileLimit: Int = 500
+
     private let directory: URL
-    private let fileManager: FileManager
+    private let diskStore: MediaDiskStore
 
     private(set) var isPreSynthesizing = false
     private(set) var completedSegments = 0
@@ -268,16 +271,26 @@ final class TTSOfflineAudioCache {
     private(set) var statusMessage = ""
     @ObservationIgnored private var preSynthTask: Task<Void, Never>?
 
-    init(directory: URL? = nil, fileManager: FileManager = .default) {
-        self.fileManager = fileManager
+    init(
+        directory: URL? = nil,
+        fileManager: FileManager = .default,
+        byteLimit: Int64 = TTSOfflineAudioCache.defaultByteLimit,
+        fileLimit: Int = TTSOfflineAudioCache.defaultFileLimit
+    ) {
+        let resolvedDirectory: URL
         if let directory {
-            self.directory = directory
+            resolvedDirectory = directory
         } else {
             let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
-            self.directory = caches.appendingPathComponent("GuanyeTTSOfflineAudio", isDirectory: true)
+            resolvedDirectory = caches.appendingPathComponent("GuanyeTTSOfflineAudio", isDirectory: true)
         }
-        try? fileManager.createDirectory(at: self.directory, withIntermediateDirectories: true)
+        self.directory = resolvedDirectory
+        self.diskStore = MediaDiskStore(
+            directory: resolvedDirectory,
+            byteLimit: byteLimit,
+            fileLimit: fileLimit
+        ) { $0.pathExtension == "audio" }
     }
 
     nonisolated static func diskFilename(forKey key: String) -> String {
@@ -285,50 +298,55 @@ final class TTSOfflineAudioCache {
         return digest.map { String(format: "%02x", $0) }.joined() + ".audio"
     }
 
-    func fileURL(forKey key: String) -> URL {
+    nonisolated func fileURL(forKey key: String) -> URL {
         directory.appendingPathComponent(Self.diskFilename(forKey: key))
     }
 
-    func loadAudio(forKey key: String) -> Data? {
+    nonisolated func hasAudio(forKey key: String) -> Bool {
         let url = fileURL(forKey: key)
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
-        return try? Data(contentsOf: url)
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value else {
+            return false
+        }
+        return size > 0
+    }
+
+    func loadAudio(forKey key: String) -> Data? {
+        diskStore.read(fileURL(forKey: key))
+    }
+
+    nonisolated func loadAudioAsync(forKey key: String) async -> Data? {
+        let url = fileURL(forKey: key)
+        let store = diskStore
+        return await Task.detached(priority: .utility) {
+            store.read(url)
+        }.value
     }
 
     func saveAudio(_ data: Data, forKey key: String) {
         guard !data.isEmpty else { return }
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: fileURL(forKey: key), options: .atomic)
+        _ = try? diskStore.write(data, to: fileURL(forKey: key))
+    }
+
+    nonisolated func saveAudioAsync(_ data: Data, forKey key: String) async {
+        guard !data.isEmpty else { return }
+        let url = fileURL(forKey: key)
+        let store = diskStore
+        await Task.detached(priority: .utility) {
+            _ = try? store.write(data, to: url)
+        }.value
     }
 
     func totalCachedBytes() -> Int64 {
-        guard let urls = try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
-        var total: Int64 = 0
-        for url in urls {
-            if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                total += Int64(size)
-            }
-        }
-        return total
+        diskStore.sizeBytes()
     }
 
     func cachedSegmentCount() -> Int {
-        (try? fileManager.contentsOfDirectory(atPath: directory.path).count) ?? 0
+        diskStore.allFiles().count
     }
 
     func clearAll() {
         cancelPreSynthesis()
-        if let urls = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            for url in urls {
-                try? fileManager.removeItem(at: url)
-            }
-        }
+        diskStore.clear()
         statusMessage = "已清空 TTS 离线音频缓存"
     }
 
@@ -388,12 +406,12 @@ final class TTSOfflineAudioCache {
 
         for item in plan {
             if Task.isCancelled { break }
-            if loadAudio(forKey: item.key) != nil {
+            if hasAudio(forKey: item.key) {
                 skipped += 1
             } else {
                 do {
                     let data = try await synthesize(item.text, item.rate, item.snapshot)
-                    saveAudio(data, forKey: item.key)
+                    await saveAudioAsync(data, forKey: item.key)
                     synthesized += 1
                 } catch {
                     failed += 1

@@ -91,7 +91,13 @@ struct WebDAVSyncService: Sendable {
     ) async throws -> NovelReaderBackupPayload {
         await WebDAVOperationGate.shared.acquire(operationKey)
         do {
-            let payload = try Self.buildPayload(from: context, themeManager: themeManager)
+            let shelfBooks = (try? context.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)) ?? []
+            let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: shelfBooks)
+            let payload = try Self.buildPayload(
+                from: context,
+                themeManager: themeManager,
+                precomputedTXTIdentities: precomputedIdentities
+            )
             try await uploadBackup(payload)
             if let packs = payload.themes?.customPacks, !packs.isEmpty {
                 await syncThemeAssetsUp(for: packs, assetStore: themeManager.assetStore)
@@ -159,7 +165,8 @@ struct WebDAVSyncService: Sendable {
         var req = authorizedRequest(url: fileURL, method: "GET")
         req.setValue("0", forHTTPHeaderField: "Depth")
         req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let (_, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
+        let (bytes, response) = try await session.bytes(for: req, delegate: SameOriginAuthRedirectDelegate())
+        bytes.task.cancel()
         guard let http = response as? HTTPURLResponse else {
             throw BookProviderError.networkError("无效的上传响应")
         }
@@ -272,7 +279,14 @@ struct WebDAVSyncService: Sendable {
             if let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
                 await syncThemeAssetsDown(for: packs, assetStore: themeManager.assetStore)
             }
-            let summary = try Self.mergeRestore(downloaded.payload, into: context, themeManager: themeManager)
+            let existingBooks = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+            let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: existingBooks)
+            let summary = try Self.mergeRestore(
+                downloaded.payload,
+                into: context,
+                themeManager: themeManager,
+                precomputedTXTIdentities: precomputedIdentities
+            )
             await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
             await WebDAVOperationGate.shared.release(operationKey)
             return summary

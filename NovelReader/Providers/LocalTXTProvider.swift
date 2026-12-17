@@ -92,34 +92,45 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
             if didAccess { sourceURL.stopAccessingSecurityScopedResource() }
         }
 
-        let rawData = try Data(contentsOf: sourceURL)
-        let decoded = try Self.decodeText(from: rawData)
-        // Avoid two full-book String allocations when the TXT already uses LF line endings.
-        let normalized: String
-        if decoded.contains("\r") {
-            normalized = decoded
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-        } else {
-            normalized = decoded
+        var imported = false
+        defer {
+            if !imported {
+                LocalFileStorage.deleteBookFiles(for: bookID, root: storageRoot)
+            }
         }
+
+        // Release rawData and intermediate strings promptly before chapter splitting to curb peak RAM.
+        let normalized: String = try {
+            let rawData = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
+            let decoded = try Self.decodeText(from: rawData)
+            if decoded.contains("\r") {
+                return decoded
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+            }
+            return decoded
+        }()
 
         _ = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
         let targetURL = LocalFileStorage.normalizedTXTURL(for: bookID, root: storageRoot)
-        guard let utf8Data = normalized.data(using: .utf8) else {
-            throw BookProviderError.unsupportedEncoding
-        }
-        try utf8Data.write(to: targetURL, options: .atomic)
+        let writtenByteCount: Int64 = try {
+            guard let utf8Data = normalized.data(using: .utf8) else {
+                throw BookProviderError.unsupportedEncoding
+            }
+            try utf8Data.write(to: targetURL, options: .atomic)
+            return Int64(utf8Data.count)
+        }()
 
         let chapters = Self.splitChapters(utf8Text: normalized)
         let fileNameTitle = sourceURL.deletingPathExtension().lastPathComponent
         let title = fileNameTitle.isEmpty ? "未命名小说" : fileNameTitle
+        imported = true
 
         return ImportedLocalBook(
             bookID: bookID,
             title: title,
             author: "本地导入",
-            intro: "共 \(chapters.count) 章 · \(ByteCountFormatter.string(fromByteCount: Int64(utf8Data.count), countStyle: .file))",
+            intro: "共 \(chapters.count) 章 · \(ByteCountFormatter.string(fromByteCount: writtenByteCount, countStyle: .file))",
             sourceType: .localTXT,
             coverLocalPath: nil,
             chapters: chapters

@@ -118,21 +118,57 @@ enum OPDSClient {
         return feed
     }
 
-    /// Downloads a book file with a hard size ceiling before committing it to the shelf.
-    static func download(
+    /// Streams a book file directly to a temporary file on disk, enforcing `maximumBytes`
+    /// during transfer and on the final file so large books never spike RAM.
+    static func downloadToFile(
         url: URL,
         username: String? = nil,
         password: String? = nil,
         credentialOrigin: URL? = nil,
         mediaType: String? = nil,
         expectedExtensions: Set<String>,
+        maximumBytes: Int = maximumDownloadBytes,
         session: URLSession = .shared
-    ) async throws -> (data: Data, extension: String) {
+    ) async throws -> (fileURL: URL, extension: String) {
         let pathExtension = url.pathExtension.lowercased()
         let declaredExtension = OPDSCatalogRules.fileExtension(mediaType: mediaType)
         guard declaredExtension != nil || OPDSCatalogRules.isGenericMediaType(mediaType) else { throw OPDSClientError.badResponse }
-        let (data, http) = try await requestData(url: url, username: username, password: password, credentialOrigin: credentialOrigin ?? url, session: session)
-        guard data.count <= maximumDownloadBytes, !data.isEmpty else { throw OPDSClientError.exceededSizeLimit }
+        let origin = credentialOrigin ?? url
+        let hasCredentials = !(username ?? "").isEmpty || !(password ?? "").isEmpty
+        guard OPDSCatalogRules.isSafe(credentialsURL: url, hasCredentials: hasCredentials) else { throw OPDSClientError.insecureCredentials }
+        let request = authorizedRequest(url: url, username: username, password: password, credentialOrigin: origin)
+        let delegate = OPDSRedirectDelegate(
+            credentialOrigin: origin,
+            authorization: request.value(forHTTPHeaderField: "Authorization"),
+            maximumDownloadBytes: maximumBytes
+        )
+        let tempURL: URL
+        let response: URLResponse
+        do {
+            (tempURL, response) = try await session.download(for: request, delegate: delegate)
+        } catch {
+            if delegate.didExceedSizeLimit {
+                throw OPDSClientError.exceededSizeLimit
+            }
+            throw error
+        }
+        var committedURL: URL? = nil
+        defer {
+            if committedURL == nil {
+                try? FileManager.default.removeItem(at: tempURL)
+            }
+        }
+        if delegate.didExceedSizeLimit {
+            throw OPDSClientError.exceededSizeLimit
+        }
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw OPDSClientError.badResponse
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path)
+        let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard fileSize > 0, fileSize <= Int64(maximumBytes) else {
+            throw OPDSClientError.exceededSizeLimit
+        }
         let responseType = http.value(forHTTPHeaderField: "Content-Type")
         let responseExtension = OPDSCatalogRules.fileExtension(mediaType: responseType)
         guard responseExtension != nil || OPDSCatalogRules.isGenericMediaType(responseType) else { throw OPDSClientError.badResponse }
@@ -142,6 +178,38 @@ enum OPDSClient {
         let candidates = [declaredExtension, responseExtension, knownFilenameExtension, knownPathExtension]
             .compactMap { $0 }.filter { !$0.isEmpty }
         guard let ext = candidates.first, expectedExtensions.contains(ext), candidates.allSatisfy({ $0 == ext }) else { throw OPDSClientError.badResponse }
+
+        let destinationURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext)
+        try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+        committedURL = destinationURL
+        return (destinationURL, ext)
+    }
+
+    /// Downloads a book file with a hard size ceiling before committing it to the shelf.
+    static func download(
+        url: URL,
+        username: String? = nil,
+        password: String? = nil,
+        credentialOrigin: URL? = nil,
+        mediaType: String? = nil,
+        expectedExtensions: Set<String>,
+        maximumBytes: Int = maximumDownloadBytes,
+        session: URLSession = .shared
+    ) async throws -> (data: Data, extension: String) {
+        let (fileURL, ext) = try await downloadToFile(
+            url: url,
+            username: username,
+            password: password,
+            credentialOrigin: credentialOrigin,
+            mediaType: mediaType,
+            expectedExtensions: expectedExtensions,
+            maximumBytes: maximumBytes,
+            session: session
+        )
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         return (data, ext)
     }
 
@@ -167,12 +235,21 @@ enum OPDSClient {
     }
 }
 
-final class OPDSRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class OPDSRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     let credentialOrigin: URL
     let authorization: String?
-    init(credentialOrigin: URL, authorization: String? = nil) {
+    let maximumDownloadBytes: Int?
+    private let lock = NSLock()
+    private var _didExceedSizeLimit = false
+
+    var didExceedSizeLimit: Bool {
+        lock.withLock { _didExceedSizeLimit }
+    }
+
+    init(credentialOrigin: URL, authorization: String? = nil, maximumDownloadBytes: Int? = nil) {
         self.credentialOrigin = credentialOrigin
         self.authorization = authorization
+        self.maximumDownloadBytes = maximumDownloadBytes
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -185,5 +262,24 @@ final class OPDSRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked S
             redirected.setValue(nil, forHTTPHeaderField: "Authorization")
             completionHandler(redirected)
         }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard let limit = maximumDownloadBytes else { return }
+        if totalBytesWritten > Int64(limit)
+            || (totalBytesExpectedToWrite > 0 && totalBytesExpectedToWrite > Int64(limit)) {
+            lock.withLock { _didExceedSizeLimit = true }
+            downloadTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        // Handled by the async `session.download(for:delegate:)` continuation.
     }
 }

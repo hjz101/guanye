@@ -156,7 +156,11 @@ extension LegadoRuleEngine {
     private func isTerminalAttributeToken(_ token: String) -> Bool {
         let lower = token.lowercased()
         if Self.terminalAttributeTokens.contains(lower) { return true }
-        return !token.contains(".") && !token.contains("#") && !token.contains("[") && !token.contains(" ") && !token.contains(">") && !token.contains(":") && !token.contains("!")
+        if lower.hasPrefix("data-") || lower.hasPrefix("aria-") {
+            return !lower.contains(".") && !lower.contains("#") && !lower.contains("[")
+                && !lower.contains(" ") && !lower.contains(">") && !lower.contains(":") && !lower.contains("!")
+        }
+        return false
     }
 
     private func resolveElements(chain: String, from roots: [Element]) throws -> [Element] {

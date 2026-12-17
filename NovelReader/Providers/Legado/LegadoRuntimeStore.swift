@@ -10,6 +10,12 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     private let lock = NSLock()
     private let defaults: UserDefaults
     private let keychain: KeychainHelper.Operations
+    private let useKeychainForCookies: Bool
+    private let diskCacheDirectory: URL
+    private let ownsEphemeralDiskCacheDirectory: Bool
+    private let maxDiskCacheEntryBytes: Int
+    private let maxDiskCacheTotalBytes: Int
+    private let maxDiskCacheFiles: Int
     private var credentialStates: [String: CredentialState] = [:]
     private var failedCredentialWrites: [String: String] = [:]
     private var memoryCache: [String: String] = [:]
@@ -26,9 +32,42 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         static let loginHeaderKeychain = "legado.loginHeader."
     }
 
-    init(defaults: UserDefaults = .standard, keychain: KeychainHelper.Operations = .system) {
+    init(
+        defaults: UserDefaults = .standard,
+        keychain: KeychainHelper.Operations = .system,
+        useKeychainForCookies: Bool? = nil,
+        diskCacheDirectory: URL? = nil,
+        maxDiskCacheEntryBytes: Int = 512 * 1024,
+        maxDiskCacheTotalBytes: Int = 16 * 1024 * 1024,
+        maxDiskCacheFiles: Int = 256
+    ) {
         self.defaults = defaults
         self.keychain = keychain
+        self.useKeychainForCookies = useKeychainForCookies ?? (defaults === UserDefaults.standard)
+        self.maxDiskCacheEntryBytes = max(1, maxDiskCacheEntryBytes)
+        self.maxDiskCacheTotalBytes = max(1, maxDiskCacheTotalBytes)
+        self.maxDiskCacheFiles = max(1, maxDiskCacheFiles)
+        if let diskCacheDirectory {
+            self.diskCacheDirectory = diskCacheDirectory
+            self.ownsEphemeralDiskCacheDirectory = false
+        } else if defaults === UserDefaults.standard {
+            let cachesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.diskCacheDirectory = cachesRoot
+                .appendingPathComponent("NovelReader", isDirectory: true)
+                .appendingPathComponent("LegadoDiskCache", isDirectory: true)
+            self.ownsEphemeralDiskCacheDirectory = false
+        } else {
+            self.diskCacheDirectory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LegadoDiskCache-\(UUID().uuidString)", isDirectory: true)
+            self.ownsEphemeralDiskCacheDirectory = true
+        }
+    }
+
+    deinit {
+        if ownsEphemeralDiskCacheDirectory {
+            try? FileManager.default.removeItem(at: diskCacheDirectory)
+        }
     }
 
     // MARK: - Device Identity (app-scoped random UUID, no hardware ID tracking)
@@ -255,15 +294,71 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     private func cookieStorageKey(_ sourceKey: String?) -> String {
         "legado.cookie3." + normalizedKey(sourceKey ?? "")
     }
+    private func decodeCookieRecords(from data: Data) -> [CookieRecord]? {
+        try? PropertyListDecoder().decode([CookieRecord].self, from: data)
+    }
     private func recordsLocked(_ sourceKey: String?) -> [CookieRecord] {
-        guard let data = defaults.data(forKey: cookieStorageKey(sourceKey)),
-              let records = try? PropertyListDecoder().decode([CookieRecord].self, from: data) else { return [] }
-        let retained = records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }
-        if retained.count != records.count { saveLocked(retained, sourceKey: sourceKey) }
+        let key = cookieStorageKey(sourceKey)
+        let records: [CookieRecord]
+        var migratedFromDefaults = false
+
+        if useKeychainForCookies {
+            switch KeychainHelper.read(account: key, operations: keychain) {
+            case .value(let encoded):
+                if defaults.object(forKey: key) != nil {
+                    defaults.removeObject(forKey: key)
+                }
+                guard let data = Data(base64Encoded: encoded),
+                      let decoded = decodeCookieRecords(from: data) else { return [] }
+                records = decoded
+            case .notFound:
+                guard let legacyData = defaults.data(forKey: key),
+                      let decoded = decodeCookieRecords(from: legacyData) else { return [] }
+                records = decoded
+                migratedFromDefaults = true
+            case .failure:
+                return []
+            }
+        } else {
+            guard let data = defaults.data(forKey: key),
+                  let decoded = decodeCookieRecords(from: data) else { return [] }
+            records = decoded
+        }
+
+        let now = Date()
+        let retained = records.filter { $0.hasValidDomain && ($0.expires.map { $0 > now } ?? true) }
+        if migratedFromDefaults {
+            if saveLocked(retained, sourceKey: sourceKey) {
+                defaults.removeObject(forKey: key)
+            }
+        } else if retained.count != records.count {
+            saveLocked(retained, sourceKey: sourceKey)
+        }
         return retained
     }
-    private func saveLocked(_ records: [CookieRecord], sourceKey: String?) {
-        if let data = try? PropertyListEncoder().encode(records) { defaults.set(data, forKey: cookieStorageKey(sourceKey)) }
+    @discardableResult
+    private func saveLocked(_ records: [CookieRecord], sourceKey: String?) -> Bool {
+        let key = cookieStorageKey(sourceKey)
+        if useKeychainForCookies {
+            if records.isEmpty {
+                let result = KeychainHelper.save("", account: key, operations: keychain)
+                if result.isSuccess {
+                    defaults.removeObject(forKey: key)
+                }
+                return result.isSuccess
+            }
+            guard let data = try? PropertyListEncoder().encode(records) else { return false }
+            let result = KeychainHelper.save(data.base64EncodedString(), account: key, operations: keychain)
+            if result.isSuccess {
+                defaults.removeObject(forKey: key)
+            }
+            return result.isSuccess
+        }
+        if let data = try? PropertyListEncoder().encode(records) {
+            defaults.set(data, forKey: key)
+            return true
+        }
+        return false
     }
     private func mergeLocked(_ incoming: [CookieRecord], sourceKey: String?, fromScript: Bool) {
         var records = recordsLocked(sourceKey)
@@ -472,15 +567,95 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     private static let ttlMarker = "\u{1}exp:"
+    private static let diskCacheFileExtension = "cache"
+
+    private func diskCacheFileURL(forHash hash: String) -> URL {
+        diskCacheDirectory.appendingPathComponent("\(hash).\(Self.diskCacheFileExtension)")
+    }
+
+    private func parseDiskCacheExpiry(fromPrefix data: Data) -> Int? {
+        let markerBytes = Data(Self.ttlMarker.utf8)
+        guard data.starts(with: markerBytes) else { return nil }
+        let rest = data.dropFirst(markerBytes.count)
+        guard let sepIndex = rest.firstIndex(of: 0x01) else { return nil }
+        guard let epochStr = String(data: rest[..<sepIndex], encoding: .utf8) else { return nil }
+        return Int(epochStr)
+    }
+
+    private func readDiskCacheExpiryHeader(at url: URL) -> Int? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let prefixData = try? handle.read(upToCount: 40), !prefixData.isEmpty else { return nil }
+        return parseDiskCacheExpiry(fromPrefix: prefixData)
+    }
+
+    private func pruneDiskCacheLocked() {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        guard let urls = try? fm.contentsOfDirectory(
+            at: diskCacheDirectory,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        let nowEpoch = Int(Date().timeIntervalSince1970)
+        var entries: [(url: URL, size: Int, modifiedAt: Date)] = []
+        var totalBytes = 0
+
+        for url in urls where url.pathExtension == Self.diskCacheFileExtension {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true else { continue }
+            if let expiry = readDiskCacheExpiryHeader(at: url), nowEpoch >= expiry {
+                try? fm.removeItem(at: url)
+                continue
+            }
+            let size = values.fileSize ?? 0
+            let modDate = values.contentModificationDate ?? .distantPast
+            entries.append((url: url, size: size, modifiedAt: modDate))
+            totalBytes += size
+        }
+
+        guard entries.count > maxDiskCacheFiles || totalBytes > maxDiskCacheTotalBytes else { return }
+
+        entries.sort { lhs, rhs in
+            if lhs.modifiedAt != rhs.modifiedAt {
+                return lhs.modifiedAt < rhs.modifiedAt
+            }
+            return lhs.url.lastPathComponent < rhs.url.lastPathComponent
+        }
+
+        var remainingCount = entries.count
+        for entry in entries {
+            if remainingCount <= maxDiskCacheFiles && totalBytes <= maxDiskCacheTotalBytes {
+                break
+            }
+            try? fm.removeItem(at: entry.url)
+            remainingCount -= 1
+            totalBytes -= entry.size
+        }
+    }
 
     /// `ttlSeconds <= 0` means no expiry. Expiring entries are stored as `\u{1}exp:<epoch>\u{1}<value>`.
     func putDiskCache(key: String, value: String, ttlSeconds: Int = 0) {
         lock.lock()
         defer { lock.unlock() }
+        guard value.utf8.count <= maxDiskCacheEntryBytes else { return }
+
+        let hash = normalizedKey(key)
+        defaults.removeObject(forKey: Prefix.diskCache + hash)
+
         let stored = ttlSeconds > 0
             ? "\(Self.ttlMarker)\(Int(Date().timeIntervalSince1970) + ttlSeconds)\u{1}\(value)"
             : value
-        defaults.set(stored, forKey: Prefix.diskCache + normalizedKey(key))
+        let payload = Data(stored.utf8)
+
+        do {
+            try FileManager.default.createDirectory(at: diskCacheDirectory, withIntermediateDirectories: true)
+            try payload.write(to: diskCacheFileURL(forHash: hash), options: .atomic)
+        } catch {
+            return
+        }
+        pruneDiskCacheLocked()
     }
 
     func getDiskCache(key: String) -> String {
@@ -490,22 +665,41 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func getDiskCacheOptional(key: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        let storeKey = Prefix.diskCache + normalizedKey(key)
-        guard let raw = defaults.string(forKey: storeKey) else { return nil }
-        guard raw.hasPrefix(Self.ttlMarker) else { return raw }
-        let body = raw.dropFirst(Self.ttlMarker.count)
-        guard let sep = body.firstIndex(of: "\u{1}"), let expiry = Int(body[..<sep]) else { return raw }
-        if Int(Date().timeIntervalSince1970) >= expiry {
-            defaults.removeObject(forKey: storeKey)
+        let hash = normalizedKey(key)
+        let legacyKey = Prefix.diskCache + hash
+        let fileURL = diskCacheFileURL(forHash: hash)
+
+        guard let data = try? Data(contentsOf: fileURL),
+              let raw = String(data: data, encoding: .utf8) else {
+            if defaults.object(forKey: legacyKey) != nil {
+                defaults.removeObject(forKey: legacyKey)
+            }
             return nil
         }
-        return String(body[body.index(after: sep)...])
+
+        if raw.hasPrefix(Self.ttlMarker) {
+            let body = raw.dropFirst(Self.ttlMarker.count)
+            if let sep = body.firstIndex(of: "\u{1}"), let expiry = Int(body[..<sep]) {
+                if Int(Date().timeIntervalSince1970) >= expiry {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    defaults.removeObject(forKey: legacyKey)
+                    return nil
+                }
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
+                return String(body[body.index(after: sep)...])
+            }
+        }
+
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
+        return raw
     }
 
     func deleteDiskCache(key: String) {
         lock.lock()
         defer { lock.unlock() }
-        defaults.removeObject(forKey: Prefix.diskCache + normalizedKey(key))
+        let hash = normalizedKey(key)
+        try? FileManager.default.removeItem(at: diskCacheFileURL(forHash: hash))
+        defaults.removeObject(forKey: Prefix.diskCache + hash)
     }
 
     // MARK: - Helpers

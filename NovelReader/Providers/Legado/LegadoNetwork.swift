@@ -349,8 +349,12 @@ enum LegadoNetwork {
         }
 
         if let bodyTemplate = option?.body {
+            let trimmedBody = bodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+            let contentType = request.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+            let isJSONBody = contentType.contains("json") || trimmedBody.hasPrefix("{") || trimmedBody.hasPrefix("[")
+            let bodyKey = isJSONBody ? escapeJSONString(keyword) : encodedKey
             let interpolatedBody = bodyTemplate
-                .replacingOccurrences(of: "{{key}}", with: encodedKey)
+                .replacingOccurrences(of: "{{key}}", with: bodyKey)
                 .replacingOccurrences(of: "{{page}}", with: "\(page)")
             let isGBCharset = charsetName.contains("gb")
             if isGBCharset {
@@ -361,7 +365,7 @@ enum LegadoNetwork {
             }
             if request.value(forHTTPHeaderField: "Content-Type") == nil {
                 let csLabel = isGBCharset ? "GBK" : "UTF-8"
-                if interpolatedBody.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                if isJSONBody {
                     request.setValue("application/json; charset=\(csLabel)", forHTTPHeaderField: "Content-Type")
                 } else {
                     request.setValue("application/x-www-form-urlencoded; charset=\(csLabel)", forHTTPHeaderField: "Content-Type")
@@ -629,6 +633,27 @@ enum LegadoNetwork {
             }
         }
         return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func escapeJSONString(_ raw: String) -> String {
+        var out = ""
+        out.reserveCapacity(raw.count)
+        for scalar in raw.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out.append("\\\"")
+            case 0x5C: out.append("\\\\")
+            case 0x08: out.append("\\b")
+            case 0x0C: out.append("\\f")
+            case 0x0A: out.append("\\n")
+            case 0x0D: out.append("\\r")
+            case 0x09: out.append("\\t")
+            case 0x00..<0x20:
+                out.append(String(format: "\\u%04x", scalar.value))
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
     }
 
     private static func decodeResponseData(_ data: Data, explicitCharset: String?, response: HTTPURLResponse) -> String {
